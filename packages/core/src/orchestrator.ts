@@ -1383,6 +1383,7 @@ export class RelayOrchestrator {
           changeSummary: `更新 ${input.acId} 状态为 ${input.status}`,
           isLocked: latest.isLocked,
         });
+        this.mirrorSpecToDisk(workspace, spec);
         this.emit({ type: 'spec_updated', requirementId, spec });
         return spec;
       },

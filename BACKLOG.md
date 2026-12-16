@@ -149,7 +149,7 @@
   - **证据**：`update_subtask` 工具的 `note` 是可选参数（`tools.ts:127`），回调经 `transitionSubtaskWithGuard` → `db.updateSubtask(req, id, { status, note })`（`orchestrator.ts:351`）；`note: undefined` 经 `{...current, ...patch}` 覆盖后传给 sql.js。探针 `/tmp/kite-probe-k/probe1.mjs`：`transitionSubtaskWithGuard(req.id, sub.id, 'in_progress')` 抛 `undefined`，子任务状态未变（真实模型按 schema 省略可选字段即触发，运行被置 `blocked`，消息「执行出错：undefined」）。
   - **预期改动**：`RelayDatabase.updateSubtask`（`database.ts:756-799`）在合并 patch 时对 `undefined` 字段回退到当前值（`note` / `ownerActorId` / `status`）（<15 行）+ 单测。
 
-- [ ] **[K-04] `[体验修复]` Agent 勾选 AC 后 Living Spec 落盘文件不更新（用户路径 3.2 / 5.3）**
+- [x] **[K-04] `[体验修复]` Agent 勾选 AC 后 Living Spec 落盘文件不更新（用户路径 3.2 / 5.3）** — `已完成`
   - **证据**：`checkAcItem` 回调（`orchestrator.ts:1360-1378`）调用 `createSpecVersion` 后未调用 `mirrorSpecToDisk`（对比 `saveHumanSpecEdit:904` 与 `updateSpec:1322` 都有）。探针 `/tmp/kite-probe-k/probe5.mjs`：DB 中 `AC-1.status='passed'`，但 `.kite/specs/<REQ>.md` 中仍无 `[x]`（磁盘镜像停留在旧 AC 状态）。
   - **预期改动**：`checkAcItem` 后同步落盘（<5 行）+ 单测。
 
@@ -172,3 +172,11 @@
 - [ ] **[K-09] `[体验修复]` 归档缺陷仍被看板计为「未闭环缺陷 / Bug 阻断」与发版/站会口径不一致（用户路径 1.2 / 1.5）**
   - **证据**：`ProjectBoardView.tsx:115` `openBugsCount = scoped.filter(r => r.kind === 'bug' && r.stage !== 'done')`、`:500` `blockers` 同样只排除 `done`，归档缺陷仍计入徽标与里程碑阻断；而 `generateReleaseNotes`（`orchestrator.ts:254-260`）与 `generateStandupSummary`（`:429`）已排除 `archived`（Q-19）。另 `ProjectBoardView.tsx:142` 负载统计 `stage !== 'done'` 同样把归档需求算作在办。
   - **预期改动**：统一排除 `archived`（最好抽共享纯函数按 focusGroup 口径）+ 单测/构建校验（<25 行）。
+
+- [ ] **[K-10] `[体验修复]` 门控/澄清卡片不校验消息归属需求，跨需求 messageId 可改写另一需求阶段并触发运行**
+  - **证据**：`resolveGate`（`orchestrator.ts:1116-1119`）与 `submitClarificationAnswers`（`orchestrator.ts:1046-1048`）只按 id 取消息、不校验 `msg.requirementId === input.requirementId`；`promoteMessageToAc`（`:848`）/ `promoteMessageToMemory`（`:871`）同样只按 id 取消息。探针 `/tmp/kite-probe-k/probe6.mjs`：用 REQ-101 的 `gate_card` id 以 `requirementId=REQ-102` 调 `resolveGate(approved)` → REQ-102 阶段变为 design 并触发架构师运行，REQ-101 的卡片未动；用 REQ-101 的澄清卡 id 以 REQ-102 提交答案 → REQ-102 多出 3 条消息而 REQ-101 卡片被标 `answered=true`。
+  - **预期改动**：4 处入口统一校验消息归属，非法组合抛错（<25 行）+ 单测。
+
+- [ ] **[K-11] `[体验修复]` Sync Server 非法百分号编码路径返回 500 而非 4xx**
+  - **证据**：`packages/server/src/index.ts:119` `decodeURIComponent(encodedId)` 未保护；探针 `/tmp/kite-probe-k/probe6.mjs`：`GET /api/requirements/%E0%A4%A` → `500 {"error":"URI malformed"}`，违背 Q-06 建立的「客户端错误返回 4xx」约定。
+  - **预期改动**：解码失败映射为 400（<10 行）+ `validation.test.mjs` 用例。

@@ -212,3 +212,10 @@
 - **TDD**：新增 `packages/core/src/__tests__/subtask-transition.test.ts`，先设有效 note 再调用省略 note 的流转与显式 `note: undefined`，首跑按预期抛 sql.js 绑定错误；实现：`database.ts` `updateSubtask` 对 `status / note / ownerActorId` 的 `undefined` 回退到当前值。
 - **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/subtask-transition.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 88/88 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；`probe1.mjs` 输出 `in_progress` 不再抛错。
+
+## K-Round 4 · [K-04] `[体验修复]` + 深度探查（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`checkAcItem` 回调（`orchestrator.ts:1360-1378`）调用 `createSpecVersion` 后未 `mirrorSpecToDisk`（同文件 `saveHumanSpecEdit` / `updateSpec` 都有），`probe5.mjs` 实测 DB 已 `passed` 而 `.kite/specs/<REQ>.md` 仍无 `[x]`。
+- **TDD**：新增 `packages/core/src/__tests__/spec-mirror.test.ts`（先 `saveHumanSpecEdit` 生成 todo 落盘 → 经 fake runtime 调 `callbacks.checkAcItem` → 断言磁盘出现 `- [x] **AC-1**` 与证据文本），首跑按预期失败（磁盘仍是 `- [ ] **AC-1**`）；实现：`checkAcItem` 内补 `this.mirrorSpecToDisk(workspace, spec)`。
+- **深度探查新发现**（探针 `probe6.mjs`）：`K-08` 重复 AC 编号复现（AC 清单仅剩 AC-2 时转 AC 得到 `AC-2,AC-2`）；新登记 `K-10`（跨需求 messageId 调 `resolveGate` / `submitClarificationAnswers` 被接受并改写另一需求阶段/落消息）、`K-11`（`GET /api/requirements/%E0%A4%A` 返回 500 `URI malformed`）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/spec-mirror.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 89/89 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
