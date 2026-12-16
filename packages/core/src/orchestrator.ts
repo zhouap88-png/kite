@@ -13,6 +13,7 @@ import {
   auditAcEvidenceReadiness,
   canTransitionStage,
   classifyRequirementIntent,
+  matchMentionedActors,
   parseMentionedRole,
   requiresHumanGate,
   STAGE_DEFAULT_ROLE,
@@ -972,9 +973,7 @@ export class RelayOrchestrator {
     const allRoleActors = this.db
       .listActors()
       .filter((a) => a.id !== 'actor_human_local');
-    const matchedActors = allRoleActors.filter((a) =>
-      input.content.toLowerCase().includes(`@${a.name.replace(/^@/, '').toLowerCase()}`)
-    );
+    const matchedActors = matchMentionedActors(input.content, allRoleActors);
 
     if (matchedActors.length > 0) {
       const primary = matchedActors[0];

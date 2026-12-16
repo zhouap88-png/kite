@@ -153,7 +153,7 @@
   - **证据**：`checkAcItem` 回调（`orchestrator.ts:1360-1378`）调用 `createSpecVersion` 后未调用 `mirrorSpecToDisk`（对比 `saveHumanSpecEdit:904` 与 `updateSpec:1322` 都有）。探针 `/tmp/kite-probe-k/probe5.mjs`：DB 中 `AC-1.status='passed'`，但 `.kite/specs/<REQ>.md` 中仍无 `[x]`（磁盘镜像停留在旧 AC 状态）。
   - **预期改动**：`checkAcItem` 后同步落盘（<5 行）+ 单测。
 
-- [ ] **[K-05] `[体验修复]` 真人消息 `@` 角色匹配用裸子串，重叠名称/邮箱误触发多个 Agent 运行（用户路径 4.4）**
+- [x] **[K-05] `[体验修复]` 真人消息 `@` 角色匹配用裸子串，重叠名称/邮箱误触发多个 Agent 运行（用户路径 4.4）** — `已完成`
   - **证据**：`sendHumanMessage`（`orchestrator.ts:972-977`）用 `content.toLowerCase().includes('@' + name.toLowerCase())`。探针 `/tmp/kite-probe-k/probe5.mjs`：自定义角色「前端」+「前端助手」时，消息 `@前端助手 请检查样式` 同时启动了 `actor_custom_tLM4NqUk`（前端）和 `actor_custom_UeV2g5QT`（前端助手）两个 run；文本 `邮件是 zhou@前端.example.com 发来的` 也错误触发「前端」agent 运行。
   - **预期改动**：提取提及匹配函数（`@` 前不能是字母数字/点，ASCII 名称词尾边界，长名优先并消费已匹配区间），供 `sendHumanMessage` 使用 + 单测（<60 行）。
 

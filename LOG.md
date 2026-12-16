@@ -219,3 +219,9 @@
 - **深度探查新发现**（探针 `probe6.mjs`）：`K-08` 重复 AC 编号复现（AC 清单仅剩 AC-2 时转 AC 得到 `AC-2,AC-2`）；新登记 `K-10`（跨需求 messageId 调 `resolveGate` / `submitClarificationAnswers` 被接受并改写另一需求阶段/落消息）、`K-11`（`GET /api/requirements/%E0%A4%A` 返回 500 `URI malformed`）。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/spec-mirror.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 89/89 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 5 · [K-05] `[体验修复]` 显式 `@` 角色匹配边界与最长名称优先（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`sendHumanMessage` 用 `content.includes('@'+name)` 匹配；`probe5.mjs` 实测自定义角色「前端」+「前端助手」时 `@前端助手 请检查样式` 同时启动两个 run；`zhou@前端.example.com` 也误触发「前端」运行。
+- **TDD**：新增 `packages/core/src/__tests__/mention-matching.test.ts`（3 例：最长名优先并消费区间 / 排除邮箱与 ASCII 词内命中 / `sendHumanMessage` 仅唤醒被提及角色），首跑失败于同时唤醒两个 actor；实现 `relay-rules.ts` 导出 `matchMentionedActors(text, actors)`（`@` 前须为行首或非 `[a-z0-9_.]`，ASCII 名称需词尾边界，长名优先消费区间，保持原角色顺序返回），`sendHumanMessage` 改用它。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/mention-matching.test.ts`, `docs/FEATURE_MAP.md`（M-02 接口清单补 `matchMentionedActors`）, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 92/92 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。

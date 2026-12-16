@@ -226,6 +226,33 @@ export function parseMentionedRole(text: string): RoleKey | null {
   return best?.role ?? null;
 }
 
+// Finds actors explicitly @-mentioned in a message. Longest names win their span so
+// `@前端助手` never also wakes `前端`, and `@` must start a token so e-mails never match.
+export function matchMentionedActors<T extends { name: string }>(text: string, actors: T[]): T[] {
+  const lower = text.toLowerCase();
+  const byLongestName = [...actors]
+    .filter((a) => a.name.replace(/^@/, '').trim().length > 0)
+    .sort((a, b) => b.name.length - a.name.length);
+  const consumed: Array<[number, number]> = [];
+  const matched = new Set<T>();
+  for (const actor of byLongestName) {
+    const name = actor.name.replace(/^@/, '').trim().toLowerCase();
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const tail = /^[a-z0-9_.-]+$/.test(name) ? '(?![a-z0-9_])' : '';
+    const pattern = new RegExp(`(^|[^a-z0-9_.])@${escaped}${tail}`, 'g');
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(lower)) !== null) {
+      const start = match.index + match[1].length;
+      const end = start + 1 + name.length;
+      if (consumed.some(([s, e]) => start < e && end > s)) continue;
+      consumed.push([start, end]);
+      matched.add(actor);
+      break;
+    }
+  }
+  return actors.filter((a) => matched.has(a));
+}
+
 /**
  * Estimates context window pressure for a requirement thread so both ContextCompiler
  * and the macOS UI can display transparent health cues without extra IPC calls.
