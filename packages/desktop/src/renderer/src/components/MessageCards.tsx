@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Check, ChevronDown, ChevronRight, Wrench } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, Wrench } from 'lucide-react';
 import type {
   Actor,
   ClarificationCardPayload,
@@ -9,7 +9,7 @@ import type {
   SpecDiffPayload,
   ToolTracePayload,
 } from '@relay-space/core/shared';
-import { RoleAvatarBadge, SFDocIcon, SFSparkleIcon } from './SFIcons';
+import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
 
 interface MessageCardProps {
   message: Message;
@@ -23,6 +23,52 @@ interface MessageCardProps {
   onPromoteToAc?: (messageId: string) => Promise<void>;
   onPromoteToMemory?: (messageId: string) => Promise<void>;
 }
+
+const QuickActions: React.FC<{
+  promotedLabel: string | null;
+  onPromoteToAc?: () => Promise<void>;
+  onPromoteToMemory?: () => Promise<void>;
+  onPromoted: (label: string) => void;
+}> = ({ promotedLabel, onPromoteToAc, onPromoteToMemory, onPromoted }) => {
+  if (!onPromoteToAc && !onPromoteToMemory) return null;
+  return (
+    <div className="quick-actions mt-1.5 flex items-center gap-1">
+      {promotedLabel ? (
+        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-success">
+          <Check className="h-3 w-3" />
+          {promotedLabel}
+        </span>
+      ) : (
+        <>
+          {onPromoteToAc && (
+            <button
+              type="button"
+              onClick={async () => {
+                await onPromoteToAc();
+                onPromoted('已转为 AC');
+              }}
+              className="rounded-full bg-inset px-2 py-0.5 text-[10px] font-medium text-zinc-500 ring-1 ring-inset ring-black/[0.04] transition-all duration-150 hover:bg-white hover:text-ink hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)] active:scale-95"
+            >
+              + 转为 AC
+            </button>
+          )}
+          {onPromoteToMemory && (
+            <button
+              type="button"
+              onClick={async () => {
+                await onPromoteToMemory();
+                onPromoted('已存经验账本');
+              }}
+              className="rounded-full bg-inset px-2 py-0.5 text-[10px] font-medium text-zinc-500 ring-1 ring-inset ring-black/[0.04] transition-all duration-150 hover:bg-white hover:text-ink hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)] active:scale-95"
+            >
+              + 存经验
+            </button>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
 
 export const MessageItem: React.FC<MessageCardProps> = ({
   message,
@@ -40,9 +86,11 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   if (message.msgType === 'spec_diff') {
     const payload = message.payload as SpecDiffPayload | null;
     return (
-      <div className="my-3 flex w-fit items-center gap-2 rounded-full bg-[#F5F5F7] px-3.5 py-1.5 text-[12px] text-zinc-600 ring-1 ring-black/[0.05]">
-        <SFDocIcon className="h-3.5 w-3.5 text-zinc-500" />
-        <span className="font-medium text-zinc-900">{actor?.name ?? '成员'}</span>
+      <div className="my-3 flex w-fit animate-msg-in items-center gap-2 rounded-full bg-inset py-1.5 pl-2 pr-3.5 text-[12px] text-zinc-600 ring-1 ring-inset ring-black/[0.05]">
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
+          <SFDocIcon className="h-3 w-3 text-zinc-500" />
+        </span>
+        <span className="font-medium text-ink">{actor?.name ?? '成员'}</span>
         <span>更新了需求文档 v{payload?.version ?? 1}</span>
         {payload?.summary && <span className="text-zinc-400">· {payload.summary}</span>}
       </div>
@@ -53,12 +101,12 @@ export const MessageItem: React.FC<MessageCardProps> = ({
 
   if (isHuman && message.msgType === 'text') {
     return (
-      <div className="group my-3.5 flex flex-col items-end">
-        <div className="max-w-[76%] rounded-[18px] rounded-br-[6px] bg-[#1D1D1F] px-4 py-2.5 text-[14px] leading-[1.6] text-white shadow-[0_2px_10px_rgba(0,0,0,0.08)]">
+      <div className="group my-3.5 flex animate-msg-in flex-col items-end">
+        <div className="max-w-[76%] rounded-[18px] rounded-br-[6px] bg-ink px-4 py-2.5 text-[14px] leading-[1.6] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_2px_10px_rgba(0,0,0,0.1)]">
           <div className="whitespace-pre-wrap">{message.content}</div>
           <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-white/50">
             {message.sourceChannel === 'feishu' && <span>飞书</span>}
-            <span>
+            <span className="tabular-nums">
               {new Date(message.createdAt).toLocaleTimeString([], {
                 hour: '2-digit',
                 minute: '2-digit',
@@ -66,59 +114,31 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             </span>
           </div>
         </div>
-        {(onPromoteToAc || onPromoteToMemory) && (
-          <div className="mt-1 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
-            {promotedLabel ? (
-              <span className="text-[10px] text-emerald-600">{promotedLabel}</span>
-            ) : (
-              <>
-                {onPromoteToAc && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await onPromoteToAc(message.id);
-                      setPromotedLabel('已转为 AC');
-                    }}
-                    className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-200/80 hover:text-[#1D1D1F]"
-                  >
-                    + 转为 AC
-                  </button>
-                )}
-                {onPromoteToMemory && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await onPromoteToMemory(message.id);
-                      setPromotedLabel('已存经验账本');
-                    }}
-                    className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-200/80 hover:text-[#1D1D1F]"
-                  >
-                    + 存经验
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
+        <QuickActions
+          promotedLabel={promotedLabel}
+          onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
+          onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
+          onPromoted={setPromotedLabel}
+        />
       </div>
     );
   }
 
   return (
-    <div className="group my-4 flex items-start gap-3">
+    <div className="group my-4 flex animate-msg-in items-start gap-3">
       <RoleAvatarBadge avatar={actor?.avatar} roleKey={actor?.roleKey} size="md" />
 
       <div className="min-w-0 flex-1">
         <div className="mb-1 flex items-center gap-2">
-          <span className="text-[13px] font-semibold text-[#1D1D1F]">
+          <span className="text-[13px] font-semibold text-ink">
             {actor?.name ?? message.actorId}
           </span>
           {message.sourceChannel === 'feishu' && (
-            <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-600">
+            <span className="rounded-full bg-info-soft px-2 py-0.5 text-[10px] font-medium text-info">
               飞书
             </span>
           )}
-          <span className="text-[11px] text-zinc-400">
+          <span className="text-[11px] tabular-nums text-zinc-400">
             {new Date(message.createdAt).toLocaleTimeString([], {
               hour: '2-digit',
               minute: '2-digit',
@@ -131,40 +151,14 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             <div className="whitespace-pre-wrap text-[14px] leading-[1.65] text-zinc-700">
               {message.content}
             </div>
-            {(onPromoteToAc || onPromoteToMemory) && (
-              <div className="mt-1.5 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
-                {promotedLabel ? (
-                  <span className="text-[10px] text-emerald-600">{promotedLabel}</span>
-                ) : (
-                  <>
-                    {onPromoteToAc && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await onPromoteToAc(message.id);
-                          setPromotedLabel('已转为 AC');
-                        }}
-                        className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-200/80 hover:text-[#1D1D1F]"
-                      >
-                        + 转为 AC
-                      </button>
-                    )}
-                    {onPromoteToMemory && (
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await onPromoteToMemory(message.id);
-                          setPromotedLabel('已存经验账本');
-                        }}
-                        className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-200/80 hover:text-[#1D1D1F]"
-                      >
-                        + 存经验
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
+            <QuickActions
+              promotedLabel={promotedLabel}
+              onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
+              onPromoteToMemory={
+                onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined
+              }
+              onPromoted={setPromotedLabel}
+            />
           </>
         )}
 
@@ -196,21 +190,25 @@ const ToolTracePill: React.FC<{ message: Message; actor?: Actor }> = ({ message,
   const [open, setOpen] = useState(false);
   const payload = message.payload as ToolTracePayload | null;
   return (
-    <div className="my-1.5 ml-11">
+    <div className="my-1.5 ml-11 animate-msg-in">
       <button
         onClick={() => setOpen(!open)}
-        className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] text-zinc-500 ring-1 ring-black/[0.04] transition hover:bg-zinc-200/70 hover:text-zinc-800 active:scale-[0.98]"
+        className="inline-flex items-center gap-1.5 rounded-full bg-inset py-1 pl-2 pr-2.5 text-[11px] text-zinc-500 ring-1 ring-inset ring-black/[0.04] transition-all duration-150 hover:bg-white hover:text-zinc-800 hover:shadow-[0_1px_4px_rgba(0,0,0,0.07)] active:scale-[0.98]"
       >
-        {open ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+        <ChevronRight
+          className={`h-3 w-3 text-zinc-400 transition-transform duration-250 ease-spring ${open ? 'rotate-90' : ''}`}
+        />
         <Wrench className="h-3 w-3 text-zinc-400" />
         <span>{actor?.name}</span>
         <span className="font-mono text-zinc-600">{payload?.toolName ?? message.content}</span>
       </button>
-      {open && (
-        <pre className="mt-1.5 max-h-44 overflow-auto rounded-2xl bg-[#F5F5F7] p-3 font-mono text-[11px] text-zinc-600 ring-1 ring-black/[0.05]">
-          {JSON.stringify(payload?.result ?? payload, null, 2)}
-        </pre>
-      )}
+      <div className={`collapse-grid ${open ? 'open' : ''}`}>
+        <div className="collapse-inner">
+          <pre className="mt-1.5 max-h-44 overflow-auto rounded-2xl bg-inset p-3 font-mono text-[11px] leading-relaxed text-zinc-600 ring-1 ring-inset ring-black/[0.05]">
+            {JSON.stringify(payload?.result ?? payload, null, 2)}
+          </pre>
+        </div>
+      </div>
     </div>
   );
 };
@@ -250,17 +248,19 @@ const ClarificationCard: React.FC<{
   };
 
   return (
-    <div className="mt-2 rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.06]">
+    <div className="mt-2 rounded-[20px] bg-white p-5 shadow-card ring-1 ring-black/[0.06] transition-shadow duration-300 hover:shadow-card-hover">
       <div className="mb-4 flex items-center justify-between">
-        <div className="flex items-center gap-2 text-[14px] font-semibold text-[#1D1D1F]">
-          <SFSparkleIcon className="h-4 w-4 text-zinc-500" />
+        <div className="flex items-center gap-2.5 text-[14px] font-semibold text-ink">
+          <span className="flex h-7 w-7 items-center justify-center rounded-[9px] bg-gradient-to-br from-zinc-50 to-zinc-100 text-zinc-600 ring-1 ring-inset ring-zinc-500/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.65)]">
+            <SFSparkleIcon className="h-3.5 w-3.5" />
+          </span>
           <span>{payload.title}</span>
         </div>
         <span
-          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+          className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors duration-300 ${
             payload.answered
-              ? 'bg-emerald-50 text-emerald-700'
-              : 'bg-[#F5F5F7] text-zinc-600'
+              ? 'bg-success-soft text-success'
+              : 'bg-warning-soft text-warning'
           }`}
         >
           {payload.answered ? '已确认' : '待确认'}
@@ -271,7 +271,8 @@ const ClarificationCard: React.FC<{
         {payload.questions.map((q, idx) => (
           <div key={q.id} className="space-y-2">
             <div className="text-[13px] font-medium text-zinc-800">
-              {idx + 1}. {q.question}
+              <span className="mr-1.5 font-mono text-[11px] text-zinc-400">{idx + 1}.</span>
+              {q.question}
             </div>
             <div className="flex flex-wrap gap-1.5">
               {(q.options ?? []).map((opt) => {
@@ -282,12 +283,13 @@ const ClarificationCard: React.FC<{
                     type="button"
                     disabled={payload.answered}
                     onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
-                    className={`rounded-full px-3 py-1.5 text-[12px] font-medium transition-all duration-150 active:scale-[0.97] ${
+                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-medium transition-all duration-200 ease-spring active:scale-[0.96] ${
                       selected
-                        ? 'bg-[#1D1D1F] text-white shadow-xs'
-                        : 'bg-[#F5F5F7] text-zinc-700 hover:bg-zinc-200/80'
+                        ? 'bg-ink text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_3px_rgba(0,0,0,0.16)]'
+                        : 'bg-inset text-zinc-700 ring-1 ring-inset ring-black/[0.04] hover:bg-white hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)]'
                     } disabled:opacity-60`}
                   >
+                    {selected && <Check className="h-3 w-3" />}
                     {opt}
                   </button>
                 );
@@ -296,10 +298,10 @@ const ClarificationCard: React.FC<{
                 type="button"
                 disabled={payload.answered}
                 onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: TENTATIVE_ANSWER }))}
-                className={`rounded-full px-3 py-1.5 text-[12px] font-medium transition-all duration-150 active:scale-[0.97] ${
+                className={`rounded-full px-3 py-1.5 text-[12px] font-medium transition-all duration-200 ease-spring active:scale-[0.96] ${
                   answers[q.id] === TENTATIVE_ANSWER
-                    ? 'bg-amber-600 text-white shadow-xs'
-                    : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                    ? 'bg-amber-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_1px_3px_rgba(217,119,6,0.3)]'
+                    : 'bg-warning-soft text-warning ring-1 ring-inset ring-amber-600/10 hover:bg-amber-100'
                 } disabled:opacity-60`}
               >
                 暂定（留待方案阶段）
@@ -311,7 +313,7 @@ const ClarificationCard: React.FC<{
               value={answers[q.id] ?? ''}
               onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
               placeholder="补充你的想法..."
-              className="w-full rounded-xl bg-[#F5F5F7] px-3 py-2 text-[12px] text-zinc-800 ring-1 ring-inset ring-black/[0.05] outline-none transition focus:bg-white focus:ring-black/20 disabled:opacity-60"
+              className="input-field w-full rounded-xl px-3 py-2 text-[12px] text-zinc-800 outline-none"
             />
           </div>
         ))}
@@ -323,7 +325,7 @@ const ClarificationCard: React.FC<{
             type="button"
             disabled={submitting}
             onClick={handleAcceptDefaults}
-            className="rounded-full bg-[#F5F5F7] px-3.5 py-2 text-[12px] font-medium text-zinc-600 transition-all duration-150 hover:bg-zinc-200/80 hover:text-[#1D1D1F] active:scale-[0.97] disabled:opacity-50"
+            className="btn-soft rounded-full px-3.5 py-2 text-[12px] font-medium"
           >
             全部采用推荐默认
           </button>
@@ -331,7 +333,7 @@ const ClarificationCard: React.FC<{
             type="button"
             disabled={submitting}
             onClick={() => handleSubmit()}
-            className="rounded-full bg-[#1D1D1F] px-4 py-2 text-[12px] font-medium text-white transition-all duration-150 hover:bg-zinc-800 active:scale-[0.97] disabled:opacity-50"
+            className="btn-primary rounded-full px-4 py-2 text-[12px] font-medium"
           >
             {submitting ? '提交中...' : '确认并继续'}
           </button>
@@ -342,11 +344,13 @@ const ClarificationCard: React.FC<{
 };
 
 const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => (
-  <div className="mt-2 rounded-[18px] bg-[#F5F5F7]/90 p-4 ring-1 ring-black/[0.05]">
+  <div className="group/handoff mt-2 rounded-[18px] bg-inset/80 p-4 ring-1 ring-inset ring-black/[0.05] transition-shadow duration-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.05)]">
     <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-zinc-500">
-      <span>{payload.fromRole}</span>
-      <ArrowRight className="h-3.5 w-3.5 text-zinc-400" />
-      <span className="text-[#1D1D1F]">{payload.toRole}</span>
+      <span className="rounded-full bg-white px-2 py-0.5 ring-1 ring-inset ring-black/[0.05]">
+        {payload.fromRole}
+      </span>
+      <ArrowRight className="h-3.5 w-3.5 text-zinc-400 transition-transform duration-250 ease-spring group-hover/handoff:translate-x-0.5" />
+      <span className="rounded-full bg-ink px-2 py-0.5 text-white">{payload.toRole}</span>
     </div>
     <p className="text-[13px] leading-relaxed text-zinc-700">{payload.summary}</p>
     {payload.artifacts.length > 0 && (
@@ -354,7 +358,7 @@ const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => 
         {payload.artifacts.map((art, i) => (
           <span
             key={i}
-            className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] text-zinc-600 ring-1 ring-black/[0.06]"
+            className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] text-zinc-600 ring-1 ring-inset ring-black/[0.06] transition-shadow duration-150 hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
           >
             {art}
           </span>
@@ -362,8 +366,9 @@ const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => 
       </div>
     )}
     {payload.openRisks.length > 0 && (
-      <div className="mt-2 text-[11px] text-amber-700">
-        留意：{payload.openRisks.join('；')}
+      <div className="mt-2.5 flex items-start gap-1.5 rounded-xl bg-warning-soft px-2.5 py-1.5 text-[11px] leading-relaxed text-warning ring-1 ring-inset ring-amber-600/10">
+        <span className="mt-px shrink-0 font-medium">留意</span>
+        <span>{payload.openRisks.join('；')}</span>
       </div>
     )}
   </div>
@@ -390,16 +395,30 @@ const GateCard: React.FC<{
     }
   };
 
+  const decided = payload.decision !== 'pending';
   return (
-    <div className="mt-2 rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.07]">
+    <div className="mt-2 rounded-[20px] bg-white p-5 shadow-card ring-1 ring-black/[0.07] transition-shadow duration-300 hover:shadow-card-hover">
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-[14px] font-semibold text-[#1D1D1F]">{payload.gateTitle}</span>
-        {payload.decision !== 'pending' && (
+        <div className="flex items-center gap-2.5">
+          <span
+            className={`flex h-7 w-7 items-center justify-center rounded-[9px] ring-1 ring-inset shadow-[inset_0_1px_0_rgba(255,255,255,0.65)] transition-colors duration-300 ${
+              payload.decision === 'approved'
+                ? 'bg-gradient-to-br from-emerald-50 to-emerald-100/80 text-emerald-700 ring-emerald-600/20'
+                : decided
+                  ? 'bg-gradient-to-br from-zinc-50 to-zinc-100 text-zinc-500 ring-zinc-500/15'
+                  : 'bg-gradient-to-br from-amber-50 to-amber-100/80 text-amber-700 ring-amber-600/20'
+            }`}
+          >
+            <SFShieldCheckIcon className="h-3.5 w-3.5" />
+          </span>
+          <span className="text-[14px] font-semibold text-ink">{payload.gateTitle}</span>
+        </div>
+        {decided && (
           <span
             className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
               payload.decision === 'approved'
-                ? 'bg-emerald-50 text-emerald-700'
-                : 'bg-[#F5F5F7] text-zinc-600'
+                ? 'bg-success-soft text-success'
+                : 'bg-inset text-zinc-600'
             }`}
           >
             {payload.decision === 'approved' ? '已放行' : '继续调整'}
@@ -415,14 +434,14 @@ const GateCard: React.FC<{
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
             placeholder="如有调整意见可直接写在这里..."
-            className="w-full rounded-xl bg-[#F5F5F7] px-3 py-2 text-[12px] text-zinc-800 ring-1 ring-inset ring-black/[0.05] outline-none transition focus:bg-white focus:ring-black/20"
+            className="input-field w-full rounded-xl px-3 py-2 text-[12px] text-zinc-800 outline-none"
           />
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={busy}
               onClick={() => act('approved')}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 py-1.5 text-[12px] font-medium text-white transition-all duration-150 hover:bg-zinc-800 active:scale-[0.97] disabled:opacity-50"
+              className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-medium"
             >
               <Check className="h-3.5 w-3.5" />
               <span>批准并交棒</span>
@@ -431,7 +450,7 @@ const GateCard: React.FC<{
               type="button"
               disabled={busy}
               onClick={() => act('rejected')}
-              className="rounded-full bg-[#F5F5F7] px-4 py-1.5 text-[12px] font-medium text-zinc-700 transition-all duration-150 hover:bg-zinc-200/80 active:scale-[0.97] disabled:opacity-50"
+              className="btn-soft rounded-full px-4 py-1.5 text-[12px] font-medium"
             >
               继续修改
             </button>

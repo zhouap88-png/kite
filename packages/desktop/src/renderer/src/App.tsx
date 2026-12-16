@@ -47,6 +47,7 @@ import {
   SettingsModal,
 } from './components/Modals';
 import { RoleAvatarBadge, SFSidebarRightIcon } from './components/SFIcons';
+import { PriorityPill, StagePill, StatusDot } from './components/ui';
 import kiteLogoPng from './assets/kite-logo.png';
 
 export default function App() {
@@ -342,14 +343,14 @@ export default function App() {
             <button
               onClick={() => setCmdOpen(true)}
               title="全局命令面板 (⌘K)"
-              className="rounded-full bg-white/80 px-2 py-0.5 font-mono text-[10px] text-zinc-400 ring-1 ring-black/[0.05] transition hover:text-[#1D1D1F]"
+              className="rounded-full bg-white/80 px-2 py-0.5 font-mono text-[10px] text-zinc-400 ring-1 ring-black/[0.05] transition-all duration-150 hover:text-ink hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)] active:scale-95"
             >
               ⌘K
             </button>
             <button
               onClick={() => setNewReqOpen(true)}
               title="新建需求"
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-zinc-700 shadow-[0_1px_3px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.04] transition-all duration-150 hover:bg-[#1D1D1F] hover:text-white active:scale-95"
+              className="btn-primary flex h-7 w-7 items-center justify-center rounded-full"
             >
               <Plus className="h-4 w-4" />
             </button>
@@ -358,11 +359,11 @@ export default function App() {
 
         {/* Workspace Picker */}
         <div className="px-3 pb-3">
-          <div className="flex items-center gap-1.5 rounded-xl bg-white/85 px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.06]">
+          <div className="flex items-center gap-1.5 rounded-xl bg-white/85 px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.06] transition-shadow duration-200 focus-within:shadow-[0_2px_8px_rgba(0,0,0,0.06)]">
             <select
               value={activeWorkspaceId}
               onChange={(e) => setActiveWorkspaceId(e.target.value)}
-              className="min-w-0 flex-1 bg-transparent text-[12px] font-medium text-[#1D1D1F] outline-none"
+              className="min-w-0 flex-1 cursor-pointer bg-transparent text-[12px] font-medium text-ink outline-none"
             >
               {workspaces.map((ws) => (
                 <option key={ws.id} value={ws.id}>
@@ -373,7 +374,7 @@ export default function App() {
             <button
               onClick={handlePickWorkspace}
               title="打开本地仓库"
-              className="rounded-lg p-1 text-zinc-400 transition hover:bg-black/[0.05] hover:text-zinc-800 active:scale-95"
+              className="rounded-lg p-1 text-zinc-400 transition-all duration-150 hover:bg-black/[0.05] hover:text-zinc-800 active:scale-90"
             >
               <FolderOpen className="h-3.5 w-3.5" />
             </button>
@@ -400,17 +401,30 @@ export default function App() {
                   setSelectedProjectId(null);
                   setMainMode('board');
                 }}
-                className={`flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12px] font-medium transition active:scale-[0.985] ${
+                className={`relative flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12px] font-medium transition-all duration-200 ease-spring active:scale-[0.98] ${
                   mainMode === 'board' && selectedProjectId === null
-                    ? 'bg-white text-[#1D1D1F] shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04]'
+                    ? 'bg-white text-ink shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04]'
                     : 'text-zinc-600 hover:bg-black/[0.04]'
                 }`}
               >
+                <span
+                  className={`absolute left-[3px] top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-full bg-accent transition-all duration-250 ease-spring ${
+                    mainMode === 'board' && selectedProjectId === null
+                      ? 'scale-y-100 opacity-100'
+                      : 'scale-y-50 opacity-0'
+                  }`}
+                />
                 <span className="inline-flex items-center gap-2">
-                  <LayoutGrid className="h-3.5 w-3.5 text-zinc-400" />
+                  <LayoutGrid
+                    className={`h-3.5 w-3.5 transition-colors duration-200 ${
+                      mainMode === 'board' && selectedProjectId === null
+                        ? 'text-accent'
+                        : 'text-zinc-400'
+                    }`}
+                  />
                   <span>全部需求</span>
                 </span>
-                <span className="text-[11px] text-zinc-400">{requirements.length}</span>
+                <span className="text-[11px] tabular-nums text-zinc-400">{requirements.length}</span>
               </button>
 
               {projects.map((proj) => {
@@ -424,17 +438,26 @@ export default function App() {
                       setSelectedProjectId(proj.id);
                       setMainMode('board');
                     }}
-                    className={`flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12px] font-medium transition active:scale-[0.985] ${
+                    className={`relative flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12px] font-medium transition-all duration-200 ease-spring active:scale-[0.98] ${
                       active
-                        ? 'bg-white text-[#1D1D1F] shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04]'
+                        ? 'bg-white text-ink shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04]'
                         : 'text-zinc-600 hover:bg-black/[0.04]'
                     }`}
                   >
+                    <span
+                      className={`absolute left-[3px] top-1/2 h-4 w-[2.5px] -translate-y-1/2 rounded-full bg-accent transition-all duration-250 ease-spring ${
+                        active ? 'scale-y-100 opacity-100' : 'scale-y-50 opacity-0'
+                      }`}
+                    />
                     <span className="inline-flex min-w-0 items-center gap-2">
-                      <FolderKanban className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                      <FolderKanban
+                        className={`h-3.5 w-3.5 shrink-0 transition-colors duration-200 ${
+                          active ? 'text-accent' : 'text-zinc-400'
+                        }`}
+                      />
                       <span className="truncate">{proj.name}</span>
                     </span>
-                    <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-400">
                       {done}/{projReqs.length}
                     </span>
                   </button>
@@ -450,6 +473,16 @@ export default function App() {
               {requirements.slice(0, 12).map((req) => {
                 const holder = req.batonActorId ? actorsById.get(req.batonActorId) : null;
                 const selected = mainMode === 'room' && req.id === activeReqId;
+                const tone =
+                  req.status === 'running'
+                    ? 'running'
+                    : req.status === 'waiting_human'
+                      ? 'waiting'
+                      : req.status === 'blocked'
+                        ? 'blocked'
+                        : req.stage === 'done'
+                          ? 'done'
+                          : 'idle';
                 return (
                   <button
                     key={req.id}
@@ -457,25 +490,15 @@ export default function App() {
                       setActiveReqId(req.id);
                       setMainMode('room');
                     }}
-                    className={`w-full rounded-[12px] px-2.5 py-2 text-left transition-all duration-150 active:scale-[0.985] ${
+                    className={`w-full rounded-[12px] px-2.5 py-2 text-left transition-all duration-200 ease-spring active:scale-[0.98] ${
                       selected
-                        ? 'bg-white text-[#1D1D1F] shadow-[0_1px_4px_rgba(0,0,0,0.07)] ring-1 ring-black/[0.04]'
+                        ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.07)] ring-1 ring-black/[0.04]'
                         : 'text-zinc-600 hover:bg-black/[0.04]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-[12px] font-medium">{req.title}</span>
-                      <span
-                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                          req.status === 'running'
-                            ? 'animate-pulse bg-[#1D1D1F]'
-                            : req.status === 'waiting_human'
-                              ? 'bg-amber-500'
-                              : req.stage === 'done'
-                                ? 'bg-emerald-500'
-                                : 'bg-zinc-300'
-                        }`}
-                      />
+                      <StatusDot tone={tone} size="sm" />
                     </div>
                     <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-400">
                       <span>{holder ? holder.name : '已完成'}</span>
@@ -510,7 +533,8 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col bg-white">
         {mainMode === 'board' ? (
-          <ProjectBoardView
+          <div key="board" className="flex min-h-0 flex-1 animate-fade-in flex-col">
+            <ProjectBoardView
             workspaceId={activeWorkspaceId}
             project={activeProject}
             projects={projects}
@@ -533,24 +557,25 @@ export default function App() {
             onGenerateStandup={() => window.relayApi.generateStandupSummary(activeWorkspaceId)}
             onUpdateRequirement={handleUpdateRequirementMeta}
           />
+          </div>
         ) : (
-          <>
+          <div key="room" className="flex min-h-0 flex-1 animate-fade-in flex-col">
             {/* Minimal macOS Room Top Header */}
             <header className="drag-region flex h-12 shrink-0 items-center justify-between border-b border-black/[0.05] px-5">
               {activeReq ? (
                 <div className="no-drag flex min-w-0 items-center gap-2.5">
                   <button
                     onClick={() => setMainMode('board')}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-medium text-zinc-600 transition hover:bg-zinc-200/70 hover:text-[#1D1D1F] active:scale-95"
+                    className="btn-soft inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
                   >
                     <ArrowLeft className="h-3 w-3" />
                     <span>看板</span>
                   </button>
-                  <h1 className="truncate text-[14px] font-semibold text-[#1D1D1F]">
+                  <h1 className="truncate text-[14px] font-semibold tracking-tight text-ink">
                     {activeReq.title}
                   </h1>
-                  <button
-                    type="button"
+                  <PriorityPill
+                    priority={activeReq.priority}
                     title="点击切换优先级 (P0 / P1 / P2)"
                     onClick={async () => {
                       const next = cyclePriority(activeReq.priority);
@@ -559,24 +584,13 @@ export default function App() {
                       });
                       await reloadDetail(activeReq.id);
                     }}
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase transition active:scale-95 ${
-                      activeReq.priority === 'p0'
-                        ? 'bg-rose-50 text-rose-600 hover:bg-rose-100'
-                        : activeReq.priority === 'p1'
-                          ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
-                          : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80'
-                    }`}
-                  >
-                    {activeReq.priority.toUpperCase()}
-                  </button>
-                  <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">
-                    {STAGE_LABELS[activeReq.stage]}
-                  </span>
+                  />
+                  <StagePill stage={activeReq.stage} />
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                       activeReq.workflowTier === 'lite'
-                        ? 'bg-sky-50 text-sky-700'
-                        : 'bg-zinc-100 text-zinc-500'
+                        ? 'bg-info-soft text-info'
+                        : 'bg-inset text-zinc-500'
                     }`}
                   >
                     {WORKFLOW_TIER_LABELS[activeReq.workflowTier]}
@@ -587,7 +601,7 @@ export default function App() {
                         await window.relayApi.upgradeToFullWorkflow(activeReq.id);
                         await reloadDetail(activeReq.id);
                       }}
-                      className="rounded-full border border-black/10 px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition hover:bg-[#1D1D1F] hover:text-white"
+                      className="rounded-full border border-black/10 px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition-all duration-150 hover:border-ink hover:bg-ink hover:text-white active:scale-95"
                     >
                       升级全流程
                     </button>
@@ -596,7 +610,7 @@ export default function App() {
                     <button
                       onClick={() => setBugModalOpen(true)}
                       title="上线后发现缺陷，拉起修复前滚热修单"
-                      className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] font-medium text-rose-600 transition hover:bg-rose-100 active:scale-95"
+                      className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-[10px] font-medium text-danger transition-all duration-150 hover:bg-rose-100 active:scale-95"
                     >
                       <Bug className="h-3 w-3" />
                       <span>报线上 Bug</span>
@@ -616,14 +630,14 @@ export default function App() {
                 <button
                   onClick={() => setRolesOpen(true)}
                   title="查看或自定义群成员角色"
-                  className="flex items-center -space-x-1 rounded-full px-1.5 py-1 transition hover:bg-[#F5F5F7] active:scale-95"
+                  className="flex items-center -space-x-1 rounded-full px-1.5 py-1 transition-all duration-150 hover:bg-inset active:scale-95"
                 >
                   {agentActors.slice(0, 5).map((a) => (
-                    <span key={a.id} title={a.name} className="rounded-lg ring-2 ring-white">
+                    <span key={a.id} title={a.name} className="rounded-[8px] ring-2 ring-white">
                       <RoleAvatarBadge avatar={a.avatar} roleKey={a.roleKey} size="xs" />
                     </span>
                   ))}
-                  <span className="ml-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-[#1D1D1F] text-[11px] text-white">
+                  <span className="ml-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-ink text-[11px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
                     +
                   </span>
                 </button>
@@ -632,10 +646,10 @@ export default function App() {
                   <button
                     onClick={() => setRightPanelOpen(!rightPanelOpen)}
                     title={rightPanelOpen ? '收起需求文档' : '展开需求文档'}
-                    className={`rounded-lg p-1.5 transition active:scale-95 ${
+                    className={`rounded-lg p-1.5 transition-all duration-150 active:scale-90 ${
                       rightPanelOpen
-                        ? 'bg-[#F5F5F7] text-[#1D1D1F]'
-                        : 'text-zinc-400 hover:bg-[#F5F5F7] hover:text-zinc-700'
+                        ? 'bg-inset text-ink'
+                        : 'text-zinc-400 hover:bg-inset hover:text-zinc-700'
                     }`}
                   >
                     <SFSidebarRightIcon className="h-4 w-4" />
@@ -670,19 +684,29 @@ export default function App() {
                         ))}
 
                         {streamingText && (
-                          <div className="my-4 flex items-start gap-3">
+                          <div className="my-4 flex animate-msg-in items-start gap-3">
                             <RoleAvatarBadge
                               avatar={actorsById.get(streamingText.actorId)?.avatar}
                               roleKey={actorsById.get(streamingText.actorId)?.roleKey}
                               size="md"
+                              halo
                             />
                             <div className="min-w-0 flex-1">
                               <div className="mb-1 flex items-center gap-2">
-                                <span className="text-[13px] font-semibold text-[#1D1D1F]">
+                                <span className="text-[13px] font-semibold text-ink">
                                   {actorsById.get(streamingText.actorId)?.name}
                                 </span>
-                                <span className="animate-pulse text-[11px] text-zinc-400">
-                                  正在思考...
+                                <span className="shimmer-text text-[11px] font-medium">
+                                  正在思考
+                                </span>
+                                <span className="inline-flex items-center gap-0.5">
+                                  {[0, 1, 2].map((i) => (
+                                    <span
+                                      key={i}
+                                      className="h-1 w-1 animate-typing-dot rounded-full bg-zinc-400"
+                                      style={{ animationDelay: `${i * 0.18}s` }}
+                                    />
+                                  ))}
                                 </span>
                               </div>
                               <div className="whitespace-pre-wrap text-[14px] leading-[1.65] text-zinc-700">
@@ -706,7 +730,7 @@ export default function App() {
                             const pres = presenceById.get(a.id);
                             const dotColor =
                               pres?.presence === 'online'
-                                ? 'bg-emerald-500'
+                                ? 'bg-success'
                                 : pres?.presence === 'busy'
                                   ? 'bg-amber-500 animate-pulse'
                                   : 'bg-zinc-300';
@@ -716,17 +740,17 @@ export default function App() {
                                 type="button"
                                 title={pres?.reason ?? '在线'}
                                 onClick={() => insertMention(a.name)}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] py-1 pl-1.5 pr-2.5 text-[12px] font-medium text-zinc-700 ring-1 ring-black/[0.04] transition-all duration-150 hover:bg-zinc-200/75 hover:text-[#1D1D1F] active:scale-[0.97]"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-inset py-1 pl-1.5 pr-2.5 text-[12px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.04] transition-all duration-200 ease-spring hover:-translate-y-px hover:bg-white hover:text-ink hover:shadow-[0_2px_8px_rgba(0,0,0,0.08)] active:scale-[0.96]"
                               >
                                 <span className="relative inline-flex">
                                   <RoleAvatarBadge avatar={a.avatar} roleKey={a.roleKey} size="xs" />
                                   <span
-                                    className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-1 ring-white ${dotColor}`}
+                                    className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-[1.5px] ring-white ${dotColor}`}
                                   />
                                 </span>
                                 <span>@{a.name}</span>
                                 {a.kind !== 'agent' && (
-                                  <span className="rounded-full bg-white px-1.5 text-[9px] text-zinc-500">
+                                  <span className="rounded-full bg-white px-1.5 text-[9px] text-zinc-500 ring-1 ring-inset ring-black/[0.04]">
                                     {pres?.presence === 'online' ? '真人·在线' : '真人·离线'}
                                   </span>
                                 )}
@@ -736,14 +760,14 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setRolesOpen(true)}
-                            className="inline-flex items-center gap-1 rounded-full border border-dashed border-black/15 px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition hover:border-black/30 hover:text-[#1D1D1F] active:scale-95"
+                            className="inline-flex items-center gap-1 rounded-full border border-dashed border-black/15 px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition-all duration-150 hover:border-accent/50 hover:text-accent active:scale-95"
                           >
                             <Plus className="h-3 w-3" />
                             <span>自定义</span>
                           </button>
                         </div>
 
-                        <div className="flex items-end gap-2 rounded-[20px] bg-white p-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.04),0_8px_28px_rgba(0,0,0,0.05)] ring-1 ring-black/[0.08] transition focus-within:ring-black/20">
+                        <div className="flex items-end gap-2 rounded-[20px] bg-white p-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.04),0_8px_28px_rgba(0,0,0,0.05)] ring-1 ring-black/[0.08] transition-all duration-250 ease-spring focus-within:shadow-[0_2px_12px_rgba(0,0,0,0.05),0_12px_36px_rgba(0,0,0,0.08)] focus-within:ring-black/20">
                           <textarea
                             ref={textareaRef}
                             rows={2}
@@ -756,25 +780,25 @@ export default function App() {
                               }
                             }}
                             placeholder="输入消息，或点上方成员直接呼唤接力（支持同时 @多位成员并行）..."
-                            className="max-h-36 flex-1 resize-none bg-transparent px-2.5 py-1 text-[14px] text-[#1D1D1F] outline-none placeholder:text-zinc-400"
+                            className="max-h-36 flex-1 resize-none bg-transparent px-2.5 py-1 text-[14px] text-ink outline-none placeholder:text-zinc-400"
                           />
 
                           <div className="flex items-center gap-2 pb-0.5 pr-0.5">
                             {(() => {
                               const budget = estimateContextBudget(specs[0] ?? null, messages);
                               const pct = Math.round(budget.usageRatio * 100);
-                              const dotClass =
+                              const tone =
                                 budget.level === 'compact_recommended'
-                                  ? 'bg-rose-500'
+                                  ? 'blocked'
                                   : budget.level === 'caution'
-                                    ? 'bg-amber-500'
-                                    : 'bg-emerald-500';
+                                    ? 'waiting'
+                                    : 'done';
                               return (
                                 <span
                                   title={`Living Spec ${budget.specChars} 字符 · 群聊 ${budget.historyChars} 字符（超出阈值时 ContextCompiler 会自动折叠旧消息）`}
-                                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[11px] text-zinc-400"
+                                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[11px] tabular-nums text-zinc-400"
                                 >
-                                  <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                                  <StatusDot tone={tone} size="sm" />
                                   <span>{pct}%</span>
                                 </span>
                               );
@@ -783,7 +807,7 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => void window.relayApi.interruptRun(activeReq.id)}
-                                className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-[12px] font-medium text-zinc-700 transition hover:bg-zinc-200/80 active:scale-95"
+                                className="btn-soft inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-medium"
                               >
                                 <Square className="h-3 w-3 fill-current" />
                                 <span>暂停</span>
@@ -793,7 +817,7 @@ export default function App() {
                               type="button"
                               onClick={() => void handleSendMessage()}
                               disabled={!composerText.trim()}
-                              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1D1D1F] text-white transition-all duration-150 hover:bg-zinc-800 active:scale-95 disabled:opacity-25"
+                              className="btn-primary flex h-8 w-8 items-center justify-center rounded-full"
                             >
                               <ArrowUp className="h-4 w-4" />
                             </button>
@@ -803,10 +827,10 @@ export default function App() {
                     </div>
                   </>
                 ) : (
-                  <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+                  <div className="flex flex-1 animate-fade-in flex-col items-center justify-center px-6 text-center">
                     <button
                       onClick={() => setMainMode('board')}
-                      className="rounded-full bg-[#1D1D1F] px-5 py-2 text-[12px] font-medium text-white"
+                      className="btn-primary rounded-full px-5 py-2 text-[12px] font-medium"
                     >
                       返回项目看板
                     </button>
@@ -863,7 +887,7 @@ export default function App() {
                 />
               )}
             </div>
-          </>
+          </div>
         )}
       </div>
 
