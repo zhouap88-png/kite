@@ -130,9 +130,10 @@
 - **入口文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`
 - **关键文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`
 - **对外接口**：`createRuntimeTools(ctx, callbacks, worktreeManager)`、`evaluateCommandPolicy(command)`。
+- **工具返回体积契约**：`read_file` 返回 `{ filePath, totalLines, startLine, endLine, content, truncated, nextStartLine, note? }`，受三重上限约束 —— `MAX_READ_FILE_LINES = 2000`（与 Claude Code Read 对齐）、`MAX_READ_FILE_LINE_CHARS = 2000`（超长单行截断并标注）、`MAX_READ_FILE_CHARS = 100000`（总预算）。超限时 `truncated: true` 且 `nextStartLine` 给出可续读的行号，模型据此分页；`endLine` 保持历史「不含」的切片语义未改。其余工具各自设限（`run_command` stdout 8000 / stderr 4000、`git_diff` 12000、`list_dir` 100 条、`grep_search` 40 条 × 160 字符）。
 - **依赖**：`ai`、`zod`、`M-04`、`M-07`、Node `node:fs` / `node:child_process`。
-- **状态**：`稳定`（由 `sandbox-safety.test.ts` 25 项红队绕过回归用例覆盖）。
-- **已知缺口**：无（注：更高阶的 `caution` 命令群聊人工审批卡规划见 v2 路线图，不属于现有未闭合代码缺口）。
+- **状态**：`稳定`（由 `sandbox-safety.test.ts` 25 项红队绕过回归用例 + `read-file-bounds.test.ts` 7 项体积边界用例覆盖）。
+- **已知缺口**：`tool_result` 落库 / 广播在 `M-03` 侧没有通用体积兜底 —— 单个工具的返回体上限是逐个工具自律保证的，新增工具或第三方 runtime 仍可写入巨型 `tool_trace` 行（**W-12**，探针 `p17.mjs` 实测 28 MB）。
 
 ---
 

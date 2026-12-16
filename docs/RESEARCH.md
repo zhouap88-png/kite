@@ -60,6 +60,26 @@
 - **对 Kite 的差异化取舍**：Kite 天生具备「多角色接力（`@Dev` 与 `@Reviewer` 角色隔离且可绑不同模型）+ 一等公民 Evidence」架构优势；只需将上述 4 项反盲区核对清单直接内化进 `@Reviewer` 预设角色规范，并提供程序化的 **AC 证据完整度校验器（`auditAcEvidenceReadiness`）**，在最终人工 Gate 验收前明确标出「哪些 AC 仍缺真实证据」，就能以极小代码量获得一线 AI Review 产品的核心保障。
 - **拆解提案**：`[B-10]` 程序化 AC 证据完整度校验器（`auditAcEvidenceReadiness`）+ 最终验收门控自动附带缺失证据告警与 `@Reviewer` 反盲区评审规范强化。
 
+## R-W04 · 工具输出体积：为什么「截断 + 标出省略」是行业默认，而不是「摘要」或「存文件」(2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
+
+- **对象与事实**：
+  - **Claude Code 官方 tools-reference 的输出上限**（[Claude Code Changelog · tools-reference](https://changelogs.core-directive.com/docs/change/5279)）：命令输出先流式写入工作文件，命令结束后回读。**成功结果 inline 上限约 30,000 字符**；超出则改为「会话目录中的文件路径 + 一段开头预览」，文件本身截断在 64 MiB。**失败结果 inline 约 10,000 字符**，且是「从回读窗口里切出的 head-and-tail 摘录，不给文件路径」。输出超过 5 GB 的命令会被直接 kill。
+  - 同一文档明确区分两个旋钮：`BASH_MAX_OUTPUT_LENGTH`（默认 30000，上限 150000）只调**回读窗口**，**不改变 inline 上限**；`bashOutputMaxChars` 设置（clamp 到 4000–128000）才同时决定 inline 上限与回读窗口。`taskOutputMaxChars`（4000–128000，默认 32000）用于后台任务输出，超出时保留**最近**的字符。
+  - **第三方插件 tokenbrake 的做法**（[npm · tokenbrake](https://yarnpkg.com/package?name=tokenbrake&version=0.2.1)）：Shell 输出 > 6,000 字符时替换为「前 40 行 + 后 40 行 + 中间最多 20 行含 error/warning 的行（带行号）」，完整输出另存并给出路径；对 > 60 KB 的文件，无 offset/limit 的 Read 被改写为 `limit: 300` 并告知真实大小。**它给出的核心理由值得单独记下**：「A tool result is not paid for once. It is re-sent as context on every later request until the session compacts」——一个 30k token 的测试输出在第 3 轮进来，会被读 57 次。
+  - **LangGraph 生态的 agent-blueprint 明确把「存储」和「给模型看」分成两层**（[agent-blueprint · memory.md](https://github.com/ahmetatar/agent-blueprint/raw/refs/heads/main/docs/memory.md)）：`agents.*.memory` 是 *context-view policy*——"limits what the LLM is shown, not what is stored"；checkpoint 始终保留完整历史。工具结果压缩用 `max_tool_result_chars: 4000`（"longer results keep head + tail with an 'omitted' marker"）与 `keep_recent_tool_results: 3`（更早的结果变成 stub：size + sha256 前缀）。三条实现约束值得照抄：**① tool-call / tool-result 配对必须保留，只改内容**；**② "a stub or marker is never used when it would be larger than the original"**；③ 明确声明 "LLM-based summarization of tool output is not implemented"。
+  - **LangGraph 官方**把手段分成 trim（只影响发给模型的，state 保留全量）/ delete（永久删，checkpoint 变小）/ summarize（多一次模型调用，且可能丢事实），并强调裁剪不能留下孤立的 tool result（托管 API 会直接拒绝）（[langgraph.dev/memory](https://langgraph.dev/memory)、[LangChain Docs · add-memory](https://docs.langchain.com/oss/javascript/langgraph/add-memory)）。
+  - 中文社区对同一问题的观察（[腾讯云开发者社区](https://cloud.tencent.com/developer/article/2703767)）：checkpoint 里存大体积工具返回会「数据库膨胀、反序列化变慢、前端渲染卡死」；推荐「引用 ID 解耦」——全量存独立表，只把摘要/引用返回给 LLM。
+- **核心亮点 / 解决的真实痛点**：Kite 的工具箱里 `run_command`（stdout 8000 / stderr 4000）、`git_diff`（12000）、`list_dir`（100 条）、`grep_search`（40 条 × 160 字符）都各自设了上限，**唯独 `read_file` 的显式行区间没有任何上限**：`endLine ?? Math.min(lines.length, start + 300)` 只保护默认调用，模型显式传 `startLine: 1, endLine: 400000` 时探针 `p16.mjs` 实测单次返回 **29,088,889 字符（28.1 MB JSON）**。这条路径同时打穿三层：① 模型上下文（AI SDK 会把它作为 tool result 放进对话，后续每一轮重发，正是 tokenbrake 说的「不是只付一次」）；② 落库（`orchestrator.ts` 把 `chunk.result` 原样写进一条 `tool_trace` 的 `payload_json`）；③ 传输（作为单个 `tool_result` SSE 事件广播，单事件即远超 W-10 的 4 MB 背压阈值，会把订阅连接直接判为「跟不上」而关闭）。而 `tool_trace` 本身 `syncToIm: false` 且被 `ContextCompiler` 排除，所以它**不会**进模型历史——Kite 的痛点不是「上下文税」而是「存储 + 传输 + 渲染」，这决定了修复点应该放在**工具返回值本身**，一处修复同时解三层。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：给 `read_file` 的返回体设「行数上限 + 单行字符上限 + 总字符上限」三重边界，并**返回可继续读取的 `nextStartLine`**，让模型能分页而不是被硬切。与 W-09 一致地采用「保留开头 + 明确标出省略」而不是静默截断。
+  - **刻意不做 LLM 摘要**：agent-blueprint 明确 "not implemented"，LangGraph 官方也把 summarize 列为「多一次模型调用且可能丢事实」。Kite 的工具结果是给人和审计看的证据，摘要会引入不可核查的二次加工。
+  - **刻意不引入「存文件 + 返回路径」**（Claude Code 的 Bash 方案）：Kite 已有 worktree 与文件系统，技术上可行，但它会把「工具结果」从 DB 行变成磁盘文件，改变 `tool_trace` 的取证语义与清理责任，属于跨模块改动，不适合塞进单轮 ≤300 行的切口。留作后续演进候选。
+  - **刻意不采用 agent-blueprint 的 `keep_recent_tool_results` stub（size + sha256）**：Kite 的 `tool_trace` 根本不进模型上下文，做「给模型看的压缩」没有收益；sha256 stub 只有在有独立存储可寻址时才有意义，而 Kite 没有。
+  - **刻意不在本轮加 orchestrator 层的通用兜底**：`read_file` 是当前**唯一**无上限的工具（其余工具已逐个设限），通用兜底属于防御性设计而非修复既有缺陷；已登记为 `W-12` 并附可复现探针，留待后续轮次。
+- **可落地的拆解提案**：`[W-11]` `read_file` 显式行区间与返回体积上限（本轮落地）；`[W-12]` `tool_result` 落库/广播缺通用体积兜底（已登记）。
+
+---
+
 ## R-W03 · SSE 扇出的背压：为什么「关掉慢客户端」优于「等 drain」(2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
 
 - **对象与事实**：

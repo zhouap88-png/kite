@@ -184,9 +184,15 @@
   - **实现**：新增 `packages/core/src/runtime/run-text-buffer.ts`（`createBoundedRunText(maxChars = MAX_PERSISTED_RUN_TEXT_CHARS = 20000)`）：内存中只保留开头 `ceil(max/2)` 与结尾 `floor(max/2)` 字符（运行期间内存同样有界），溢出部分计入 `elidedChars`；`toString()` 在未溢出时原样返回，溢出时插入「本次运行共输出 N 字符，此处已省略中间 M 字符，仅保留开头与结尾」。`executeBatonRun` 改为 `runText.append(chunk.text)` + 落库 `runText.toString().trim()`；SSE `text_delta` 仍按原始分片全量广播，实时流不受影响。`maxChars < 200` 或非有限数抛 `RangeError`。
   - **验证**：`pnpm test`（core **124/124** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；新测试首跑因模块不存在而失败。探针 `p14.mjs` 复跑：单条落库消息由 `3600000` 字符降为 `20053` 字符（20000 + 53 字符说明），进程 `heapUsed` 22.5 → 16.6 MB。
 
-- [ ] **[W-11] `[体验修复]` 单次 `read_file` 可把数十 MB 内容写进一条 `tool_trace` 消息的 `payload_json`** — `待处理`
-  - **证据**（探针 `/tmp/wb-probe/p16.mjs`，直接调用 `createRuntimeTools().read_file`）：27.7 MB / 40 万行文件，默认调用返回 `chars=20889`（受 `endLine ?? Math.min(lines.length, start + 300)` 保护）；但显式传 `startLine: 1, endLine: 400000` 时返回 `chars=29088889`，`JSON.stringify` 后约 **28.1 MB**。该 `chunk.result` 在 `orchestrator.ts` 中被原样写入 `ToolTracePayload.result` 并 `createMessage({ msgType: 'tool_trace' })` 落库，同时作为单个 `tool_result` 事件经 SSE 广播（单事件即远超 W-10 的 4 MB 背压阈值，会直接把订阅连接判为「跟不上」而关闭）。
-  - **预期改动**：给工具结果落库/广播体积设上限（超出截断并注明），或对 `read_file` 的显式行区间设上限；需补单测（<60 行）。
+- [x] **[W-11] `[体验修复]` 单次 `read_file` 可把数十 MB 内容写进一条 `tool_trace` 消息的 `payload_json`** — `已完成`
+  - **证据**（探针 `/tmp/wb-probe/p16.mjs`，直接调用 `createRuntimeTools().read_file`）：27.7 MB / 40 万行文件，默认调用返回 `chars=20889`（受 `endLine ?? Math.min(lines.length, start + 300)` 保护）；但显式传 `startLine: 1, endLine: 400000` 时返回 `chars=29088889`，`JSON.stringify` 后约 **28.1 MB**。该 `chunk.result` 在 `orchestrator.ts` 中被原样写入 `ToolTracePayload.result` 并 `createMessage({ msgType: 'tool_trace' })` 落库，同时作为单个 `tool_result` 事件经 SSE 广播（单事件即远超 W-10 的 4 MB 背压阈值，会直接把订阅连接判为「跟不上」而关闭）。调研依据 R-W04。
+  - **修复点选择**：`tool_trace` 本身 `syncToIm: false` 且被 `ContextCompiler` 排除，**不进模型历史**；但 AI SDK 会把工具结果放进本轮对话并在后续每一轮重发（R-W04 记下的 tokenbrake 论点：「A tool result is not paid for once」）。因此把上限放在**工具返回值本身**，一处同时解掉「模型上下文 / DB 行 / 单个 SSE 事件」三层。
+  - **实现**：`read_file` 加三重上限并导出常量 —— `MAX_READ_FILE_LINES = 2000`（与 Claude Code Read 对齐）、`MAX_READ_FILE_LINE_CHARS = 2000`（超长单行截断并标注 `…(单行超长已截断)`）、`MAX_READ_FILE_CHARS = 100000`（总预算，刻意放宽到能容纳一次合法的「整读 2000 行源码」，2000 × ~40 字符）。返回体新增 `startLine / endLine / truncated / nextStartLine / note?`，超限时给出可续读行号让模型分页；`endLine` 的历史「不含」切片语义**未改动**（测试中显式锁定为 11 行而非 10 行）。
+  - **验证**：`pnpm test`（core **131/131** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；新测试首跑 6/6 失败（`truncated` 为 `undefined`、单行返回 1,000,000 字符）。探针 `p16.mjs` 复跑：显式大区间 `29088889 → 101413` 字符（约 287 倍），**默认 300 行调用保持 `chars=20889` 不变**。
+
+- [ ] **[W-12] `[体验修复]` `tool_result` 落库与广播没有通用体积兜底，上限只靠逐个工具自律** — `待处理`
+  - **证据**（探针 `/tmp/wb-probe/p17.mjs`，向真实 `executeBatonRun` 注入一个 yield 28 MB `tool_result` 的假 runtime）：落库 `tool_trace msg_... payload_json=28.0 MB`，进程 `heapUsed` 94.3 MB。W-11 修的是 `read_file` 这一个工具；`orchestrator.ts` 对任何 `chunk.result` 都不设防，因此新增工具或第三方 runtime 仍可写入巨型行并广播巨型 SSE 事件。
+  - **预期改动**：在 `executeBatonRun` 的 `tool_result` 分支对 `result` 落库与广播体积设统一上限（超出截断并注明，保留 tool-call/tool-result 配对），需补单测（<60 行）。
 
 - [x] **[W-06] `[体验修复]` `git worktree remove --force` 可跨需求删除他人未提交工作** — `已完成`
   - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针 `p1.mjs` 显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令 "deletes a worktree with its uncommitted changes"。Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 在 req-1 的工作区里可删掉 req-2 正在进行的工作。

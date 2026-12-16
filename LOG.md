@@ -275,6 +275,18 @@
 - **本轮新登记**：`W-11` —— 探针 `p16.mjs` 实测 `read_file` 显式传 `startLine/endLine` 时单次返回 29 MB，该 `chunk.result` 被原样写进一条 `tool_trace` 的 `payload_json` 并作为单个 SSE 事件广播。留待后续轮次。
 - **调研飞轮排期说明**：外部调研已在 W-Round 1 / 4 / 6 完成（R-W01 / R-W02 / R-W03），本轮不触发；下一次排在 W-Round 9，把 6 → 9 → 12 的三节奏接回来。
 
+## W-Round 9 · [W-11] `[体验修复]` + 调研飞轮 R-W04：`read_file` 返回体积设三重上限（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **调研飞轮 R-W04**（`docs/RESEARCH.md`）：Claude Code 官方 tools-reference 的输出上限（成功 inline ~30,000 字符 / 失败 ~10,000 且为 head-and-tail 摘录 / 超 5 GB 直接 kill；`BASH_MAX_OUTPUT_LENGTH` 只调回读窗口、`bashOutputMaxChars` 才调 inline）、第三方插件 tokenbrake 的「前 40 行 + 后 40 行 + 中间 20 行含 error/warning」与「Read 无 offset/limit 且 > 60 KB 时改写为 `limit: 300`」、agent-blueprint 把「存储」与「给模型看」分成两层并用 `max_tool_result_chars` 做 head+tail+omitted marker、LangGraph 官方的 trim / delete / summarize 三分法。
+- **选题依据**：W-Round 8 顺带发现的 `read_file` 显式行区间无上限（探针 `p16.mjs` 单次 28.1 MB）。R-W04 确认这同时打穿「模型上下文（每轮重发）/ DB 行 / 单个 SSE 事件」三层，且 Kite 的 `tool_trace` 不进模型历史——因此修复点选在**工具返回值本身**而不是落库侧。
+- **TDD**：新增 `packages/core/src/__tests__/read-file-bounds.test.ts`（7 用例），首跑 6/6 失败（`truncated` 为 `undefined`、单行返回 1,000,000 字符）。
+- **实现**：`read_file` 三重上限并导出常量 —— `MAX_READ_FILE_LINES = 2000`（对齐 Claude Code Read）、`MAX_READ_FILE_LINE_CHARS = 2000`（超长单行截断并标注）、`MAX_READ_FILE_CHARS = 100000`（总预算）。返回体新增 `startLine / endLine / truncated / nextStartLine / note?`，超限给出可续读行号让模型分页。
+- **自查修正（两处）**：① 首版把总预算设成 20,000，探针复跑发现**默认 300 行调用被字符预算咬掉**（`20889 → 20259`），等于悄悄改变了默认路径；放宽到 100,000 后默认调用恢复 `chars=20889` 不变，并补了一条「整读 2000 行源码不被截断」的回归用例。② 测试初版断言 `endLine: 20` 返回 10 行，实测 11 行——`endLine` 历史上就是「不含」的切片语义，本轮只限制可达范围、不重新定义参数，已把断言改为 11 并在测试里写明原因。
+- **刻意不做**：不做 LLM 摘要（agent-blueprint 明确 not implemented；LangGraph 官方也指出摘要会多一次模型调用且可能丢事实，而 Kite 的工具结果是给人看的证据）；不引入「存文件 + 返回路径」（会改变 `tool_trace` 的取证语义与清理责任，属跨模块改动）；不采用 `keep_recent_tool_results` 的 sha256 stub（Kite 的 `tool_trace` 不进模型上下文，做「给模型看的压缩」无收益）。
+- **改动文件**：`packages/core/src/runtime/tools.ts`（+40/-6）、`packages/core/src/__tests__/read-file-bounds.test.ts`（新增）、`docs/RESEARCH.md`（R-W04）、`docs/FEATURE_MAP.md`（M-06 记录工具返回体积契约与已知缺口）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **131/131** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；探针 `p16.mjs` 复跑：显式大区间 `29088889 → 101413` 字符（约 287 倍）。
+- **本轮新登记**：`W-12` —— 探针 `p17.mjs`（假 runtime yield 28 MB `tool_result`）实测仍可落库 `payload_json=28.0 MB`、`heapUsed` 94.3 MB，即 orchestrator 侧没有通用兜底、体积上限只靠逐个工具自律。
+
 
 
 
