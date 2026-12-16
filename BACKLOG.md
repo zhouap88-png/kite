@@ -142,9 +142,15 @@
   - **实现**：`tool-policy.ts` 的 `git` 分支补 `checkout` / `restore` / `switch` / `stash` / `branch` 判定；只拦整树 pathspec（`.` `:` `:/` `*` `./*` `./` `:(top)`），单文件与子目录回滚、`--staged` 只动 index、`branch -d`、`stash list/pop/apply`、`checkout -b` 保持放行。
   - **验证**：`pnpm test`（core 102/102 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针 7 条全部转为 `dangerous`。
 
-- [ ] **[W-02] `[体验修复]` 上下文健康度指示器在 0% 占用时即报「建议压缩」，且完全不统计固定注入段落** — `待处理`
-  - **证据**（探针 `/tmp/wb-probe/p1.mjs`）：25 条内容为 `ok` 的极短消息 → `estimateContextBudget` 返回 `{totalChars:56, usageRatio:0, level:'compact_recommended'}`（`relay-rules.ts:252-257` 中 `droppedMessages > 0` 直接短路为最差档，与 `usageRatio` 无关）；而 `buildSystemPrompt` 实际注入的 skills（最多 8×3000 字符）、`.kite/memory.md`（4000 字符）、MCP 清单在 `totalChars` 中**零计入**。
-  - **影响**：群聊底部健康度胶囊（B-09）在健康长会话上长期显示红色，同时对真正撑爆上下文的最大段落毫无感知。
+- [x] **[W-02] `[体验修复]` 上下文预算口径与实际送入模型的上下文不符（多算历史、漏算固定注入段落）** — `已完成`
+  - **证据**（探针 `/tmp/wb-probe/p1.mjs`、`p5.mjs`）：100 条 × 500 字符的会话，旧口径 `historyChars=50000 / usageRatio=1`（胶囊显示 100%），而 `ContextCompiler` 实际只送 newest 24 条、对话上限 14000 字符 → 真实 12000；反向漏算更严重：8 个技能 × 3000 + 账本 4000 = 28203 字符的**每次必注入**内容在 `totalChars` 中零计入，空会话也报 `healthy`。
+  - **实现**：`estimateContextBudget` 改为镜像 `ContextCompiler`（只统计 newest `maxRecentMessages` 条、每条 2000 字符、对话总量封顶 `maxDialogueChars`），新增可选 `pinnedChars` / `maxRecentMessages` 形参；`context-compiler.ts` 抽出 `collectPinnedSections()` 供 `buildSystemPrompt` 与预算统计**共用**（避免两处口径漂移），新增导出 `measurePinnedContextChars(ctx)` 统计技能库/经验账本/MCP 清单/AC 行/交接单；`ContextBudgetEstimate` 增加 `pinnedChars` 字段。
+  - **保留**：`droppedMessages > 0 → compact_recommended` 语义不变（B-09 既有断言依赖，属既有设计而非缺陷）。
+  - **验证**：`pnpm test`（core 106/106 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 100 条会话由 100% 变为 60%，空会话 + 满技能库由 `healthy` 变为 `compact_recommended`。
+
+- [ ] **[W-07] `[体验修复]` 桌面端上下文胶囊看不到固定注入段落，百分比仍偏低** — `待处理`
+  - **证据**：W-02 后运行时口径已正确（探针 `p5.mjs`：`pinnedChars=28203`），但渲染层 `App.tsx:764` 调用 `estimateContextBudget(specs[0], messages)` 时拿不到技能库 / 经验账本 / MCP 清单（这些是 Node 侧 fs 读取，renderer 无权限），`pinnedChars` 恒为 0。已在胶囊 tooltip 中如实标注「固定注入段落仅在 Agent 运行时统计，界面暂不计入」，但数值仍偏低。
+  - **预期改动**：经 IPC 暴露每个需求的最近一次编译预算（`CompiledRunContext.budget`），胶囊改用该值；改动面涉及 Main/Preload/`window.relayApi` 契约，需单独一轮。
 
 - [ ] **[W-03] `[体验修复]` `.kite/memory.md` 经验账本静默截断，最旧经验对提示词与跨需求召回同时失效** — `待处理`
   - **证据**（探针 `/tmp/wb-probe/p2.mjs`）：12 条经验 / 4181 字符时，`loadProjectMemory`（`skills-memory.ts:69` `content.slice(-maxChars)`）只返回末尾 4000 字符 → 11 条可见，`LESSON-01` 对提示词注入与 `recallRelatedHistory`（`orchestrator.ts:692`）**同时不可见**；且注入文本首行是行中间的 `xxxx...` 残片。

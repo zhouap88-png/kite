@@ -240,14 +240,29 @@ export function estimateContextBudget(
   latestSpec: RequirementSpec | null,
   messages: Message[],
   maxDialogueChars = 14000,
-  droppedMessages = 0
+  droppedMessages = 0,
+  pinnedChars = 0,
+  maxRecentMessages = 24
 ): ContextBudgetEstimate {
   const specChars = latestSpec ? latestSpec.contentMd.length : 0;
-  const historyChars = messages
-    .filter((m) => m.msgType !== 'tool_trace')
-    .reduce((acc, m) => acc + Math.min(m.content.length, 2000), 0);
+  // Mirror ContextCompiler: only the newest messages reach the model, each is truncated to
+  // 2000 chars, and the whole dialogue is capped at maxDialogueChars. Counting the raw thread
+  // would report pressure for history that is never sent.
+  let historyChars = 0;
+  let counted = 0;
+  for (
+    let i = messages.length - 1;
+    i >= 0 && counted < maxRecentMessages && historyChars < maxDialogueChars;
+    i--
+  ) {
+    const message = messages[i];
+    if (message.msgType === 'tool_trace') continue;
+    historyChars += Math.min(message.content.length, 2000);
+    counted += 1;
+  }
+  historyChars = Math.min(historyChars, maxDialogueChars);
   const maxBudgetChars = maxDialogueChars + 6000;
-  const totalChars = specChars + historyChars;
+  const totalChars = specChars + historyChars + pinnedChars;
   const usageRatio = Math.min(1, Number((totalChars / Math.max(1, maxBudgetChars)).toFixed(2)));
   const level: ContextBudgetEstimate['level'] =
     droppedMessages > 0 || usageRatio >= 0.8
@@ -258,6 +273,7 @@ export function estimateContextBudget(
   return {
     specChars,
     historyChars,
+    pinnedChars,
     totalChars,
     maxBudgetChars,
     usageRatio,

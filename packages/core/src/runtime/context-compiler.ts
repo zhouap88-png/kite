@@ -93,9 +93,7 @@ export function compileRunContext(params: {
     compacted.unshift(item);
   }
 
-  const budget = estimateContextBudget(latestSpec, allMessages, maxDialogueChars, droppedMessages);
-
-  return {
+  const compiled: CompiledRunContext = {
     requirement,
     workspace,
     actor,
@@ -104,8 +102,76 @@ export function compileRunContext(params: {
     recentMessages: compacted,
     worktreeStatusSummary,
     settings,
-    budget,
   };
+  compiled.budget = estimateContextBudget(
+    latestSpec,
+    allMessages,
+    maxDialogueChars,
+    droppedMessages,
+    measurePinnedContextChars(compiled),
+    maxRecentMessages
+  );
+  return compiled;
+}
+
+/**
+ * Sections `buildSystemPrompt` injects on every run regardless of the dialogue budget.
+ * Shared by the prompt builder and the budget estimate so the two can never drift apart.
+ */
+function collectPinnedSections(ctx: CompiledRunContext): string[] {
+  const sections: string[] = [];
+
+  const skills = loadWorkspaceSkills(ctx.workspace.repoPath);
+  if (skills.length > 0) {
+    sections.push(
+      [
+        '## 团队规范与技能库 (Workspace Skills)',
+        ...skills.map((s) => `### Skill: ${s.name}\n${s.content}`),
+      ].join('\n\n')
+    );
+  }
+
+  const memory = loadProjectMemory(ctx.workspace.repoPath);
+  if (memory) {
+    sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
+  }
+
+  const mcpServers = loadWorkspaceMcpServers(ctx.workspace.repoPath);
+  if (mcpServers.length > 0) {
+    const lines = mcpServers.map((s) => {
+      const endpoint =
+        s.transport === 'http'
+          ? `http: ${s.url}`
+          : `stdio: ${s.command}${s.args && s.args.length > 0 ? ` ${s.args.join(' ')}` : ''}`;
+      const envNote = s.envKeys.length > 0 ? ` (env keys: ${s.envKeys.join(', ')})` : '';
+      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
+    });
+    sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
+  }
+
+  return sections;
+}
+
+/**
+ * Characters of always-injected context: the pinned sections plus the AC checklist lines and
+ * the previous handoff card, none of which are covered by the sliding dialogue budget.
+ */
+export function measurePinnedContextChars(ctx: CompiledRunContext): number {
+  let chars = collectPinnedSections(ctx).reduce((sum, section) => sum + section.length, 0);
+
+  if (ctx.latestSpec) {
+    chars += ctx.latestSpec.acChecklist.reduce(
+      (sum, ac) => sum + ac.id.length + ac.text.length + (ac.evidence?.length ?? 0) + 12,
+      0
+    );
+  }
+  if (ctx.lastHandoff) {
+    chars +=
+      ctx.lastHandoff.summary.length +
+      ctx.lastHandoff.artifacts.join(', ').length +
+      ctx.lastHandoff.openRisks.join('; ').length;
+  }
+  return chars;
 }
 
 export function buildSystemPrompt(ctx: CompiledRunContext): string {
@@ -167,36 +233,9 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
     );
   }
 
-  // Inject Workspace Skills (`.kite/skills/*.md`)
-  const skills = loadWorkspaceSkills(ctx.workspace.repoPath);
-  if (skills.length > 0) {
-    sections.push(
-      [
-        '## 团队规范与技能库 (Workspace Skills)',
-        ...skills.map((s) => `### Skill: ${s.name}\n${s.content}`),
-      ].join('\n\n')
-    );
-  }
-
-  // Inject Project Memory / Experience Ledger (`.kite/memory.md`)
-  const memory = loadProjectMemory(ctx.workspace.repoPath);
-  if (memory) {
-    sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
-  }
-
-  // Inject auto-detected Workspace MCP Servers (`.kite/mcp.json` / `.mcp.json`)
-  const mcpServers = loadWorkspaceMcpServers(ctx.workspace.repoPath);
-  if (mcpServers.length > 0) {
-    const lines = mcpServers.map((s) => {
-      const endpoint =
-        s.transport === 'http'
-          ? `http: ${s.url}`
-          : `stdio: ${s.command}${s.args && s.args.length > 0 ? ` ${s.args.join(' ')}` : ''}`;
-      const envNote = s.envKeys.length > 0 ? ` (env keys: ${s.envKeys.join(', ')})` : '';
-      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
-    });
-    sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
-  }
+  // Inject Workspace Skills, Project Memory ledger and auto-detected Workspace MCP servers.
+  // Sourced from the same helper the budget estimate uses, so the two cannot drift apart.
+  sections.push(...collectPinnedSections(ctx));
 
   return sections.join('\n\n---\n\n');
 }

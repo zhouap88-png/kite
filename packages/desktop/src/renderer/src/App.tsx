@@ -771,7 +771,7 @@ export default function App() {
                                     : 'bg-emerald-500';
                               return (
                                 <span
-                                  title={`Living Spec ${budget.specChars} 字符 · 群聊 ${budget.historyChars} 字符（超出阈值时 ContextCompiler 会自动折叠旧消息）`}
+                                  title={`Living Spec ${budget.specChars} 字符 · 实际送入模型的群聊 ${budget.historyChars} 字符 · 预算 ${budget.maxBudgetChars} 字符（超出阈值时 ContextCompiler 会自动折叠旧消息）。注：技能库 / 经验账本 / MCP 清单等固定注入段落仅在 Agent 运行时统计，界面暂不计入。`}
                                   className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[11px] text-zinc-400"
                                 >
                                   <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />

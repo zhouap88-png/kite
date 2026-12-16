@@ -79,7 +79,7 @@
 - **入口文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/state-machine/brigade-workflow.ts`
 - **关键文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/state-machine/brigade-workflow.ts`、`packages/core/src/shared.ts`
 - **对外接口**：
-  - `classifyRequirementIntent(title, initialPrompt)`、`requiresHumanGate(from, to, tier)`、`canTransitionStage(from, to)`、`parseMentionedRole(text)`、`cyclePriority(current)`、`estimateContextBudget(...)`、`auditAcEvidenceReadiness(spec, evidences)`；
+  - `classifyRequirementIntent(title, initialPrompt)`、`requiresHumanGate(from, to, tier)`、`canTransitionStage(from, to)`、`parseMentionedRole(text)`、`cyclePriority(current)`、`estimateContextBudget(latestSpec, messages, maxDialogueChars?, droppedMessages?, pinnedChars?, maxRecentMessages?)`、`auditAcEvidenceReadiness(spec, evidences)`；
   - `deriveRequirementWorkflow(req, subtasks, actorsById)`、`focusGroupOf(req, derived)`。
 - **依赖**：仅依赖 `M-01` (`types.ts`)，可通过 `@relay-space/core/shared` 在浏览器/Renderer 安全运行。
 - **状态**：`稳定`（由 `routing-rules.test.ts` 与 `runtime.test.ts` 40+ 用例覆盖）。
@@ -104,7 +104,7 @@
 - **职责**：为每次 Agent 运行构建高信噪比、受字符预算保护的上下文：过滤 `tool_trace` 噪音、按预算从新到旧折叠早期群聊、固定注入当前 Living Spec & AC、上一棒交接单、工作区技能库（`.kite/skills/*.md` / `.claude/skills`）、项目经验账本（`.kite/memory.md`）以及自动探测的工作区 MCP 服务清单（`.kite/mcp.json` / `.mcp.json`，脱敏不泄露环境变量值）。
 - **入口文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`
 - **关键文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`
-- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`loadWorkspaceSkills(repoRoot)`、`loadProjectMemory(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`。
+- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`measurePinnedContextChars(ctx)`、`loadWorkspaceSkills(repoRoot)`、`loadProjectMemory(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`。
 - **依赖**：`M-01`、`M-02`、Node `node:fs` / `node:path`。
 - **状态**：`进行中`
 - **已知缺口**：

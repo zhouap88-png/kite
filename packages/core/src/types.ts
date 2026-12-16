@@ -288,6 +288,8 @@ export interface AppSettings {
 export interface ContextBudgetEstimate {
   specChars: number;
   historyChars: number;
+  /** Always-injected sections outside the dialogue budget: skills, memory ledger, MCP list, AC lines, handoff card. */
+  pinnedChars: number;
   totalChars: number;
   maxBudgetChars: number;
   usageRatio: number;

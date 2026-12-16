@@ -1,7 +1,55 @@
 import { describe, expect, it } from 'vitest';
-import { classifyRequirementIntent, parseMentionedRole } from '../state-machine/relay-rules.js';
+import {
+  classifyRequirementIntent,
+  estimateContextBudget,
+  parseMentionedRole,
+} from '../state-machine/relay-rules.js';
 import { deriveRequirementWorkflow, focusGroupOf } from '../state-machine/brigade-workflow.js';
-import type { Requirement, Subtask } from '../types.js';
+import type { Message, Requirement, RequirementSpec, Subtask } from '../types.js';
+
+describe('W-02 context budget measures what is actually sent to the model', () => {
+  const msg = (i: number, len: number): Message =>
+    ({
+      id: `m${i}`,
+      requirementId: 'r',
+      actorId: 'actor_human_local',
+      msgType: 'text',
+      content: 'x'.repeat(len),
+      payload: null,
+      createdAt: i,
+    }) as unknown as Message;
+
+  const spec = (len: number): RequirementSpec =>
+    ({ contentMd: 'y'.repeat(len), acChecklist: [], version: 1, isLocked: false }) as unknown as RequirementSpec;
+
+  it('does not count history the compiler will never send', () => {
+    // 100 messages of 500 chars = 50k raw, but ContextCompiler only keeps the newest 24 and
+    // caps the dialogue at maxDialogueChars, so the estimate must not report 50k.
+    const messages = Array.from({ length: 100 }, (_, i) => msg(i, 500));
+    const budget = estimateContextBudget(spec(100), messages, 14000, 76);
+    expect(budget.historyChars).toBeLessThanOrEqual(14000);
+    expect(budget.usageRatio).toBeLessThan(1);
+  });
+
+  it('caps a single oversized message the same way the compiler does', () => {
+    const budget = estimateContextBudget(spec(0), [msg(0, 50_000)], 14000, 0);
+    expect(budget.historyChars).toBeLessThanOrEqual(14000);
+  });
+
+  it('counts pinned sections that buildSystemPrompt always injects', () => {
+    // 8 skills x 3000 + 4000 memory = 28000 chars of always-injected context.
+    const budget = estimateContextBudget(spec(500), [msg(0, 1000)], 14000, 0, 28000);
+    expect(budget.pinnedChars).toBe(28000);
+    expect(budget.totalChars).toBe(500 + 28000 + 1000);
+    expect(budget.level).toBe('compact_recommended');
+  });
+
+  it('keeps the dropped-history signal that flags compaction', () => {
+    const budget = estimateContextBudget(spec(0), [msg(0, 10)], 14000, 5);
+    expect(budget.droppedMessages).toBe(5);
+    expect(budget.level).toBe('compact_recommended');
+  });
+});
 
 describe('Q-09 Lite vs Full intent routing', () => {
   it.each([

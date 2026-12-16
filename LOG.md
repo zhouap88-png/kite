@@ -205,3 +205,14 @@
 - **验证**：`pnpm test`（core **102/102** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 7 条全部转为 `dangerous`。未改动任何既有测试。
 - **未做**：`git worktree remove --force` 跨需求破坏（`W-06`）与外部 CLI 暂停失效（`W-05`）已附证据登记，留作后续轮次以控制单轮改动面。
 
+## W-Round 2 · [W-02] `[体验修复]` 上下文预算口径与实际送入模型的上下文不符（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **问题证据**：探针 `/tmp/wb-probe/p5.mjs` 双向复现。**多算**：100 条 × 500 字符会话，旧口径 `historyChars=50000 / usageRatio=1`（界面胶囊显示 100%），而 `ContextCompiler` 实际只送 newest 24 条、对话封顶 14000 字符（真实 12000）。**漏算**：8 技能 × 3000 + 账本 4000 = 28203 字符的每次必注入内容在 `totalChars` 中零计入，空会话也报 `healthy`。
+- **先核实再动手**：`droppedMessages > 0 → compact_recommended` 虽会让 25 条极短消息的会话报红，但 `runtime.test.ts` 的 B-09 既有断言依赖该语义，属既有设计而非缺陷，**未改动**；本轮只修测量口径。
+- **TDD**：先在 `routing-rules.test.ts` 新增 4 个用例（不统计永不发送的历史 / 单条超长消息封顶 / 固定注入段落计入 / 保留折叠信号），首跑 2 条按预期失败（`expected 50000 to be <= 14000`、`expected undefined to be 28000`）。
+- **实现**：`estimateContextBudget` 镜像 `ContextCompiler`（newest `maxRecentMessages` 条、每条 2000 字符、对话总量封顶 `maxDialogueChars`），新增可选 `pinnedChars` / `maxRecentMessages` 形参；`context-compiler.ts` 抽出 `collectPinnedSections()` 供 `buildSystemPrompt` 与预算统计**共用**（消除口径漂移风险），新增导出 `measurePinnedContextChars(ctx)`；`ContextBudgetEstimate` 增加 `pinnedChars` 字段。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/types.ts`、`packages/core/src/__tests__/routing-rules.test.ts`、`packages/desktop/src/renderer/src/App.tsx`（胶囊 tooltip 如实标注未计入项）、`docs/FEATURE_MAP.md`（对外接口变更，M-02 / M-04）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **106/106** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 100 条会话由 100% → 60%，空会话 + 满技能库由 `healthy` → `compact_recommended`。
+- **未做**：渲染层拿不到技能库/账本/MCP 体积（Node 侧 fs），`pinnedChars` 在界面恒为 0，已在 tooltip 如实标注并登记为 `W-07`（需扩 IPC 契约，单独一轮）。
+
+
