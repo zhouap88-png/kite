@@ -145,7 +145,7 @@
   - **证据**：`executeBatonRun` 的 `finally` 无条件 `this.activeControllers.delete(lockKey)`（`orchestrator.ts:1628`），catch 固定写 `status: aborted ? 'idle' : 'blocked'`（`orchestrator.ts:1622-1624`）；`interruptRun`（`orchestrator.ts:1195-1211`）删掉旧 controller 后立即触发新 run 会写入同一 `lockKey`。探针 `/tmp/kite-probe-k/probe4b.mjs`：`@研发 第一轮` → 15ms 后 `@研发 第二轮`，~100ms 时 `activeControllers=[]` 但第二个 run 仍在 `running`，`status=idle`；期间 `interruptRun()` 返回 false（暂停无效），且第二个 run 后来真的完成了 handoff。同类问题也影响 `transitionSubtaskWithGuard` 升级后旧 run 覆盖 `waiting_human`（orchestrator.ts:355-359）。
   - **预期改动**：以 controller 对象身份作为 run 代次（`this.activeControllers.get(lockKey) === controller`），仅当前持有者才写需求状态、删除注册表条目、触发 `autoWakeNextBaton`（R-K02）（<25 行）+ 单测。
 
-- [ ] **[K-03] `[体验修复]` 子任务流转省略可选 `note` 时 sql.js 绑定 undefined 抛错，整轮运行失败（用户路径 4/5）**
+- [x] **[K-03] `[体验修复]` 子任务流转省略可选 `note` 时 sql.js 绑定 undefined 抛错，整轮运行失败（用户路径 4/5）** — `已完成`
   - **证据**：`update_subtask` 工具的 `note` 是可选参数（`tools.ts:127`），回调经 `transitionSubtaskWithGuard` → `db.updateSubtask(req, id, { status, note })`（`orchestrator.ts:351`）；`note: undefined` 经 `{...current, ...patch}` 覆盖后传给 sql.js。探针 `/tmp/kite-probe-k/probe1.mjs`：`transitionSubtaskWithGuard(req.id, sub.id, 'in_progress')` 抛 `undefined`，子任务状态未变（真实模型按 schema 省略可选字段即触发，运行被置 `blocked`，消息「执行出错：undefined」）。
   - **预期改动**：`RelayDatabase.updateSubtask`（`database.ts:756-799`）在合并 patch 时对 `undefined` 字段回退到当前值（`note` / `ownerActorId` / `status`）（<15 行）+ 单测。
 

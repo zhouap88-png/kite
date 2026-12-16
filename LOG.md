@@ -206,3 +206,9 @@
 - **TDD**：新增 `packages/core/src/__tests__/run-ownership.test.ts`（2 例：中断后立即重跑时旧 run 迟到退场不得删除新 controller / 不得把状态写回 idle；`transitionSubtaskWithGuard` 升级后旧 run 退场不得覆盖 `waiting_human`），首跑分别失败于 `activeControllers.has(lockKey) === false` 与 `expected 'idle' to be 'waiting_human'`；实现 `ownsController()` / `canWriteRequirementStatus()`：只有当前 controller 持有者或被 `interruptAllRuns` 清空且需求仍 `running` 时才写终态，`finally` 仅在仍持有 controller 时删除条目与触发 `autoWakeNextBaton`。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/run-ownership.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 87/87 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；`probe4b.mjs` 现输出 ~100–200ms 期间 `keys=["REQ-101:actor_dev"]`、`status=running`。
+
+## K-Round 3 · [K-03] `[体验修复]` 子任务流转省略可选 `note` 崩溃（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`update_subtask` 的 `note` 为可选（`tools.ts:127`），真实模型省略该字段时 `transitionSubtaskWithGuard` → `db.updateSubtask(req, id, { status, note: undefined })`，`{...current, ...patch}` 将 `note` 覆盖为 `undefined` 后传给 sql.js，抛 `Wrong API use : tried to bind a value of an unknown type (undefined)`（`probe1.mjs` 复现），整轮运行失败且子任务状态未更新。
+- **TDD**：新增 `packages/core/src/__tests__/subtask-transition.test.ts`，先设有效 note 再调用省略 note 的流转与显式 `note: undefined`，首跑按预期抛 sql.js 绑定错误；实现：`database.ts` `updateSubtask` 对 `status / note / ownerActorId` 的 `undefined` 回退到当前值。
+- **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/subtask-transition.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 88/88 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；`probe1.mjs` 输出 `in_progress` 不再抛错。
