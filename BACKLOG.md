@@ -118,7 +118,7 @@
   - **证据**：`WorktreeManager.getDiff`（`packages/core/src/worktree/worktree-manager.ts:87-97`）不先判断是否 Git 仓库，`buildDeliveryReportMarkdown`（`orchestrator.ts` 约 730/780 行）与 PR 正文（约 481 行）原样嵌入 `Unable to read git diff: … error: unknown option 'cached'` 加约 140 行 git usage（审计脚本 `/tmp/kite_probe2.mjs`）。
   - **预期改动**：非 Git 目录返回简短说明（<10 行）+ 单测。
 
-- [ ] **[Q-18] `[体验修复]` 交付报告的代码变更只含未提交 diff，已提交到需求分支的改动全部丢失（用户路径 3.4）**
+- [x] **[Q-18] `[体验修复]` 交付报告的代码变更只含未提交 diff，已提交到需求分支的改动全部丢失（用户路径 3.4）** — `已完成`
   - **证据**：`getDiff` 只跑 `git diff` 与 `git diff --cached`；在需求 worktree 中提交 `feature.ts` 后报告显示 `No uncommitted diff in current worktree.`（`/tmp/kite_probe2.mjs`）。
   - **预期改动**：追加需求分支相对创建基点的 `merge-base...HEAD` 差异（<25 行）+ 单测。
 

@@ -165,3 +165,9 @@
 - **TDD**：新增 `packages/core/src/__tests__/worktree-diff.test.ts`，首跑失败（`expected 'Unable to read git diff: Command fail…' to match /不是 Git 仓库/`）；实现：`getDiff` 先 `isGitRepo`，非 Git 返回一句说明。
 - **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/worktree-diff.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 79/79 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；审计脚本 `/tmp/kite_probe2.mjs` 第 5 节变为单行说明。
+
+## Q-Round 17 · [Q-18] `[体验修复]` 交付报告丢失已提交到需求分支的改动（用户路径 3.4，2026-12-16）
+- **问题证据**：`getDiff` 只取 `git diff` 与 `git diff --cached`；需求 worktree 提交 `feature.ts` 后报告显示 `No uncommitted diff in current worktree.`。
+- **TDD**：`worktree-diff.test.ts` 新增用例（真实临时仓库 → `ensureWorktree` → 提交 `feature.ts` + 暂存 `wip.ts`），首跑失败（只含 `wip.ts`）；实现私有 `getCommittedBranchDiff()`：取主 worktree 所在分支，若当前分支不同则输出 `merge-base..HEAD` 差异，置于已暂存 / 未暂存差异之前；主仓库自身不受影响。
+- **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/worktree-diff.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 80/80 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。

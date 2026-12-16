@@ -93,10 +93,29 @@ export class WorktreeManager {
         execFileAsync('git', ['diff'], { cwd: workingDir, maxBuffer: 5 * 1024 * 1024 }),
         execFileAsync('git', ['diff', '--cached'], { cwd: workingDir, maxBuffer: 5 * 1024 * 1024 }),
       ]);
-      const combined = [staged.trim(), unstaged.trim()].filter(Boolean).join('\n\n');
+      const committed = await this.getCommittedBranchDiff(workingDir);
+      const combined = [committed, staged.trim(), unstaged.trim()].filter(Boolean).join('\n\n');
       return combined || 'No uncommitted diff in current worktree.';
     } catch (err) {
       return `Unable to read git diff: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  // Commits made on a requirement branch since it forked from the branch checked out in the main worktree.
+  private async getCommittedBranchDiff(workingDir: string): Promise<string> {
+    try {
+      const { stdout: list } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd: workingDir });
+      const mainBranch = /^branch refs\/heads\/(.+)$/m.exec(list.split('\n\n')[0])?.[1];
+      const { stdout: current } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: workingDir });
+      if (!mainBranch || current.trim() === mainBranch) return '';
+      const { stdout: base } = await execFileAsync('git', ['merge-base', 'HEAD', mainBranch], { cwd: workingDir });
+      const { stdout } = await execFileAsync('git', ['diff', base.trim(), 'HEAD'], {
+        cwd: workingDir,
+        maxBuffer: 5 * 1024 * 1024,
+      });
+      return stdout.trim();
+    } catch {
+      return '';
     }
   }
 
