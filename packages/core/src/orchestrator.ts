@@ -242,7 +242,9 @@ export class RelayOrchestrator {
   generateReleaseNotes(milestoneId: string): string {
     const ms = this.db.listMilestones().find((m) => m.id === milestoneId);
     if (!ms) throw new Error(`Milestone not found: ${milestoneId}`);
-    const reqs = this.db.listRequirements().filter((r) => r.milestoneId === milestoneId);
+    const reqs = this.db
+      .listRequirements()
+      .filter((r) => r.milestoneId === milestoneId && r.stage !== 'archived');
     const features = reqs.filter((r) => r.kind === 'feature');
     const bugs = reqs.filter((r) => r.kind === 'bug');
     const chores = reqs.filter((r) => r.kind === 'chore');

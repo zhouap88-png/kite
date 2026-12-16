@@ -171,3 +171,9 @@
 - **TDD**：`worktree-diff.test.ts` 新增用例（真实临时仓库 → `ensureWorktree` → 提交 `feature.ts` + 暂存 `wip.ts`），首跑失败（只含 `wip.ts`）；实现私有 `getCommittedBranchDiff()`：取主 worktree 所在分支，若当前分支不同则输出 `merge-base..HEAD` 差异，置于已暂存 / 未暂存差异之前；主仓库自身不受影响。
 - **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/worktree-diff.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 80/80 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 18 · [Q-19] `[体验修复]` 发版说明把已归档条目计为阻断项（用户路径 1.5，2026-12-16）
+- **问题证据**：`generateReleaseNotes`（`orchestrator.ts:242-249`）不排除 `archived`：3 个缺陷中 1 个已归档仍显示「当前仍有 3 个未闭环缺陷阻断项」，归档项以 `[ ]` 列出；站会摘要已排除归档，两处口径矛盾。
+- **TDD**：新增 `packages/core/src/__tests__/release-notes.test.ts`，首跑失败（阻断数为 3）；实现：里程碑条目过滤 `stage !== 'archived'`。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 81/81 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
