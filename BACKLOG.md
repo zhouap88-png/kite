@@ -182,6 +182,8 @@
   - **证据**：W-06 实测中「无任何 SSE 订阅者」的基线，服务端 RSS 仍从 109.0 → 167.5 MB（+58.5 MB）。`executeBatonRun`（`orchestrator.ts:1523`）对每个 `text_delta` 做 `accumulatedText += chunk.text`，运行结束后把整串作为**一条** `text` 消息落库且 `syncToIm: true`。20k delta × 180 字节 = 3.6 MB 单条消息；`ContextCompiler` 读取时会截到 2000 字符，但 DB 行、UI 渲染与 IM 投影都不设上限。
   - **预期改动**：对落库文本设上限（超出部分截断并注明），或按段落拆成多条消息；需补单测（<60 行）。
 
-- [ ] **[W-06] `[体验修复]` `git worktree remove --force` 可跨需求删除他人未提交工作** — `待处理`
-  - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令"deletes a worktree with its uncommitted changes"，与 W-01 同属「丢弃未提交工作」危害类，但 Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 可删掉别的需求的工作区。本轮未纳入 W-01 以控制改动面。
+- [x] **[W-06] `[体验修复]` `git worktree remove --force` 可跨需求删除他人未提交工作** — `已完成`
+  - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针 `p1.mjs` 显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令 "deletes a worktree with its uncommitted changes"。Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 在 req-1 的工作区里可删掉 req-2 正在进行的工作。
+  - **实现**：`git worktree remove` 仅在带 `-f` / `--force` 时判 `dangerous`（普通 `remove` 会拒绝删除脏工作区，保留放行）。
+  - **验证**：`pnpm test`（core 116/116 + server 12/12）、`pnpm typecheck`、`pnpm build` 全绿；首跑 `expected 'caution' to be 'dangerous'`。
 

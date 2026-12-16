@@ -97,6 +97,30 @@ describe('W-01 command policy blocks git operations that discard work irreversib
     expect(evaluateCommandPolicy('git branch -d already-merged').allowed).toBe(true);
     expect(evaluateCommandPolicy('git log --oneline -5').level).toBe('safe');
   });
+
+  it('blocks force-removing a worktree, which destroys another requirement\'s uncommitted work', () => {
+    for (const command of [
+      'git worktree remove --force .relay-worktrees/req-1',
+      'git worktree remove -f .relay-worktrees/req-1',
+      'git -C . worktree remove --force ../req-2',
+    ]) {
+      const result = evaluateCommandPolicy(command);
+      expect(result.level, command).toBe('dangerous');
+      expect(result.allowed, command).toBe(false);
+    }
+  });
+
+  it('still allows read-only worktree inspection and non-forced removal', () => {
+    // Deliberately only asserting "allowed": widening the safe list is not this round's job.
+    for (const command of [
+      'git worktree list',
+      'git worktree prune',
+      'git worktree remove .relay-worktrees/req-1',
+      'git worktree add ../req-9 -b req/req-9',
+    ]) {
+      expect(evaluateCommandPolicy(command).allowed, command).toBe(true);
+    }
+  });
 });
 
 describe('Q-02 resolveSafePath follows symlinks before trusting a path', () => {

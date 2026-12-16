@@ -136,6 +136,11 @@ function evaluateSegment(segment: string, depth = 0): string | null {
         return '强制移动并覆盖已有分支 (git branch -M)';
       }
     }
+    // Worktrees are a shared per-requirement resource: a plain `remove` refuses to delete a
+    // dirty worktree, but `--force` throws away whatever the other requirement had in progress.
+    if (sub === 'worktree' && rest[0] === 'remove' && (hasShortFlag(rest, /f/) || hasLongFlag(rest, 'force'))) {
+      return '强制删除工作区并丢弃其中未提交改动 (git worktree remove --force)';
+    }
   }
   if (cmd === 'find') {
     if (args.includes('-delete')) return '批量删除文件 (find -delete)';

@@ -254,6 +254,16 @@
 - **验证**：`pnpm test`（core 114/114 + server **12/12**）、`pnpm typecheck`、`pnpm build` 全绿；断言「跟得上的订阅者仍能收到 text_delta」，证明能力未被移除。
 - **如实记录**：修复后同场景 SSE 归因增长由约 +40 MB 降至约 +17 MB，残余为内核 socket 缓冲（`writableLength` 观测不到），不宣称内存完全有界；基线 +58.5 MB 的主要来源（`accumulatedText` 无上限累积）已登记为 `W-09`。
 
+## W-Round 7 · [W-06] `[体验修复]` 拦截 `git worktree remove --force` 跨需求破坏（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **选题依据**：W-01 轮刻意留下的同危害类条目（worktree 是每需求共享的仓库级资源，Agent 可删掉别的需求正在进行的工作）。
+- **问题证据**：探针 `p1.mjs` 实测 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行——`tool-policy.ts` 的 `git` 分支只覆盖 push / clean / reset / checkout / restore / switch / stash / branch，没有 `worktree`。
+- **TDD**：先加 2 个用例（3 条必拦 + 4 条必须保持放行），首跑 `expected 'caution' to be 'dangerous'`。**自查修正**：初版断言 `git worktree list` 应为 `safe`，这是本轮不该做的「扩大 safe 白名单」，已改为只断言 `allowed`，把口径收回到「拦截破坏性操作」这一件事。
+- **实现**：`git worktree remove` 仅在带 `-f` / `--force` 时判 `dangerous`；普通 `remove`（git 会拒绝删除脏工作区）、`prune`、`add` 保持放行。
+- **改动文件**：`packages/core/src/runtime/tool-policy.ts`（+5）、`packages/core/src/__tests__/sandbox-safety.test.ts`（+24）、`BACKLOG.md`、`LOG.md`。对外接口未变，`docs/FEATURE_MAP.md` 按规则无需更新。
+- **验证**：`pnpm test`（core **116/116** + server 12/12）、`pnpm typecheck`、`pnpm build` 全绿。
+
+
 
 
 
