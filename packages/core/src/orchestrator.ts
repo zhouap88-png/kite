@@ -1340,12 +1340,17 @@ export class RelayOrchestrator {
     let waitingHuman = false;
     let autoWakeNextBaton = false;
 
+    const assertRunActive = () => {
+      if (controller.signal.aborted) throw new Error('运行已被中止');
+    };
+
     const callbacks: RuntimeToolCallbacks = {
       updateSpec: async (input: {
         contentMd: string;
         acChecklist: AcItem[];
         changeSummary: string;
       }) => {
+        assertRunActive();
         const spec = this.db.createSpecVersion({
           requirementId,
           contentMd: input.contentMd,
@@ -1373,6 +1378,7 @@ export class RelayOrchestrator {
       },
 
       askClarification: async (input: { title: string; questions: ClarificationQuestion[] }) => {
+        assertRunActive();
         waitingHuman = true;
         const cardPayload: ClarificationCardPayload = {
           title: input.title,
@@ -1392,6 +1398,7 @@ export class RelayOrchestrator {
       },
 
       checkAcItem: async (input: { acId: string; status: AcStatus; evidence: string }) => {
+        assertRunActive();
         const latest = this.db.getLatestSpec(requirementId);
         if (!latest) return null;
         const updatedAc = latest.acChecklist.map((item) =>
@@ -1419,6 +1426,7 @@ export class RelayOrchestrator {
         ownerRole?: RoleKey;
         acIds?: string[];
       }) => {
+        assertRunActive();
         const ownerActor = input.ownerRole ? this.db.getActorByRole(input.ownerRole) : actor;
         return this.db.createSubtask({
           requirementId,
@@ -1435,6 +1443,7 @@ export class RelayOrchestrator {
         status: SubtaskStatus;
         note?: string;
       }) => {
+        assertRunActive();
         const res = this.transitionSubtaskWithGuard(
           requirementId,
           input.subtaskId,
@@ -1449,6 +1458,7 @@ export class RelayOrchestrator {
       },
 
       spawnSubagent: async (input: { roleName: string; task: string; readOnly?: boolean }) => {
+        assertRunActive();
         const nativeRt = this.runtimes.get('native') as NativeRuntime;
         this.db.appendWorkflowLog(
           requirementId,
@@ -1470,6 +1480,7 @@ export class RelayOrchestrator {
         title: string;
         content: string;
       }) => {
+        assertRunActive();
         return this.db.createEvidence({
           requirementId,
           acId: input.acId,
@@ -1487,6 +1498,7 @@ export class RelayOrchestrator {
         artifacts: string[];
         openRisks: string[];
       }) => {
+        assertRunActive();
         const currentReq = this.db.getRequirement(requirementId)!;
         if (!canTransitionStage(currentReq.stage, input.toStage)) {
           this.db.appendWorkflowLog(

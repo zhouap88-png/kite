@@ -263,3 +263,10 @@
 - **TDD**：新增 `packages/core/src/__tests__/card-state.test.ts`（二次决议 / 二次提交均抛 `already` 错误，原决策、答案、回复条数保持不变），首跑按预期失败；实现：`resolveGate` 校验 `payload.decision === 'pending'`，`submitClarificationAnswers` 校验 `!payload.answered`。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/card-state.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 99/99 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 12 · [K-14] `[体验修复]` + 深度探查：中止后回调守卫（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`runDemoRelay` 仅在 `emitText` 逐字输出检查 abort，后续 callbacks 继续执行；`executeBatonRun` callbacks 无 abort 校验。`probe8.mjs`：lite 需求 `@研发` 运行 20ms 后 `interruptRun()` 返回 true，400ms 后 `stage=verify`、`baton=actor_reviewer`、`evidences=1`、出现 `handoff_card`，而状态为 `idle`。
+- **TDD**：新增 `packages/core/src/__tests__/abort-safety.test.ts`（demo dev 运行中暂停后 stage 仍 build / baton dev / status idle / 0 evidence / 无 handoff_card / run=interrupted），首跑按预期失败（`expected 'verify' to be 'build'`）；实现：`executeBatonRun` 内 `assertRunActive()`，在所有变更型回调（`updateSpec` / `askClarification` / `checkAcItem` / `createSubtask` / `updateSubtask` / `spawnSubagent` / `attachEvidence` / `handoffBaton`）入口校验 `controller.signal.aborted`，已中止则抛出中止错误终止运行。
+- **深度探查新发现**（`probe8.mjs`）：登记 `K-15`（`ExternalCliRuntime.run` 在已中止信号下仍 spawn 假 CLI 并完成任务，marker 文件被创建）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/abort-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 100/100 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；`probe8.mjs` I 段输出 `stage=build baton=actor_dev status=idle evidences=0` 且无 handoff_card。

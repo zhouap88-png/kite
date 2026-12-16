@@ -188,3 +188,11 @@
 - [ ] **[K-13] `[体验修复]` 设置弹窗表单状态只在首次挂载初始化，取消后重开仍显示未保存的旧输入**
   - **证据**：`Modals.tsx:853-862` `SettingsModal` 用 `useState<AppSettings>(settings)` 初始化且无 `useEffect` 随 `open/settings` 同步；组件在 App 中常驻挂载（`App.tsx:942-952`，`open=false` 仅返回 `null`），编辑 API Key/模型后点取消（X）再打开，表单仍是未保存内容；保存后父级 `settings` 更新也不会刷新表单（与已修 B-03 RolesManagerModal 同类问题）。
   - **预期改动**：`useEffect([open, settings])` 中打开时重置 `form` 为最新 `settings`（<10 行）。
+
+- [x] **[K-14] `[体验修复]` 运行被暂停后 demo Runtime 仍继续回调修改状态：挂载证据、生成交接卡并把阶段推进到 verify（用户路径 4.4）** — `已完成`
+  - **证据**：`runDemoRelay`（`native-runtime.ts:188-372`）只在 `emitText` 逐字输出时检查 `signal.aborted`，回调（`checkAcItem` / `attachEvidence` / `updateSubtask` / `handoffBaton` 等）无中止检查；`executeBatonRun` 的 callbacks 也没校验 `controller.signal.aborted`。探针 `/tmp/kite-probe-k/probe8.mjs`：lite 需求 `@研发` 运行 20ms 后 `interruptRun()` 返回 true，400ms 后 `stage=verify`、`baton=actor_reviewer`、`evidences=1`、出现 `handoff_card`，而需求状态是 `idle`（暂停后仍在改状态并推进阶段）。
+  - **预期改动**：在 `executeBatonRun` 的所有变更型 callbacks 入口加中止守卫（`controller.signal.aborted` 时抛中止错误，阻止 demo/任何未及时响应 abort 的 runtime 继续写状态），<30 行 + 单测。
+
+- [ ] **[K-15] `[体验修复]` 外部 CLI Runtime 在信号已中止时仍会 spawn 并跑完整条 CLI 任务（用户路径 4.4 / 5）**
+  - **证据**：`ExternalCliRuntime.run`（`external-cli-runtime.ts:114-151`）未在 spawn 前检查 `signal.aborted`，spawn 后才 `signal.addEventListener('abort', onAbort, { once: true })`（已中止信号不会触发）。探针 `/tmp/kite-probe-k/probe8.mjs`：预中止 `AbortSignal` 下仍执行假 `claude` 可执行文件（marker 文件被创建）并正常 yield `done`，没有抛错。暂停若发生在 checkpoint/status 等待期间（controller 已 abort、runtime 尚未进入 for-await），点击暂停无效且 CLI 继续改工作区。
+  - **预期改动**：`run()` 开头 `if (signal.aborted) return;`（<5 行）+ 用临时 PATH 假 CLI 的单测。
