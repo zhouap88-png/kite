@@ -55,3 +55,9 @@
 - **TDD 实现**：先在 `runtime.test.ts` 写失败单测，在 `relay-rules.ts` 实现 `auditAcEvidenceReadiness(spec, evidences)` 程序化检测「口头 passed 但缺失真实 Evidence」的 AC 条目，接入 `orchestrator.ts` 的 `buildDeliveryReportMarkdown` 输出「证据完备度审计」行，并在 `presets/roles.ts` 强化 `@Reviewer` 的 4 项反盲区核对规范（测试有效性、范围蔓延、异常静默吞没、密钥安全）。
 - **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/presets/roles.ts`, `packages/core/src/__tests__/runtime.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm build`、`pnpm test`（core 15/15 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 9 · [B-03] `[体验修复]` 修复角色编辑弹窗表单状态与最新 `actors` 同步 (2026-12-16)
+- **问题证据**：`Modals.tsx` 中 `RolesManagerModal` 仅在首次挂载时初始化 `selectedId / name / kind / avatar / runtimeType / systemPrompt / allowedTools`，首次 `actors` 尚未加载或关闭重开时表单停留在旧状态。
+- **实现与测试**：在 `useEffect([open, actors])` 中按最新 `actors` 同步当前选中角色表单状态，并在 `runtime.test.ts` 补充自定义角色创建/更新/删除端到端单测。
+- **改动文件**：`packages/desktop/src/renderer/src/components/Modals.tsx`, `packages/core/src/__tests__/runtime.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 16/16 + server 1/1）、`pnpm typecheck` 全绿。

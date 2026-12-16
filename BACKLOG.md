@@ -13,7 +13,7 @@
   - **证据**：`packages/desktop/src/renderer/src/App.tsx` 作战群顶部只展示了标题和阶段胶囊，用户在群里发现优先级不对时必须退回项目看板修改。
   - **预期改动**：在作战群顶部支持点击优先级胶囊循环切换 `P0/P1/P2`（<80 行）。
 
-- [ ] **[B-03] `[体验修复]` 角色编辑弹窗重新打开时表单状态未与最新 `actors` 同步**
+- [x] **[B-03] `[体验修复]` 角色编辑弹窗重新打开时表单状态未与最新 `actors` 同步** — `已完成`
   - **证据**：`packages/desktop/src/renderer/src/components/Modals.tsx` 中 `RolesManagerModal` 仅在挂载时初始化 `name / avatar / kind` state，关闭后再重新打开时可能保留上一次编辑的旧表单内容。
   - **预期改动**：在 `useEffect([open])` 中同步表单状态（<60 行）。
 

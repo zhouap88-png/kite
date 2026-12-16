@@ -533,10 +533,29 @@ export const RolesManagerModal: React.FC<{
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
-    if (open) {
-      void window.relayApi.detectRuntimes().then(setDetectedRuntimes);
+    if (!open) return;
+    void window.relayApi.detectRuntimes().then(setDetectedRuntimes);
+    const list = actors.filter((a) => a.id !== 'actor_human_local');
+    const target =
+      (selectedId !== 'new' ? list.find((a) => a.id === selectedId) : null) ?? list[0] ?? null;
+    if (target) {
+      setSelectedId(target.id);
+      setName(target.name);
+      setKind(target.kind);
+      setAvatar(resolveRoleIconKey(target.avatar, target.roleKey));
+      setRuntimeType(target.runtimeType ?? 'native');
+      setSystemPrompt(target.systemPrompt ?? '');
+      setAllowedTools(target.allowedTools);
+    } else {
+      setSelectedId('new');
+      setName('');
+      setKind('agent');
+      setAvatar('sparkle');
+      setRuntimeType('native');
+      setSystemPrompt('');
+      setAllowedTools(['list_dir', 'read_file', 'grep_search', 'handoff_baton']);
     }
-  }, [open]);
+  }, [open, actors]);
 
   if (!open) return null;
 

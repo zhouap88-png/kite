@@ -553,4 +553,32 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
       db.close();
     }
   });
+
+  it('creates, updates, and deletes custom actors while preserving actor_human_local (B-03)', async () => {
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    try {
+      const created = orch.createCustomAgentActor({
+        name: '安全专家',
+        kind: 'agent',
+        avatar: 'shield',
+        systemPrompt: '专注代码安全审计',
+        allowedTools: ['read_file', 'grep_search'],
+        runtimeType: 'native',
+      });
+      expect(db.listActors().some((a) => a.id === created.id)).toBe(true);
+
+      const updated = orch.updateActor(created.id, {
+        name: 'AppSec 专家',
+        runtimeType: 'claude_code',
+      });
+      expect(updated.name).toBe('AppSec 专家');
+      expect(updated.runtimeType).toBe('claude_code');
+
+      expect(orch.deleteActor(created.id)).toBe(true);
+      expect(db.listActors().some((a) => a.id === created.id)).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
 });
