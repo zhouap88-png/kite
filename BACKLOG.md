@@ -51,7 +51,7 @@
   - **预期改动**：按 `&& || ; | 换行 $( \`` 拆段、剥 `timeout/nice/nohup/env/command/xargs` 包装与变量赋值、取命令 basename、`sh -c` 递归；对 rm/git push/git clean/find/chmod 做旗标归一化判定；`safe` 只授予单段且无重定向的只读命令 + 新增单测（<200 行）。
   - **验收**：上述 10 种写法全部 `dangerous`；原有 4 条拦截与 `pnpm test` 判 safe 不变。
 
-- [ ] **[Q-02] `[体验修复]` 文件工具可经符号链接逃逸 Worktree 沙箱**
+- [x] **[Q-02] `[体验修复]` 文件工具可经符号链接逃逸 Worktree 沙箱** — `已完成`
   - **证据**：`resolveSafePath`（`packages/core/src/worktree/worktree-manager.ts:219-228`）只做字符串前缀比较；实测在临时根目录建 `escape -> /etc` 后 `resolveSafePath(root,'escape/hosts')` 通过，真实路径为 `/private/etc/hosts`。`write_file`/`edit_file`（`tools.ts:216,231`）依赖该函数。调研依据 R-Q01。
   - **预期改动**：对已存在的最长前缀路径做 `fs.realpathSync` 后再比较根目录真实路径 + 单测（<60 行）。
   - **验收**：symlink 指向根外时抛错；根内 symlink 与尚不存在的新文件仍可解析。

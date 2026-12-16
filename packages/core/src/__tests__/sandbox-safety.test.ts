@@ -1,5 +1,9 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { evaluateCommandPolicy } from '../runtime/tool-policy.js';
+import { resolveSafePath } from '../worktree/worktree-manager.js';
 
 describe('Q-01 command policy resists common bypass spellings', () => {
   const mustBlock = [
@@ -41,5 +45,33 @@ describe('Q-01 command policy resists common bypass spellings', () => {
     expect(evaluateCommandPolicy('git push origin feature/x').allowed).toBe(true);
     expect(evaluateCommandPolicy('grep -rn "rm -rf" docs').allowed).toBe(true);
     expect(evaluateCommandPolicy('chmod +x scripts/run.sh').allowed).toBe(true);
+  });
+});
+
+describe('Q-02 resolveSafePath follows symlinks before trusting a path', () => {
+  const makeSandbox = () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-q02-'));
+    const root = path.join(base, 'worktree');
+    const outside = path.join(base, 'outside');
+    fs.mkdirSync(path.join(root, 'src'), { recursive: true });
+    fs.mkdirSync(outside);
+    fs.writeFileSync(path.join(outside, 'secret.txt'), 'top-secret');
+    fs.symlinkSync(outside, path.join(root, 'escape'));
+    fs.symlinkSync(path.join(root, 'src'), path.join(root, 'src-link'));
+    return { root };
+  };
+
+  it('rejects paths that escape the worktree through a symlink', () => {
+    const { root } = makeSandbox();
+    expect(() => resolveSafePath(root, 'escape/secret.txt')).toThrow(/escapes worktree sandbox/);
+    expect(() => resolveSafePath(root, 'escape/new-file.txt')).toThrow(/escapes worktree sandbox/);
+    expect(() => resolveSafePath(root, 'escape')).toThrow(/escapes worktree sandbox/);
+  });
+
+  it('still allows in-sandbox symlinks and not-yet-existing files', () => {
+    const { root } = makeSandbox();
+    expect(resolveSafePath(root, 'src-link/index.ts')).toBe(path.join(root, 'src-link/index.ts'));
+    expect(resolveSafePath(root, 'new/dir/file.ts')).toBe(path.join(root, 'new/dir/file.ts'));
+    expect(() => resolveSafePath(root, '../outside/secret.txt')).toThrow(/escapes worktree sandbox/);
   });
 });

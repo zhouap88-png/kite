@@ -221,8 +221,25 @@ export function resolveSafePath(rootDir: string, relativeOrAbsPath: string): str
   const candidate = path.isAbsolute(relativeOrAbsPath)
     ? path.resolve(relativeOrAbsPath)
     : path.resolve(resolvedRoot, relativeOrAbsPath);
-  if (candidate !== resolvedRoot && !candidate.startsWith(`${resolvedRoot}${path.sep}`)) {
+  if (!isWithin(resolvedRoot, candidate) || !isWithin(realpathOfExisting(resolvedRoot), realpathOfExisting(candidate))) {
     throw new Error(`Path escapes worktree sandbox: ${relativeOrAbsPath}`);
   }
   return candidate;
+}
+
+function isWithin(root: string, candidate: string): boolean {
+  return candidate === root || candidate.startsWith(`${root}${path.sep}`);
+}
+
+// Resolves symlinks on the longest existing prefix so not-yet-created files can still be checked.
+function realpathOfExisting(target: string): string {
+  let existing = target;
+  const pending: string[] = [];
+  while (!fs.existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) return target;
+    pending.unshift(path.basename(existing));
+    existing = parent;
+  }
+  return path.join(fs.realpathSync(existing), ...pending);
 }

@@ -69,3 +69,9 @@
 - **TDD**：先写 `packages/core/src/__tests__/sandbox-safety.test.ts`（16 条必拦 + safe 分级 + 误报回归），首跑 14 条按预期失败；再重写 `tool-policy.ts`：按 `&& || ; | & 换行 $( \`` 拆段、剥包装器与变量赋值、取 basename、`sh -c`/`eval` 递归、rm/git push/git clean/find/chmod 旗标归一化；`safe` 仅授予无管道/重定向的单段只读命令。
 - **改动文件**：`packages/core/src/runtime/tool-policy.ts`, `packages/core/src/__tests__/sandbox-safety.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 27/27 + server 1/1）、`pnpm typecheck`、`pnpm build` 全绿；用户路径 5.4（`rm -rf`/`sudo`/`git push --force` 拦截）原有断言保持通过。
+
+## Q-Round 2 · [Q-02] `[体验修复]` 文件工具符号链接逃逸 Worktree 沙箱（2026-12-16）
+- **问题证据**：`resolveSafePath`（`packages/core/src/worktree/worktree-manager.ts:219`）仅做字符串前缀比较；工作区内 `escape -> /etc` 时 `resolveSafePath(root,'escape/hosts')` 放行，真实路径 `/private/etc/hosts`，`write_file`/`edit_file`/`read_file` 均受影响。调研依据 R-Q01。
+- **TDD**：在 `sandbox-safety.test.ts` 追加 2 个用例（根外 symlink 读/写/目录本身均拒绝；根内 symlink、尚不存在的新文件、`../` 逃逸行为不变），首跑按预期失败（`expected [Function] to throw`）；实现：对根与候选路径各取「最长已存在前缀的 realpath + 剩余段」再比较，返回值保持原候选路径不变。
+- **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/sandbox-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 29/29 + server 1/1）、`pnpm typecheck`、`pnpm build` 全绿；用户路径 5（Worktree 隔离）文件工具在 macOS `/var → /private/var` 临时目录下仍正常解析。
