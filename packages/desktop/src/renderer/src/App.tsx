@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  cyclePriority,
   estimateContextBudget,
   STAGE_LABELS,
   WORKFLOW_TIER_LABELS,
@@ -548,6 +549,26 @@ export default function App() {
                   <h1 className="truncate text-[14px] font-semibold text-[#1D1D1F]">
                     {activeReq.title}
                   </h1>
+                  <button
+                    type="button"
+                    title="点击切换优先级 (P0 / P1 / P2)"
+                    onClick={async () => {
+                      const next = cyclePriority(activeReq.priority);
+                      await window.relayApi.updateRequirementMeta(activeReq.id, {
+                        priority: next,
+                      });
+                      await reloadDetail(activeReq.id);
+                    }}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase transition active:scale-95 ${
+                      activeReq.priority === 'p0'
+                        ? 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+                        : activeReq.priority === 'p1'
+                          ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                          : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80'
+                    }`}
+                  >
+                    {activeReq.priority.toUpperCase()}
+                  </button>
                   <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">
                     {STAGE_LABELS[activeReq.stage]}
                   </span>

@@ -61,3 +61,8 @@
 - **对象与事实**：Claude Code (`/statusline`, `/context`) 与 Cursor 的长会话 UX 经验指出，隐形上下文膨胀会导致突然失忆或卡顿；最佳实践是在底部常驻轻量色阶指示器（绿 → 黄 → 红），并允许用户按类别审视上下文占用（Living Spec / 历史经验 / 近期消息 / MCP 工具清单）。
 - **对 Kite 的差异化取舍**：Kite 采用「Living Spec 外置真相源 + ContextCompiler 裁剪」架构，比纯聊天工具更抗膨胀；但在 `ContextCompiler` 中直接输出结构化 Token 估算与各模块占比，能让开发者一眼看清当前需求群上下文健康度，保持极简又透明。
 - **拆解提案**：`[B-09]` `ContextCompiler` 输出结构化上下文预算估算（Spec / Memory / History / MCP），并在桌面端群聊底部展示极简上下文健康度胶囊。
+
+## R-09 · Graphite / CodeRabbit / Cursor BugBot — AI 代码评审清单与反同质化 (2026-12-16)
+- **对象与事实**：2025-2026 AI 代码评审工具（Graphite / CodeRabbit / Cursor BugBot）的实战总结指出，AI 生成的 PR 最常见 4 类隐患：(1) 形式主义空洞测试（"Can it Fail?" 失效）；(2) 超出需求范围的幽灵修改（Scope Creep）；(3) 静默吞掉异常；(4) 密钥或本地配置误提交。同时单一模型自写自审存在「同质化盲区」。
+- **对 Kite 的差异化取舍**：Kite 天生具备「多角色接力（`@Dev` 与 `@Reviewer` 角色隔离且可绑不同模型）+ 一等公民 Evidence」架构优势；只需将上述 4 项反盲区核对清单直接内化进 `@Reviewer` 预设角色规范，并提供程序化的 **AC 证据完整度校验器（`auditAcEvidenceReadiness`）**，在最终人工 Gate 验收前明确标出「哪些 AC 仍缺真实证据」，就能以极小代码量获得一线 AI Review 产品的核心保障。
+- **拆解提案**：`[B-10]` 程序化 AC 证据完整度校验器（`auditAcEvidenceReadiness`）+ 最终验收门控自动附带缺失证据告警与 `@Reviewer` 反盲区评审规范强化。

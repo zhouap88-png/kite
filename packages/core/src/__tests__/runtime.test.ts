@@ -11,7 +11,7 @@ import {
 } from '../runtime/skills-memory.js';
 import { buildSystemPrompt, compileRunContext } from '../runtime/context-compiler.js';
 import { detectInstalledRuntimes } from '../runtime/external-cli-runtime.js';
-import { classifyRequirementIntent } from '../state-machine/relay-rules.js';
+import { classifyRequirementIntent, cyclePriority } from '../state-machine/relay-rules.js';
 import { RelayDatabase } from '../db/database.js';
 import { RelayOrchestrator } from '../orchestrator.js';
 
@@ -476,6 +476,31 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
       });
       expect(ctxHeavy.budget!.droppedMessages).toBeGreaterThan(0);
       expect(ctxHeavy.budget!.level).toBe('compact_recommended');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('cycles requirement priority p0 -> p1 -> p2 -> p0 and persists via updateRequirementMeta (B-02)', async () => {
+    expect(cyclePriority('p0')).toBe('p1');
+    expect(cyclePriority('p1')).toBe('p2');
+    expect(cyclePriority('p2')).toBe('p0');
+
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    try {
+      const ws = await orch.createWorkspace({ name: 'prio-repo', repoPath: os.tmpdir() });
+      const req = await orch.createRequirement({
+        workspaceId: ws.id,
+        title: '优先级内联切换测试',
+        priority: 'p1',
+        autoStartClarify: false,
+      });
+      const updated = await orch.updateRequirementMeta(req.id, {
+        priority: cyclePriority(req.priority),
+      });
+      expect(updated.priority).toBe('p2');
+      expect(db.getRequirement(req.id)?.priority).toBe('p2');
     } finally {
       db.close();
     }

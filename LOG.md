@@ -43,3 +43,9 @@
 - **TDD 实现**：先在 `runtime.test.ts` 写失败单测，随后在 `types.ts` 定义 `ContextBudgetEstimate`，在浏览器安全的 `relay-rules.ts` 实现 `estimateContextBudget()`，在 `context-compiler.ts` 的 `compileRunContext` 统计 `droppedMessages` 与三档健康度（`healthy / caution / compact_recommended`），并在 `App.tsx` 快捷 `@` 工具栏右侧展示极简 Muse 色阶胶囊（`上下文 XX%` + Hover 详情）。
 - **改动文件**：`packages/core/src/types.ts`, `packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/renderer/src/App.tsx`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm build`、`pnpm test`（core 13/13 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 7 · [B-02] `[体验修复]` + 战略调研飞轮 R-09 (2026-12-16)
+- **调研飞轮**：调研 Graphite / CodeRabbit / Cursor BugBot AI 代码评审反同质化清单（R-09），沉淀至 `docs/RESEARCH.md` 并拆出 `[B-10]`（程序化 AC 证据完整度校验器 + `@Reviewer` 反盲区规范强化）。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测，在 `relay-rules.ts` 实现 `cyclePriority()`（`p0 -> p1 -> p2 -> p0`），并在 `App.tsx` 需求作战群顶栏加入可点击内联优先级胶囊（点击即时持久化并刷新）。
+- **改动文件**：`docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`, `packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/renderer/src/App.tsx`。
+- **验证**：`pnpm build`、`pnpm test`（core 14/14 + server 1/1）、`pnpm typecheck` 全绿。

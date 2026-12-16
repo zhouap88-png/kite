@@ -1,6 +1,7 @@
 import type {
   ContextBudgetEstimate,
   Message,
+  RequirementPriority,
   RequirementStage,
   RequirementSpec,
   RoleKey,
@@ -193,6 +194,12 @@ export function parseMentionedRole(text: string): RoleKey | null {
  * Estimates context window pressure for a requirement thread so both ContextCompiler
  * and the macOS UI can display transparent health cues without extra IPC calls.
  */
+export function cyclePriority(current: RequirementPriority): RequirementPriority {
+  if (current === 'p0') return 'p1';
+  if (current === 'p1') return 'p2';
+  return 'p0';
+}
+
 export function estimateContextBudget(
   latestSpec: RequirementSpec | null,
   messages: Message[],

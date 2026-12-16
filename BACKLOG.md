@@ -9,7 +9,7 @@
   - **证据**：`packages/server/src/index.ts` 已实现 `/api/health`、`/api/presence`、`/api/events` (SSE)、`/api/projects`、`/api/requirements`、`/api/runners/register`，但 `packages/server` 下无任何 Vitest 测试，CI 仅测了 `packages/core`。
   - **预期改动**：为 `packages/server` 补充 HTTP + SSE 联机与在线状态检测测试（<150 行）。
 
-- [ ] **[B-02] `[体验修复]` 需求作战群顶部缺少直接修改优先级的内联编辑**
+- [x] **[B-02] `[体验修复]` 需求作战群顶部缺少直接修改优先级的内联编辑** — `已完成`
   - **证据**：`packages/desktop/src/renderer/src/App.tsx` 作战群顶部只展示了标题和阶段胶囊，用户在群里发现优先级不对时必须退回项目看板修改。
   - **预期改动**：在作战群顶部支持点击优先级胶囊循环切换 `P0/P1/P2`（<80 行）。
 
@@ -36,6 +36,10 @@
 - [x] **[B-09] `[战略演进]` `ContextCompiler` 结构化上下文预算统计与群聊底部健康度胶囊** — `已完成`
   - **调研证据**：R-08（Claude Code `/context` 与 Cursor 上下文预算可视化）。
   - **预期改动**：`ContextCompiler.compile()` 返回按模块拆分的估算 Token 与使用率（`spec / memory / history / mcp`），增加 TDD 单测，并在 `App.tsx` 输入框上方或顶栏展示轻量上下文占用指示（<140 行）。
+
+- [ ] **[B-10] `[战略演进]` 程序化 AC 证据完整度校验器 + `@Reviewer` 反盲区评审规范强化**
+  - **调研证据**：R-09（Graphite / CodeRabbit / Cursor BugBot AI 评审反盲区清单）+ 用户「绝不轻信 AI 口头说测过了」核心诉求。
+  - **预期改动**：在 `relay-rules.ts` 实现 `auditAcEvidenceReadiness(spec, evidences)`，在 `resolveGate` / 验收门控卡片与交付报告中显式标出缺失实证的 AC 条目，并在 `presets/roles.ts` 强化 `@Reviewer` 4 项反盲区核对规范 + TDD 单测（<120 行）。
 
 - [ ] **[B-04] 飞书长连接（`FeishuChannelBridge`）真实事件收发与卡片回调接入**
   - **状态**：`待人决定`（需真实飞书应用 App ID / Secret 联调验证，且需决定是否引入 `@larksuiteoapi/node-sdk` 依赖）。
