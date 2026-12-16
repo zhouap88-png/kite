@@ -59,16 +59,50 @@ export function loadWorkspaceSkills(repoRoot: string, maxCharsPerSkill = 3000): 
 }
 
 /**
- * Loads the repository-level Experience Ledger (`.kite/memory.md`).
+ * Loads the repository-level Experience Ledger (`.kite/memory.md`) for prompt injection.
+ *
+ * Entries are appended, so the newest lessons are at the end. When the ledger outgrows the
+ * budget we keep the newest entries but cut on an entry boundary, so the agent never receives
+ * a fragment that starts in the middle of a line, and we say how much was left out.
  */
 export function loadProjectMemory(repoRoot: string, maxChars = 4000): string {
   const memPath = path.join(repoRoot, MEMORY_REL_PATH);
   if (!fs.existsSync(memPath)) return '';
   try {
     const content = fs.readFileSync(memPath, 'utf-8').trim();
-    return content.length > maxChars ? content.slice(-maxChars) : content;
+    if (content.length <= maxChars) return content;
+
+    const tail = content.slice(-maxChars);
+    const entryStart = tail.indexOf('\n## ');
+    // No entry boundary inside the window means a single entry is larger than the budget:
+    // fall back to the nearest line boundary rather than a mid-line cut.
+    const whole = entryStart >= 0 ? tail.slice(entryStart + 1) : tail.slice(tail.indexOf('\n') + 1);
+    const omitted = content.length - whole.length;
+    return `（经验账本共 ${content.length} 字符，已省略较早的 ${omitted} 字符；完整内容见 .kite/memory.md）\n${whole}`;
   } catch {
     return '';
+  }
+}
+
+/**
+ * Every lesson heading in `.kite/memory.md`, read from the whole file.
+ *
+ * Recall must not be limited by the prompt injection budget: an old lesson that no longer
+ * fits the injected window still has to be findable when a new requirement mentions it.
+ */
+export function listProjectMemoryHeaders(repoRoot: string, limit = 500): string[] {
+  const memPath = path.join(repoRoot, MEMORY_REL_PATH);
+  if (!fs.existsSync(memPath)) return [];
+  try {
+    const headers = fs
+      .readFileSync(memPath, 'utf-8')
+      .split('\n')
+      .filter((line) => line.startsWith('## '))
+      .map((line) => line.replace(/^##\s+/, '').trim())
+      .filter(Boolean);
+    return headers.slice(-limit);
+  } catch {
+    return [];
   }
 }
 

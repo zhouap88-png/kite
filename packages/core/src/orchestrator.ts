@@ -18,7 +18,7 @@ import {
   STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
-import { appendProjectMemory, loadProjectMemory } from './runtime/skills-memory.js';
+import { appendProjectMemory, listProjectMemoryHeaders } from './runtime/skills-memory.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
 import type {
   AcItem,
@@ -688,19 +688,17 @@ export class RelayOrchestrator {
       if (hits.length >= 3) break;
     }
 
-    // 2. Scan .kite/memory.md entries
-    const memory = loadProjectMemory(workspace.repoPath);
-    if (memory) {
-      const memHeaders = memory
-        .split('\n')
-        .filter((line) => line.startsWith('## '))
-        .map((line) => line.replace(/^##\s+/, '').trim());
-      for (const h of memHeaders) {
-        if (tokens.length === 0 || tokens.some((t) => h.toLowerCase().includes(t))) {
-          hits.push(`项目经验账本：${h}`);
-        }
-        if (hits.length >= 5) break;
+    // 2. Scan .kite/memory.md entries. Headers come from the whole file, not from the
+    // prompt-injection window, so an old lesson stays recallable after it stops fitting.
+    // Newest first, so a long ledger still surfaces its most recent lessons instead of
+    // letting older entries that share generic keywords fill the slots.
+    const memHeaders = listProjectMemoryHeaders(workspace.repoPath);
+    for (let i = memHeaders.length - 1; i >= 0; i--) {
+      const h = memHeaders[i];
+      if (tokens.length === 0 || tokens.some((t) => h.toLowerCase().includes(t))) {
+        hits.push(`项目经验账本：${h}`);
       }
+      if (hits.length >= 5) break;
     }
 
     return hits;

@@ -215,4 +215,15 @@
 - **验证**：`pnpm test`（core **106/106** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 100 条会话由 100% → 60%，空会话 + 满技能库由 `healthy` → `compact_recommended`。
 - **未做**：渲染层拿不到技能库/账本/MCP 体积（Node 侧 fs），`pinnedChars` 在界面恒为 0，已在 tooltip 如实标注并登记为 `W-07`（需扩 IPC 契约，单独一轮）。
 
+## W-Round 3 · [W-03] `[体验修复]` 经验账本静默截断与跨需求召回失效（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **问题证据**：探针 `/tmp/wb-probe/p2.mjs` 复现 12 条经验 / 4181 字符时，`loadProjectMemory` 的 `slice(-4000)` 只留 11 条，`LESSON-01` 对提示词注入与 `recallRelatedHistory` **同时不可见**（后者复用同一个被截断的返回值扫描 `## ` 标题），且注入文本首行是行中间残片 `xxxx...`。
+- **TDD**：新建 `packages/core/src/__tests__/memory-ledger.test.ts`（小账本不变 / 不注入行中残片 / 明确告知省略 / 全量 header 扫描 / 最旧经验可召回 / 通用词下最新优先），首跑 4 条按预期失败（`expected 'xxxx…' not to match /^x+$/`、`listProjectMemoryHeaders is not a function`、`expected false to be true`）。
+- **实现**：`loadProjectMemory` 截断对齐到条目边界（`\n## `，无边界则退到行首）并前置「共 N 字符，已省略较早的 M 字符」说明；新增导出 `listProjectMemoryHeaders(repoRoot)` 从完整文件读全部标题，`recallRelatedHistory` 改用它。
+- **自查发现并修掉的自身回归**：改为全量扫描后，若仍按文件顺序取前 5，长账本会被**旧条目挤占**，最新的相关经验反而召不回来（探针 `p6.mjs` 暴露）。已改为最新优先遍历并补单测锁定。
+- **改动文件**：`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/orchestrator.ts`、`packages/core/src/__tests__/memory-ledger.test.ts`（新增）、`docs/FEATURE_MAP.md`（M-04 新增导出）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **112/112** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 header 扫描 12/12（注入窗口仍 11 条），单测验证最旧经验可被召回、通用词场景最新条目优先。
+- **未做**：召回仍无相关性排序（命中 token 数不参与排序），精确匹配可能被通用词条目挤出，已登记为 `W-08`。
+
+
 

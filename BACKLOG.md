@@ -152,9 +152,14 @@
   - **证据**：W-02 后运行时口径已正确（探针 `p5.mjs`：`pinnedChars=28203`），但渲染层 `App.tsx:764` 调用 `estimateContextBudget(specs[0], messages)` 时拿不到技能库 / 经验账本 / MCP 清单（这些是 Node 侧 fs 读取，renderer 无权限），`pinnedChars` 恒为 0。已在胶囊 tooltip 中如实标注「固定注入段落仅在 Agent 运行时统计，界面暂不计入」，但数值仍偏低。
   - **预期改动**：经 IPC 暴露每个需求的最近一次编译预算（`CompiledRunContext.budget`），胶囊改用该值；改动面涉及 Main/Preload/`window.relayApi` 契约，需单独一轮。
 
-- [ ] **[W-03] `[体验修复]` `.kite/memory.md` 经验账本静默截断，最旧经验对提示词与跨需求召回同时失效** — `待处理`
-  - **证据**（探针 `/tmp/wb-probe/p2.mjs`）：12 条经验 / 4181 字符时，`loadProjectMemory`（`skills-memory.ts:69` `content.slice(-maxChars)`）只返回末尾 4000 字符 → 11 条可见，`LESSON-01` 对提示词注入与 `recallRelatedHistory`（`orchestrator.ts:692`）**同时不可见**；且注入文本首行是行中间的 `xxxx...` 残片。
-  - **影响**：账本随使用增长后，最早沉淀的教训最先静默消失且无任何提示，直接抵消「经验复利」的核心价值。
+- [x] **[W-03] `[体验修复]` `.kite/memory.md` 经验账本静默截断，最旧经验对提示词与跨需求召回同时失效** — `已完成`
+  - **证据**（探针 `/tmp/wb-probe/p2.mjs`）：12 条经验 / 4181 字符时，`loadProjectMemory`（`skills-memory.ts:69` `content.slice(-maxChars)`）只返回末尾 4000 字符 → 11 条可见，`LESSON-01` 对提示词注入与 `recallRelatedHistory`（`orchestrator.ts:692`，同样调用被截断的 `loadProjectMemory`）**同时不可见**；且注入文本首行是行中间的 `xxxx...` 残片。
+  - **实现**：`loadProjectMemory` 截断时对齐到条目边界（`\n## `，无条目边界则退到行首），并前置一行说明「共 N 字符，已省略较早的 M 字符」；新增导出 `listProjectMemoryHeaders(repoRoot)` 从**完整文件**读取全部 `## ` 标题，`recallRelatedHistory` 改用它；为避免长账本下旧条目挤占名额，记忆标题改为**最新优先**遍历。
+  - **验证**：`pnpm test`（core 112/112 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针 `p6.mjs`：header 扫描 12/12（注入窗口仍 11），单测验证最旧经验可被召回。
+
+- [ ] **[W-08] `[体验修复]` 经验召回按「是否命中任一 token」筛选，无相关性排序** — `待处理`
+  - **证据**（探针 `/tmp/wb-probe/p6.mjs`）：12 条标题共享「关键经验标题」等通用词时，查询「排查 LESSON-01 相关问题」返回的是 `LESSON-12 … LESSON-08`，真正精确匹配的 `LESSON-01` 反而被挤出 5 条上限。`recallRelatedHistory`（`orchestrator.ts:699`）用 `tokens.some(...)` 判定命中即入列，命中数不参与排序。
+  - **预期改动**：按「命中 token 数」排序（并列取最新），再取前 5；需为排序后的稳定次序补单测（<40 行）。
 
 - [ ] **[W-04] `[体验修复]` Sync Server 对畸形 percent-encoding 的需求 ID 返回 500 并外泄 Node 内部错误** — `待处理`
   - **证据**（探针 `/tmp/wb-probe/p3.mjs`）：`GET /api/requirements/%`、`/%E0%A4%A`、`/REQ-1%zz` 均返回 `500 {"error":"URI malformed"}`——`requireRequirement`（`packages/server/src/index.ts:119`）的 `decodeURIComponent` 抛 `URIError`，落到兜底 catch 的 500。
