@@ -71,7 +71,7 @@ pnpm test    # 运行核心引擎与 Runtime 验证测试
 pnpm dev     # 启动 Kite macOS 桌面端（内置零 API Key Demo 模式，开箱即体验）
 ```
 
-打包 macOS `.dmg` 安装包：
+打包 macOS `.app` / `.dmg` / `.zip` 安装包（含国内镜像加速、免签名本地打包与排障说明，详见 [docs/BUILD_AND_PACKAGE.md](./docs/BUILD_AND_PACKAGE.md)）：
 ```bash
 pnpm dist:mac
 ```
