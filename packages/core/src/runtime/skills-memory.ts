@@ -90,3 +90,73 @@ export function appendProjectMemory(
   }
   return memPath;
 }
+
+export interface LoadedMcpServer {
+  name: string;
+  transport: 'stdio' | 'http';
+  command?: string;
+  args?: string[];
+  url?: string;
+  envKeys: string[];
+  sourceFile: string;
+}
+
+const MCP_CONFIG_FILES = ['.kite/mcp.json', '.mcp.json'];
+
+/**
+ * Auto-detects workspace MCP server configurations from `.kite/mcp.json` (priority)
+ * and `.mcp.json` (fallback). Never exposes raw env secret values.
+ */
+export function loadWorkspaceMcpServers(repoRoot: string): LoadedMcpServer[] {
+  const results: LoadedMcpServer[] = [];
+  const seen = new Set<string>();
+
+  for (const relPath of MCP_CONFIG_FILES) {
+    const absPath = path.join(repoRoot, relPath);
+    if (!fs.existsSync(absPath)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(absPath, 'utf-8')) as {
+        mcpServers?: Record<
+          string,
+          {
+            command?: string;
+            args?: unknown[];
+            url?: string;
+            env?: Record<string, unknown>;
+          }
+        >;
+      };
+      const servers = parsed?.mcpServers;
+      if (!servers || typeof servers !== 'object') continue;
+
+      for (const [name, cfg] of Object.entries(servers)) {
+        if (!name || seen.has(name) || !cfg || typeof cfg !== 'object') continue;
+        seen.add(name);
+        const envKeys =
+          cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env).sort() : [];
+        if (typeof cfg.url === 'string' && cfg.url.trim()) {
+          results.push({
+            name,
+            transport: 'http',
+            url: cfg.url.trim(),
+            envKeys,
+            sourceFile: relPath,
+          });
+        } else if (typeof cfg.command === 'string' && cfg.command.trim()) {
+          results.push({
+            name,
+            transport: 'stdio',
+            command: cfg.command.trim(),
+            args: Array.isArray(cfg.args) ? cfg.args.map(String) : [],
+            envKeys,
+            sourceFile: relPath,
+          });
+        }
+      }
+    } catch {
+      // ignore malformed JSON
+    }
+  }
+
+  return results.slice(0, 16);
+}

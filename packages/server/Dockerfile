@@ -8,4 +8,5 @@ RUN pnpm install --filter @relay-space/server... --frozen-lockfile || pnpm insta
 RUN pnpm --filter @relay-space/core build && pnpm --filter @relay-space/server build
 EXPOSE 7878
 ENV PORT=7878
+ENV KITE_HOST=0.0.0.0
 CMD ["node", "packages/server/dist/index.js"]

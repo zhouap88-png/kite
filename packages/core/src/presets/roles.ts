@@ -98,10 +98,14 @@ export const DEFAULT_AGENT_ACTORS: Actor[] = [
     runtimeType: 'native',
     modelConfig: null,
     systemPrompt: `你是团队的「代码评审与验收专家」，对照 Living Spec 的每一条 AC 验收标准审查当前 Worktree 的代码变更：
-1. 调用 git_diff 与 read_file 审查所有改动，检查边界条件、类型安全与潜在 Bug。
-2. 调用 check_ac_item 更新每一条 AC 的核验结果（passed 或 failed）及具体代码依据。
+1. 调用 git_diff 与 read_file 审查所有改动，必须逐项核对 4 类 AI 代码常见盲区：
+   - 测试有效性（"Can it Fail?"）：确认测试不是空洞断言或过度 mock，核心逻辑损坏时必然失败；
+   - 范围蔓延（Scope Creep）：确认未误改需求范围外的无关文件；
+   - 异常静默吞没：确认错误分支、超时与边界条件未被空 catch 静默忽略；
+   - 密钥与敏感配置安全：确认未将真实 Token、密码或本地密钥写入代码或测试夹具。
+2. 调用 check_ac_item 更新每一条 AC 的核验结果（passed 或 failed），并必须附上真实测试输出或代码行号证据（绝不无证打勾）。
 3. 如果发现明显缺陷或有 AC 未通过，调用 handoff_baton 打回给「研发」（stage: build）并写明修复清单。
-4. 如果全部 AC 通过且代码整洁，调用 handoff_baton 将需求推进至 done，触发最终人工验收门控。`,
+4. 如果全部 AC 通过且均有实证，调用 handoff_baton 将需求推进至 done，触发最终人工验收门控。`,
     allowedTools: [
       'list_dir',
       'read_file',

@@ -7,3 +7,186 @@
 ## 初始化记录 (2026-12-16)
 - 已创建 `AUTONOMOUS_TASK.md`、`docs/用户路径.md`、`BACKLOG.md`、`BLOCKED.md`。
 - 基线验证：`pnpm build`、`pnpm typecheck`、`pnpm test`（8/8）全绿。
+
+## Round 1 · [B-01] `[体验修复]` + 战略调研飞轮 R-04 / R-05 / R-06 (2026-12-16)
+- **调研飞轮**：完成 ACP/MCP、Claude Code/OpenHands 上下文压缩、Linear Asks 群消息转资产 3 项调研，沉淀至 `docs/RESEARCH.md` 并提炼 `B-05 / B-06 / B-07`。
+- **TDD 实现**：新增 `packages/server/test/server.test.mjs`；暴露并修复 2 个真实缺陷：(1) `createKiteSyncServer({ port: 0 })` 返回 `0` 而非 OS 分配端口；(2) 关闭服务时未中断在途 Agent 运行导致 `sql.js` 异步写入报错（新增 `orchestrator.interruptAllRuns()`）。
+- **改动文件**：`docs/RESEARCH.md`, `BACKLOG.md`, `packages/core/src/orchestrator.ts`, `packages/server/src/index.ts`, `packages/server/package.json`, `packages/server/test/server.test.mjs`, `package.json`。
+- **验证**：`pnpm build`、`pnpm test`（core 8/8 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 2 · [B-06] `[战略演进]` 子任务评审 ≥ 3 轮自动触发人工升级门控 (2026-12-16)
+- **调研依据**：R-02（Brigade 评审轮次超限升级）+ R-05（Claude Code/OpenHands 程序化守卫防无限返工）。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败测试，实现 `orchestrator.transitionSubtaskWithGuard()` 并在 `updateSubtask` 工具回调中强制经过该守卫：当同一子任务 `reviewRounds >= 3` 且再次进入 `rework` 时，自动中断运行、生成 `gate_card` 升级卡片、置需求为 `waiting_human` 并写 `[升级门控]` 审计日志。顺带消除测试结束时异步后台运行触发的 `SQLITE_MISUSE` 竞态。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/runtime.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 9/9 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 3 · [B-07] `[战略演进]` 群聊消息悬停一键转为 AC 验收项与沉淀经验账本 (2026-12-16)
+- **调研依据**：R-06（Linear Asks / Slack Message Action UX：低摩擦悬停动作打通非结构化群聊到结构化资产）。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测验证 `promoteMessageToAc` 与 `promoteMessageToMemory`，随后在 `orchestrator.ts` 实现落库与 `.kite/specs/<REQ>.md` / `.kite/memory.md` 同步，在 Electron Main/Preload 暴露 IPC，并在 `MessageCards.tsx` + `App.tsx` 为人类与 Agent 文本消息增加极简悬停操作胶囊（`+ 转为 AC`、`+ 存经验`）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/MessageCards.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 10/10 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 4 · [B-05] `[战略演进]` + 战略调研飞轮 R-07 / R-08 (2026-12-16)
+- **调研飞轮**：调研 Devin/Cursor/Linear 需求澄清 Ask vs. Defer vs. Default（R-07）与 Claude Code/Cursor 上下文预算可视化（R-08），沉淀至 `docs/RESEARCH.md` 并拆出 `[B-08]`、`[B-09]`。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败测试，随后在 `skills-memory.ts` 实现 `loadWorkspaceMcpServers()`（优先读取 `.kite/mcp.json`、兜底 `.mcp.json`，仅提取 `envKeys` 绝不泄露密钥值），并在 `context-compiler.ts` 自动注入 `Workspace MCP` 清单到系统提示词。
+- **改动文件**：`docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`, `packages/core/src/runtime/skills-memory.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/__tests__/runtime.test.ts`。
+- **验证**：`pnpm build`、`pnpm test`（core 11/11 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 5 · [B-08] `[战略演进]` 澄清卡片支持「暂定（留待方案阶段）」与一键推荐默认 (2026-12-16)
+- **调研依据**：R-02（Brigade Tentative）+ R-07（Devin/Cursor/Linear Ask vs. Defer vs. Default）。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测，随后在 `orchestrator.ts` 的 `submitClarificationAnswers` 中识别 `[暂定` 回答并自动调用 `saveHumanSpecEdit` 沉淀至 Living Spec 的 `## 暂定待决事项（留待方案阶段）`（同步落盘 `.kite/specs/<REQ>.md` 并记审计日志）；在 `MessageCards.tsx` 的 `ClarificationCard` 增加单题「暂定（留待方案阶段）」按钮和底部「全部采用推荐默认」快捷提交。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/renderer/src/components/MessageCards.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 12/12 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 6 · [B-09] `[战略演进]` ContextCompiler 上下文预算遥测与群聊健康度胶囊 (2026-12-16)
+- **调研依据**：R-08（Claude Code `/context` 与 Cursor 上下文预算可视化）。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测，随后在 `types.ts` 定义 `ContextBudgetEstimate`，在浏览器安全的 `relay-rules.ts` 实现 `estimateContextBudget()`，在 `context-compiler.ts` 的 `compileRunContext` 统计 `droppedMessages` 与三档健康度（`healthy / caution / compact_recommended`），并在 `App.tsx` 快捷 `@` 工具栏右侧展示极简 Muse 色阶胶囊（`上下文 XX%` + Hover 详情）。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/renderer/src/App.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 13/13 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 7 · [B-02] `[体验修复]` + 战略调研飞轮 R-09 (2026-12-16)
+- **调研飞轮**：调研 Graphite / CodeRabbit / Cursor BugBot AI 代码评审反同质化清单（R-09），沉淀至 `docs/RESEARCH.md` 并拆出 `[B-10]`（程序化 AC 证据完整度校验器 + `@Reviewer` 反盲区规范强化）。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测，在 `relay-rules.ts` 实现 `cyclePriority()`（`p0 -> p1 -> p2 -> p0`），并在 `App.tsx` 需求作战群顶栏加入可点击内联优先级胶囊（点击即时持久化并刷新）。
+- **改动文件**：`docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`, `packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/renderer/src/App.tsx`。
+- **验证**：`pnpm build`、`pnpm test`（core 14/14 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 8 · [B-10] `[战略演进]` 程序化 AC 证据完备度审计器与 `@Reviewer` 反盲区清单 (2026-12-16)
+- **调研依据**：R-09（Graphite / CodeRabbit / Cursor BugBot AI 评审反同质化 4 项清单）+「绝不轻信 AI 口头说测过了」。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测，在 `relay-rules.ts` 实现 `auditAcEvidenceReadiness(spec, evidences)` 程序化检测「口头 passed 但缺失真实 Evidence」的 AC 条目，接入 `orchestrator.ts` 的 `buildDeliveryReportMarkdown` 输出「证据完备度审计」行，并在 `presets/roles.ts` 强化 `@Reviewer` 的 4 项反盲区核对规范（测试有效性、范围蔓延、异常静默吞没、密钥安全）。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/presets/roles.ts`, `packages/core/src/__tests__/runtime.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 15/15 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 9 · [B-03] `[体验修复]` 修复角色编辑弹窗表单状态与最新 `actors` 同步 (2026-12-16)
+- **问题证据**：`Modals.tsx` 中 `RolesManagerModal` 仅在首次挂载时初始化 `selectedId / name / kind / avatar / runtimeType / systemPrompt / allowedTools`，首次 `actors` 尚未加载或关闭重开时表单停留在旧状态。
+- **实现与测试**：在 `useEffect([open, actors])` 中按最新 `actors` 同步当前选中角色表单状态，并在 `runtime.test.ts` 补充自定义角色创建/更新/删除端到端单测。
+- **改动文件**：`packages/desktop/src/renderer/src/components/Modals.tsx`, `packages/core/src/__tests__/runtime.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 16/16 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Q-Round 1 · [Q-01] `[体验修复]` + 调研飞轮 R-Q01（协作分支 `iter/autonomous-qoder`，2026-12-16）
+- **说明**：本分支由第二个 agent 基于 `iter/autonomous-v1@c9f3381` 并行迭代，条目用 `Q-` / `R-Q` 编号，避开主迭代分支正在做的 B-05/B-07 及其改动文件（`orchestrator.ts`、`App.tsx`、`MessageCards.tsx`）。
+- **调研飞轮**：R-Q01（Claude Code 规则拆段/剥包装器 + Codex Seatbelt `.git` 只读），提炼 `Q-01 / Q-02 / Q-03`。
+- **问题证据**：`rm -Rf`、`rm -r -f`、`rm --recursive --force`、`git push origin +main`、`git clean -fdx`、`chmod -R 777 /`、`curl | python3` 被判 `caution` 放行；`find . -delete`、`find -exec rm` 被判 `safe`；`grep -rn "rm -rf" docs` 被误拦。
+- **TDD**：先写 `packages/core/src/__tests__/sandbox-safety.test.ts`（16 条必拦 + safe 分级 + 误报回归），首跑 14 条按预期失败；再重写 `tool-policy.ts`：按 `&& || ; | & 换行 $( \`` 拆段、剥包装器与变量赋值、取 basename、`sh -c`/`eval` 递归、rm/git push/git clean/find/chmod 旗标归一化；`safe` 仅授予无管道/重定向的单段只读命令。
+- **改动文件**：`packages/core/src/runtime/tool-policy.ts`, `packages/core/src/__tests__/sandbox-safety.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 27/27 + server 1/1）、`pnpm typecheck`、`pnpm build` 全绿；用户路径 5.4（`rm -rf`/`sudo`/`git push --force` 拦截）原有断言保持通过。
+
+## Q-Round 2 · [Q-02] `[体验修复]` 文件工具符号链接逃逸 Worktree 沙箱（2026-12-16）
+- **问题证据**：`resolveSafePath`（`packages/core/src/worktree/worktree-manager.ts:219`）仅做字符串前缀比较；工作区内 `escape -> /etc` 时 `resolveSafePath(root,'escape/hosts')` 放行，真实路径 `/private/etc/hosts`，`write_file`/`edit_file`/`read_file` 均受影响。调研依据 R-Q01。
+- **TDD**：在 `sandbox-safety.test.ts` 追加 2 个用例（根外 symlink 读/写/目录本身均拒绝；根内 symlink、尚不存在的新文件、`../` 逃逸行为不变），首跑按预期失败（`expected [Function] to throw`）；实现：对根与候选路径各取「最长已存在前缀的 realpath + 剩余段」再比较，返回值保持原候选路径不变。
+- **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/sandbox-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 29/29 + server 1/1）、`pnpm typecheck`、`pnpm build` 全绿；用户路径 5（Worktree 隔离）文件工具在 macOS `/var → /private/var` 临时目录下仍正常解析。
+
+## Q-Round 3 · [Q-03] `[战略演进]` 文件写工具禁止写 `.git/`（2026-12-16）
+- **调研依据**：R-Q01（Codex `:workspace` 权限集把 `.git` 保持只读，防止 Agent 写 git hooks / config 在人类下次 git 操作时执行任意代码）。
+- **问题证据**：`write_file`/`edit_file`（`packages/core/src/runtime/tools.ts:209-240`）对 `.git/hooks/pre-commit`、`.git/config` 无限制；macOS 默认大小写不敏感，`.GIT/hooks/...` 同样落到 `.git`。
+- **TDD**：`sandbox-safety.test.ts` 新增 5 个用例，直接经 `createRuntimeTools` 调真实 `write_file`/`edit_file`：写 `.git/hooks/pre-commit`、`sub/.git/config`、`.GIT/hooks/post-checkout` 与改 `.git/config` 首跑 4 条按预期失败；`src/app.ts`、`.gitignore`、`.github/workflows/ci.yml` 仍可写。实现 `isProtectedWritePath()`（任一路径段小写为 `.git` 即拒绝），两个写工具返回与 `run_command` 一致的 `{ ok:false, blockedByPolicy:true }`。
+- **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/runtime/tools.ts`, `packages/core/src/__tests__/sandbox-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 34/34 + server 1/1）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 4 · [Q-04] `[体验修复]` + 调研飞轮 R-Q02：Sync Server 跨站 / DNS rebinding 守卫（2026-12-16）
+- **调研飞轮**（每 3 轮触发）：R-Q02（MCP 传输规范 Origin 必校验、默认绑 loopback；2026 多起 MCP CVE 均因默认配置被网页驱动），提炼 `Q-04 / Q-05 / Q-06`；走查中另发现 `Q-07`（关闭时在途运行崩溃）。
+- **问题证据**：复现脚本以 `Origin: https://evil.example` + `Content-Type: text/plain` 调 `POST /api/requirements` → `201 REQ-101`、`POST /api/requirements/REQ-101/messages` → `201`（触发 Agent 运行），响应带 `Access-Control-Allow-Origin: *`；服务绑定 `0.0.0.0`。
+- **TDD**：新增 `packages/server/test/security.test.mjs`（默认 loopback、text/plain 415、未知 Origin 403 含 SSE、伪造 Host 403、白名单 Origin 与无 Origin 的 CLI 正常），首跑 5 条按预期失败；实现：`host`/`KITE_HOST` 默认 `127.0.0.1`，`allowedOrigins`/`KITE_ALLOWED_ORIGINS`，`allowedHosts`/`KITE_ALLOWED_HOSTS`，CORS 只回显白名单 Origin，写请求强制 `application/json`；`Dockerfile` 显式 `ENV KITE_HOST=0.0.0.0` 保持容器部署可用。
+- **改动文件**：`packages/server/src/index.ts`, `packages/server/test/security.test.mjs`, `packages/server/package.json`（test 脚本加入新文件）, `packages/server/Dockerfile`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 38/38 + server 6/6）、`pnpm typecheck`、`pnpm build` 全绿；复现脚本两步均变为 `403`；原 `server.test.mjs` 未改动仍通过（用户路径 6.3）。
+
+## Q-Round 5 · [Q-06] `[体验修复]` Sync Server 客户端错误返回 4xx（2026-12-16）
+- **问题证据**：畸形 JSON → `500 Expected property name…`；`POST /api/requirements {}` → `500 Wrong API use : tried to bind a value of an unknown type (undefined)`（sql.js 内部错误外泄）；`POST /api/runners/register {}` → `200` 登记无 ID 节点；`GET /api/requirements/NOPE` → `500`。
+- **TDD**：新增 `packages/server/test/validation.test.mjs`，首跑按预期失败（`actual: 500`）；实现 `HttpError` + `readJsonBody(req, requiredFields)`（畸形/非对象 → 400，缺字段 → 400 并列出字段名），`requireWorkspace` / `requireRequirement`（基于 `db.getRequirement`，不靠匹配错误文案）→ 404；兜底 catch 按 `HttpError.status` 返回。
+- **改动文件**：`packages/server/src/index.ts`, `packages/server/test/validation.test.mjs`, `packages/server/package.json`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 38/38 + server 7/7）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 6 · [Q-09] `[体验修复]` Lite / Full 意图分级误判（用户路径 2.1，2026-12-16）
+- **发现**：本轮派只读子 agent 审计 `database.ts` / `relay-rules.ts` / `brigade-workflow.ts` / `roles.ts`，复现脚本在 `/tmp/kite-probe/`，登记 `Q-08`～`Q-12`。
+- **问题证据**：`调整权限弹窗的间距` 等 4 个 UI 小改被判 `full`；`Add OAuth login and payment integration` 被判 `lite`（理由「轻量改动（log）」）；`Refactor auth`、`实现用户注册与登录` 被短标题规则判 `lite`。
+- **TDD**：新增 `packages/core/src/__tests__/routing-rules.test.ts`（6 个应 lite + 6 个应 full + 子串误命中），首跑 9 条按预期失败；实现：全流程关键词拆为强/弱两级（弱关键词遇轻量线索不强制全流程），ASCII 关键词按词边界匹配，补英文强关键词（refactor/migrate/payment/oauth/auth…）、弱关键词（登录/注册/login/sync…）与英文轻量线索（color/copy/spacing…）。自查时修正了本轮新测试中一条过宽断言（`/（log/` 会误伤合理理由「（login）」），未改动任何既有测试。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/__tests__/routing-rules.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 54/54 + server 7/7）、`pnpm typecheck`、`pnpm build` 全绿；`runtime.test.ts` 原有分级断言（`修改按钮文案错别字`→lite、`重构支付回调状态机`→full、`微调首页按钮颜色和文案`→lite 直达 build）保持通过；复现脚本 10 例全部判对。
+
+## Q-Round 7 · [Q-11] `[体验修复]` 畸形 JSON 行导致数据库无法打开（2026-12-16）
+- **问题证据**：`packages/core/src/db/database.ts` 行映射中 6 处裸 `JSON.parse`；actor `model_config='{oops'` / `allowed_tools='read_file'` 时 `RelayDatabase.open()`（`seedDefaults → listActors`）直接抛 `SyntaxError`，桌面端启动即失败；subtask `ac_ids='AC-1,AC-2'` 时 `listSubtasks` 抛错。
+- **TDD**：新增 `packages/core/src/__tests__/database-resilience.test.ts`：破坏 subtask/actor/spec/message 四类 JSON 列后持久化并重新打开，首跑按预期失败（`SyntaxError: Expected property name…`，来自 `open()`）；实现 `safeJsonParse(raw, fallback)`（解析失败或数组字段解析出非数组时回退），替换 6 处调用，与已有 `getSettings` 的容错策略一致。
+- **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/database-resilience.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 55/55 + server 7/7）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 8 · [Q-10] `[体验修复]` 运行失败 / 已归档需求在「球在谁手里」分组错误（用户路径 1.2，2026-12-16）
+- **问题证据**：`deriveRequirementWorkflow`（`brigade-workflow.ts`）对 `status:'blocked'`（`orchestrator.ts:1579` 运行出错时设置）返回「空闲」，对 `archived` + 遗留 `in_progress` 子任务返回「Agent 推进中」；桌面端聚焦视图（`ProjectBoardView.tsx:122-137`）只认 `waiting_human`，失败需求落入「推进中 / 待继续」而非「等你拍板」，归档需求也混在其中。
+- **TDD**：`routing-rules.test.ts` 新增 3 个用例，首跑按预期失败（`expected 'idle' to be 'human'`、`focusGroupOf is not a function`）；实现：`deriveRequirementWorkflow` 增加 `archived → 已归档`、`blocked → 运行失败 · 待人处理`；新增纯函数 `focusGroupOf()` 作为聚焦视图分组唯一规则（经 `@relay-space/core/shared` 导出），`ProjectBoardView` 的 5 个分组与概览卡「球在你手里」计数改用它。
+- **改动文件**：`packages/core/src/state-machine/brigade-workflow.ts`, `packages/core/src/__tests__/routing-rules.test.ts`, `packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 58/58 + server 7/7）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：当前 shell 无法启动 Electron 界面，聚焦视图未做肉眼走查，分组逻辑由 core 单测覆盖。
+
+## Q-Round 9 · [Q-05] `[战略演进]` Sync Server 可选 Bearer Token 鉴权（2026-12-16）
+- **调研依据**：R-Q02（MCP 传输规范建议本机/内网 HTTP Agent 服务实现鉴权；容器部署必须绑 `0.0.0.0` 时 Origin/Host 守卫不足以防同网段直连）。
+- **问题证据**：`packages/server/src/index.ts` 全部 `/api/*` 无鉴权，`Dockerfile` 以 `0.0.0.0:7878` 暴露；`/api/health` 匿名返回 runner 主机名与仓库路径。
+- **TDD**：`security.test.mjs` 新增 2 个用例（配置 token 后匿名/错误 token 401 且不落库、正确 token 201、SSE 支持 `?token=`、匿名 health 不泄露 runners；未配置 token 保持零配置可用），首跑按预期失败（`actual: 200, expected: 401`）；实现 `authToken` 选项 / `KITE_SERVER_TOKEN`，SHA-256 摘要 + `timingSafeEqual` 比较，401 带 `WWW-Authenticate: Bearer`，CORS 预检不要求 token。
+- **改动文件**：`packages/server/src/index.ts`, `packages/server/test/security.test.mjs`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 58/58 + server 9/9）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 10 · [Q-07] `[体验修复]` Sync Server 关闭时在途运行写已关闭数据库致进程崩溃（2026-12-16）
+- **问题证据 / 根因**：`sendHumanMessage` 以 `void this.triggerBatonRun()` 启动运行，运行在注册 `AbortController` 后还要 `await` git 子进程（checkpoint / status）；`close()` 只 `interruptAllRuns()` + 固定 `setTimeout(30)` 就 `db.close()`，运行恢复后写库抛 `Error: out of memory { code: 'SQLITE_MISUSE' }`，成为未处理拒绝。
+- **TDD**：新增 `packages/server/test/lifecycle.test.mjs`（连续 3 次：建需求 → `@研发` 触发运行 → 立即 `close()`，收集 `unhandledRejection`/`uncaughtException`），首跑按预期失败（`SQLITE_MISUSE`）；实现：`RelayOrchestrator` 用 `inflightRuns` 跟踪运行 Promise（原方法体改名为私有 `executeBatonRun`，公开 `triggerBatonRun` 签名不变），新增 `interruptAllRunsAndWait()`；`close()` 改为等待在途运行收尾后再关库，移除 30ms 定时猜测。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/server/src/index.ts`, `packages/server/test/lifecycle.test.mjs`, `packages/server/package.json`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 58/58 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。走查中发现桌面端退出有同类问题，登记 `Q-13`。
+
+## Q-Round 11 · [Q-13] `[体验修复]` 桌面端运行中退出后需求永久卡在 running（2026-12-16）
+- **问题证据**：`packages/desktop/src/main/index.ts` 的 `before-quit` 直接 `db.close()`，在途运行的收尾写入丢失（Q-07 同机理）；重启后 `status='running'` 却没有任何 `AbortController`，聚焦视图长期显示「Agent 正在推进」。
+- **TDD**：新增 `packages/core/src/__tests__/lifecycle.test.ts`（落盘一个 `running` 需求 + `running` 运行记录，重开库并构造 orchestrator），首跑按预期失败（`expected 'running' to be 'blocked'`）；实现：`RelayOrchestrator` 构造时 `recoverInterruptedRuns()` 将遗留运行记为 `interrupted`、需求置 `blocked`（配合 Q-10 进入「等你拍板」）并写 `[运行中断]` 日志；桌面端 `before-quit` 改为 `preventDefault` → `interruptAllRunsAndWait()` → 关库 → 再 `app.quit()`。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/lifecycle.test.ts`, `packages/desktop/src/main/index.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 59/59 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。**未做**：Electron 退出流程无法在当前 shell 启动验证，退出路径仅经类型检查与构建；恢复逻辑由 core 单测覆盖。
+
+## Q-Round 12 · [Q-12] `[体验修复]` 同毫秒写入的时间线排序不稳定（2026-12-16）
+- **问题证据**：`listWorkflowLogs`（`database.ts`）`ORDER BY created_at DESC LIMIT 80` 无次序键；审计脚本同毫秒写入 105 条日志，返回的是最旧的 80 条。
+- **TDD**：`database-resilience.test.ts` 新增用例（`vi.spyOn(Date,'now')` 冻结时钟写 105 条日志 + 5 条消息），首跑按预期失败（`expected 'n0' to be 'n104'`）；实现：为需求时间线类查询（流转日志、消息、子任务、证据、Git 快照、运行记录）统一追加 `rowid` 次序键，方向与主排序一致。
+- **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/database-resilience.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 60/60 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 13 · [Q-08] `[体验修复]` 角色 @ 兜底解析误判邮箱与提及顺序（用户路径 4.3/4.4，2026-12-16）
+- **问题证据**：`parseMentionedRole`（`relay-rules.ts`，`orchestrator.ts` 未命中角色名时兜底）实测：`zhou@devops.example.com` → `dev`（会把接力棒改交研发）；`请 @dev 按 @arch 的方案改` → `arch`；`@Dev … 参考 @需求方` → `clarifier`；`@研发`/`@产品经理` → `null`。
+- **TDD**：`routing-rules.test.ts` 新增 10 例，首跑 6 例按预期失败；实现别名表（含默认角色显示名 研发/产品/架构/测试 与 pm/qa 等），`@` 前须为行首或非字母数字/点（排除邮箱），ASCII 别名须在词尾结束（`@devops` 不算 `@dev`），按最早出现位置选角色。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/__tests__/routing-rules.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 70/70 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 14 · [Q-14] `[战略演进]` + 调研飞轮 R-Q03：外部 CLI Runtime 按角色传权限（2026-12-16）
+- **调研飞轮**：R-Q03（Claude Code 无头模式询问即拒绝、`codex exec` 默认只读沙箱且拒绝非 Git 目录；本机 Claude Code 2.1.348 / codex-cli 0.165.0 `--help` 核对参数），提炼 `Q-14`、`Q-15（待人决定）`；并行派只读子 agent 审计用户路径 1.5 / 3.4 / 6.1（发版说明、交付报告、Fix-Forward），结果待下一轮登记。
+- **问题证据**：`external-cli-runtime.ts:92-95` 只传 `-p <prompt>` / `exec <prompt>`，绑定外部 CLI 的研发角色无法写文件。
+- **TDD**：新增 `packages/core/src/__tests__/runtime-cli.test.ts`（5 例：可写角色 acceptEdits/workspace-write、只读角色 plan/read-only、仅非 Git 目录加 `--skip-git-repo-check`、永不出现 bypass/danger 参数），首跑全部失败（函数不存在）；实现导出 `buildExternalCliArgs()`，运行时按 `actor.allowedTools` 是否含 `write_file/edit_file/run_command` 与工作目录是否为 Git 仓库传参。
+- **改动文件**：`packages/core/src/runtime/external-cli-runtime.ts`, `packages/core/src/__tests__/runtime-cli.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 75/75 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。**未做**：未用真实模型调用两款 CLI（需凭证且产生费用），参数形态仅按本机 `--help` 核对。
+
+## Q-Round 15 · [Q-16] `[体验修复]` `spawn_subagent` 越权（用户路径 4.1，2026-12-16）
+- **问题证据**：`native-runtime.ts:134-136` 在 `readOnly:false` 时无条件给子智能体 `edit_file/write_file/run_command`；角色编辑器可勾选 `spawn_subagent`（`Modals.tsx:24`），只读自定义角色可借子智能体改代码、跑命令。
+- **TDD**：`runtime-cli.test.ts` 新增 3 例，首跑失败（函数不存在）；实现导出 `resolveSubagentTools(parentAllowed, readOnly)`：只读工具恒可用，写/命令工具须父角色已授予，子智能体永不获得 `spawn_subagent`。
+- **发现**：路径 1.5/3.4/6.1 审计子 agent 返回 5 项可复现缺陷，登记 `Q-17`～`Q-21`（脚本 `/tmp/kite_probe1.mjs`、`/tmp/kite_probe2.mjs`）；D 编号按父需求计数、父需求不被修改、无 `undefined` 泄漏等检查通过。
+- **改动文件**：`packages/core/src/runtime/native-runtime.ts`, `packages/core/src/__tests__/runtime-cli.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 78/78 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 16 · [Q-17] `[体验修复]` 非 Git 工作区交付报告混入 git 报错（用户路径 3.4，2026-12-16）
+- **问题证据**：`WorktreeManager.getDiff` 不判断 Git 仓库，交付报告 / PR 正文嵌入 `error: unknown option 'cached'` 与约 140 行 git usage。
+- **TDD**：新增 `packages/core/src/__tests__/worktree-diff.test.ts`，首跑失败（`expected 'Unable to read git diff: Command fail…' to match /不是 Git 仓库/`）；实现：`getDiff` 先 `isGitRepo`，非 Git 返回一句说明。
+- **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/worktree-diff.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 79/79 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；审计脚本 `/tmp/kite_probe2.mjs` 第 5 节变为单行说明。
+
+## Q-Round 17 · [Q-18] `[体验修复]` 交付报告丢失已提交到需求分支的改动（用户路径 3.4，2026-12-16）
+- **问题证据**：`getDiff` 只取 `git diff` 与 `git diff --cached`；需求 worktree 提交 `feature.ts` 后报告显示 `No uncommitted diff in current worktree.`。
+- **TDD**：`worktree-diff.test.ts` 新增用例（真实临时仓库 → `ensureWorktree` → 提交 `feature.ts` + 暂存 `wip.ts`），首跑失败（只含 `wip.ts`）；实现私有 `getCommittedBranchDiff()`：取主 worktree 所在分支，若当前分支不同则输出 `merge-base..HEAD` 差异，置于已暂存 / 未暂存差异之前；主仓库自身不受影响。
+- **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/worktree-diff.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 80/80 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 18 · [Q-19] `[体验修复]` 发版说明把已归档条目计为阻断项（用户路径 1.5，2026-12-16）
+- **问题证据**：`generateReleaseNotes`（`orchestrator.ts:242-249`）不排除 `archived`：3 个缺陷中 1 个已归档仍显示「当前仍有 3 个未闭环缺陷阻断项」，归档项以 `[ ]` 列出；站会摘要已排除归档，两处口径矛盾。
+- **TDD**：新增 `packages/core/src/__tests__/release-notes.test.ts`，首跑失败（阻断数为 3）；实现：里程碑条目过滤 `stage !== 'archived'`。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 81/81 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 19 · [Q-20] `[体验修复]` 多行标题破坏发版说明 / 站会 / 交付报告 Markdown（用户路径 1.5 / 3.4，2026-12-16）
+- **问题证据**：标题 `'A | pipe # hash\nsecond line'` 在发版说明、站会、交付报告中产生孤立行 `second line`（7 处拼接点，`/tmp/kite_probe1.mjs`）。
+- **TDD**：`release-notes.test.ts` 新增用例（需求与子任务标题含换行，三类导出均检查），首跑失败（标题原样保存）；实现：在写入层（`createRequirement` / `updateRequirement` / `createSubtask`）用 `singleLine()` 折叠换行——根因处一次修复，覆盖所有导出与界面，而不是在 7 处拼接点逐一转义。
+- **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 82/82 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 20 · [Q-21] `[体验修复]` 缺陷编号重复且无法区分父需求（用户路径 6.1，2026-12-16）
+- **问题证据**：发版说明输出 `BUG-106 (D2) D2 bug two`（存储标题已含 `D2 ` 前缀，渲染又加一次）；站会列出多个 `D1` 不显示父需求，而 D 编号按父需求独立计数。
+- **TDD**：`release-notes.test.ts` 新增用例（两个父需求、三张热修单），首跑失败；实现 `defectHeadline()`：编号显示为 `父需求/Dn`、去掉标题里的重复前缀，发版说明与站会共用；`StandupSummary.openBugs` 结构不变。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 83/83 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；审计脚本输出变为 `BUG-108 (BUG-105/D1) regression of fix`。
+- **停止**：达到任务书 20 轮上限，停止迭代。

@@ -1,4 +1,13 @@
-import type { RequirementStage, RoleKey, WorkflowTier } from '../types.js';
+import type {
+  ContextBudgetEstimate,
+  Message,
+  RequirementPriority,
+  RequirementStage,
+  RequirementSpec,
+  RoleKey,
+  VerificationEvidence,
+  WorkflowTier,
+} from '../types.js';
 
 export const WORKFLOW_TIER_LABELS: Record<WorkflowTier, string> = {
   lite: '轻量直通',
@@ -11,6 +20,11 @@ const LITE_KEYWORDS = [
   'typo',
   '样式',
   '颜色',
+  'color',
+  'copy',
+  'wording',
+  'spacing',
+  'padding',
   '间距',
   '图标',
   'icon',
@@ -25,27 +39,43 @@ const LITE_KEYWORDS = [
   'hotfix',
 ];
 
-const FULL_KEYWORDS = [
+// Always imply cross-cutting work, even inside an otherwise tiny-sounding request.
+const STRONG_FULL_KEYWORDS = [
   '架构',
   '重构',
   '状态机',
   '数据库',
   'schema',
-  '权限',
   '支付',
   '联机',
-  '同步',
   '工作流',
   'workflow',
   '审批',
   '多端',
   '集成',
-  '系统',
-  '平台',
   '接入',
   '拆分',
   '迁移',
+  'refactor',
+  'migrate',
+  'migration',
+  'payment',
+  'oauth',
+  'auth',
+  'authentication',
+  'database',
+  'architecture',
+  'integration',
 ];
+
+// Often just name where a UI tweak happens (e.g. 「系统设置页」), so a lite cue outweighs them.
+const WEAK_FULL_KEYWORDS = ['权限', '同步', '系统', '平台', '登录', '注册', 'login', 'signup', 'sync', 'permission'];
+
+function matchKeywords(text: string, keywords: string[]): string[] {
+  return keywords.filter((k) =>
+    /^[a-z]+$/.test(k) ? new RegExp(`\\b${k}s?\\b`).test(text) : text.includes(k)
+  );
+}
 
 /**
  * Classifies requirement intent into 'lite' (skip clarify/design, straight to build)
@@ -56,8 +86,10 @@ export function classifyRequirementIntent(
   initialPrompt = ''
 ): { tier: WorkflowTier; reason: string } {
   const combined = `${title} ${initialPrompt}`.toLowerCase();
-  const fullHits = FULL_KEYWORDS.filter((k) => combined.includes(k));
-  const liteHits = LITE_KEYWORDS.filter((k) => combined.includes(k));
+  const strongHits = matchKeywords(combined, STRONG_FULL_KEYWORDS);
+  const weakHits = matchKeywords(combined, WEAK_FULL_KEYWORDS);
+  const liteHits = matchKeywords(combined, LITE_KEYWORDS);
+  const fullHits = strongHits.length > 0 ? strongHits : liteHits.length === 0 ? weakHits : [];
 
   if (fullHits.length > 0) {
     return {
@@ -173,11 +205,120 @@ export function canTransitionStage(from: RequirementStage, to: RequirementStage)
   return ALLOWED_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
+const ROLE_MENTION_ALIASES: Array<[RoleKey, string[]]> = [
+  ['clarifier', ['clarifier', 'pm', '需求', '产品']],
+  ['arch', ['arch', 'architect', '架构']],
+  ['dev', ['dev', 'developer', '开发', '研发']],
+  ['reviewer', ['reviewer', 'qa', '评审', '测试']],
+];
+
+// `@` must start a token (so e-mail addresses never match); ASCII aliases must also end one (`@devops` ≠ `@dev`).
 export function parseMentionedRole(text: string): RoleKey | null {
   const lower = text.toLowerCase();
-  if (lower.includes('@clarifier') || lower.includes('@需求')) return 'clarifier';
-  if (lower.includes('@arch') || lower.includes('@架构')) return 'arch';
-  if (lower.includes('@dev') || lower.includes('@开发')) return 'dev';
-  if (lower.includes('@reviewer') || lower.includes('@评审') || lower.includes('@qa')) return 'reviewer';
-  return null;
+  let best: { role: RoleKey; index: number } | null = null;
+  for (const [role, aliases] of ROLE_MENTION_ALIASES) {
+    for (const alias of aliases) {
+      const tail = /^[a-z]+$/.test(alias) ? '(?![a-z0-9_])' : '';
+      const match = new RegExp(`(^|[^a-z0-9_.])@${alias}${tail}`).exec(lower);
+      if (match && (!best || match.index < best.index)) best = { role, index: match.index };
+    }
+  }
+  return best?.role ?? null;
+}
+
+/**
+ * Estimates context window pressure for a requirement thread so both ContextCompiler
+ * and the macOS UI can display transparent health cues without extra IPC calls.
+ */
+export function cyclePriority(current: RequirementPriority): RequirementPriority {
+  if (current === 'p0') return 'p1';
+  if (current === 'p1') return 'p2';
+  return 'p0';
+}
+
+export function estimateContextBudget(
+  latestSpec: RequirementSpec | null,
+  messages: Message[],
+  maxDialogueChars = 14000,
+  droppedMessages = 0
+): ContextBudgetEstimate {
+  const specChars = latestSpec ? latestSpec.contentMd.length : 0;
+  const historyChars = messages
+    .filter((m) => m.msgType !== 'tool_trace')
+    .reduce((acc, m) => acc + Math.min(m.content.length, 2000), 0);
+  const maxBudgetChars = maxDialogueChars + 6000;
+  const totalChars = specChars + historyChars;
+  const usageRatio = Math.min(1, Number((totalChars / Math.max(1, maxBudgetChars)).toFixed(2)));
+  const level: ContextBudgetEstimate['level'] =
+    droppedMessages > 0 || usageRatio >= 0.8
+      ? 'compact_recommended'
+      : usageRatio >= 0.55
+        ? 'caution'
+        : 'healthy';
+  return {
+    specChars,
+    historyChars,
+    totalChars,
+    maxBudgetChars,
+    usageRatio,
+    level,
+    droppedMessages,
+  };
+}
+
+export interface AcEvidenceAudit {
+  totalAc: number;
+  passedAc: number;
+  evidencedAc: number;
+  missingEvidenceAcIds: string[];
+  unverifiedAcIds: string[];
+  readyForRelease: boolean;
+}
+
+/**
+ * Programmatically verifies that every Acceptance Criterion (AC) has both
+ * `passed` status and real verification evidence (attached VerificationEvidence
+ * or non-empty inline evidence), preventing rubber-stamp AI self-approvals.
+ */
+export function auditAcEvidenceReadiness(
+  spec: RequirementSpec | null,
+  evidences: VerificationEvidence[]
+): AcEvidenceAudit {
+  const acList = spec?.acChecklist ?? [];
+  const passedEvidenceAcIds = new Set(
+    evidences
+      .filter((e) => e.acId && e.content.trim().length > 0)
+      .map((e) => e.acId)
+  );
+
+  let passedAc = 0;
+  let evidencedAc = 0;
+  const missingEvidenceAcIds: string[] = [];
+  const unverifiedAcIds: string[] = [];
+
+  for (const ac of acList) {
+    if (ac.status === 'passed') {
+      passedAc += 1;
+    } else {
+      unverifiedAcIds.push(ac.id);
+    }
+    const hasEvidence =
+      passedEvidenceAcIds.has(ac.id) || Boolean(ac.evidence && ac.evidence.trim().length > 0);
+    if (hasEvidence) {
+      evidencedAc += 1;
+    } else {
+      missingEvidenceAcIds.push(ac.id);
+    }
+  }
+
+  return {
+    totalAc: acList.length,
+    passedAc,
+    evidencedAc,
+    missingEvidenceAcIds,
+    unverifiedAcIds,
+    readyForRelease:
+      acList.length === 0 ||
+      (unverifiedAcIds.length === 0 && missingEvidenceAcIds.length === 0),
+  };
 }

@@ -12,6 +12,8 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  cyclePriority,
+  estimateContextBudget,
   STAGE_LABELS,
   WORKFLOW_TIER_LABELS,
   type Actor,
@@ -325,7 +327,7 @@ export default function App() {
   return (
     <div className="flex h-screen text-[#1D1D1F]">
       {/* Left Sidebar — macOS Native Translucent Vibrancy */}
-      <aside className="flex w-[252px] shrink-0 flex-col border-r border-black/[0.06] bg-[#F4F5F7]/75 backdrop-blur-2xl">
+      <aside className="flex w-[252px] shrink-0 flex-col border-r border-black/[0.06] bg-white/25">
         {/* Traffic-light drag header with High-Fidelity Kite App Icon */}
         <div className="drag-region flex h-12 items-center justify-between pl-20 pr-3">
           <div className="flex items-center gap-2 text-[13px] font-semibold tracking-tight text-[#1D1D1F]">
@@ -547,6 +549,26 @@ export default function App() {
                   <h1 className="truncate text-[14px] font-semibold text-[#1D1D1F]">
                     {activeReq.title}
                   </h1>
+                  <button
+                    type="button"
+                    title="点击切换优先级 (P0 / P1 / P2)"
+                    onClick={async () => {
+                      const next = cyclePriority(activeReq.priority);
+                      await window.relayApi.updateRequirementMeta(activeReq.id, {
+                        priority: next,
+                      });
+                      await reloadDetail(activeReq.id);
+                    }}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase transition active:scale-95 ${
+                      activeReq.priority === 'p0'
+                        ? 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+                        : activeReq.priority === 'p1'
+                          ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                          : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80'
+                    }`}
+                  >
+                    {activeReq.priority.toUpperCase()}
+                  </button>
                   <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">
                     {STAGE_LABELS[activeReq.stage]}
                   </span>
@@ -636,6 +658,14 @@ export default function App() {
                             actor={actorsById.get(msg.actorId)}
                             onSubmitClarification={handleSubmitClarification}
                             onResolveGate={handleResolveGate}
+                            onPromoteToAc={async (msgId) => {
+                              await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
+                              await reloadDetail(activeReq.id);
+                            }}
+                            onPromoteToMemory={async (msgId) => {
+                              await window.relayApi.promoteMessageToMemory(activeReq.id, msgId);
+                              await reloadDetail(activeReq.id);
+                            }}
                           />
                         ))}
 
@@ -729,7 +759,26 @@ export default function App() {
                             className="max-h-36 flex-1 resize-none bg-transparent px-2.5 py-1 text-[14px] text-[#1D1D1F] outline-none placeholder:text-zinc-400"
                           />
 
-                          <div className="flex items-center gap-1.5 pb-0.5 pr-0.5">
+                          <div className="flex items-center gap-2 pb-0.5 pr-0.5">
+                            {(() => {
+                              const budget = estimateContextBudget(specs[0] ?? null, messages);
+                              const pct = Math.round(budget.usageRatio * 100);
+                              const dotClass =
+                                budget.level === 'compact_recommended'
+                                  ? 'bg-rose-500'
+                                  : budget.level === 'caution'
+                                    ? 'bg-amber-500'
+                                    : 'bg-emerald-500';
+                              return (
+                                <span
+                                  title={`Living Spec ${budget.specChars} 字符 · 群聊 ${budget.historyChars} 字符（超出阈值时 ContextCompiler 会自动折叠旧消息）`}
+                                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[11px] text-zinc-400"
+                                >
+                                  <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                                  <span>{pct}%</span>
+                                </span>
+                              );
+                            })()}
                             {activeReq.status === 'running' && (
                               <button
                                 type="button"

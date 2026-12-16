@@ -7,11 +7,12 @@ export interface CommandPolicyResult {
 }
 
 const DANGEROUS_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
-  { pattern: /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f|\brm\s+-[a-zA-Z]*f[a-zA-Z]*r/, reason: '递归强制删除文件 (rm -rf)' },
   { pattern: /\bsudo\b/, reason: '提权执行 (sudo)' },
-  { pattern: /\bgit\s+push\b.*(--force|-f\b)/, reason: '强制推送远程分支 (git push --force)' },
   { pattern: /\bgit\s+reset\s+--hard\b/, reason: '硬重置工作区丢弃改动 (git reset --hard)' },
-  { pattern: /\b(curl|wget)\b.*\|\s*(sh|bash|zsh)\b/, reason: '管道执行远程脚本 (curl | sh)' },
+  {
+    pattern: /\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(sh|bash|zsh|python[0-9.]*|node|perl|ruby)\b/,
+    reason: '管道执行远程脚本 (curl | sh)',
+  },
   { pattern: /\b(mkfs|dd\s+if=|shutdown|reboot|killall)\b/, reason: '高危系统级命令' },
   { pattern: />\s*\/(etc|usr|System|bin)\//, reason: '尝试写入系统受保护目录' },
 ];
@@ -40,6 +41,88 @@ const SAFE_PREFIXES = [
   'tsc',
 ];
 
+const SEGMENT_SEPARATOR = /&&|\|\||\$\(|[;|&\n`()]/;
+const WRAPPERS = new Set(['timeout', 'nice', 'nohup', 'command', 'builtin', 'exec', 'env', 'xargs', 'time', 'stdbuf', 'noglob']);
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'eval']);
+const FIND_EXEC_FLAGS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+
+const hasShortFlag = (args: string[], letters: RegExp) =>
+  args.some((a) => /^-[a-zA-Z]+$/.test(a) && letters.test(a.slice(1)));
+
+function stripWrappers(tokens: string[]): string[] {
+  let i = 0;
+  while (i < tokens.length) {
+    const tok = tokens[i];
+    const base = tok.split('/').pop() ?? tok;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok) || /^-/.test(tok) || /^\d+[smhd]?$/.test(tok)) {
+      i += 1;
+    } else if (WRAPPERS.has(base)) {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return tokens.slice(i);
+}
+
+function gitSubcommand(args: string[]): { sub: string; rest: string[] } {
+  let i = 0;
+  while (i < args.length && args[i].startsWith('-')) {
+    i += args[i] === '-C' || args[i] === '-c' ? 2 : 1;
+  }
+  return { sub: args[i] ?? '', rest: args.slice(i + 1) };
+}
+
+function evaluateSegment(segment: string, depth = 0): string | null {
+  const tokens = stripWrappers(segment.replace(/["']/g, ' ').split(/\s+/).filter(Boolean));
+  if (tokens.length === 0) return null;
+  const cmd = tokens[0].split('/').pop() ?? tokens[0];
+  const args = tokens.slice(1);
+
+  if (SHELLS.has(cmd) && depth < 3) {
+    const payload = cmd === 'eval' ? args : args.slice(args.indexOf('-c') + 1);
+    if (cmd === 'eval' || args.includes('-c')) return evaluateSegment(payload.join(' '), depth + 1);
+  }
+  if (cmd === 'sudo' || cmd === 'su' || cmd === 'doas') return '提权执行 (sudo)';
+  if (cmd === 'rm') {
+    const recursive = args.includes('--recursive') || hasShortFlag(args, /[rR]/);
+    const force = args.includes('--force') || hasShortFlag(args, /f/);
+    if (recursive && force) return '递归强制删除文件 (rm -rf)';
+  }
+  if (cmd === 'git') {
+    const { sub, rest } = gitSubcommand(args);
+    if (sub === 'push' && rest.some((a) => a.startsWith('--force') || a === '--mirror' || a.startsWith('+') || (/^-[a-zA-Z]+$/.test(a) && a.includes('f')))) {
+      return '强制推送远程分支 (git push --force)';
+    }
+    if (sub === 'clean' && (rest.includes('--force') || hasShortFlag(rest, /f/))) {
+      return '清除未跟踪文件 (git clean -f)';
+    }
+    if (sub === 'reset' && rest.includes('--hard')) return '硬重置工作区丢弃改动 (git reset --hard)';
+  }
+  if (cmd === 'find') {
+    if (args.includes('-delete')) return '批量删除文件 (find -delete)';
+    const execIdx = args.findIndex((a) => FIND_EXEC_FLAGS.has(a));
+    if (execIdx >= 0) {
+      const execCmd = (args[execIdx + 1] ?? '').split('/').pop();
+      if (execCmd === 'rm' || execCmd === 'shred' || execCmd === 'unlink') return '批量删除文件 (find -exec rm)';
+      const inner = evaluateSegment(args.slice(execIdx + 1).join(' '), depth + 1);
+      if (inner) return inner;
+    }
+  }
+  if ((cmd === 'chmod' || cmd === 'chown') && hasShortFlag(args, /R/)) {
+    if (args.some((a) => ['/', '/*', '~', '~/', '777', 'a+rwx'].includes(a))) return '递归修改系统级权限 (chmod -R)';
+  }
+  return null;
+}
+
+function isSafeReadOnly(trimmed: string): boolean {
+  if (/[;&|<>`\n]|\$\(/.test(trimmed)) return false;
+  const lower = trimmed.toLowerCase();
+  if (!SAFE_PREFIXES.some((prefix) => lower === prefix || lower.startsWith(`${prefix} `))) return false;
+  if (lower.startsWith('find ') && /\s-(exec|execdir|ok|okdir|delete|fprint\w*|fls)\b/.test(lower)) return false;
+  return true;
+}
+
 /**
  * Classifies a shell command into safe / caution / dangerous.
  * Dangerous commands are blocked by default to protect the host machine.
@@ -50,18 +133,22 @@ export function evaluateCommandPolicy(command: string): CommandPolicyResult {
     return { level: 'dangerous', allowed: false, reason: '空命令' };
   }
 
+  const block = (reason: string): CommandPolicyResult => ({
+    level: 'dangerous',
+    allowed: false,
+    reason: `已拦截高危命令：${reason}。如确需执行，请由人类在终端确认。`,
+  });
+
   for (const rule of DANGEROUS_PATTERNS) {
-    if (rule.pattern.test(trimmed)) {
-      return {
-        level: 'dangerous',
-        allowed: false,
-        reason: `已拦截高危命令：${rule.reason}。如确需执行，请由人类在终端确认。`,
-      };
-    }
+    if (rule.pattern.test(trimmed)) return block(rule.reason);
   }
 
-  const lower = trimmed.toLowerCase();
-  if (SAFE_PREFIXES.some((prefix) => lower === prefix || lower.startsWith(`${prefix} `))) {
+  for (const segment of trimmed.split(SEGMENT_SEPARATOR)) {
+    const reason = evaluateSegment(segment);
+    if (reason) return block(reason);
+  }
+
+  if (isSafeReadOnly(trimmed)) {
     return { level: 'safe', allowed: true };
   }
 

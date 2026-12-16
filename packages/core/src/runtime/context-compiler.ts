@@ -8,8 +8,12 @@ import type {
   RequirementSpec,
   Workspace,
 } from '../types.js';
-import { STAGE_LABELS } from '../state-machine/relay-rules.js';
-import { loadProjectMemory, loadWorkspaceSkills } from './skills-memory.js';
+import { estimateContextBudget, STAGE_LABELS } from '../state-machine/relay-rules.js';
+import {
+  loadProjectMemory,
+  loadWorkspaceMcpServers,
+  loadWorkspaceSkills,
+} from './skills-memory.js';
 
 /**
  * Compiles a clean, token-budgeted prompt context for an Agent run:
@@ -67,10 +71,15 @@ export function compileRunContext(params: {
   // Token-budget compaction from newest back to oldest
   const compacted: CompiledRunContext['recentMessages'] = [];
   let charBudget = maxDialogueChars;
+  let droppedMessages = Math.max(
+    0,
+    allMessages.filter((m) => m.msgType !== 'tool_trace').length - candidates.length
+  );
   for (let i = candidates.length - 1; i >= 0; i--) {
     const item = candidates[i];
     const size = item.content.length + (item.payload ? JSON.stringify(item.payload).length : 0);
     if (compacted.length > 0 && charBudget - size < 0) {
+      droppedMessages += i + 1;
       compacted.unshift({
         actorName: 'System',
         actorKind: 'agent',
@@ -84,6 +93,8 @@ export function compileRunContext(params: {
     compacted.unshift(item);
   }
 
+  const budget = estimateContextBudget(latestSpec, allMessages, maxDialogueChars, droppedMessages);
+
   return {
     requirement,
     workspace,
@@ -93,6 +104,7 @@ export function compileRunContext(params: {
     recentMessages: compacted,
     worktreeStatusSummary,
     settings,
+    budget,
   };
 }
 
@@ -170,6 +182,20 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
   const memory = loadProjectMemory(ctx.workspace.repoPath);
   if (memory) {
     sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
+  }
+
+  // Inject auto-detected Workspace MCP Servers (`.kite/mcp.json` / `.mcp.json`)
+  const mcpServers = loadWorkspaceMcpServers(ctx.workspace.repoPath);
+  if (mcpServers.length > 0) {
+    const lines = mcpServers.map((s) => {
+      const endpoint =
+        s.transport === 'http'
+          ? `http: ${s.url}`
+          : `stdio: ${s.command}${s.args && s.args.length > 0 ? ` ${s.args.join(' ')}` : ''}`;
+      const envNote = s.envKeys.length > 0 ? ` (env keys: ${s.envKeys.join(', ')})` : '';
+      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
+    });
+    sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
   }
 
   return sections.join('\n\n---\n\n');

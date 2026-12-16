@@ -1,0 +1,88 @@
+# Kite 产品与技术调研档案 (RESEARCH)
+
+> 本文件由自主迭代的「调研飞轮」持续维护。每条调研必须回答：**别人怎么做的 → 解决了什么真痛点 → Kite 该借鉴什么、该刻意拒绝什么 → 拆出的可执行 Backlog 项**。
+
+---
+
+## R-01 · HiFox (`help.hifox.com`) — 多人与多 Agent 协作空间
+- **核心架构**：云端编排控制面 + 本地 Local Daemon + 四层解耦（`Task / Agent / Runtime / Computer`）+ Git Worktree 隔离；支持 20+ 外部 Coding CLI 作为 Runtime；飞书/钉钉/企微双向集成；经验账本与自动化触发器（Cron / 状态变更 / 评论关键词 / Webhook）。
+- **对 Kite 的借鉴**：
+  - 经验账本（已落盘 `.kite/memory.md`）、Worktree 隔离、支持插拔外部 CLI（已实现 `Claude Code / Codex` 适配器）。
+- **Kite 的差异化取舍**：
+  - HiFox 重心仍是 Linear/Jira 式工单看板、群聊只是外部通知通道；**Kite 坚持「需求是一等公民 = 专属人机作战群 + 活文档共编」**，自带原生 Runtime 零配置开箱即用。
+
+## R-02 · Brigade (`brigade-cloud`) — 多 Agent 制衡式研发工作流
+- **核心架构**：角色与流程分离；**派生状态绝不落盘**（单一真相来源）；`Clarify → Frame → Plan → Build(任务包/子任务) → Deliver`；`G1/G2/G3` 人类门控 + 事实核对闸；**修复前滚（Fix-Forward）** 处理线上缺陷；扁平追加审计日志；轻量 Slice 跳过重设计阶段。
+- **对 Kite 的借鉴**：
+  - 已吸收：派生「球在谁手里」、子任务拆分（`BE/FE/QA`）、扁平日志、意图分级（Lite vs Full）、线上 Bug 修复前滚（`D1/D2`）、一等公民验证证据（Evidence）。
+- **待深挖演进方向**：
+  - 评审轮次超限升级机制（如同一子任务连续返工 ≥ 3 轮自动触发人类介入卡点）；
+  - 看板/群聊中的澄清问题支持「留到技术方案阶段再定（Tentative）」选项。
+
+## R-03 · Meta Muse & Qoder — 极简 macOS 体验与人机文档共编
+- **核心亮点**：
+  - Muse：极简浅色 macOS 原生质感、毛玻璃侧边栏、大留白、去工具化、细腻点击反馈；
+  - Qoder：文档同时支持「Markdown 渲染视图 + 源文件格式 + 实时编辑」无缝切换。
+- **待深挖演进方向**：
+  - 探索 **ACP（Agent Client Protocol）** 与 **MCP Server 动态配置面板**，让 Kite 既能作为独立 Runtime 又能无缝连接外部工具生态；
+  - 探索 **需求群内消息引用回复 & 从任意群消息一键转为 AC 项 / 子任务 / 经验账本条目**（真正打通“群聊 → 结构化需求资产”的最后一厘米）。
+
+---
+
+## 下一轮建议重点调研主题（供调研飞轮选用）
+1. **ACP (Agent Client Protocol) 与 MCP 桌面端零配置集成最佳实践**（调研 Zed / Cursor / Claude Desktop）。
+2. **AI Coding Agent 上下文压缩（Compaction）与长会话成本控制**（调研 Claude Code / Codex / OpenHands）。
+3. **群聊消息到结构化资产的一键转化交互**（调研 Slack Canvas / Linear Asks / Notion AI）。
+
+---
+
+## R-04 · ACP (Agent Client Protocol) & MCP 桌面端零配置架构 (2026-12-16)
+- **对象与事实**：Zed 与 JetBrains 推动的 **ACP**（类比 AI Agent 界的 LSP，通过 `stdio` JSON-RPC 2.0 连接桌面客户端与外部 Coding Agent）与 **MCP**（连接 Agent 与外部工具/数据源）形成清晰分层；桌面端负责原生 UI 渲染（Diff/Checklist/Session）并向下透传工作区级 MCP 配置。
+- **核心亮点**：无需启复杂本地端口或代理，客户端直接透传工作区 MCP 列表，避免用户重复鉴权。
+- **对 Kite 的差异化取舍**：Kite 一期已内置原生 Runtime 与 `Claude Code / Codex` CLI 适配器，无需重写全套 ACP；但**应当支持自动读取工作区 `.kite/mcp.json` / `.mcp.json` 并在界面可视化已挂载的 MCP 工具服务**，为后续完整 MCP 调用打好零配置地基。
+- **拆解提案**：`[B-05]` 工作区 `.kite/mcp.json` 自动探测与 UI 展示。
+
+## R-05 · Claude Code & OpenHands 长会话上下文压缩与防失控实践 (2026-12-16)
+- **对象与事实**：Claude Code 与 OpenHands 的长会话最佳实践强调 4 点：(1) **外部化状态**（不靠聊天历史记住进度，状态存在外部结构化文件/表）；(2) **微压缩**（优先裁剪冗长旧 `tool_result`）；(3) **出错及时 Rewind 回退**而非在错误上下文上叠加返工；(4) **程序化守卫**（不靠口头提醒记住约束）。
+- **对 Kite 的差异化取舍**：Kite 已有 Living Spec 外部真相源 + Git Checkpoint 回退 + `tool_trace` 过滤；结合 Brigade 的经验，还缺**程序化防无限返工守卫**：同一子任务返工/评审轮次达到 **3 轮** 时，系统必须程序化拦截并升级为人工门控（Escalation Gate），防止 AI 陷入死循环。
+- **拆解提案**：`[B-06]` 子任务评审轮次 ≥ 3 自动触发人工升级门控。
+
+## R-06 · Linear Asks / Slack 群消息一键转结构化资产 UX (2026-12-16)
+- **对象与事实**：Linear Asks / Slack 的高转化交互模式是给任意聊天消息提供低摩擦悬停快捷操作（Message Action Menu），把非结构化讨论一键沉淀为结构化需求/任务，并保留来源上下文链接。
+- **对 Kite 的差异化取舍**：Kite 的核心就是「群聊 + 需求一等公民」，绝不该让用户手动复制群聊里的结论再去右侧贴进 AC 或 `.kite/memory.md`！应在每条群聊消息悬停时提供极简 Muse 快捷按钮：**`+ 转为 AC`** 与 **`+ 存为经验`**，一键把群聊共识沉淀为结构化资产。
+- **拆解提案**：`[B-07]` 群消息悬停一键「转为 AC 验收项」与「沉淀至经验账本」。
+
+## R-07 · Devin / Cursor / Linear 需求澄清交互：Ask vs. Defer vs. Default (2026-12-16)
+- **对象与事实**：AI 编程产品的澄清交互普遍存在「太啰嗦（每事必问成保姆）」与「瞎假设（写废代码）」的两难。主流方案已收敛为：低风险模糊走可逆默认（Reversible Default），高风险模糊（架构/安全/迁移）强制卡片多选；同时支持「暂定，留到技术方案阶段再定（Defer to Plan）」，避免在澄清阶段卡死推进节奏。
+- **对 Kite 的差异化取舍**：Kite 的澄清卡片（`ClarifyCard`）已经支持逐题点选选项，但用户面对 3~5 个澄清问题时，往往只想对次要问题一键选「暂定/交由技术方案阶段定夺」或「一键全部采用推荐默认」快速放行。
+- **拆解提案**：`[B-08]` 澄清卡片支持单题「暂定（留待方案阶段）」与底部「一键采用推荐默认」快捷放行。
+
+## R-08 · Claude Code & Cursor 长会话上下文预算可视与压缩透明度 (2026-12-16)
+- **对象与事实**：Claude Code (`/statusline`, `/context`) 与 Cursor 的长会话 UX 经验指出，隐形上下文膨胀会导致突然失忆或卡顿；最佳实践是在底部常驻轻量色阶指示器（绿 → 黄 → 红），并允许用户按类别审视上下文占用（Living Spec / 历史经验 / 近期消息 / MCP 工具清单）。
+- **对 Kite 的差异化取舍**：Kite 采用「Living Spec 外置真相源 + ContextCompiler 裁剪」架构，比纯聊天工具更抗膨胀；但在 `ContextCompiler` 中直接输出结构化 Token 估算与各模块占比，能让开发者一眼看清当前需求群上下文健康度，保持极简又透明。
+- **拆解提案**：`[B-09]` `ContextCompiler` 输出结构化上下文预算估算（Spec / Memory / History / MCP），并在桌面端群聊底部展示极简上下文健康度胶囊。
+
+## R-09 · Graphite / CodeRabbit / Cursor BugBot — AI 代码评审清单与反同质化 (2026-12-16)
+- **对象与事实**：2025-2026 AI 代码评审工具（Graphite / CodeRabbit / Cursor BugBot）的实战总结指出，AI 生成的 PR 最常见 4 类隐患：(1) 形式主义空洞测试（"Can it Fail?" 失效）；(2) 超出需求范围的幽灵修改（Scope Creep）；(3) 静默吞掉异常；(4) 密钥或本地配置误提交。同时单一模型自写自审存在「同质化盲区」。
+- **对 Kite 的差异化取舍**：Kite 天生具备「多角色接力（`@Dev` 与 `@Reviewer` 角色隔离且可绑不同模型）+ 一等公民 Evidence」架构优势；只需将上述 4 项反盲区核对清单直接内化进 `@Reviewer` 预设角色规范，并提供程序化的 **AC 证据完整度校验器（`auditAcEvidenceReadiness`）**，在最终人工 Gate 验收前明确标出「哪些 AC 仍缺真实证据」，就能以极小代码量获得一线 AI Review 产品的核心保障。
+- **拆解提案**：`[B-10]` 程序化 AC 证据完整度校验器（`auditAcEvidenceReadiness`）+ 最终验收门控自动附带缺失证据告警与 `@Reviewer` 反盲区评审规范强化。
+
+## R-Q01 · Claude Code / Codex 本地命令安全边界：文本规则 vs 沙箱 (2026-12-16 · 协作分支 `iter/autonomous-qoder`)
+- **对象与事实**：
+  - Claude Code 的 Bash deny/ask 规则会先把复合命令按 `&&`、`||`、`;`、`|`、换行拆段逐段匹配，`$(...)` 子 shell 也算；匹配前剥掉 `timeout`/`nice`/`nohup`/`command`/`xargs` 等包装器和行首 `FOO=bar` 变量赋值。官方同时声明「规则不是安全边界」，`/bin/rm`、`bash -c 'rm ...'`、`find -delete` 需配合 OS 沙箱或 PreToolUse hook。来源：[blog.csdn.net/forest_09/170805003](https://blog.csdn.net/forest_09/article/details/170805003)、[docs.qcode.cc 权限配置](https://docs.qcode.cc/docs/usage/permissions)、[xiexianbin.cn Claude Code 权限模式](https://xiexianbin.cn/ai/claude-code/permission-system/)。
+  - Codex 在 macOS 用 Seatbelt（`sandbox-exec`）强制：`:workspace` 配置允许写工作区，但 **`.git`、`.codex` 保持只读**（防止改 git hooks / 自身配置），默认断网。来源：[openai.com/index/inside-the-codex-sandbox](https://openai.com/index/inside-the-codex-sandbox/)。
+- **核心亮点 / 解决的真实痛点**：Agent 生成的命令写法千变万化（`rm -Rf`、`rm -r -f`、`git push origin +main`、`find . -delete`），只按单条正则匹配整串文本必然漏拦；文件工具按字符串前缀判断路径会被工作区内的符号链接绕出沙箱；能写 `.git/hooks` 等于能在下次人类 `git commit` 时执行任意代码。
+- **对 Kite 的差异化取舍**：Kite 内置原生 Runtime 直接 `exec` Agent 生成的命令（`packages/core/src/runtime/tools.ts:258`），没有 OS 沙箱兜底，因此「文本层守卫」是唯一防线，必须做到 Claude Code 级别的拆段 + 剥包装器 + 旗标归一化。完整 Seatbelt 沙箱改动大且涉及跨平台，暂不照搬（记为后续可选方向）；但「`.git` 只读」与「真实路径校验」改动小、收益高，直接借鉴。
+- **可落地的拆解提案**：`[Q-01]` 命令安全策略拆段与旗标归一化；`[Q-02]` 文件工具真实路径（symlink）沙箱校验；`[Q-03]` 文件工具禁止写入 `.git/` 受保护路径。
+
+## R-Q02 · 本机 Agent HTTP 服务的跨站 / DNS rebinding 攻击面（MCP 传输规范与 2026 CVE 复盘）(2026-12-16 · 协作分支)
+- **对象与事实**：MCP Streamable HTTP 规范要求本地服务**必须校验 `Origin`**（不合法回 403）、建议只绑 `127.0.0.1` 而非 `0.0.0.0`、并实现鉴权；2026 年多起 MCP 服务漏洞（Jupyter MCP Server CVE-2026-77359/77318、pgEdge Postgres MCP 等）都出在「默认配置」：缺 Origin/Host 白名单，受害者只需打开一个网页，页面即可借浏览器（跨站简单请求或 DNS rebinding）调用本机 Agent 工具执行命令/读文件。来源：[freebuf 一个月 23 条 MCP 漏洞](https://m.freebuf.com/articles/ai-security/501022.html)、[dev.to DNS rebinding 本地 MCP](https://dev.to/ginigenai_hp_0ae441ead91f/the-server-only-listened-on-127001-how-dns-rebinding-turned-local-mcp-servers-into-4emk)、[i10x Jupyter MCP CVE](https://i10x.ai/news/cve-2026-77359-cve-2026-77318-jupyter-mcp-server-management-routes-hijack)、[CSDN Streamable HTTP 迁移踩坑](https://m.blog.csdn.net/xixiaoyunya/article/details/170185912)。
+- **核心亮点 / 解决的真实痛点**：「只在本机跑」不等于安全；浏览器 `text/plain` 简单请求无需预检即可送达，`Access-Control-Allow-Origin: *` 还让响应可读。Agent 服务一旦能被网页驱动，就等于把 `run_command` 暴露给任意网站。
+- **对 Kite 的差异化取舍**：`@relay-space/server` 是企业私有化的多端同步中枢，必须能部署在内网（不能只绑 loopback），但**默认值**应安全：默认绑 `127.0.0.1`、拒绝未知 Origin、写操作强制 `application/json`（迫使跨站请求走预检）、可选 Bearer Token；容器部署通过 `KITE_HOST=0.0.0.0` 显式放开。完整 OAuth/SSO 属企业版范围，不在开源核心实现。
+- **可落地的拆解提案**：`[Q-04]` 跨站/rebinding 守卫与默认 loopback 绑定；`[Q-05]` 可选 Bearer Token 鉴权；`[Q-06]` 请求体校验返回 400/404 而非 500。
+
+## R-Q03 · Claude Code / Codex CLI 无头（headless）调用的权限默认值 (2026-12-16 · 协作分支)
+- **对象与事实**：Claude Code `-p/--print` 无头模式没有交互确认，需要询问的操作一律转为拒绝，须用 `--permission-mode acceptEdits|plan|dontAsk` 或 `--allowedTools` 预先声明（本机 Claude Code 2.1.348 `--help` 可选值：acceptEdits/auto/bypassPermissions/manual/dontAsk/plan）；`codex exec` **默认只读沙箱**，改文件须显式 `--sandbox workspace-write`，且默认拒绝在 Git 仓库外运行（`--skip-git-repo-check` 放开；本机 codex-cli 0.165.0 `exec --help` 已核对）。来源：[docs.qoder.cn 在脚本中运行（同类 CLI 无头权限说明）](https://docs.qoder.cn/cli/run-in-scripts)、[code.claude.com 权限模式](https://code.claude.com/docs/zh-CN/permission-modes)、[docs.qcode.cc 权限配置](https://docs.qcode.cc/docs/usage/permissions)、[runoob Codex 自动化与 CI/CD](https://www.runoob.com/codex/codex-automation.html)、[CSDN Codex exec 默认值](https://blog.csdn.net/2611_97416078/article/details/170846684)。
+- **核心亮点 / 解决的真实痛点**：两家都把「无人值守」默认关在最保守的笼子里；调用方必须按角色意图显式放权，否则 Agent 只会「说」不会「改」。
+- **对 Kite 的差异化取舍**：README 宣称「可插拔 Claude Code / Codex CLI per role」，但 `external-cli-runtime.ts:92-95` 只传 `-p <prompt>` / `exec <prompt>`，绑定外部 CLI 的 `@研发` 实际无法写文件。按角色工具白名单映射：可写角色 → `acceptEdits` / `workspace-write`；只读角色 → `plan` / `read-only`；非 Git 目录才加 `--skip-git-repo-check`。不照搬 `bypassPermissions` / `--dangerously-bypass-approvals-and-sandbox`：Kite 的命令安全策略管不到外部 CLI 内部，放开 Shell 须人决定。
+- **可落地的拆解提案**：`[Q-14]` 外部 CLI 按角色权限传参；`[Q-15]` 外部 CLI 是否允许执行 Shell（如 `Bash(pnpm test:*)`）——`待人决定`。

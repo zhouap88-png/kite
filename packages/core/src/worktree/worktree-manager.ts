@@ -85,15 +85,37 @@ export class WorktreeManager {
   }
 
   async getDiff(workingDir: string): Promise<string> {
+    if (!(await this.isGitRepo(workingDir))) {
+      return '当前工作区不是 Git 仓库，无法生成代码变更 Diff。';
+    }
     try {
       const [{ stdout: unstaged }, { stdout: staged }] = await Promise.all([
         execFileAsync('git', ['diff'], { cwd: workingDir, maxBuffer: 5 * 1024 * 1024 }),
         execFileAsync('git', ['diff', '--cached'], { cwd: workingDir, maxBuffer: 5 * 1024 * 1024 }),
       ]);
-      const combined = [staged.trim(), unstaged.trim()].filter(Boolean).join('\n\n');
+      const committed = await this.getCommittedBranchDiff(workingDir);
+      const combined = [committed, staged.trim(), unstaged.trim()].filter(Boolean).join('\n\n');
       return combined || 'No uncommitted diff in current worktree.';
     } catch (err) {
       return `Unable to read git diff: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  // Commits made on a requirement branch since it forked from the branch checked out in the main worktree.
+  private async getCommittedBranchDiff(workingDir: string): Promise<string> {
+    try {
+      const { stdout: list } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd: workingDir });
+      const mainBranch = /^branch refs\/heads\/(.+)$/m.exec(list.split('\n\n')[0])?.[1];
+      const { stdout: current } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: workingDir });
+      if (!mainBranch || current.trim() === mainBranch) return '';
+      const { stdout: base } = await execFileAsync('git', ['merge-base', 'HEAD', mainBranch], { cwd: workingDir });
+      const { stdout } = await execFileAsync('git', ['diff', base.trim(), 'HEAD'], {
+        cwd: workingDir,
+        maxBuffer: 5 * 1024 * 1024,
+      });
+      return stdout.trim();
+    } catch {
+      return '';
     }
   }
 
@@ -221,8 +243,33 @@ export function resolveSafePath(rootDir: string, relativeOrAbsPath: string): str
   const candidate = path.isAbsolute(relativeOrAbsPath)
     ? path.resolve(relativeOrAbsPath)
     : path.resolve(resolvedRoot, relativeOrAbsPath);
-  if (candidate !== resolvedRoot && !candidate.startsWith(`${resolvedRoot}${path.sep}`)) {
+  if (!isWithin(resolvedRoot, candidate) || !isWithin(realpathOfExisting(resolvedRoot), realpathOfExisting(candidate))) {
     throw new Error(`Path escapes worktree sandbox: ${relativeOrAbsPath}`);
   }
   return candidate;
+}
+
+// `.git` stays read-only for agents: a written hook or config would run code on the human's next git command.
+export function isProtectedWritePath(rootDir: string, absPath: string): boolean {
+  return path
+    .relative(path.resolve(rootDir), absPath)
+    .split(path.sep)
+    .some((segment) => segment.toLowerCase() === '.git');
+}
+
+function isWithin(root: string, candidate: string): boolean {
+  return candidate === root || candidate.startsWith(`${root}${path.sep}`);
+}
+
+// Resolves symlinks on the longest existing prefix so not-yet-created files can still be checked.
+function realpathOfExisting(target: string): string {
+  let existing = target;
+  const pending: string[] = [];
+  while (!fs.existsSync(existing)) {
+    const parent = path.dirname(existing);
+    if (parent === existing) return target;
+    pending.unshift(path.basename(existing));
+    existing = parent;
+  }
+  return path.join(fs.realpathSync(existing), ...pending);
 }

@@ -132,6 +132,8 @@ export interface RelayDesktopApi {
     checkpoints: GitCheckpoint[];
     derived: DerivedWorkflowState;
   }>;
+  promoteMessageToAc: (requirementId: string, messageId: string) => Promise<RequirementSpec>;
+  promoteMessageToMemory: (requirementId: string, messageId: string) => Promise<string>;
   saveSpecEdit: (input: {
     requirementId: string;
     contentMd: string;
@@ -195,6 +197,10 @@ const api: RelayDesktopApi = {
     ipcRenderer.invoke('relay:exportDeliveryReport', requirementId),
   getRequirementDetail: (requirementId) =>
     ipcRenderer.invoke('relay:getRequirementDetail', requirementId),
+  promoteMessageToAc: (requirementId, messageId) =>
+    ipcRenderer.invoke('relay:promoteMessageToAc', requirementId, messageId),
+  promoteMessageToMemory: (requirementId, messageId) =>
+    ipcRenderer.invoke('relay:promoteMessageToMemory', requirementId, messageId),
   saveSpecEdit: (input) => ipcRenderer.invoke('relay:saveSpecEdit', input),
   sendHumanMessage: (input) => ipcRenderer.invoke('relay:sendHumanMessage', input),
   submitClarificationAnswers: (input) =>

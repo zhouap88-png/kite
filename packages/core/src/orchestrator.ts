@@ -10,6 +10,7 @@ import {
 } from './runtime/external-cli-runtime.js';
 import { NativeRuntime } from './runtime/native-runtime.js';
 import {
+  auditAcEvidenceReadiness,
   canTransitionStage,
   classifyRequirementIntent,
   parseMentionedRole,
@@ -17,7 +18,7 @@ import {
   STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
-import { loadProjectMemory } from './runtime/skills-memory.js';
+import { appendProjectMemory, loadProjectMemory } from './runtime/skills-memory.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
 import type {
   AcItem,
@@ -61,12 +62,22 @@ import type {
 } from './types.js';
 import { deriveRequirementWorkflow, SUBTASK_STATUS_LABELS } from './state-machine/brigade-workflow.js';
 
+// Defect codes restart per parent (D1, D2…), so they are only meaningful as PARENT/Dn; the stored title already starts with the code.
+function defectHeadline(r: Requirement, boldId = false): string {
+  const id = boldId ? `**${r.id}**` : r.id;
+  if (!r.defectCode) return `${id} ${r.title}`;
+  const title = r.title.startsWith(`${r.defectCode} `) ? r.title.slice(r.defectCode.length + 1) : r.title;
+  const code = r.parentRequirementId ? `${r.parentRequirementId}/${r.defectCode}` : r.defectCode;
+  return `${id} (${code}) ${title}`;
+}
+
 export class RelayOrchestrator {
   readonly db: RelayDatabase;
   readonly worktreeManager: WorktreeManager;
   private runtimes: Map<string, AgentRuntime> = new Map();
   private emitter = new EventEmitter();
   private activeControllers = new Map<string, AbortController>();
+  private inflightRuns = new Set<Promise<AgentRun | null>>();
   private humanPresenceOverrides = new Map<string, ActorPresence>();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
@@ -76,6 +87,21 @@ export class RelayOrchestrator {
     this.runtimes.set(native.type, native);
     this.runtimes.set('claude_code', new ExternalCliRuntime('claude_code'));
     this.runtimes.set('codex', new ExternalCliRuntime('codex'));
+    this.recoverInterruptedRuns();
+  }
+
+  // A fresh process owns no AbortControllers, so any persisted 'running' state is stale.
+  private recoverInterruptedRuns(): void {
+    for (const req of this.db.listRequirements()) {
+      if (req.status !== 'running') continue;
+      for (const run of this.db.listAgentRuns(req.id)) {
+        if (run.status === 'running') {
+          this.db.finishAgentRun(run.id, { status: 'interrupted', errorMessage: '应用退出时运行被中断' });
+        }
+      }
+      this.db.updateRequirement(req.id, { status: 'blocked' });
+      this.db.appendWorkflowLog(req.id, '[运行中断]', '上次运行在应用退出时被中断，请人工确认后重新执棒');
+    }
   }
 
   async detectRuntimes(): Promise<DetectedRuntimeInfo[]> {
@@ -225,7 +251,9 @@ export class RelayOrchestrator {
   generateReleaseNotes(milestoneId: string): string {
     const ms = this.db.listMilestones().find((m) => m.id === milestoneId);
     if (!ms) throw new Error(`Milestone not found: ${milestoneId}`);
-    const reqs = this.db.listRequirements().filter((r) => r.milestoneId === milestoneId);
+    const reqs = this.db
+      .listRequirements()
+      .filter((r) => r.milestoneId === milestoneId && r.stage !== 'archived');
     const features = reqs.filter((r) => r.kind === 'feature');
     const bugs = reqs.filter((r) => r.kind === 'bug');
     const chores = reqs.filter((r) => r.kind === 'chore');
@@ -245,7 +273,7 @@ export class RelayOrchestrator {
       ...(bugs.length > 0
         ? bugs.map(
             (b) =>
-              `- [${b.stage === 'done' ? 'x' : ' '}] ${b.id}${b.defectCode ? ` (${b.defectCode})` : ''} ${b.title}`
+              `- [${b.stage === 'done' ? 'x' : ' '}] ${defectHeadline(b)}`
           )
         : ['- 无']),
       '',
@@ -267,6 +295,7 @@ export class RelayOrchestrator {
     title: string;
     defectSource: DefectSource;
     reproSteps?: string;
+    autoStart?: boolean;
   }): Promise<Requirement> {
     const parent = this.db.getRequirement(input.parentRequirementId);
     if (!parent) throw new Error(`Parent requirement not found: ${input.parentRequirementId}`);
@@ -306,8 +335,57 @@ export class RelayOrchestrator {
     });
     this.emit({ type: 'requirement_updated', requirement: bugReq });
     this.emit({ type: 'message_created', requirementId: bugReq.id, message: intro });
-    void this.triggerBatonRun(bugReq.id);
+    if (input.autoStart !== false) {
+      void this.triggerBatonRun(bugReq.id);
+    }
     return bugReq;
+  }
+
+  transitionSubtaskWithGuard(
+    requirementId: string,
+    subtaskId: string,
+    status: SubtaskStatus,
+    note?: string,
+    actorId = 'actor_reviewer'
+  ): { subtask: Subtask | null; escalated: boolean } {
+    const updated = this.db.updateSubtask(requirementId, subtaskId, { status, note });
+    if (!updated) return { subtask: null, escalated: false };
+
+    // Brigade / OpenHands programmatic guardrail: >= 3 review rounds hitting rework -> escalate to Human Gate
+    if (status === 'rework' && updated.reviewRounds >= 3) {
+      this.interruptRun(requirementId);
+      const req = this.db.getRequirement(requirementId);
+      if (req) {
+        const waitingReq = this.db.updateRequirement(requirementId, { status: 'waiting_human' });
+        this.emit({ type: 'requirement_updated', requirement: waitingReq });
+        const gatePayload: GateCardPayload = {
+          gateTitle: `评审超限升级：${updated.id} 已返工第 ${updated.reviewRounds} 轮`,
+          description: `子任务「${updated.title}」连续 ${updated.reviewRounds} 轮评审未通过${note ? `（${note}）` : ''}，已自动暂停 AI 返工，请人类介入拍板。`,
+          fromStage: req.stage,
+          toStage: req.stage,
+          nextRole: 'dev',
+          lockSpecOnApprove: false,
+          decision: 'pending',
+        };
+        const gateMsg = this.db.createMessage({
+          requirementId,
+          actorId,
+          msgType: 'gate_card',
+          content: gatePayload.gateTitle,
+          payload: gatePayload,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: gateMsg });
+        this.db.appendWorkflowLog(
+          requirementId,
+          `[升级门控:${updated.id}]`,
+          `连续评审 ${updated.reviewRounds} 轮返工，自动移交人类介入`
+        );
+      }
+      return { subtask: updated, escalated: true };
+    }
+
+    return { subtask: updated, escalated: false };
   }
 
   attachEvidence(input: {
@@ -359,14 +437,13 @@ export class RelayOrchestrator {
         batonName: r.batonActorId ? actorsById.get(r.batonActorId)?.name ?? '待定' : '人类',
       }));
 
-    const openBugs = active
-      .filter((r) => r.kind === 'bug')
-      .map((r) => ({
-        id: r.id,
-        defectCode: r.defectCode,
-        title: r.title,
-        stage: r.stage,
-      }));
+    const openBugReqs = active.filter((r) => r.kind === 'bug');
+    const openBugs = openBugReqs.map((r) => ({
+      id: r.id,
+      defectCode: r.defectCode,
+      title: r.title,
+      stage: r.stage,
+    }));
 
     const recentlyCompleted = reqs
       .filter((r) => r.stage === 'done' && now - r.updatedAt < 48 * 3_600_000)
@@ -385,7 +462,7 @@ export class RelayOrchestrator {
       '',
       '#### 🔴 未闭环线上缺陷',
       ...(openBugs.length > 0
-        ? openBugs.map((b) => `- **${b.id}** ${b.title}（${STAGE_LABELS[b.stage]}）`)
+        ? openBugReqs.map((b) => `- ${defectHeadline(b, true)}（${STAGE_LABELS[b.stage]}）`)
         : ['- 无未闭环缺陷']),
       '',
       '#### ✅ 近 48h 已交付',
@@ -664,6 +741,13 @@ export class RelayOrchestrator {
 
     const totalTokens = runs.reduce((s, r) => s + r.inputTokens + r.outputTokens, 0);
     const totalCost = runs.reduce((s, r) => s + r.costUsd, 0);
+    const audit = auditAcEvidenceReadiness(latestSpec, detail.evidences);
+    const auditLine =
+      audit.totalAc === 0
+        ? '（尚未定义 AC 验收项）'
+        : audit.readyForRelease
+          ? `✅ 通过（${audit.evidencedAc}/${audit.totalAc} 项 AC 均已附带真实证据）`
+          : `⚠️ 存在未闭环项（已附证据 ${audit.evidencedAc}/${audit.totalAc}；缺少实证：${audit.missingEvidenceAcIds.join(', ') || '无'}；未通过：${audit.unverifiedAcIds.join(', ') || '无'}）`;
 
     const lines: string[] = [
       `# ${req.id} ${req.title} — 交付报告`,
@@ -673,6 +757,7 @@ export class RelayOrchestrator {
       `- **优先级**：${req.priority.toUpperCase()}${req.dueDate ? ` · 目标日期：${req.dueDate}` : ''}`,
       `- **分支**：\`${req.branchName ?? '—'}\``,
       `- **AI 效能统计**：执行 ${runs.length} 次 · ${totalTokens} tokens · $${totalCost.toFixed(4)}`,
+      `- **证据完备度审计**：${auditLine}`,
       '',
       '---',
       '',
@@ -755,6 +840,44 @@ export class RelayOrchestrator {
     } catch {
       // ignore read-only repo errors
     }
+  }
+
+  promoteMessageToAc(requirementId: string, messageId: string): RequirementSpec {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const msg = this.db.getMessage(messageId);
+    if (!msg) throw new Error(`Message not found: ${messageId}`);
+    const latest = this.db.getLatestSpec(requirementId);
+    const existingAc = latest?.acChecklist ?? [];
+    const nextAc: AcItem = {
+      id: `AC-${existingAc.length + 1}`,
+      text: msg.content.replace(/\s+/g, ' ').trim().slice(0, 180),
+      status: 'todo',
+    };
+    return this.saveHumanSpecEdit({
+      requirementId,
+      contentMd:
+        latest?.contentMd ?? `# ${req.id} ${req.title}\n\n## 背景与目标\n`,
+      acChecklist: [...existingAc, nextAc],
+      changeSummary: `从群消息一键沉淀 ${nextAc.id}`,
+    });
+  }
+
+  promoteMessageToMemory(requirementId: string, messageId: string): string {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const msg = this.db.getMessage(messageId);
+    if (!msg) throw new Error(`Message not found: ${messageId}`);
+    const author = this.db.getActor(msg.actorId)?.name ?? '团队成员';
+    const memPath = appendProjectMemory(ws.repoPath, {
+      title: `${req.id} ${req.title}`,
+      detail: msg.content.trim(),
+      author,
+    });
+    this.db.appendWorkflowLog(requirementId, '[经验账本]', `已将群消息沉淀至 .kite/memory.md`);
+    return memPath;
   }
 
   saveHumanSpecEdit(input: {
@@ -918,6 +1041,7 @@ export class RelayOrchestrator {
     requirementId: string;
     messageId: string;
     answers: Record<string, string>;
+    autoTriggerRun?: boolean;
   }): Promise<void> {
     const msg = this.db.getMessage(input.messageId);
     if (!msg || msg.msgType !== 'clarification_card' || !msg.payload) {
@@ -937,6 +1061,31 @@ export class RelayOrchestrator {
     };
     this.db.updateMessagePayload(msg.id, updatedPayload);
 
+    const tentativeQuestions = updatedQuestions.filter((q) =>
+      (q.answer ?? '').includes('[暂定')
+    );
+    if (tentativeQuestions.length > 0) {
+      const req = this.db.getRequirement(input.requirementId);
+      const latest = this.db.getLatestSpec(input.requirementId);
+      const baseMd = latest?.contentMd ?? `# ${req?.title ?? input.requirementId}\n`;
+      const deferredBlock = [
+        '\n## 暂定待决事项（留待方案阶段）',
+        ...tentativeQuestions.map((q) => `- [ ] **${q.question}** — ${q.answer}`),
+      ].join('\n');
+      const nextMd = `${baseMd.trimEnd()}\n${deferredBlock}\n`;
+      this.saveHumanSpecEdit({
+        requirementId: input.requirementId,
+        contentMd: nextMd,
+        acChecklist: latest?.acChecklist ?? [],
+        changeSummary: `记录 ${tentativeQuestions.length} 项暂定待决问题（留待方案阶段）`,
+      });
+      this.db.appendWorkflowLog(
+        input.requirementId,
+        '我',
+        `[澄清暂定] 已将 ${tentativeQuestions.length} 项待决问题记录至 Living Spec，留待技术方案阶段定夺`
+      );
+    }
+
     const summaryLines = updatedQuestions.map(
       (q, idx) => `${idx + 1}. **${q.question}**\n   → ${q.answer || '（未填写）'}`
     );
@@ -953,7 +1102,9 @@ export class RelayOrchestrator {
     const updatedReq = this.db.updateRequirement(input.requirementId, { status: 'idle' });
     this.emit({ type: 'requirement_updated', requirement: updatedReq });
 
-    void this.triggerBatonRun(input.requirementId);
+    if (input.autoTriggerRun !== false) {
+      void this.triggerBatonRun(input.requirementId);
+    }
   }
 
   async resolveGate(input: {
@@ -1026,6 +1177,21 @@ export class RelayOrchestrator {
     return updatedReq;
   }
 
+  interruptAllRuns(): void {
+    for (const [key, controller] of this.activeControllers.entries()) {
+      controller.abort();
+      this.activeControllers.delete(key);
+    }
+  }
+
+  /** Aborts every run and resolves once their final DB writes are done, so the DB can be closed safely. */
+  async interruptAllRunsAndWait(): Promise<void> {
+    this.interruptAllRuns();
+    while (this.inflightRuns.size > 0) {
+      await Promise.allSettled([...this.inflightRuns]);
+    }
+  }
+
   interruptRun(requirementId: string): boolean {
     let interrupted = false;
     for (const [key, controller] of this.activeControllers.entries()) {
@@ -1047,6 +1213,16 @@ export class RelayOrchestrator {
   // --- Core Baton Execution Engine ---
 
   async triggerBatonRun(requirementId: string, overrideActorId?: string): Promise<AgentRun | null> {
+    const run = this.executeBatonRun(requirementId, overrideActorId);
+    this.inflightRuns.add(run);
+    try {
+      return await run;
+    } finally {
+      this.inflightRuns.delete(run);
+    }
+  }
+
+  private async executeBatonRun(requirementId: string, overrideActorId?: string): Promise<AgentRun | null> {
     const req = this.db.getRequirement(requirementId);
     const targetActorId = overrideActorId ?? req?.batonActorId ?? null;
     if (!req || !targetActorId) return null;
@@ -1224,10 +1400,17 @@ export class RelayOrchestrator {
         status: SubtaskStatus;
         note?: string;
       }) => {
-        return this.db.updateSubtask(requirementId, input.subtaskId, {
-          status: input.status,
-          note: input.note,
-        });
+        const res = this.transitionSubtaskWithGuard(
+          requirementId,
+          input.subtaskId,
+          input.status,
+          input.note,
+          actor.id
+        );
+        if (res.escalated) {
+          waitingHuman = true;
+        }
+        return res.subtask;
       },
 
       spawnSubagent: async (input: { roleName: string; task: string; readOnly?: boolean }) => {

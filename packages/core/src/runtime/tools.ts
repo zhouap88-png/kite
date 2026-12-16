@@ -4,12 +4,18 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { tool, type CoreTool } from 'ai';
 import { z } from 'zod';
-import { resolveSafePath, WorktreeManager } from '../worktree/worktree-manager.js';
+import { isProtectedWritePath, resolveSafePath, WorktreeManager } from '../worktree/worktree-manager.js';
 import { evaluateCommandPolicy } from './tool-policy.js';
 import { appendProjectMemory } from './skills-memory.js';
 import type { CompiledRunContext, RuntimeToolCallbacks } from '../types.js';
 
 const execAsync = promisify(exec);
+
+const protectedPathBlocked = (filePath: string) => ({
+  ok: false,
+  blockedByPolicy: true,
+  error: `已拦截写入受保护路径：${filePath}（.git 目录只读，Git 操作请交给人类或 run_command）。`,
+});
 
 export function createRuntimeTools(
   ctx: CompiledRunContext,
@@ -214,6 +220,7 @@ export function createRuntimeTools(
       }),
       execute: async ({ filePath, content }) => {
         const target = resolveSafePath(workingDir, filePath);
+        if (isProtectedWritePath(workingDir, target)) return protectedPathBlocked(filePath);
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, content, 'utf-8');
         return { ok: true, filePath, bytes: Buffer.byteLength(content, 'utf-8') };
@@ -229,6 +236,7 @@ export function createRuntimeTools(
       }),
       execute: async ({ filePath, target, replacement }) => {
         const full = resolveSafePath(workingDir, filePath);
+        if (isProtectedWritePath(workingDir, full)) return protectedPathBlocked(filePath);
         const content = fs.readFileSync(full, 'utf-8');
         if (!content.includes(target)) {
           return { ok: false, error: 'Target snippet not found in file' };

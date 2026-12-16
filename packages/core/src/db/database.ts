@@ -204,6 +204,22 @@ CREATE INDEX IF NOT EXISTS idx_messages_requirement ON messages(requirement_id, 
 CREATE INDEX IF NOT EXISTS idx_runs_requirement ON agent_runs(requirement_id, started_at);
 `;
 
+// Titles are rendered as single Markdown list items / headings everywhere.
+function singleLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+}
+
+// A single hand-edited or truncated row must not stop the whole database from opening.
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  try {
+    const value = JSON.parse(String(raw));
+    return Array.isArray(fallback) && !Array.isArray(value) ? fallback : (value as T);
+  } catch {
+    return fallback;
+  }
+}
+
 export class RelayDatabase {
   private db: Database;
   private filePath: string | null;
@@ -497,10 +513,10 @@ export class RelayDatabase {
       roleKey: r.role_key ? (String(r.role_key) as RoleKey) : null,
       avatar: String(r.avatar),
       runtimeType: String(r.runtime_type) as Actor['runtimeType'],
-      modelConfig: r.model_config ? JSON.parse(String(r.model_config)) : null,
+      modelConfig: safeJsonParse(r.model_config, null),
       systemPrompt: r.system_prompt ? String(r.system_prompt) : null,
-      allowedTools: JSON.parse(String(r.allowed_tools || '[]')),
-      skillsPaths: JSON.parse(String(r.skills_paths || '[]')),
+      allowedTools: safeJsonParse<string[]>(r.allowed_tools, []),
+      skillsPaths: safeJsonParse<string[]>(r.skills_paths, []),
       externalId: r.external_id ? String(r.external_id) : null,
     };
   }
@@ -596,7 +612,7 @@ export class RelayDatabase {
 
   listEvidences(requirementId: string): VerificationEvidence[] {
     return this.queryAll(
-      'SELECT * FROM evidences WHERE requirement_id = ? ORDER BY created_at DESC',
+      'SELECT * FROM evidences WHERE requirement_id = ? ORDER BY created_at DESC, rowid DESC',
       [requirementId]
     ).map((r) => ({
       id: String(r.id),
@@ -641,7 +657,7 @@ export class RelayDatabase {
 
   listCheckpoints(requirementId: string): GitCheckpoint[] {
     return this.queryAll(
-      'SELECT * FROM git_checkpoints WHERE requirement_id = ? ORDER BY created_at DESC',
+      'SELECT * FROM git_checkpoints WHERE requirement_id = ? ORDER BY created_at DESC, rowid DESC',
       [requirementId]
     ).map((r) => ({
       id: String(r.id),
@@ -682,7 +698,7 @@ export class RelayDatabase {
 
   listSubtasks(requirementId: string): Subtask[] {
     return this.queryAll(
-      'SELECT * FROM subtasks WHERE requirement_id = ? ORDER BY created_at ASC',
+      'SELECT * FROM subtasks WHERE requirement_id = ? ORDER BY created_at ASC, rowid ASC',
       [requirementId]
     ).map((r) => this.mapSubtask(r));
   }
@@ -706,7 +722,7 @@ export class RelayDatabase {
       id,
       requirementId: input.requirementId,
       type: input.type,
-      title: input.title,
+      title: singleLine(input.title),
       status: 'todo',
       ownerActorId: input.ownerActorId ?? null,
       acIds: input.acIds ?? [],
@@ -790,7 +806,7 @@ export class RelayDatabase {
       title: String(r.title),
       status: String(r.status) as SubtaskStatus,
       ownerActorId: r.owner_actor_id ? String(r.owner_actor_id) : null,
-      acIds: JSON.parse(String(r.ac_ids || '[]')),
+      acIds: safeJsonParse<string[]>(r.ac_ids, []),
       reviewRounds: Number(r.review_rounds || 0),
       note: String(r.note || ''),
       createdAt: Number(r.created_at),
@@ -800,7 +816,7 @@ export class RelayDatabase {
 
   listWorkflowLogs(requirementId: string): WorkflowLogEntry[] {
     return this.queryAll(
-      'SELECT * FROM workflow_logs WHERE requirement_id = ? ORDER BY created_at DESC LIMIT 80',
+      'SELECT * FROM workflow_logs WHERE requirement_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 80',
       [requirementId]
     ).map((r) => ({
       id: String(r.id),
@@ -872,7 +888,7 @@ export class RelayDatabase {
       parentRequirementId: input.parentRequirementId ?? null,
       defectCode: input.defectCode ?? null,
       defectSource: input.defectSource ?? null,
-      title: input.title,
+      title: singleLine(input.title),
       priority: input.priority ?? (kind === 'bug' ? 'p0' : 'p2'),
       workflowTier: tier,
       dueDate: input.dueDate ?? null,
@@ -949,6 +965,7 @@ export class RelayDatabase {
       ...current,
       ...patch,
       updatedAt: Date.now(),
+      title: singleLine(patch.title ?? current.title),
     };
     this.exec(
       `UPDATE requirements
@@ -1074,7 +1091,7 @@ export class RelayDatabase {
       requirementId: String(r.requirement_id),
       version: Number(r.version),
       contentMd: String(r.content_md),
-      acChecklist: JSON.parse(String(r.ac_checklist || '[]')),
+      acChecklist: safeJsonParse<AcItem[]>(r.ac_checklist, []),
       isLocked: Number(r.is_locked) === 1,
       authorActorId: String(r.author_actor_id),
       changeSummary: String(r.change_summary || ''),
@@ -1086,7 +1103,7 @@ export class RelayDatabase {
 
   listMessages(requirementId: string): Message[] {
     return this.queryAll(
-      'SELECT * FROM messages WHERE requirement_id = ? ORDER BY created_at ASC',
+      'SELECT * FROM messages WHERE requirement_id = ? ORDER BY created_at ASC, rowid ASC',
       [requirementId]
     ).map((r) => this.mapMessage(r));
   }
@@ -1152,7 +1169,7 @@ export class RelayDatabase {
       actorId: String(r.actor_id),
       msgType: String(r.msg_type) as MessageType,
       content: String(r.content),
-      payload: r.payload_json ? JSON.parse(String(r.payload_json)) : null,
+      payload: safeJsonParse(r.payload_json, null),
       sourceChannel: String(r.source_channel) as SourceChannel,
       externalMsgId: r.external_msg_id ? String(r.external_msg_id) : null,
       syncToIm: Number(r.sync_to_im) === 1,
@@ -1164,7 +1181,7 @@ export class RelayDatabase {
 
   listAgentRuns(requirementId: string): AgentRun[] {
     return this.queryAll(
-      'SELECT * FROM agent_runs WHERE requirement_id = ? ORDER BY started_at DESC',
+      'SELECT * FROM agent_runs WHERE requirement_id = ? ORDER BY started_at DESC, rowid DESC',
       [requirementId]
     ).map((r) => this.mapRun(r));
   }

@@ -5,17 +5,131 @@
 
 ## 待处理
 
-- [ ] **[B-01] `packages/server` 缺少自动化集成测试**
+- [x] **[B-01] `[体验修复]` `packages/server` 缺少自动化集成测试** — `已完成`
   - **证据**：`packages/server/src/index.ts` 已实现 `/api/health`、`/api/presence`、`/api/events` (SSE)、`/api/projects`、`/api/requirements`、`/api/runners/register`，但 `packages/server` 下无任何 Vitest 测试，CI 仅测了 `packages/core`。
   - **预期改动**：为 `packages/server` 补充 HTTP + SSE 联机与在线状态检测测试（<150 行）。
 
-- [ ] **[B-02] 需求作战群顶部缺少直接修改「标题 / 优先级 / 所属项目 / 截止日期」的内联编辑**
-  - **证据**：`packages/desktop/src/renderer/src/App.tsx` 作战群顶部只展示了标题和阶段胶囊，用户在群里发现优先级或归属项目不对时必须退回项目看板修改。
+- [x] **[B-02] `[体验修复]` 需求作战群顶部缺少直接修改优先级的内联编辑** — `已完成`
+  - **证据**：`packages/desktop/src/renderer/src/App.tsx` 作战群顶部只展示了标题和阶段胶囊，用户在群里发现优先级不对时必须退回项目看板修改。
   - **预期改动**：在作战群顶部支持点击优先级胶囊循环切换 `P0/P1/P2`（<80 行）。
 
-- [ ] **[B-03] 角色编辑弹窗切换左侧角色时，若刚保存或新建后状态需自动同步最新 `actors`**
+- [x] **[B-03] `[体验修复]` 角色编辑弹窗重新打开时表单状态未与最新 `actors` 同步** — `已完成`
   - **证据**：`packages/desktop/src/renderer/src/components/Modals.tsx` 中 `RolesManagerModal` 仅在挂载时初始化 `name / avatar / kind` state，关闭后再重新打开时可能保留上一次编辑的旧表单内容。
-  - **预期改动**：在 `useEffect([open, selectedId])` 中同步表单状态（<60 行）。
+  - **预期改动**：在 `useEffect([open])` 中同步表单状态（<60 行）。
+
+- [x] **[B-05] `[战略演进]` 工作区 `.kite/mcp.json` / `.mcp.json` 自动探测与 Runtime 上下文注入** — `已完成`
+  - **调研证据**：R-04（ACP/MCP 桌面端零配置架构）表明工作区级 MCP 配置自动透传是桌面 AI 工具的标配。
+  - **预期改动**：在 `packages/core` 实现 `loadWorkspaceMcpServers()` + 单测，并在 `ContextCompiler` 注入已配置 MCP 服务清单（<120 行）。
+
+- [x] **[B-06] `[战略演进]` 子任务评审轮次 ≥ 3 自动触发人工升级门控（防 AI 无限返工）** — `已完成`
+  - **调研证据**：R-02（Brigade）+ R-05（Claude Code/OpenHands 程序化守卫）指出必须程序化拦截无限返工循环。
+  - **预期改动**：在 `orchestrator.ts` 中检测 `subtask.reviewRounds >= 3` 且进入 `rework` 时，自动发出人工升级门控卡片并置需求为 `waiting_human` + TDD 单测（<100 行）。
+
+- [x] **[B-07] `[战略演进]` 群聊消息悬停一键「转为 AC 验收项」与「沉淀至经验账本」** — `已完成`
+  - **调研证据**：R-06（Linear Asks / Slack Message Action UX）指出低摩擦悬停操作是打通非结构化群聊到结构化资产的关键。
+  - **预期改动**：在 `orchestrator.ts` 增加 `promoteMessageToAc` / `promoteMessageToMemory`，IPC 透出，并在 `MessageCards.tsx` 增加极简悬停操作胶囊 + TDD 单测（<180 行）。
+
+- [x] **[B-08] `[战略演进]` 澄清卡片支持单题「暂定（留待方案阶段）」与「一键采用推荐默认」** — `已完成`
+  - **调研证据**：R-02（Brigade Tentative）+ R-07（Devin/Cursor/Linear Ask vs. Defer vs. Default）。
+  - **预期改动**：在 `MessageCards.tsx` 的澄清卡片上增加每题「暂定（留待方案阶段）」选项按钮及底部「全部采用首项推荐」快捷提交，附 `core` 层测试验证暂定答案落盘至 Living Spec（<120 行）。
+
+- [x] **[B-09] `[战略演进]` `ContextCompiler` 结构化上下文预算统计与群聊底部健康度胶囊** — `已完成`
+  - **调研证据**：R-08（Claude Code `/context` 与 Cursor 上下文预算可视化）。
+  - **预期改动**：`ContextCompiler.compile()` 返回按模块拆分的估算 Token 与使用率（`spec / memory / history / mcp`），增加 TDD 单测，并在 `App.tsx` 输入框上方或顶栏展示轻量上下文占用指示（<140 行）。
+
+- [x] **[B-10] `[战略演进]` 程序化 AC 证据完整度校验器 + `@Reviewer` 反盲区评审规范强化** — `已完成`
+  - **调研证据**：R-09（Graphite / CodeRabbit / Cursor BugBot AI 评审反盲区清单）+ 用户「绝不轻信 AI 口头说测过了」核心诉求。
+  - **预期改动**：在 `relay-rules.ts` 实现 `auditAcEvidenceReadiness(spec, evidences)`，在 `resolveGate` / 验收门控卡片与交付报告中显式标出缺失实证的 AC 条目，并在 `presets/roles.ts` 强化 `@Reviewer` 4 项反盲区核对规范 + TDD 单测（<120 行）。
 
 - [ ] **[B-04] 飞书长连接（`FeishuChannelBridge`）真实事件收发与卡片回调接入**
   - **状态**：`待人决定`（需真实飞书应用 App ID / Secret 联调验证，且需决定是否引入 `@larksuiteoapi/node-sdk` 依赖）。
+
+## 协作分支 `iter/autonomous-qoder` 条目（Q 系列，避免与主迭代分支 B 系列编号冲突）
+
+- [x] **[Q-01] `[体验修复]` 命令安全策略可被常见写法绕过（用户路径 5.4）** — `已完成`
+  - **证据**：对 `evaluateCommandPolicy`（`packages/core/src/runtime/tool-policy.ts:10-16`）实测：`rm -Rf x`、`rm -fR x`、`rm -r -f x`、`rm --recursive --force x`、`git push origin +main`、`git clean -fdx`、`chmod -R 777 /`、`curl … | python3` 均判为 `caution`（放行）；`find . -delete`、`find . -exec rm {} +` 判为 `safe`。调研依据 R-Q01。
+  - **预期改动**：按 `&& || ; | 换行 $( \`` 拆段、剥 `timeout/nice/nohup/env/command/xargs` 包装与变量赋值、取命令 basename、`sh -c` 递归；对 rm/git push/git clean/find/chmod 做旗标归一化判定；`safe` 只授予单段且无重定向的只读命令 + 新增单测（<200 行）。
+  - **验收**：上述 10 种写法全部 `dangerous`；原有 4 条拦截与 `pnpm test` 判 safe 不变。
+
+- [x] **[Q-02] `[体验修复]` 文件工具可经符号链接逃逸 Worktree 沙箱** — `已完成`
+  - **证据**：`resolveSafePath`（`packages/core/src/worktree/worktree-manager.ts:219-228`）只做字符串前缀比较；实测在临时根目录建 `escape -> /etc` 后 `resolveSafePath(root,'escape/hosts')` 通过，真实路径为 `/private/etc/hosts`。`write_file`/`edit_file`（`tools.ts:216,231`）依赖该函数。调研依据 R-Q01。
+  - **预期改动**：对已存在的最长前缀路径做 `fs.realpathSync` 后再比较根目录真实路径 + 单测（<60 行）。
+  - **验收**：symlink 指向根外时抛错；根内 symlink 与尚不存在的新文件仍可解析。
+
+- [x] **[Q-03] `[战略演进]` 文件写工具禁止写 `.git/` 受保护路径** — `已完成`
+  - **证据**：`write_file`/`edit_file`（`tools.ts:209-240`）对 `.git/hooks/pre-commit` 等路径无限制，非 git 目录回退或主仓库工作目录时 Agent 可写入 git hook，在人类下次提交时执行任意代码。调研依据 R-Q01（Codex `:workspace` 将 `.git` 设为只读）。
+  - **预期改动**：新增 `assertWritablePath()`，拒绝任何路径段为 `.git` 的写入，`write_file`/`edit_file` 调用 + 单测（<60 行）。
+  - **验收**：写 `.git/hooks/x`、`sub/.git/config` 抛错；普通文件写入不受影响。
+
+- [x] **[Q-04] `[体验修复]` Sync Server 可被任意网页跨站驱动去启动 Agent 运行（用户路径 6.3）** — `已完成`
+  - **证据**：`packages/server/src/index.ts:215` 绑定 `0.0.0.0`，`:26/:71` 一律返回 `Access-Control-Allow-Origin: *`，`readJsonBody`（`:14`）不检查 Content-Type。实测以 `Origin: https://evil.example` + `Content-Type: text/plain`（浏览器简单请求，无预检）POST `/api/requirements` → `201 REQ-101`，再 POST `/messages` → `201` 并触发 Agent 运行。调研依据 R-Q02。
+  - **预期改动**：默认绑 `127.0.0.1`（`host` 选项 / `KITE_HOST`，Dockerfile 显式 `0.0.0.0`）；未在白名单的 `Origin` 回 403；loopback 绑定时非本机 `Host` 回 403（防 DNS rebinding）；写请求非 `application/json` 回 415；CORS 仅回显白名单 Origin + 新增 `test/security.test.mjs`（<150 行）。
+  - **验收**：上述跨站请求被拒且未创建需求；原 `server.test.mjs` 不改仍通过。
+
+- [x] **[Q-05] `[战略演进]` Sync Server 可选 Bearer Token 鉴权（内网多端部署）** — `已完成`
+  - **证据**：`packages/server/src/index.ts` 所有 `/api/*` 路由无任何鉴权；容器以 `0.0.0.0:7878` 暴露（`packages/server/Dockerfile`），同网段任何机器可读写需求、驱动 Agent。调研依据 R-Q02。
+  - **预期改动**：`authToken` 选项 / `KITE_SERVER_TOKEN`，配置后除 `/api/health` 外均需 `Authorization: Bearer`（SSE 允许 `?token=`），比较用 `timingSafeEqual` + 单测（<80 行）。
+
+- [x] **[Q-06] `[体验修复]` Sync Server 对客户端错误一律返回 500** — `已完成`
+  - **证据**：实测 `POST /api/projects` 发 `{bad` → `500 Expected property name…`；`POST /api/requirements` 发 `{}` → `500 Wrong API use : tried to bind a value of an unknown type (undefined)`（sql.js 内部错误外泄）；`POST /api/runners/register` 发 `{}` → `200` 并登记一个无 `runnerId` 的节点；`GET /api/requirements/NOPE` → `500 Requirement not found`。
+  - **预期改动**：畸形 JSON → 400；必填字段缺失 → 400（列出字段）；未找到 → 404 + 单测（<80 行）。
+
+- [x] **[Q-07] `[体验修复]` Sync Server 关闭时在途 Agent 运行写已关闭数据库导致进程崩溃** — `已完成`
+  - **证据**：经 `/api/requirements/:id/messages` 触发运行后立即 `hub.close()`，进程以未捕获的 `Error: out of memory { code: 'SQLITE_MISUSE' }`（`sql.js` 已关闭句柄）退出（复现脚本见 LOG Q-Round 4）。
+  - **预期改动**：待定位：`close()` 需等待在途运行真正结束后再 `db.close()`（可能涉及 `orchestrator.ts`，与主迭代分支改动面重叠，先只做 server 侧等待）。
+
+- [x] **[Q-08] `[体验修复]` `parseMentionedRole` 兜底匹配误判邮箱、且按固定顺序而非出现顺序选角色** — `已完成`
+  - **证据**：`packages/core/src/state-machine/relay-rules.ts`（`parseMentionedRole`）实测：`"发给 zhou@devops.example.com 看看"` → `dev`（应为 null，会把接力棒改交研发）；`"请 @dev 按 @arch 的方案改"` → `arch`（应为 dev）；`"@Dev 请直接修复，参考 @需求方 的截图"` → `clarifier`。调用点 `orchestrator.ts:993` 仅在未命中角色名时兜底，影响面小于 Q-09。
+  - **预期改动**：要求 `@` 前为行首/空白/标点，按最早出现位置选角色（<30 行）+ 单测。
+
+- [x] **[Q-09] `[体验修复]` Lite / Full 意图分级把常见小改动判成全流程、把支付/鉴权判成轻量（用户路径 2.1）** — `已完成`
+  - **证据**：`classifyRequirementIntent`（`relay-rules.ts:63-90`）实测：`调整权限弹窗的间距`、`修改平台首页标题文案`、`改一下系统设置页的错别字`、`把设置页「同步」按钮颜色改成蓝色` → `full`（「权限/平台/系统/同步」只是位置名词）；`Add OAuth login and payment integration` → `lite`（理由「轻量改动（log）」，`log` 子串命中 `login`）；`Build a blog with user accounts and comments` → `lite`；`Refactor auth`、`实现用户注册与登录` → `lite`（≤18 字短标题规则）。
+  - **预期改动**：全流程关键词分强/弱两级，弱关键词遇到轻量线索不强制全流程；ASCII 关键词按词边界匹配；补英文强关键词与注册/登录弱关键词（<60 行）+ 单测。
+  - **验收**：上述 10 例全部判对；原有 `runtime.test.ts` 分级断言不改仍通过。
+
+- [x] **[Q-10] `[体验修复]` 运行失败（`status=blocked`）的需求在「球在谁手里」显示为「空闲」** — `已完成`
+  - **证据**：`deriveRequirementWorkflow`（`packages/core/src/state-machine/brigade-workflow.ts:40-58`）不处理 `blocked`：`{stage:'build', status:'blocked'}` → `ballLabel:'空闲'`；`orchestrator` 运行出错时把需求置为 `blocked`。`archived` 需求带遗留 `in_progress` 子任务仍显示「Agent 推进中」。影响聚焦视图（用户路径 1.2）。
+  - **预期改动**：`blocked` → 球在人类（需重试/处理），`archived` → 空闲（<15 行）+ 单测。
+
+- [x] **[Q-11] `[体验修复]` 数据库中一行畸形 JSON 即导致列表崩溃甚至应用无法启动** — `已完成`
+  - **证据**：`packages/core/src/db/database.ts` 行映射中的 `JSON.parse`（如 `ac_ids`、`allowed_tools`）无保护：subtask `ac_ids='AC-1,AC-2'` → `listSubtasks` 抛 `Unexpected token 'A', "AC-1,AC-2" is not valid JSON`；actor `allowed_tools='read_file'` → `RelayDatabase.open()`（`seedDefaults → listActors`）直接抛错，桌面端启动失败。同文件 `getSettings` 已有 try/catch，说明是遗漏。
+  - **预期改动**：`safeJsonParse(raw, fallback)` 替换行映射中的裸 `JSON.parse`（<30 行）+ 单测。
+
+- [x] **[Q-12] `[体验修复]` 同一毫秒写入的流转日志排序不稳定，`LIMIT` 可能截掉最新日志** — `已完成`
+  - **证据**：`listWorkflowLogs`（`database.ts`）仅 `ORDER BY created_at DESC` 无次序键；同毫秒写入的 105 条日志 `LIMIT 80` 返回最旧的 80 条（审计脚本 `/tmp/kite-probe/ties.mjs`）。
+  - **预期改动**：追加 `rowid DESC` 次序键（<5 行）+ 单测。
+
+- [x] **[Q-13] `[体验修复]` 桌面端在 Agent 运行中退出后，需求重启仍卡在「running」** — `已完成`
+  - **证据**：`packages/desktop/src/main/index.ts:469-470` 的 `before-quit` 直接 `orchestrator?.db.close()`，未中断/等待在途运行；运行收尾写入（`status: idle/blocked`）在关库后丢失或抛 `SQLITE_MISUSE`（同 Q-07 机理）。重启后 `requirements.status` 仍为 `running`，但内存中已无对应 `AbortController`，聚焦视图长期显示「Agent 正在推进」，`triggerBatonRun` 对该需求的锁也不存在，状态与事实不符。
+  - **预期改动**：`RelayOrchestrator` 启动时把遗留 `running` 需求复位为 `blocked`（需人工重试）并写流转日志 + 单测；`before-quit` 改为先 `interruptAllRunsAndWait()` 再关库（<60 行）。
+
+- [x] **[Q-14] `[战略演进]` 外部 CLI Runtime（Claude Code / Codex）无头调用不传权限参数，绑定后的研发角色无法改代码** — `已完成`
+  - **证据**：`packages/core/src/runtime/external-cli-runtime.ts:92-95` 仅 `['-p', fullPrompt]` / `['exec', fullPrompt]`；Claude Code 无头模式询问即拒绝、`codex exec` 默认只读沙箱且拒绝在非 Git 目录运行（R-Q03，本机 `--help` 已核对）。
+  - **预期改动**：导出 `buildExternalCliArgs()`，按角色 `allowedTools` 是否含写工具映射 `--permission-mode acceptEdits|plan` / `--sandbox workspace-write|read-only`，非 Git 目录加 `--skip-git-repo-check` + 单测（<60 行）。
+
+- [x] **[Q-15] 外部 CLI 是否放开 Shell 执行（如只允许 `Bash(pnpm test:*)` 跑测试）** — `已完成`
+  - **证据**：Q-14 之后外部 CLI 研发角色能改文件但不能跑测试命令（Claude Code `acceptEdits` 仍拒绝非文件类 Bash；Codex `workspace-write` 允许命令但断网）。Kite 的 `evaluateCommandPolicy` 管不到外部 CLI 内部命令，放开范围是安全取舍，需维护者决定白名单策略。
+
+- [x] **[Q-16] `[体验修复]` `spawn_subagent` 可让只读角色越权获得写文件 / 执行命令能力** — `已完成`
+  - **证据**：`packages/core/src/runtime/native-runtime.ts:134-136` 在 `readOnly: false` 时直接给子智能体 `edit_file/write_file/run_command`，不与父角色 `allowedTools` 求交集；角色编辑器把 `spawn_subagent` 作为可勾选工具（`packages/desktop/src/renderer/src/components/Modals.tsx:24`），因此一个只勾了「读文件 + 派生 Subagent」的自定义评审角色可经子智能体改代码、跑命令，绕过角色白名单（用户路径 4.1 自定义 AI 角色）。
+  - **预期改动**：导出 `resolveSubagentTools(parentAllowed, readOnly)`：子智能体工具 = 预设集合 ∩ 父角色白名单（只读工具始终可用）+ 单测（<30 行）。
+
+- [x] **[Q-17] `[体验修复]` 非 Git 工作区的交付报告 / PR 正文混入 140 行 git 用法报错（用户路径 3.4）** — `已完成`
+  - **证据**：`WorktreeManager.getDiff`（`packages/core/src/worktree/worktree-manager.ts:87-97`）不先判断是否 Git 仓库，`buildDeliveryReportMarkdown`（`orchestrator.ts` 约 730/780 行）与 PR 正文（约 481 行）原样嵌入 `Unable to read git diff: … error: unknown option 'cached'` 加约 140 行 git usage（审计脚本 `/tmp/kite_probe2.mjs`）。
+  - **预期改动**：非 Git 目录返回简短说明（<10 行）+ 单测。
+
+- [x] **[Q-18] `[体验修复]` 交付报告的代码变更只含未提交 diff，已提交到需求分支的改动全部丢失（用户路径 3.4）** — `已完成`
+  - **证据**：`getDiff` 只跑 `git diff` 与 `git diff --cached`；在需求 worktree 中提交 `feature.ts` 后报告显示 `No uncommitted diff in current worktree.`（`/tmp/kite_probe2.mjs`）。
+  - **预期改动**：追加需求分支相对创建基点的 `merge-base...HEAD` 差异（<25 行）+ 单测。
+
+- [x] **[Q-19] `[体验修复]` 发版说明把已归档条目计为未闭环阻断项，与站会口径不一致（用户路径 1.5）** — `已完成`
+  - **证据**：`orchestrator.ts` 约 245-249 行：里程碑含 3 个缺陷（1 个已归档）+ 1 个已归档需求 → `⚠️ 当前仍有 3 个未闭环缺陷阻断项`，归档项以 `[ ]` 列出；站会（约 418 行）已排除归档（`/tmp/kite_probe1.mjs`）。
+  - **预期改动**：发版说明排除 `archived`（<5 行）+ 单测。
+
+- [x] **[Q-20] `[体验修复]` 标题含换行时发版说明 / 站会 / 交付报告 Markdown 结构断裂（用户路径 1.5）** — `已完成`
+  - **证据**：标题 `'A | pipe # hash\nsecond line'` → 列表项后出现孤立行 `second line`（`orchestrator.ts` 约 258/265/271/449/455/460/743 行，`/tmp/kite_probe1.mjs`）。
+  - **预期改动**：共享 `inlineMd()` 将换行折叠为空格（<15 行）+ 单测。
+
+- [x] **[Q-21] `[体验修复]` 发版说明缺陷编号重复显示且无法区分父需求（用户路径 6.1）** — `已完成`
+  - **证据**：发版说明输出 `BUG-106 (D2) D2 bug two`；站会列出 `BUG-108 D1…`、`BUG-107 D1…`、`BUG-105 D1…` 不显示父需求（D 编号按父需求独立计数）（`orchestrator.ts` 约 265/305/455 行）。
+  - **预期改动**：统一显示为 `父需求/Dn` 且只出现一次（<10 行）+ 单测。
