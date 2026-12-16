@@ -27,6 +27,7 @@ import {
   type WorkItemKind,
 } from '@relay-space/core/shared';
 import { RoleAvatarBadge } from './SFIcons';
+import { PriorityPill, SegmentedControl, SpotlightDiv, StagePill, StatusDot, type StatusTone } from './ui';
 import { MarkdownView } from './MarkdownView';
 
 interface ProjectBoardViewProps {
@@ -56,17 +57,20 @@ interface ProjectBoardViewProps {
   ) => Promise<void>;
 }
 
-const PRIORITY_DOT: Record<RequirementPriority, string> = {
-  p0: 'bg-rose-500',
-  p1: 'bg-amber-500',
-  p2: 'bg-zinc-300',
+const KIND_BADGE: Record<WorkItemKind, { label: string; cls: string }> = {
+  feature: { label: '需求', cls: 'bg-inset text-zinc-600' },
+  bug: { label: '缺陷', cls: 'bg-danger-soft text-danger' },
+  chore: { label: '优化', cls: 'bg-info-soft text-info' },
 };
 
-const KIND_BADGE: Record<WorkItemKind, { label: string; cls: string }> = {
-  feature: { label: '需求', cls: 'bg-[#F5F5F7] text-zinc-600' },
-  bug: { label: '缺陷', cls: 'bg-rose-50 text-rose-600' },
-  chore: { label: '优化', cls: 'bg-sky-50 text-sky-700' },
-};
+const VIEW_OPTIONS = [
+  { key: 'focus', label: '聚焦视图' },
+  { key: 'kanban', label: '阶段看板' },
+  { key: 'milestones', label: '版本里程碑' },
+  { key: 'overview', label: '概览与站会' },
+] as const;
+
+type ViewMode = (typeof VIEW_OPTIONS)[number]['key'];
 
 export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
   project,
@@ -82,7 +86,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
   onGenerateStandup,
   onUpdateRequirement,
 }) => {
-  const [viewMode, setViewMode] = useState<'focus' | 'kanban' | 'milestones' | 'overview'>('focus');
+  const [viewMode, setViewMode] = useState<ViewMode>('focus');
   const [search, setSearch] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | WorkItemKind>('all');
   const [draggedReqId, setDraggedReqId] = useState<string | null>(null);
@@ -130,11 +134,11 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
     const inFlow = inGroup('flow');
     const completed = inGroup('done');
     return [
-      { key: 'human', title: '等你拍板 · 球在你手里', dot: 'bg-amber-500', items: waitingHuman },
-      { key: 'agent', title: 'Agent 正在推进', dot: 'bg-[#1D1D1F] animate-pulse', items: agentRunning },
-      { key: 'bugs', title: '待修复线上缺陷', dot: 'bg-rose-500', items: openBugs },
-      { key: 'flow', title: '推进中 / 待继续', dot: 'bg-zinc-400', items: inFlow },
-      { key: 'done', title: '已交付', dot: 'bg-emerald-500', items: completed },
+      { key: 'human', title: '等你拍板 · 球在你手里', tone: 'waiting' as StatusTone, items: waitingHuman },
+      { key: 'agent', title: 'Agent 正在推进', tone: 'running' as StatusTone, items: agentRunning },
+      { key: 'bugs', title: '待修复线上缺陷', tone: 'bug' as StatusTone, items: openBugs },
+      { key: 'flow', title: '推进中 / 待继续', tone: 'idle' as StatusTone, items: inFlow },
+      { key: 'done', title: '已交付', tone: 'done' as StatusTone, items: completed },
     ];
   }, [filtered]);
 
@@ -167,24 +171,24 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#FAFAFB]">
+    <div className="flex min-h-0 flex-1 flex-col bg-canvas">
       {/* Calm Muse Project Header */}
       <div className="border-b border-black/[0.05] bg-white px-8 py-5">
         <div className="mx-auto max-w-5xl">
           <div className="flex items-start justify-between gap-4">
             <div className="min-w-0">
               <div className="flex items-center gap-3">
-                <h1 className="truncate text-[20px] font-semibold tracking-tight text-[#1D1D1F]">
+                <h1 className="truncate text-[20px] font-semibold tracking-tight text-ink">
                   {project ? project.name : '全部需求与缺陷'}
                 </h1>
                 {project?.targetDate && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] text-zinc-500">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-inset px-2.5 py-0.5 text-[11px] text-zinc-500">
                     <Calendar className="h-3 w-3" />
                     {project.targetDate}
                   </span>
                 )}
                 {openBugsCount > 0 && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-600">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-[11px] font-medium text-danger">
                     <Bug className="h-3 w-3" />
                     {openBugsCount} 个未闭环缺陷
                   </span>
@@ -196,21 +200,21 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
             </div>
 
             <div className="flex items-center gap-3">
-              <div className="flex items-center gap-2.5 rounded-full bg-[#F5F5F7] px-3.5 py-1.5 text-[11px] text-zinc-500">
+              <div className="flex items-center gap-2.5 rounded-full bg-inset px-3.5 py-1.5 text-[11px] text-zinc-500">
                 <div className="h-1.5 w-20 overflow-hidden rounded-full bg-black/[0.08]">
                   <div
-                    className="h-full rounded-full bg-[#1D1D1F] transition-all duration-300"
+                    className="h-full rounded-full bg-ink transition-all duration-500 ease-spring"
                     style={{ width: `${progressPct}%` }}
                   />
                 </div>
-                <span className="font-semibold text-[#1D1D1F]">
+                <span className="font-semibold tabular-nums text-ink">
                   {doneCount}/{totalCount}
                 </span>
               </div>
 
               <button
                 onClick={onNewRequirement}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#1D1D1F] px-4 py-1.5 text-[12px] font-medium text-white shadow-[0_2px_8px_rgba(0,0,0,0.12)] transition hover:bg-zinc-800 active:scale-95"
+                className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-medium"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>新建工作项</span>
@@ -220,30 +224,19 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
 
           {/* 4-Tab Project Segmented Control + Type Filters */}
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-grid grid-cols-4 rounded-[10px] bg-black/[0.05] p-[3px] text-[12px]">
-              {[
-                { key: 'focus', label: '聚焦视图' },
-                { key: 'kanban', label: '阶段看板' },
-                { key: 'milestones', label: `版本 (${visibleMilestones.length})` },
-                { key: 'overview', label: '概览与站会' },
-              ].map((t) => (
-                <button
-                  key={t.key}
-                  onClick={() => setViewMode(t.key as typeof viewMode)}
-                  className={`rounded-[7px] px-3.5 py-1 font-medium transition ${
-                    viewMode === t.key
-                      ? 'bg-white text-[#1D1D1F] shadow-[0_1px_2px_rgba(0,0,0,0.1)]'
-                      : 'text-zinc-500 hover:text-zinc-800'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              options={VIEW_OPTIONS.map((v) => ({
+                key: v.key,
+                label: v.key === 'milestones' ? `版本 (${visibleMilestones.length})` : v.label,
+              }))}
+              value={viewMode}
+              onChange={setViewMode}
+              className="w-[380px]"
+            />
 
             {(viewMode === 'focus' || viewMode === 'kanban') && (
-              <div className="flex items-center gap-2">
-                <div className="flex items-center gap-1 rounded-full bg-[#F5F5F7] p-0.5 text-[11px]">
+              <div className="flex animate-fade-in items-center gap-2">
+                <div className="flex items-center gap-1 rounded-full bg-inset p-0.5 text-[11px]">
                   {(
                     [
                       { k: 'all', l: '全部' },
@@ -255,9 +248,9 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                     <button
                       key={item.k}
                       onClick={() => setKindFilter(item.k)}
-                      className={`rounded-full px-2.5 py-1 font-medium transition ${
+                      className={`rounded-full px-2.5 py-1 font-medium transition-all duration-200 ease-spring active:scale-95 ${
                         kindFilter === item.k
-                          ? 'bg-white text-[#1D1D1F] shadow-2xs'
+                          ? 'bg-white text-ink shadow-[0_1px_2px_rgba(0,0,0,0.1)]'
                           : 'text-zinc-500 hover:text-zinc-800'
                       }`}
                     >
@@ -266,13 +259,13 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                   ))}
                 </div>
 
-                <div className="flex items-center gap-1.5 rounded-full bg-[#F5F5F7] px-3 py-1.5 ring-1 ring-black/[0.04]">
+                <div className="flex items-center gap-1.5 rounded-full bg-inset px-3 py-1.5 ring-1 ring-inset ring-black/[0.04] transition-shadow duration-200 focus-within:bg-white focus-within:shadow-[0_1px_4px_rgba(0,0,0,0.08)]">
                   <Search className="h-3.5 w-3.5 text-zinc-400" />
                   <input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="搜索..."
-                    className="w-32 bg-transparent text-[12px] text-[#1D1D1F] outline-none placeholder:text-zinc-400"
+                    className="w-32 bg-transparent text-[12px] text-ink outline-none placeholder:text-zinc-400"
                   />
                 </div>
               </div>
@@ -283,10 +276,10 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
 
       {/* Tab 1: Focus Ball-in-Court Stream */}
       {viewMode === 'focus' && (
-        <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div key="focus" className="flex-1 animate-fade-in overflow-y-auto px-8 py-6">
           <div className="mx-auto max-w-5xl space-y-6">
             {filtered.length === 0 ? (
-              <div className="flex h-64 flex-col items-center justify-center rounded-[24px] border border-dashed border-black/[0.08] bg-white/70 text-center">
+              <div className="flex h-64 animate-rise-in flex-col items-center justify-center rounded-[24px] border border-dashed border-black/[0.08] bg-white/70 text-center">
                 <p className="text-[14px] font-medium text-zinc-700">这里还很安静</p>
                 <p className="mt-1 text-[12px] text-zinc-400">
                   点击右上角「新建工作项」，开启一场人机接力协作
@@ -298,52 +291,46 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                 return (
                   <section key={group.key}>
                     <div className="mb-2.5 flex items-center gap-2 px-1">
-                      <span className={`h-2 w-2 rounded-full ${group.dot}`} />
+                      <StatusDot tone={group.tone} />
                       <h2 className="text-[12px] font-semibold text-zinc-600">{group.title}</h2>
-                      <span className="text-[11px] text-zinc-400">{group.items.length}</span>
+                      <span className="text-[11px] tabular-nums text-zinc-400">{group.items.length}</span>
                     </div>
                     <div className="space-y-2">
-                      {group.items.map((req) => {
+                      {group.items.map((req, idx) => {
                         const holder = req.batonActorId ? actorsById.get(req.batonActorId) : null;
                         const proj = req.projectId ? projectsById.get(req.projectId) : null;
                         const kindInfo = KIND_BADGE[req.kind] ?? KIND_BADGE.feature;
                         return (
-                          <div
+                          <SpotlightDiv
                             key={req.id}
                             onClick={() => onOpenRequirement(req.id)}
-                            className="group flex cursor-pointer items-center justify-between gap-4 rounded-[16px] bg-white px-4 py-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05] transition-all duration-150 hover:shadow-[0_4px_16px_rgba(0,0,0,0.06)] active:scale-[0.995]"
+                            className="group flex cursor-pointer animate-rise-in items-center justify-between gap-4 rounded-[16px] bg-white px-4 py-3.5 shadow-card ring-1 ring-black/[0.05] transition-all duration-200 ease-spring hover:-translate-y-px hover:shadow-card-hover active:scale-[0.995]"
+                            style={{ animationDelay: `${Math.min(idx, 8) * 45}ms` }}
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
-                              <button
-                                onClick={(e) => void cyclePriority(req, e)}
+                              <PriorityPill
+                                priority={req.priority}
                                 title="点击切换优先级"
-                                className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] font-semibold text-zinc-600 hover:bg-zinc-200/80"
-                              >
-                                <span
-                                  className={`h-1.5 w-1.5 rounded-full ${PRIORITY_DOT[req.priority]}`}
-                                />
-                                {req.priority.toUpperCase()}
-                              </button>
+                                onClick={(e) => void cyclePriority(req, e)}
+                              />
                               <span
                                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${kindInfo.cls}`}
                               >
                                 {kindInfo.label}
                               </span>
                               <span className="font-mono text-[11px] text-zinc-400">{req.id}</span>
-                              <span className="truncate text-[14px] font-medium text-[#1D1D1F]">
+                              <span className="truncate text-[14px] font-medium text-ink">
                                 {req.title}
                               </span>
                               {!project && proj && (
-                                <span className="hidden rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] text-zinc-500 sm:inline">
+                                <span className="hidden rounded-full bg-inset px-2 py-0.5 text-[10px] text-zinc-500 sm:inline">
                                   {proj.name}
                                 </span>
                               )}
                             </div>
 
                             <div className="flex shrink-0 items-center gap-3">
-                              <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] text-zinc-600">
-                                {STAGE_LABELS[req.stage]}
-                              </span>
+                              <StagePill stage={req.stage} />
                               {holder && (
                                 <span className="inline-flex items-center gap-1.5 text-[12px] text-zinc-600">
                                   <RoleAvatarBadge
@@ -354,9 +341,9 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                                   <span>{holder.name}</span>
                                 </span>
                               )}
-                              <ChevronRight className="h-4 w-4 text-zinc-300 transition group-hover:translate-x-0.5 group-hover:text-zinc-600" />
+                              <ChevronRight className="h-4 w-4 text-zinc-300 transition-all duration-200 ease-spring group-hover:translate-x-0.5 group-hover:text-zinc-600" />
                             </div>
-                          </div>
+                          </SpotlightDiv>
                         );
                       })}
                     </div>
@@ -370,7 +357,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
 
       {/* Tab 2: Drag-and-Drop Stage Kanban */}
       {viewMode === 'kanban' && (
-        <div className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-6">
+        <div key="kanban" className="flex min-h-0 flex-1 animate-fade-in gap-3 overflow-x-auto p-6">
           {STAGE_ORDER.map((stage) => {
             const colItems = filtered.filter((r) => r.stage === stage);
             const isOver = dragOverStage === stage;
@@ -381,7 +368,9 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                   e.preventDefault();
                   setDragOverStage(stage);
                 }}
-                onDragLeave={() => setDragOverStage(null)}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOverStage(null);
+                }}
                 onDrop={async (e) => {
                   e.preventDefault();
                   setDragOverStage(null);
@@ -389,17 +378,17 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                   setDraggedReqId(null);
                   if (reqId) await onUpdateRequirement(reqId, { stage });
                 }}
-                className={`flex min-w-[210px] flex-1 flex-col rounded-[18px] p-2.5 transition ${
+                className={`flex min-w-[210px] flex-1 flex-col rounded-[18px] p-2.5 transition-all duration-250 ease-spring ${
                   isOver
-                    ? 'bg-zinc-200/70 ring-1 ring-black/15'
-                    : 'bg-[#F2F3F5]/75 ring-1 ring-black/[0.04]'
+                    ? 'bg-accent-soft/60 ring-2 ring-accent/40'
+                    : 'bg-well/75 ring-1 ring-black/[0.04]'
                 }`}
               >
                 <div className="mb-2.5 flex items-center justify-between px-2 pt-1">
                   <span className="text-[12px] font-semibold text-zinc-700">
                     {STAGE_LABELS[stage]}
                   </span>
-                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium text-zinc-500">
+                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-medium tabular-nums text-zinc-500">
                     {colItems.length}
                   </span>
                 </div>
@@ -407,27 +396,32 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                   {colItems.map((req) => {
                     const holder = req.batonActorId ? actorsById.get(req.batonActorId) : null;
                     const kindInfo = KIND_BADGE[req.kind] ?? KIND_BADGE.feature;
+                    const isDragging = draggedReqId === req.id;
                     return (
-                      <div
+                      <SpotlightDiv
                         key={req.id}
                         draggable
                         onDragStart={(e) => {
                           setDraggedReqId(req.id);
                           e.dataTransfer.setData('text/plain', req.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragEnd={() => {
+                          setDraggedReqId(null);
+                          setDragOverStage(null);
                         }}
                         onClick={() => onOpenRequirement(req.id)}
-                        className="cursor-pointer rounded-[14px] bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.05] transition-all duration-150 hover:shadow-[0_4px_14px_rgba(0,0,0,0.07)] active:scale-[0.985]"
+                        className={`cursor-pointer rounded-[14px] bg-white p-3.5 shadow-card ring-1 ring-black/[0.05] transition-all duration-200 ease-spring hover:-translate-y-0.5 hover:shadow-card-hover active:scale-[0.985] ${
+                          isDragging ? 'rotate-1 scale-[0.97] opacity-60 shadow-card-hover' : ''
+                        }`}
                       >
                         <div className="mb-1.5 flex items-center justify-between gap-2">
                           <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${kindInfo.cls}`}>
                             {kindInfo.label} · {req.id}
                           </span>
-                          <span className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-500">
-                            <span className={`h-1.5 w-1.5 rounded-full ${PRIORITY_DOT[req.priority]}`} />
-                            {req.priority.toUpperCase()}
-                          </span>
+                          <PriorityPill priority={req.priority} />
                         </div>
-                        <div className="text-[13px] font-medium leading-snug text-[#1D1D1F]">
+                        <div className="text-[13px] font-medium leading-snug text-ink">
                           {req.title}
                         </div>
                         <div className="mt-3 flex items-center justify-between text-[11px]">
@@ -442,11 +436,14 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                                 <span>{holder.name}</span>
                               </>
                             ) : (
-                              <span className="text-emerald-600">已交付</span>
+                              <span className="inline-flex items-center gap-1 text-success">
+                                <StatusDot tone="done" size="sm" />
+                                已交付
+                              </span>
                             )}
                           </span>
                         </div>
-                      </div>
+                      </SpotlightDiv>
                     );
                   })}
                 </div>
@@ -458,30 +455,30 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
 
       {/* Tab 3: Milestones & Release Notes */}
       {viewMode === 'milestones' && (
-        <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div key="milestones" className="flex-1 animate-fade-in overflow-y-auto px-8 py-6">
           <div className="mx-auto max-w-5xl space-y-5">
             {projects.length > 0 && (
               <form
                 onSubmit={handleAddMilestone}
-                className="flex flex-wrap items-center gap-2 rounded-[18px] bg-white p-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]"
+                className="flex flex-wrap items-center gap-2 rounded-[18px] bg-white p-3.5 shadow-card ring-1 ring-black/[0.05]"
               >
                 <Flag className="ml-1 h-4 w-4 text-zinc-400" />
                 <input
                   value={msName}
                   onChange={(e) => setMsName(e.target.value)}
                   placeholder="新建版本里程碑（如 v1.2 支付上线）"
-                  className="flex-1 bg-transparent px-2 text-[13px] text-[#1D1D1F] outline-none placeholder:text-zinc-400"
+                  className="flex-1 bg-transparent px-2 text-[13px] text-ink outline-none placeholder:text-zinc-400"
                 />
                 <input
                   type="date"
                   value={msDate}
                   onChange={(e) => setMsDate(e.target.value)}
-                  className="rounded-xl bg-[#F5F5F7] px-2.5 py-1.5 text-[12px] text-zinc-700 outline-none"
+                  className="input-field rounded-xl px-2.5 py-1.5 text-[12px] text-zinc-700 outline-none"
                 />
                 <button
                   type="submit"
                   disabled={!msName.trim()}
-                  className="rounded-full bg-[#1D1D1F] px-4 py-1.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-40"
+                  className="btn-primary rounded-full px-4 py-1.5 text-[12px] font-medium"
                 >
                   添加版本
                 </button>
@@ -496,33 +493,34 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
               </div>
             ) : (
               <div className="space-y-3">
-                {visibleMilestones.map((ms) => {
+                {visibleMilestones.map((ms, idx) => {
                   const items = requirements.filter((r) => r.milestoneId === ms.id);
                   const done = items.filter((r) => r.stage === 'done').length;
                   const blockers = items.filter(isOpenBug).length;
                   const pct = items.length > 0 ? Math.round((done / items.length) * 100) : 0;
                   return (
-                    <div
+                    <SpotlightDiv
                       key={ms.id}
-                      className="rounded-[20px] bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]"
+                      className="animate-rise-in rounded-[20px] bg-white p-5 shadow-card ring-1 ring-black/[0.05] transition-shadow duration-300 hover:shadow-card-hover"
+                      style={{ animationDelay: `${Math.min(idx, 6) * 60}ms` }}
                     >
                       <div className="flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3">
-                          <h3 className="text-[15px] font-semibold text-[#1D1D1F]">{ms.name}</h3>
+                          <h3 className="text-[15px] font-semibold text-ink">{ms.name}</h3>
                           {ms.targetDate && (
-                            <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] text-zinc-500">
+                            <span className="rounded-full bg-inset px-2.5 py-0.5 text-[11px] text-zinc-500">
                               目标 {ms.targetDate}
                             </span>
                           )}
                           {blockers > 0 && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[11px] font-medium text-rose-600">
+                            <span className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-[11px] font-medium text-danger">
                               <AlertTriangle className="h-3 w-3" /> {blockers} 个 Bug 阻断
                             </span>
                           )}
                         </div>
                         <button
                           onClick={() => void onExportReleaseNotes(ms.id)}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] px-3.5 py-1.5 text-[12px] font-medium text-[#1D1D1F] transition hover:bg-zinc-200/80 active:scale-95"
+                          className="btn-soft inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
                         >
                           <Download className="h-3.5 w-3.5" />
                           <span>导出发版说明</span>
@@ -531,15 +529,15 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                       <div className="mt-3 flex items-center gap-3 text-[12px] text-zinc-500">
                         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/[0.06]">
                           <div
-                            className="h-full rounded-full bg-[#1D1D1F]"
+                            className="h-full rounded-full bg-ink transition-all duration-500 ease-spring"
                             style={{ width: `${pct}%` }}
                           />
                         </div>
-                        <span>
+                        <span className="tabular-nums">
                           {done}/{items.length} ({pct}%)
                         </span>
                       </div>
-                    </div>
+                    </SpotlightDiv>
                   );
                 })}
               </div>
@@ -550,7 +548,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
 
       {/* Tab 4: Project Overview, Member Workload & Proactive AI Daily Standup */}
       {viewMode === 'overview' && (
-        <div className="flex-1 overflow-y-auto px-8 py-6">
+        <div key="overview" className="flex-1 animate-fade-in overflow-y-auto px-8 py-6">
           <div className="mx-auto max-w-5xl space-y-6">
             {/* Key Metrics */}
             <div className="grid grid-cols-4 gap-3.5">
@@ -563,33 +561,34 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                   value: scoped.filter((r) => focusGroupOf(r) === 'human').length,
                   sub: '球在你手里',
                 },
-              ].map((m) => (
-                <div
+              ].map((m, idx) => (
+                <SpotlightDiv
                   key={m.label}
-                  className="rounded-[18px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]"
+                  className="animate-rise-in rounded-[18px] bg-white p-4 shadow-card ring-1 ring-black/[0.05] transition-shadow duration-300 hover:shadow-card-hover"
+                  style={{ animationDelay: `${idx * 60}ms` }}
                 >
                   <div className="text-[11px] font-medium text-zinc-400">{m.label}</div>
-                  <div className="mt-1 text-[24px] font-semibold tracking-tight text-[#1D1D1F]">
+                  <div className="mt-1 text-[24px] font-semibold tracking-tight tabular-nums text-ink">
                     {m.value}
                   </div>
                   <div className="mt-0.5 text-[11px] text-zinc-400">{m.sub}</div>
-                </div>
+                </SpotlightDiv>
               ))}
             </div>
 
             {/* Member Workload */}
-            <div className="rounded-[20px] bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
-              <h3 className="mb-3.5 text-[13px] font-semibold text-[#1D1D1F]">
+            <div className="rounded-[20px] bg-white p-5 shadow-card ring-1 ring-black/[0.05]">
+              <h3 className="mb-3.5 text-[13px] font-semibold text-ink">
                 成员当前工作负载（真人 + AI）
               </h3>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {workload.map((w) => (
                   <div
                     key={w.actor.id}
-                    className="rounded-[14px] bg-[#F5F5F7]/80 p-3 ring-1 ring-black/[0.04]"
+                    className="rounded-[14px] bg-inset/80 p-3 ring-1 ring-inset ring-black/[0.04] transition-all duration-200 ease-spring hover:-translate-y-px hover:bg-white hover:shadow-[0_2px_8px_rgba(0,0,0,0.06)]"
                   >
                     <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-2 text-[12px] font-medium text-[#1D1D1F]">
+                      <span className="inline-flex items-center gap-2 text-[12px] font-medium text-ink">
                         <RoleAvatarBadge
                           avatar={w.actor.avatar}
                           roleKey={w.actor.roleKey}
@@ -597,7 +596,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                         />
                         {w.actor.name}
                       </span>
-                      <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-semibold text-[#1D1D1F]">
+                      <span className="rounded-full bg-white px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums text-ink">
                         {w.count}
                       </span>
                     </div>
@@ -610,11 +609,11 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
             </div>
 
             {/* Proactive AI Daily Standup Digest */}
-            <div className="rounded-[20px] bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+            <div className="rounded-[20px] bg-white p-5 shadow-card ring-1 ring-black/[0.05]">
               <div className="mb-3 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Sparkles className="h-4 w-4 text-zinc-500" />
-                  <h3 className="text-[13px] font-semibold text-[#1D1D1F]">
+                  <h3 className="text-[13px] font-semibold text-ink">
                     主动型 AI · 每日站会摘要与卡点巡检
                   </h3>
                 </div>
@@ -629,13 +628,13 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                       setLoadingStandup(false);
                     }
                   }}
-                  className="rounded-full bg-[#1D1D1F] px-3.5 py-1.5 text-[12px] font-medium text-white transition hover:bg-zinc-800 active:scale-95 disabled:opacity-50"
+                  className="btn-primary rounded-full px-3.5 py-1.5 text-[12px] font-medium"
                 >
                   {loadingStandup ? '巡检中...' : '生成今日站会摘要'}
                 </button>
               </div>
               {standup ? (
-                <div className="rounded-2xl bg-[#FAFAFB] p-4 ring-1 ring-black/[0.04]">
+                <div className="animate-rise-in rounded-2xl bg-canvas p-4 ring-1 ring-inset ring-black/[0.04]">
                   <MarkdownView content={standup.markdown} />
                 </div>
               ) : (
