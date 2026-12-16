@@ -173,7 +173,7 @@
   - **证据**：`ProjectBoardView.tsx:115` `openBugsCount = scoped.filter(r => r.kind === 'bug' && r.stage !== 'done')`、`:500` `blockers` 同样只排除 `done`，归档缺陷仍计入徽标与里程碑阻断；而 `generateReleaseNotes`（`orchestrator.ts:254-260`）与 `generateStandupSummary`（`:429`）已排除 `archived`（Q-19）。另 `ProjectBoardView.tsx:142` 负载统计 `stage !== 'done'` 同样把归档需求算作在办。
   - **预期改动**：统一排除 `archived`（最好抽共享纯函数按 focusGroup 口径）+ 单测/构建校验（<25 行）。
 
-- [ ] **[K-10] `[体验修复]` 门控/澄清卡片不校验消息归属需求，跨需求 messageId 可改写另一需求阶段并触发运行**
+- [x] **[K-10] `[体验修复]` 门控/澄清卡片不校验消息归属需求，跨需求 messageId 可改写另一需求阶段并触发运行** — `已完成`
   - **证据**：`resolveGate`（`orchestrator.ts:1116-1119`）与 `submitClarificationAnswers`（`orchestrator.ts:1046-1048`）只按 id 取消息、不校验 `msg.requirementId === input.requirementId`；`promoteMessageToAc`（`:848`）/ `promoteMessageToMemory`（`:871`）同样只按 id 取消息。探针 `/tmp/kite-probe-k/probe6.mjs`：用 REQ-101 的 `gate_card` id 以 `requirementId=REQ-102` 调 `resolveGate(approved)` → REQ-102 阶段变为 design 并触发架构师运行，REQ-101 的卡片未动；用 REQ-101 的澄清卡 id 以 REQ-102 提交答案 → REQ-102 多出 3 条消息而 REQ-101 卡片被标 `answered=true`。
   - **预期改动**：4 处入口统一校验消息归属，非法组合抛错（<25 行）+ 单测。
 

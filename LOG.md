@@ -244,3 +244,9 @@
 - **TDD**：新增 `packages/core/src/__tests__/ac-id.test.ts`（纯函数 5 例 + promote 后清单为 `['AC-2','AC-3']` 且无重复），首跑按预期失败（`['AC-2','AC-2']`）；实现 `relay-rules.ts` 导出 `nextAcId(existing)` 并在 `promoteMessageToAc`、`SpecRightPanel.addAcItem` 复用。
 - **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/orchestrator.ts`, `packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`, `packages/core/src/__tests__/ac-id.test.ts`, `docs/FEATURE_MAP.md`（M-02 接口清单补 `nextAcId`）, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 97/97 + server 10/10）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：当前 shell 无法拉起 Electron 界面，`SpecRightPanel` 新增 AC 的 UI 交互仅由共享函数单测与类型/构建检查覆盖，未做肉眼走查。
+
+## K-Round 9 · [K-10] `[体验修复]` 卡片/消息归属需求校验（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`resolveGate` / `submitClarificationAnswers` / `promoteMessageToAc` / `promoteMessageToMemory` 仅按 messageId 取消息；`probe6.mjs` 实测用 REQ-101 的 `gate_card` 以 REQ-102 决议可把 REQ-102 推进到 design 并触发运行，澄清卡跨需求提交会在错误需求落消息并改掉原卡状态。
+- **TDD**：新增 `packages/core/src/__tests__/message-ownership.test.ts`（跨需求 resolveGate / submitClarificationAnswers 被拒且原需求状态与卡片未变；promoteMessageToAc / Memory 拒绝他需求消息，不生成 spec/memory/消息），首跑按预期失败（resolveGate 未拒绝）；实现：4 个入口统一校验 `msg.requirementId === requirementId`，否则抛明确错误。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/message-ownership.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 98/98 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。

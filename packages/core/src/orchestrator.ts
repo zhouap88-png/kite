@@ -855,6 +855,9 @@ export class RelayOrchestrator {
     if (!req) throw new Error(`Requirement not found: ${requirementId}`);
     const msg = this.db.getMessage(messageId);
     if (!msg) throw new Error(`Message not found: ${messageId}`);
+    if (msg.requirementId !== requirementId) {
+      throw new Error(`Message does not belong to requirement ${requirementId}: ${messageId}`);
+    }
     const latest = this.db.getLatestSpec(requirementId);
     const existingAc = latest?.acChecklist ?? [];
     const nextAc: AcItem = {
@@ -878,6 +881,9 @@ export class RelayOrchestrator {
     if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
     const msg = this.db.getMessage(messageId);
     if (!msg) throw new Error(`Message not found: ${messageId}`);
+    if (msg.requirementId !== requirementId) {
+      throw new Error(`Message does not belong to requirement ${requirementId}: ${messageId}`);
+    }
     const author = this.db.getActor(msg.actorId)?.name ?? '团队成员';
     const memPath = appendProjectMemory(ws.repoPath, {
       title: `${req.id} ${req.title}`,
@@ -1053,6 +1059,9 @@ export class RelayOrchestrator {
     if (!msg || msg.msgType !== 'clarification_card' || !msg.payload) {
       throw new Error('Clarification card not found');
     }
+    if (msg.requirementId !== input.requirementId) {
+      throw new Error('Clarification card does not belong to this requirement');
+    }
 
     const payload = msg.payload as ClarificationCardPayload;
     const updatedQuestions = payload.questions.map((q) => ({
@@ -1122,6 +1131,9 @@ export class RelayOrchestrator {
     const msg = this.db.getMessage(input.messageId);
     if (!msg || msg.msgType !== 'gate_card' || !msg.payload) {
       throw new Error('Gate card not found');
+    }
+    if (msg.requirementId !== input.requirementId) {
+      throw new Error('Gate card does not belong to this requirement');
     }
 
     const payload = msg.payload as GateCardPayload;
