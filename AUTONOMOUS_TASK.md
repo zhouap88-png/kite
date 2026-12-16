@@ -1,7 +1,7 @@
 # Kite 自主调研与迭代任务书（v2 · 战略调研 + 工程闭环版）
 
 ## 目标
-- **产品**：**Kite**（`/Users/gavin/Documents/Code/relay-space`）—— 面向研发团队与独立开发者的 macOS AI-Native 研发空间。核心差异化：**「需求是一等公民（Living Spec + 真实证据）」×「人机混编群聊接力」×「内置需求原生 Runtime + 可插拔外部 CLI」×「Muse 极简 macOS 质感」**。
+- **产品**：**Kite**（`/Users/gavin/Documents/Fosun-AI/kite`）—— 面向研发团队与独立开发者的 macOS AI-Native 研发空间。核心差异化：**「需求是一等公民（Living Spec + 真实证据）」×「人机混编群聊接力」×「内置需求原生 Runtime + 可插拔外部 CLI」×「Muse 极简 macOS 质感」**。
 - **本期范围**：通过 **「持续竞品/技术调研 → 提炼差异化方向 → 小步 TDD 落地 → 真实用户路径验收」** 的双飞轮，把 Kite 从 v0.1 骨架持续演进为**开源社区有明确辨识度、产品方向领先、工程质量过硬**的标杆级 macOS AI-Native 研发协同工具。
 - **不做**：
   - 不做盲目大而全的 Jira 克隆（拒绝 50 个自定义字段表单、重型甘特图）；
@@ -30,7 +30,7 @@
 ---
 
 ### B. 工程飞轮（每轮只做 1 件事，严格闭环）
-1. **读档**：每轮开始**必须先读取** `docs/RESEARCH.md`、`BACKLOG.md`、`LOG.md`、`BLOCKED.md`，绝不靠记忆。
+1. **读档**：每轮开始**必须先读取** `docs/FEATURE_MAP.md`、`docs/RESEARCH.md`、`BACKLOG.md`、`LOG.md`、`BLOCKED.md`，绝不靠记忆。
 2. **发现（Discovery）**：
    - 运行 `pnpm test`、`pnpm typecheck`、`pnpm build`；
    - 按 [docs/用户路径.md](./docs/用户路径.md) 当真实用户走查 1~2 条路径；
@@ -57,6 +57,7 @@
 
 ## 新功能与架构边界规则
 - 每个新功能必须写明 **“哪条调研证据或用户路径证据说明需要它”**，无证据不做。
+- **模块地图强制同步（多 Agent 协作契约）**：每次**新增/删除模块**、**调整模块职责边界**或**变更对外接口**时，**必须在同一次改动里同步更新 [docs/FEATURE_MAP.md](./docs/FEATURE_MAP.md)**（含顶部缺口汇总与三类缺口核查）；仅改内部实现不动边界的无需修改，更新时保持模块粒度，严禁退化为文件列表。
 - 单个功能改动超过 **300 行** 必须拆成多个可独立验证的小条目；拆不开的或涉及重大产品取舍/新增外部付费依赖的，写入 `BACKLOG.md` 并标 **`待人决定`**。
 
 ---
@@ -80,4 +81,4 @@
 ---
 
 ## 进度以文件为准
-每轮开始先读 `docs/RESEARCH.md`、`BACKLOG.md`、`LOG.md`、`BLOCKED.md` 再动手，不要靠记忆。
+每轮开始先读 `docs/FEATURE_MAP.md`、`docs/RESEARCH.md`、`BACKLOG.md`、`LOG.md`、`BLOCKED.md` 再动手，不要靠记忆。
