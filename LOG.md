@@ -89,3 +89,9 @@
 - **TDD**：新增 `packages/server/test/security.test.mjs`（默认 loopback、text/plain 415、未知 Origin 403 含 SSE、伪造 Host 403、白名单 Origin 与无 Origin 的 CLI 正常），首跑 5 条按预期失败；实现：`host`/`KITE_HOST` 默认 `127.0.0.1`，`allowedOrigins`/`KITE_ALLOWED_ORIGINS`，`allowedHosts`/`KITE_ALLOWED_HOSTS`，CORS 只回显白名单 Origin，写请求强制 `application/json`；`Dockerfile` 显式 `ENV KITE_HOST=0.0.0.0` 保持容器部署可用。
 - **改动文件**：`packages/server/src/index.ts`, `packages/server/test/security.test.mjs`, `packages/server/package.json`（test 脚本加入新文件）, `packages/server/Dockerfile`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 38/38 + server 6/6）、`pnpm typecheck`、`pnpm build` 全绿；复现脚本两步均变为 `403`；原 `server.test.mjs` 未改动仍通过（用户路径 6.3）。
+
+## Q-Round 5 · [Q-06] `[体验修复]` Sync Server 客户端错误返回 4xx（2026-12-16）
+- **问题证据**：畸形 JSON → `500 Expected property name…`；`POST /api/requirements {}` → `500 Wrong API use : tried to bind a value of an unknown type (undefined)`（sql.js 内部错误外泄）；`POST /api/runners/register {}` → `200` 登记无 ID 节点；`GET /api/requirements/NOPE` → `500`。
+- **TDD**：新增 `packages/server/test/validation.test.mjs`，首跑按预期失败（`actual: 500`）；实现 `HttpError` + `readJsonBody(req, requiredFields)`（畸形/非对象 → 400，缺字段 → 400 并列出字段名），`requireWorkspace` / `requireRequirement`（基于 `db.getRequirement`，不靠匹配错误文案）→ 404；兜底 catch 按 `HttpError.status` 返回。
+- **改动文件**：`packages/server/src/index.ts`, `packages/server/test/validation.test.mjs`, `packages/server/package.json`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 38/38 + server 7/7）、`pnpm typecheck`、`pnpm build` 全绿。

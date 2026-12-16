@@ -11,13 +11,36 @@ export interface RegisteredRunner {
   lastHeartbeatAt: number;
 }
 
-async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string
+  ) {
+    super(message);
+  }
+}
+
+async function readJsonBody<T>(req: IncomingMessage, required: string[] = []): Promise<T> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   const raw = Buffer.concat(chunks).toString('utf-8').trim();
-  return (raw ? JSON.parse(raw) : {}) as T;
+  let parsed: unknown;
+  try {
+    parsed = raw ? JSON.parse(raw) : {};
+  } catch {
+    throw new HttpError(400, 'Malformed JSON body');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'JSON body must be an object');
+  }
+  const body = parsed as Record<string, unknown>;
+  const missing = required.filter((key) => body[key] === undefined || body[key] === null || body[key] === '');
+  if (missing.length > 0) {
+    throw new HttpError(400, `Missing required field(s): ${missing.join(', ')}`);
+  }
+  return body as T;
 }
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
@@ -63,6 +86,17 @@ export async function createKiteSyncServer(options?: {
   const runners = new Map<string, RegisteredRunner>();
   const sseClients = new Set<ServerResponse>();
   const onlineActors = new Map<string, Set<ServerResponse>>();
+
+  const requireWorkspace = (workspaceId: string) => {
+    if (!orchestrator.listWorkspaces().some((w) => w.id === workspaceId)) {
+      throw new HttpError(404, `Workspace not found: ${workspaceId}`);
+    }
+  };
+  const requireRequirement = (encodedId: string) => {
+    const id = decodeURIComponent(encodedId);
+    if (!db.getRequirement(id)) throw new HttpError(404, `Requirement not found: ${id}`);
+    return id;
+  };
 
   orchestrator.onEvent((event: RuntimeEvent) => {
     const payload = `data: ${JSON.stringify(event)}\n\n`;
@@ -151,7 +185,7 @@ export async function createKiteSyncServer(options?: {
           hostname: string;
           repoPaths?: string[];
           runtimes?: string[];
-        }>(req);
+        }>(req, ['runnerId', 'hostname']);
         const runner: RegisteredRunner = {
           runnerId: body.runnerId,
           hostname: body.hostname,
@@ -180,7 +214,8 @@ export async function createKiteSyncServer(options?: {
           name: string;
           description?: string;
           targetDate?: string | null;
-        }>(req);
+        }>(req, ['workspaceId', 'name']);
+        requireWorkspace(body.workspaceId);
         sendJson(res, 201, orchestrator.createProject(body));
         return;
       }
@@ -203,7 +238,8 @@ export async function createKiteSyncServer(options?: {
           dueDate?: string | null;
           initialPrompt?: string;
           autoStartClarify?: boolean;
-        }>(req);
+        }>(req, ['workspaceId', 'title']);
+        requireWorkspace(body.workspaceId);
         const created = await orchestrator.createRequirement(body);
         sendJson(res, 201, created);
         return;
@@ -211,15 +247,16 @@ export async function createKiteSyncServer(options?: {
 
       const detailMatch = pathname.match(/^\/api\/requirements\/([^/]+)$/);
       if (req.method === 'GET' && detailMatch) {
-        sendJson(res, 200, orchestrator.getRequirementDetail(decodeURIComponent(detailMatch[1])));
+        sendJson(res, 200, orchestrator.getRequirementDetail(requireRequirement(detailMatch[1])));
         return;
       }
 
       const msgMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/messages$/);
       if (req.method === 'POST' && msgMatch) {
-        const body = await readJsonBody<{ content: string; actorId?: string }>(req);
+        const requirementId = requireRequirement(msgMatch[1]);
+        const body = await readJsonBody<{ content: string; actorId?: string }>(req, ['content']);
         const msg = await orchestrator.sendHumanMessage({
-          requirementId: decodeURIComponent(msgMatch[1]),
+          requirementId,
           content: body.content,
           actorId: body.actorId,
         });
@@ -229,14 +266,15 @@ export async function createKiteSyncServer(options?: {
 
       const specMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/spec$/);
       if (req.method === 'POST' && specMatch) {
+        const requirementId = requireRequirement(specMatch[1]);
         const body = await readJsonBody<{
           contentMd: string;
           acChecklist: Array<{ id: string; text: string; status: 'todo' | 'passed' | 'failed'; evidence?: string }>;
           changeSummary?: string;
           authorActorId?: string;
-        }>(req);
+        }>(req, ['contentMd', 'acChecklist']);
         const spec = orchestrator.saveHumanSpecEdit({
-          requirementId: decodeURIComponent(specMatch[1]),
+          requirementId,
           ...body,
         });
         sendJson(res, 201, spec);
@@ -245,7 +283,9 @@ export async function createKiteSyncServer(options?: {
 
       sendJson(res, 404, { error: `Route not found: ${req.method} ${pathname}` });
     } catch (err) {
-      sendJson(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      sendJson(res, err instanceof HttpError ? err.status : 500, {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   });
 

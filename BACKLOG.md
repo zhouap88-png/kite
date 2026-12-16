@@ -70,7 +70,7 @@
   - **证据**：`packages/server/src/index.ts` 所有 `/api/*` 路由无任何鉴权；容器以 `0.0.0.0:7878` 暴露（`packages/server/Dockerfile`），同网段任何机器可读写需求、驱动 Agent。调研依据 R-Q02。
   - **预期改动**：`authToken` 选项 / `KITE_SERVER_TOKEN`，配置后除 `/api/health` 外均需 `Authorization: Bearer`（SSE 允许 `?token=`），比较用 `timingSafeEqual` + 单测（<80 行）。
 
-- [ ] **[Q-06] `[体验修复]` Sync Server 对客户端错误一律返回 500**
+- [x] **[Q-06] `[体验修复]` Sync Server 对客户端错误一律返回 500** — `已完成`
   - **证据**：实测 `POST /api/projects` 发 `{bad` → `500 Expected property name…`；`POST /api/requirements` 发 `{}` → `500 Wrong API use : tried to bind a value of an unknown type (undefined)`（sql.js 内部错误外泄）；`POST /api/runners/register` 发 `{}` → `200` 并登记一个无 `runnerId` 的节点；`GET /api/requirements/NOPE` → `500 Requirement not found`。
   - **预期改动**：畸形 JSON → 400；必填字段缺失 → 400（列出字段）；未找到 → 404 + 单测（<80 行）。
 

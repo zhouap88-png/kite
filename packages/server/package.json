@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsc -p tsconfig.json && node dist/index.js",
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test test/server.test.mjs test/security.test.mjs",
+    "test": "tsc -p tsconfig.json && node --test test/server.test.mjs test/security.test.mjs test/validation.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
