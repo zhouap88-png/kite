@@ -5,6 +5,7 @@ import type {
   RequirementStage,
   RequirementSpec,
   RoleKey,
+  VerificationEvidence,
   WorkflowTier,
 } from '../types.js';
 
@@ -227,5 +228,62 @@ export function estimateContextBudget(
     usageRatio,
     level,
     droppedMessages,
+  };
+}
+
+export interface AcEvidenceAudit {
+  totalAc: number;
+  passedAc: number;
+  evidencedAc: number;
+  missingEvidenceAcIds: string[];
+  unverifiedAcIds: string[];
+  readyForRelease: boolean;
+}
+
+/**
+ * Programmatically verifies that every Acceptance Criterion (AC) has both
+ * `passed` status and real verification evidence (attached VerificationEvidence
+ * or non-empty inline evidence), preventing rubber-stamp AI self-approvals.
+ */
+export function auditAcEvidenceReadiness(
+  spec: RequirementSpec | null,
+  evidences: VerificationEvidence[]
+): AcEvidenceAudit {
+  const acList = spec?.acChecklist ?? [];
+  const passedEvidenceAcIds = new Set(
+    evidences
+      .filter((e) => e.acId && e.content.trim().length > 0)
+      .map((e) => e.acId)
+  );
+
+  let passedAc = 0;
+  let evidencedAc = 0;
+  const missingEvidenceAcIds: string[] = [];
+  const unverifiedAcIds: string[] = [];
+
+  for (const ac of acList) {
+    if (ac.status === 'passed') {
+      passedAc += 1;
+    } else {
+      unverifiedAcIds.push(ac.id);
+    }
+    const hasEvidence =
+      passedEvidenceAcIds.has(ac.id) || Boolean(ac.evidence && ac.evidence.trim().length > 0);
+    if (hasEvidence) {
+      evidencedAc += 1;
+    } else {
+      missingEvidenceAcIds.push(ac.id);
+    }
+  }
+
+  return {
+    totalAc: acList.length,
+    passedAc,
+    evidencedAc,
+    missingEvidenceAcIds,
+    unverifiedAcIds,
+    readyForRelease:
+      acList.length === 0 ||
+      (unverifiedAcIds.length === 0 && missingEvidenceAcIds.length === 0),
   };
 }

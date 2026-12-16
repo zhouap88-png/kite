@@ -37,7 +37,7 @@
   - **调研证据**：R-08（Claude Code `/context` 与 Cursor 上下文预算可视化）。
   - **预期改动**：`ContextCompiler.compile()` 返回按模块拆分的估算 Token 与使用率（`spec / memory / history / mcp`），增加 TDD 单测，并在 `App.tsx` 输入框上方或顶栏展示轻量上下文占用指示（<140 行）。
 
-- [ ] **[B-10] `[战略演进]` 程序化 AC 证据完整度校验器 + `@Reviewer` 反盲区评审规范强化**
+- [x] **[B-10] `[战略演进]` 程序化 AC 证据完整度校验器 + `@Reviewer` 反盲区评审规范强化** — `已完成`
   - **调研证据**：R-09（Graphite / CodeRabbit / Cursor BugBot AI 评审反盲区清单）+ 用户「绝不轻信 AI 口头说测过了」核心诉求。
   - **预期改动**：在 `relay-rules.ts` 实现 `auditAcEvidenceReadiness(spec, evidences)`，在 `resolveGate` / 验收门控卡片与交付报告中显式标出缺失实证的 AC 条目，并在 `presets/roles.ts` 强化 `@Reviewer` 4 项反盲区核对规范 + TDD 单测（<120 行）。
 

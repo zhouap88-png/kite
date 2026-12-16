@@ -11,7 +11,11 @@ import {
 } from '../runtime/skills-memory.js';
 import { buildSystemPrompt, compileRunContext } from '../runtime/context-compiler.js';
 import { detectInstalledRuntimes } from '../runtime/external-cli-runtime.js';
-import { classifyRequirementIntent, cyclePriority } from '../state-machine/relay-rules.js';
+import {
+  auditAcEvidenceReadiness,
+  classifyRequirementIntent,
+  cyclePriority,
+} from '../state-machine/relay-rules.js';
 import { RelayDatabase } from '../db/database.js';
 import { RelayOrchestrator } from '../orchestrator.js';
 
@@ -501,6 +505,50 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
       });
       expect(updated.priority).toBe('p2');
       expect(db.getRequirement(req.id)?.priority).toBe('p2');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('audits AC evidence readiness and flags unverified/unevidenced AC items in delivery report (B-10)', async () => {
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    try {
+      const ws = await orch.createWorkspace({ name: 'audit-repo', repoPath: os.tmpdir() });
+      const req = await orch.createRequirement({
+        workspaceId: ws.id,
+        title: 'AC 证据完备度审计测试',
+        autoStartClarify: false,
+      });
+      const spec = orch.saveHumanSpecEdit({
+        requirementId: req.id,
+        contentMd: '# 证据测试',
+        acChecklist: [
+          { id: 'AC-1', text: '接口返回 200', status: 'passed' },
+          { id: 'AC-2', text: '异常路径记录告警', status: 'passed' },
+        ],
+      });
+
+      // Without evidence, both AC-1 and AC-2 should be flagged as missing evidence
+      const before = auditAcEvidenceReadiness(spec, []);
+      expect(before.readyForRelease).toBe(false);
+      expect(before.missingEvidenceAcIds).toEqual(['AC-1', 'AC-2']);
+
+      // Attach real VerificationEvidence for AC-1
+      orch.attachEvidence({
+        requirementId: req.id,
+        acId: 'AC-1',
+        kind: 'test_log',
+        title: 'Vitest 集成测试通过',
+        content: '2 passed (2)',
+      });
+      const after = auditAcEvidenceReadiness(spec, db.listEvidences(req.id));
+      expect(after.evidencedAc).toBe(1);
+      expect(after.missingEvidenceAcIds).toEqual(['AC-2']);
+
+      const report = await orch.buildDeliveryReportMarkdown(req.id);
+      expect(report).toContain('证据完备度审计');
+      expect(report).toContain('AC-2');
     } finally {
       db.close();
     }

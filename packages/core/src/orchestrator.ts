@@ -10,6 +10,7 @@ import {
 } from './runtime/external-cli-runtime.js';
 import { NativeRuntime } from './runtime/native-runtime.js';
 import {
+  auditAcEvidenceReadiness,
   canTransitionStage,
   classifyRequirementIntent,
   parseMentionedRole,
@@ -714,6 +715,13 @@ export class RelayOrchestrator {
 
     const totalTokens = runs.reduce((s, r) => s + r.inputTokens + r.outputTokens, 0);
     const totalCost = runs.reduce((s, r) => s + r.costUsd, 0);
+    const audit = auditAcEvidenceReadiness(latestSpec, detail.evidences);
+    const auditLine =
+      audit.totalAc === 0
+        ? '（尚未定义 AC 验收项）'
+        : audit.readyForRelease
+          ? `✅ 通过（${audit.evidencedAc}/${audit.totalAc} 项 AC 均已附带真实证据）`
+          : `⚠️ 存在未闭环项（已附证据 ${audit.evidencedAc}/${audit.totalAc}；缺少实证：${audit.missingEvidenceAcIds.join(', ') || '无'}；未通过：${audit.unverifiedAcIds.join(', ') || '无'}）`;
 
     const lines: string[] = [
       `# ${req.id} ${req.title} — 交付报告`,
@@ -723,6 +731,7 @@ export class RelayOrchestrator {
       `- **优先级**：${req.priority.toUpperCase()}${req.dueDate ? ` · 目标日期：${req.dueDate}` : ''}`,
       `- **分支**：\`${req.branchName ?? '—'}\``,
       `- **AI 效能统计**：执行 ${runs.length} 次 · ${totalTokens} tokens · $${totalCost.toFixed(4)}`,
+      `- **证据完备度审计**：${auditLine}`,
       '',
       '---',
       '',

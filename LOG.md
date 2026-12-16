@@ -49,3 +49,9 @@
 - **TDD 实现**：先在 `runtime.test.ts` 写失败单测，在 `relay-rules.ts` 实现 `cyclePriority()`（`p0 -> p1 -> p2 -> p0`），并在 `App.tsx` 需求作战群顶栏加入可点击内联优先级胶囊（点击即时持久化并刷新）。
 - **改动文件**：`docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`, `packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/renderer/src/App.tsx`。
 - **验证**：`pnpm build`、`pnpm test`（core 14/14 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 8 · [B-10] `[战略演进]` 程序化 AC 证据完备度审计器与 `@Reviewer` 反盲区清单 (2026-12-16)
+- **调研依据**：R-09（Graphite / CodeRabbit / Cursor BugBot AI 评审反同质化 4 项清单）+「绝不轻信 AI 口头说测过了」。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测，在 `relay-rules.ts` 实现 `auditAcEvidenceReadiness(spec, evidences)` 程序化检测「口头 passed 但缺失真实 Evidence」的 AC 条目，接入 `orchestrator.ts` 的 `buildDeliveryReportMarkdown` 输出「证据完备度审计」行，并在 `presets/roles.ts` 强化 `@Reviewer` 的 4 项反盲区核对规范（测试有效性、范围蔓延、异常静默吞没、密钥安全）。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/presets/roles.ts`, `packages/core/src/__tests__/runtime.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 15/15 + server 1/1）、`pnpm typecheck` 全绿。
