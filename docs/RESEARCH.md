@@ -29,13 +29,6 @@
 
 ---
 
-## 下一轮建议重点调研主题（供调研飞轮选用）
-1. **ACP (Agent Client Protocol) 与 MCP 桌面端零配置集成最佳实践**（调研 Zed / Cursor / Claude Desktop）。
-2. **AI Coding Agent 上下文压缩（Compaction）与长会话成本控制**（调研 Claude Code / Codex / OpenHands）。
-3. **群聊消息到结构化资产的一键转化交互**（调研 Slack Canvas / Linear Asks / Notion AI）。
-
----
-
 ## R-04 · ACP (Agent Client Protocol) & MCP 桌面端零配置架构 (2026-12-16)
 - **对象与事实**：Zed 与 JetBrains 推动的 **ACP**（类比 AI Agent 界的 LSP，通过 `stdio` JSON-RPC 2.0 连接桌面客户端与外部 Coding Agent）与 **MCP**（连接 Agent 与外部工具/数据源）形成清晰分层；桌面端负责原生 UI 渲染（Diff/Checklist/Session）并向下透传工作区级 MCP 配置。
 - **核心亮点**：无需启复杂本地端口或代理，客户端直接透传工作区 MCP 列表，避免用户重复鉴权。
