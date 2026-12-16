@@ -231,3 +231,10 @@
 - **TDD**：新增 `packages/core/src/__tests__/upgrade-workflow.test.ts`（2 例：lite 运行中升级后旧 run 迟到 handoff 不得改坏阶段/执棒；非法 `clarify→verify` handoff 应被忽略且不唤醒下一棒），首跑均失败于 `expected 'actor_reviewer' to be 'actor_clarifier'`；实现：`upgradeToFullWorkflow` 先 `interruptRun(requirementId)`；`handoffBaton` 在 `canTransitionStage` 不成立时写 `[交接忽略]` 日志并直接返回（不建卡、不切 baton、不唤醒）。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/upgrade-workflow.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 94/94 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 7 · [K-07] `[体验修复]` + 深度探查（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`createRequirement`（`orchestrator.ts:582-631`）对 `kind==='bug'` 强制 lite，却仍用 `autoClassified.reason` 生成提示；`probe5e.mjs` 输出「已识别为『轻量直通』需求（涉及复杂能力（重构 / 状态机），自动走标准全流程）…」自相矛盾。
+- **TDD**：新增 `packages/core/src/__tests__/tier-notice.test.ts`（bug auto → 提示含「缺陷默认走轻量直通」且不含「自动走标准全流程」；显式 full → 含「手动指定为标准全流程」），首跑按预期失败；实现：按实际生效 tier（手动指定 / 缺陷默认 / 自动识别）生成 `tierReason`。
+- **深度探查新发现**（探针 `probe7.mjs`）：新登记 `K-12`（同一 `gate_card` 可先 approved 再 rejected 且审计结论矛盾；同一澄清卡重复提交产生 2 条回复并覆盖答案）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/tier-notice.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 95/95 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。

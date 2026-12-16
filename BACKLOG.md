@@ -161,7 +161,7 @@
   - **证据**：`upgradeToFullWorkflow`（`orchestrator.ts:709-721`）只改 `workflowTier/stage/baton`，未 `interruptRun`。探针 `/tmp/kite-probe-k/probe5.mjs`：lite 需求 `@研发` 运行中升级为 full（stage=clarify），旧 run 完成后 `handoffBaton(to reviewer, verify)` 因 `canTransitionStage('clarify','verify')=false` 落到 `targetStage=clarify`，但 `nextActor` 仍按 reviewer 写入并 `autoWakeNextBaton=true`（`orchestrator.ts:1500-1512`），最终 `stage=clarify, baton=actor_reviewer, status=running` 且不断触发新 run（探针观察到 calls 持续增长）。
   - **预期改动**：升级前 `interruptRun(requirementId)`（并保留原状态复位），同时 `handoffBaton` 在 `canTransitionStage` 不成立时不要沿用被拒的目标角色唤醒下一棒（<20 行）+ 单测。
 
-- [ ] **[K-07] `[体验修复]` 缺陷（bug）自动分级提示文案矛盾：「轻量直通」却写「自动走标准全流程」（用户路径 2.1）**
+- [x] **[K-07] `[体验修复]` 缺陷（bug）自动分级提示文案矛盾：「轻量直通」却写「自动走标准全流程」（用户路径 2.1）** — `已完成`
   - **证据**：`createRequirement`（`orchestrator.ts:582-631`）对 `kind==='bug'` 强制 `resolvedTier='lite'`，但提示消息仍用 `autoClassified.reason`。探针 `/tmp/kite-probe-k/probe5e.mjs`：创建 bug「重构支付回调状态机」（auto）→ `已识别为「轻量直通」需求（涉及复杂能力（重构 / 状态机），自动走标准全流程）…`。
   - **预期改动**：提示理由按实际生效的 `resolvedTier` 生成（手动指定 / 缺陷默认轻量 / 自动识别），<15 行 + 单测。
 
@@ -180,3 +180,7 @@
 - [ ] **[K-11] `[体验修复]` Sync Server 非法百分号编码路径返回 500 而非 4xx**
   - **证据**：`packages/server/src/index.ts:119` `decodeURIComponent(encodedId)` 未保护；探针 `/tmp/kite-probe-k/probe6.mjs`：`GET /api/requirements/%E0%A4%A` → `500 {"error":"URI malformed"}`，违背 Q-06 建立的「客户端错误返回 4xx」约定。
   - **预期改动**：解码失败映射为 400（<10 行）+ `validation.test.mjs` 用例。
+
+- [ ] **[K-12] `[体验修复]` 已决议门控卡 / 已提交澄清卡仍可被重复决议与重复提交，产生矛盾审计记录**
+  - **证据**：`resolveGate`（`orchestrator.ts:1121-1129`）不校验 `payload.decision === 'pending'`，`submitClarificationAnswers`（`:1046-1064`）不校验 `payload.answered`。探针 `/tmp/kite-probe-k/probe7.mjs`：同一 `gate_card` 先 `approved` 再 `rejected` 被接受，卡片最终 `decision='rejected'` 而需求阶段已是 `design`；同一澄清卡提交两次生成 2 条「已完成需求澄清回答」回复且答案被覆盖为后者。
+  - **预期改动**：非 `pending` 门控卡 / 已 `answered` 澄清卡拒绝再次决议（抛明确错误），<20 行 + 单测。

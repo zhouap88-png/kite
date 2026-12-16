@@ -582,12 +582,17 @@ export class RelayOrchestrator {
   }): Promise<Requirement> {
     const kind: WorkItemKind = input.kind ?? 'feature';
     const autoClassified = classifyRequirementIntent(input.title, input.initialPrompt ?? '');
-    const resolvedTier: WorkflowTier =
-      input.workflowTier && input.workflowTier !== 'auto'
-        ? input.workflowTier
-        : kind === 'bug'
-          ? 'lite'
-          : autoClassified.tier;
+    const explicitTier = Boolean(input.workflowTier && input.workflowTier !== 'auto');
+    const resolvedTier: WorkflowTier = explicitTier
+      ? (input.workflowTier as WorkflowTier)
+      : kind === 'bug'
+        ? 'lite'
+        : autoClassified.tier;
+    const tierReason = explicitTier
+      ? `手动指定为${resolvedTier === 'lite' ? '轻量直通' : '标准全流程'}`
+      : kind === 'bug'
+        ? '缺陷默认走轻量直通'
+        : autoClassified.reason;
 
     let req = this.db.createRequirement({
       workspaceId: input.workspaceId,
@@ -626,8 +631,8 @@ export class RelayOrchestrator {
       msgType: 'text',
       content:
         resolvedTier === 'lite'
-          ? `已识别为「轻量直通」需求（${autoClassified.reason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
-          : `已进入「标准全流程」（${autoClassified.reason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
+          ? `已识别为「轻量直通」需求（${tierReason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
+          : `已进入「标准全流程」（${tierReason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
       syncToIm: false,
     });
     this.emit({ type: 'message_created', requirementId: req.id, message: tierMsg });
