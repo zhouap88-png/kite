@@ -11,6 +11,15 @@ import type {
   RuntimeToolCallbacks,
 } from '../types.js';
 
+const SUBAGENT_READ_TOOLS = ['list_dir', 'read_file', 'grep_search', 'git_diff'];
+const SUBAGENT_WRITE_TOOLS = ['edit_file', 'write_file', 'run_command'];
+
+// A subagent may only inherit write/shell tools its parent role was already granted.
+export function resolveSubagentTools(parentAllowed: string[], readOnly: boolean): string[] {
+  if (readOnly) return [...SUBAGENT_READ_TOOLS];
+  return [...SUBAGENT_READ_TOOLS, ...SUBAGENT_WRITE_TOOLS.filter((t) => parentAllowed.includes(t))];
+}
+
 export class NativeRuntime implements AgentRuntime {
   readonly type = 'native' as const;
   private worktreeManager: WorktreeManager;
@@ -131,9 +140,7 @@ export class NativeRuntime implements AgentRuntime {
       ...parentCtx.actor,
       name: input.roleName,
       systemPrompt: `你是独立派生的子智能体「${input.roleName}」。请专注完成分配的子任务，完成后直接输出精炼、结构化的结论，不要寒暄。`,
-      allowedTools: input.readOnly !== false
-        ? ['list_dir', 'read_file', 'grep_search', 'git_diff']
-        : ['list_dir', 'read_file', 'grep_search', 'edit_file', 'write_file', 'run_command', 'git_diff'],
+      allowedTools: resolveSubagentTools(parentCtx.actor.allowedTools, input.readOnly !== false),
     };
     const subCtx: CompiledRunContext = {
       ...parentCtx,

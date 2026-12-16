@@ -109,3 +109,27 @@
 
 - [ ] **[Q-15] 外部 CLI 是否放开 Shell 执行（如只允许 `Bash(pnpm test:*)` 跑测试）** — `待人决定`
   - **证据**：Q-14 之后外部 CLI 研发角色能改文件但不能跑测试命令（Claude Code `acceptEdits` 仍拒绝非文件类 Bash；Codex `workspace-write` 允许命令但断网）。Kite 的 `evaluateCommandPolicy` 管不到外部 CLI 内部命令，放开范围是安全取舍，需维护者决定白名单策略。
+
+- [x] **[Q-16] `[体验修复]` `spawn_subagent` 可让只读角色越权获得写文件 / 执行命令能力** — `已完成`
+  - **证据**：`packages/core/src/runtime/native-runtime.ts:134-136` 在 `readOnly: false` 时直接给子智能体 `edit_file/write_file/run_command`，不与父角色 `allowedTools` 求交集；角色编辑器把 `spawn_subagent` 作为可勾选工具（`packages/desktop/src/renderer/src/components/Modals.tsx:24`），因此一个只勾了「读文件 + 派生 Subagent」的自定义评审角色可经子智能体改代码、跑命令，绕过角色白名单（用户路径 4.1 自定义 AI 角色）。
+  - **预期改动**：导出 `resolveSubagentTools(parentAllowed, readOnly)`：子智能体工具 = 预设集合 ∩ 父角色白名单（只读工具始终可用）+ 单测（<30 行）。
+
+- [ ] **[Q-17] `[体验修复]` 非 Git 工作区的交付报告 / PR 正文混入 140 行 git 用法报错（用户路径 3.4）**
+  - **证据**：`WorktreeManager.getDiff`（`packages/core/src/worktree/worktree-manager.ts:87-97`）不先判断是否 Git 仓库，`buildDeliveryReportMarkdown`（`orchestrator.ts` 约 730/780 行）与 PR 正文（约 481 行）原样嵌入 `Unable to read git diff: … error: unknown option 'cached'` 加约 140 行 git usage（审计脚本 `/tmp/kite_probe2.mjs`）。
+  - **预期改动**：非 Git 目录返回简短说明（<10 行）+ 单测。
+
+- [ ] **[Q-18] `[体验修复]` 交付报告的代码变更只含未提交 diff，已提交到需求分支的改动全部丢失（用户路径 3.4）**
+  - **证据**：`getDiff` 只跑 `git diff` 与 `git diff --cached`；在需求 worktree 中提交 `feature.ts` 后报告显示 `No uncommitted diff in current worktree.`（`/tmp/kite_probe2.mjs`）。
+  - **预期改动**：追加需求分支相对创建基点的 `merge-base...HEAD` 差异（<25 行）+ 单测。
+
+- [ ] **[Q-19] `[体验修复]` 发版说明把已归档条目计为未闭环阻断项，与站会口径不一致（用户路径 1.5）**
+  - **证据**：`orchestrator.ts` 约 245-249 行：里程碑含 3 个缺陷（1 个已归档）+ 1 个已归档需求 → `⚠️ 当前仍有 3 个未闭环缺陷阻断项`，归档项以 `[ ]` 列出；站会（约 418 行）已排除归档（`/tmp/kite_probe1.mjs`）。
+  - **预期改动**：发版说明排除 `archived`（<5 行）+ 单测。
+
+- [ ] **[Q-20] `[体验修复]` 标题含换行时发版说明 / 站会 / 交付报告 Markdown 结构断裂（用户路径 1.5）**
+  - **证据**：标题 `'A | pipe # hash\nsecond line'` → 列表项后出现孤立行 `second line`（`orchestrator.ts` 约 258/265/271/449/455/460/743 行，`/tmp/kite_probe1.mjs`）。
+  - **预期改动**：共享 `inlineMd()` 将换行折叠为空格（<15 行）+ 单测。
+
+- [ ] **[Q-21] `[体验修复]` 发版说明缺陷编号重复显示且无法区分父需求（用户路径 6.1）**
+  - **证据**：发版说明输出 `BUG-106 (D2) D2 bug two`；站会列出 `BUG-108 D1…`、`BUG-107 D1…`、`BUG-105 D1…` 不显示父需求（D 编号按父需求独立计数）（`orchestrator.ts` 约 265/305/455 行）。
+  - **预期改动**：统一显示为 `父需求/Dn` 且只出现一次（<10 行）+ 单测。

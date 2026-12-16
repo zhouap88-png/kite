@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildExternalCliArgs } from '../runtime/external-cli-runtime.js';
+import { resolveSubagentTools } from '../runtime/native-runtime.js';
 
 describe('Q-14 external CLI runtimes get permissions that match the role', () => {
   it('lets a writing role edit files under Claude Code headless mode', () => {
@@ -40,5 +41,31 @@ describe('Q-14 external CLI runtimes get permissions that match the role', () =>
       (['claude_code', 'codex'] as const).flatMap((t) => buildExternalCliArgs(t, 'x', { canWrite, isGitRepo: false }))
     );
     expect(all.some((a) => /bypass|danger/i.test(a))).toBe(false);
+  });
+});
+
+describe('Q-16 subagents never exceed their parent role', () => {
+  const readOnlyParent = ['read_file', 'grep_search', 'spawn_subagent'];
+  const devParent = ['read_file', 'grep_search', 'edit_file', 'write_file', 'run_command', 'git_diff', 'spawn_subagent'];
+
+  it('denies write/shell tools to a subagent spawned by a read-only role even when readOnly=false', () => {
+    const tools = resolveSubagentTools(readOnlyParent, false);
+    expect(tools).not.toContain('write_file');
+    expect(tools).not.toContain('edit_file');
+    expect(tools).not.toContain('run_command');
+    expect(tools).toContain('read_file');
+  });
+
+  it('lets a writing role delegate writing work', () => {
+    expect(resolveSubagentTools(devParent, false)).toEqual(
+      expect.arrayContaining(['edit_file', 'write_file', 'run_command'])
+    );
+  });
+
+  it('keeps readOnly subagents read-only for everyone and never re-grants spawn_subagent', () => {
+    for (const parent of [readOnlyParent, devParent]) {
+      const tools = resolveSubagentTools(parent, true);
+      expect(tools.some((t) => ['edit_file', 'write_file', 'run_command', 'spawn_subagent'].includes(t))).toBe(false);
+    }
   });
 });

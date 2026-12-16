@@ -152,3 +152,10 @@
 - **TDD**：新增 `packages/core/src/__tests__/runtime-cli.test.ts`（5 例：可写角色 acceptEdits/workspace-write、只读角色 plan/read-only、仅非 Git 目录加 `--skip-git-repo-check`、永不出现 bypass/danger 参数），首跑全部失败（函数不存在）；实现导出 `buildExternalCliArgs()`，运行时按 `actor.allowedTools` 是否含 `write_file/edit_file/run_command` 与工作目录是否为 Git 仓库传参。
 - **改动文件**：`packages/core/src/runtime/external-cli-runtime.ts`, `packages/core/src/__tests__/runtime-cli.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 75/75 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。**未做**：未用真实模型调用两款 CLI（需凭证且产生费用），参数形态仅按本机 `--help` 核对。
+
+## Q-Round 15 · [Q-16] `[体验修复]` `spawn_subagent` 越权（用户路径 4.1，2026-12-16）
+- **问题证据**：`native-runtime.ts:134-136` 在 `readOnly:false` 时无条件给子智能体 `edit_file/write_file/run_command`；角色编辑器可勾选 `spawn_subagent`（`Modals.tsx:24`），只读自定义角色可借子智能体改代码、跑命令。
+- **TDD**：`runtime-cli.test.ts` 新增 3 例，首跑失败（函数不存在）；实现导出 `resolveSubagentTools(parentAllowed, readOnly)`：只读工具恒可用，写/命令工具须父角色已授予，子智能体永不获得 `spawn_subagent`。
+- **发现**：路径 1.5/3.4/6.1 审计子 agent 返回 5 项可复现缺陷，登记 `Q-17`～`Q-21`（脚本 `/tmp/kite_probe1.mjs`、`/tmp/kite_probe2.mjs`）；D 编号按父需求计数、父需求不被修改、无 `undefined` 泄漏等检查通过。
+- **改动文件**：`packages/core/src/runtime/native-runtime.ts`, `packages/core/src/__tests__/runtime-cli.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 78/78 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
