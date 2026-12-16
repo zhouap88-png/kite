@@ -91,7 +91,7 @@
   - **证据**：`deriveRequirementWorkflow`（`packages/core/src/state-machine/brigade-workflow.ts:40-58`）不处理 `blocked`：`{stage:'build', status:'blocked'}` → `ballLabel:'空闲'`；`orchestrator` 运行出错时把需求置为 `blocked`。`archived` 需求带遗留 `in_progress` 子任务仍显示「Agent 推进中」。影响聚焦视图（用户路径 1.2）。
   - **预期改动**：`blocked` → 球在人类（需重试/处理），`archived` → 空闲（<15 行）+ 单测。
 
-- [ ] **[Q-11] `[体验修复]` 数据库中一行畸形 JSON 即导致列表崩溃甚至应用无法启动**
+- [x] **[Q-11] `[体验修复]` 数据库中一行畸形 JSON 即导致列表崩溃甚至应用无法启动** — `已完成`
   - **证据**：`packages/core/src/db/database.ts` 行映射中的 `JSON.parse`（如 `ac_ids`、`allowed_tools`）无保护：subtask `ac_ids='AC-1,AC-2'` → `listSubtasks` 抛 `Unexpected token 'A', "AC-1,AC-2" is not valid JSON`；actor `allowed_tools='read_file'` → `RelayDatabase.open()`（`seedDefaults → listActors`）直接抛错，桌面端启动失败。同文件 `getSettings` 已有 try/catch，说明是遗漏。
   - **预期改动**：`safeJsonParse(raw, fallback)` 替换行映射中的裸 `JSON.parse`（<30 行）+ 单测。
 

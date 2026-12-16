@@ -204,6 +204,17 @@ CREATE INDEX IF NOT EXISTS idx_messages_requirement ON messages(requirement_id, 
 CREATE INDEX IF NOT EXISTS idx_runs_requirement ON agent_runs(requirement_id, started_at);
 `;
 
+// A single hand-edited or truncated row must not stop the whole database from opening.
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined || raw === '') return fallback;
+  try {
+    const value = JSON.parse(String(raw));
+    return Array.isArray(fallback) && !Array.isArray(value) ? fallback : (value as T);
+  } catch {
+    return fallback;
+  }
+}
+
 export class RelayDatabase {
   private db: Database;
   private filePath: string | null;
@@ -497,10 +508,10 @@ export class RelayDatabase {
       roleKey: r.role_key ? (String(r.role_key) as RoleKey) : null,
       avatar: String(r.avatar),
       runtimeType: String(r.runtime_type) as Actor['runtimeType'],
-      modelConfig: r.model_config ? JSON.parse(String(r.model_config)) : null,
+      modelConfig: safeJsonParse(r.model_config, null),
       systemPrompt: r.system_prompt ? String(r.system_prompt) : null,
-      allowedTools: JSON.parse(String(r.allowed_tools || '[]')),
-      skillsPaths: JSON.parse(String(r.skills_paths || '[]')),
+      allowedTools: safeJsonParse<string[]>(r.allowed_tools, []),
+      skillsPaths: safeJsonParse<string[]>(r.skills_paths, []),
       externalId: r.external_id ? String(r.external_id) : null,
     };
   }
@@ -790,7 +801,7 @@ export class RelayDatabase {
       title: String(r.title),
       status: String(r.status) as SubtaskStatus,
       ownerActorId: r.owner_actor_id ? String(r.owner_actor_id) : null,
-      acIds: JSON.parse(String(r.ac_ids || '[]')),
+      acIds: safeJsonParse<string[]>(r.ac_ids, []),
       reviewRounds: Number(r.review_rounds || 0),
       note: String(r.note || ''),
       createdAt: Number(r.created_at),
@@ -1074,7 +1085,7 @@ export class RelayDatabase {
       requirementId: String(r.requirement_id),
       version: Number(r.version),
       contentMd: String(r.content_md),
-      acChecklist: JSON.parse(String(r.ac_checklist || '[]')),
+      acChecklist: safeJsonParse<AcItem[]>(r.ac_checklist, []),
       isLocked: Number(r.is_locked) === 1,
       authorActorId: String(r.author_actor_id),
       changeSummary: String(r.change_summary || ''),
@@ -1152,7 +1163,7 @@ export class RelayDatabase {
       actorId: String(r.actor_id),
       msgType: String(r.msg_type) as MessageType,
       content: String(r.content),
-      payload: r.payload_json ? JSON.parse(String(r.payload_json)) : null,
+      payload: safeJsonParse(r.payload_json, null),
       sourceChannel: String(r.source_channel) as SourceChannel,
       externalMsgId: r.external_msg_id ? String(r.external_msg_id) : null,
       syncToIm: Number(r.sync_to_im) === 1,

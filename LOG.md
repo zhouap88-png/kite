@@ -102,3 +102,9 @@
 - **TDD**：新增 `packages/core/src/__tests__/routing-rules.test.ts`（6 个应 lite + 6 个应 full + 子串误命中），首跑 9 条按预期失败；实现：全流程关键词拆为强/弱两级（弱关键词遇轻量线索不强制全流程），ASCII 关键词按词边界匹配，补英文强关键词（refactor/migrate/payment/oauth/auth…）、弱关键词（登录/注册/login/sync…）与英文轻量线索（color/copy/spacing…）。自查时修正了本轮新测试中一条过宽断言（`/（log/` 会误伤合理理由「（login）」），未改动任何既有测试。
 - **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/__tests__/routing-rules.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 54/54 + server 7/7）、`pnpm typecheck`、`pnpm build` 全绿；`runtime.test.ts` 原有分级断言（`修改按钮文案错别字`→lite、`重构支付回调状态机`→full、`微调首页按钮颜色和文案`→lite 直达 build）保持通过；复现脚本 10 例全部判对。
+
+## Q-Round 7 · [Q-11] `[体验修复]` 畸形 JSON 行导致数据库无法打开（2026-12-16）
+- **问题证据**：`packages/core/src/db/database.ts` 行映射中 6 处裸 `JSON.parse`；actor `model_config='{oops'` / `allowed_tools='read_file'` 时 `RelayDatabase.open()`（`seedDefaults → listActors`）直接抛 `SyntaxError`，桌面端启动即失败；subtask `ac_ids='AC-1,AC-2'` 时 `listSubtasks` 抛错。
+- **TDD**：新增 `packages/core/src/__tests__/database-resilience.test.ts`：破坏 subtask/actor/spec/message 四类 JSON 列后持久化并重新打开，首跑按预期失败（`SyntaxError: Expected property name…`，来自 `open()`）；实现 `safeJsonParse(raw, fallback)`（解析失败或数组字段解析出非数组时回退），替换 6 处调用，与已有 `getSettings` 的容错策略一致。
+- **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/database-resilience.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 55/55 + server 7/7）、`pnpm typecheck`、`pnpm build` 全绿。
