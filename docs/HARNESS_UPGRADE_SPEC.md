@@ -1,7 +1,7 @@
 # Kite Harness 能力升级 Spec（一期）
 
 - 日期：2026-12-16
-- 分支：`iter/harness-phase1`（基于 `iter/agent-kite-20261216@4921a4c`）
+- 分支：`iter/harness-phase1`（基于 `main@c3e11b9`，已包含 PR #4 合入的 K-01～K-16 修复）
 - 背景：Harness 对标调研（Qoder / WorkBuddy / Claude Code / Codex / OpenCode）结论表明，Kite 的差异化优势在「需求一等公民 + 人机接力 + Living Spec/AC 证据审计 + 人审门控」，但运行时底座存在三个 P0 级缺口：MCP 只探测不连接、Skills 只是全文拼 Prompt、子智能体只有演示级隔离。
 - 本期目标：补齐运行时扩展底座的三件套——**真实 MCP 工具接入**、**SKILL.md 渐进披露**、**自定义子智能体配置**，并保持零新增依赖、本地优先、角色权限不越权。
 
@@ -138,7 +138,7 @@
 
 ## 六、实施结果（2026-12-16）
 
-- 分支：`iter/harness-phase1`（基于 `iter/agent-kite-20261216@4921a4c`）
+- 分支：`iter/harness-phase1`（基于 `main@c3e11b9`，已包含 PR #4 合入的 K-01～K-16 修复）
 - 新增/改动源码：
   - 新增 `packages/core/src/runtime/mcp-client.ts`（MCP stdio/HTTP 客户端、`buildMcpRuntimeTools`、`isMcpToolAllowed`、`formatMcpToolResult`）
   - 新增 `packages/core/src/runtime/agent-profiles.ts`（`.kite/agents` / `.claude/agents` 加载与解析）
