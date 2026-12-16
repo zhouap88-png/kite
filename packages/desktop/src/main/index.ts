@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, Notification } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification } from 'electron';
 import {
   RelayDatabase,
   RelayOrchestrator,
@@ -53,6 +53,7 @@ async function initOrchestrator(): Promise<RelayOrchestrator> {
 }
 
 function createWindow(): void {
+  nativeTheme.themeSource = 'light';
   const iconPngPath = path.join(__dirname, '../../resources/icon.png');
   const iconImage = fs.existsSync(iconPngPath) ? nativeImage.createFromPath(iconPngPath) : undefined;
   if (iconImage && !iconImage.isEmpty() && process.platform === 'darwin') {

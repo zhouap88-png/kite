@@ -327,7 +327,7 @@ export default function App() {
   return (
     <div className="flex h-screen text-[#1D1D1F]">
       {/* Left Sidebar — macOS Native Translucent Vibrancy */}
-      <aside className="flex w-[252px] shrink-0 flex-col border-r border-black/[0.06] bg-[#F4F5F7]/75 backdrop-blur-2xl">
+      <aside className="flex w-[252px] shrink-0 flex-col border-r border-black/[0.06] bg-white/25">
         {/* Traffic-light drag header with High-Fidelity Kite App Icon */}
         <div className="drag-region flex h-12 items-center justify-between pl-20 pr-3">
           <div className="flex items-center gap-2 text-[13px] font-semibold tracking-tight text-[#1D1D1F]">
