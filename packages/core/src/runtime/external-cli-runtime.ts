@@ -143,12 +143,34 @@ export class ExternalCliRuntime implements AgentRuntime {
       cwd: workingDir,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
+      // Own process group, so pausing can reach the tool subprocesses the CLI spawned.
+      detached: true,
+      // Node terminates the child itself even when the signal was already aborted before spawn.
+      signal,
     });
 
+    // `child.kill()` only reaches the direct child: the grandchildren a headless CLI starts
+    // (shell tools, sub-agents) would keep running, and keep editing the worktree, after the
+    // human pressed pause. Signalling the process group stops the whole tree.
+    const killGroup = (sig: NodeJS.Signals) => {
+      if (!child.pid) return;
+      try {
+        process.kill(-child.pid, sig);
+      } catch {
+        // process group already gone
+      }
+    };
+
+    let escalation: NodeJS.Timeout | undefined;
     const onAbort = () => {
-      child.kill('SIGTERM');
+      killGroup('SIGTERM');
+      // SIGTERM is advisory; a CLI that ignores it must not outlive a pause.
+      escalation = setTimeout(() => killGroup('SIGKILL'), 3000);
+      escalation.unref?.();
     };
     signal.addEventListener('abort', onAbort, { once: true });
+    // A listener added after the abort never fires, so an already-aborted signal is handled here.
+    if (signal.aborted) child.once('spawn', onAbort);
 
     const queue: string[] = [];
     let ended = false;
@@ -167,7 +189,8 @@ export class ExternalCliRuntime implements AgentRuntime {
       if (s) pushChunk(`\n[stderr] ${s}\n`);
     });
     child.on('error', (err) => {
-      exitError = err;
+      // Aborting through the spawn `signal` option surfaces as AbortError: that is a pause, not a failure.
+      if ((err as NodeJS.ErrnoException).name !== 'AbortError') exitError = err;
       ended = true;
       notify?.();
       notify = null;
@@ -182,13 +205,17 @@ export class ExternalCliRuntime implements AgentRuntime {
     });
 
     try {
-      while (!ended || queue.length > 0) {
+      // After an abort we stop forwarding output but still wait for the process tree to die,
+      // so "paused" never resolves while a tool subprocess is still writing to the worktree.
+      while (!ended || (queue.length > 0 && !signal.aborted)) {
         if (queue.length === 0) {
+          if (ended) break;
           await new Promise<void>((resolve) => {
             notify = resolve;
           });
+          continue;
         }
-        while (queue.length > 0) {
+        while (queue.length > 0 && !signal.aborted) {
           const text = queue.shift()!;
           yield { type: 'text_delta', text };
         }
@@ -198,6 +225,7 @@ export class ExternalCliRuntime implements AgentRuntime {
       }
     } finally {
       signal.removeEventListener('abort', onAbort);
+      if (escalation) clearTimeout(escalation);
     }
   }
 }

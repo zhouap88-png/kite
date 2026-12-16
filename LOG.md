@@ -225,5 +225,16 @@
 - **验证**：`pnpm test`（core **112/112** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 header 扫描 12/12（注入窗口仍 11 条），单测验证最旧经验可被召回、通用词场景最新条目优先。
 - **未做**：召回仍无相关性排序（命中 token 数不参与排序），精确匹配可能被通用词条目挤出，已登记为 `W-08`。
 
+## W-Round 4 · [W-05] `[体验修复]` + 调研飞轮 R-W02：暂停外部 CLI 运行真正停止进程树（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **调研飞轮**（每 3 轮触发）：R-W02（Node 官方：`child.kill()` 只作用于直接子进程、信号不保证终止、`spawn` 的 `signal` 选项；进程组方案 `detached` + `process.kill(-pid)`）。本机探针 `p7.mjs` 额外确认 `spawn({signal})` 对**已 aborted** 的信号依然生效，`p8.mjs` 确认 `child.kill()` 会留下存活的孙进程而进程组信号不会。
+- **问题证据**：① `AbortSignal` 对已 aborted 状态新增的监听器不会触发，而 `executeBatonRun` 在注册 controller 后还要 `await captureCheckpoint`，此窗口内点暂停即落入不可中断状态；② 绑定外部 CLI 的角色会派生 shell 工具 / 子智能体，`child.kill('SIGTERM')` 只杀 CLI 本体，**工具子进程继续在 worktree 里写文件**，「暂停」在事实层面失效。
+- **TDD**：新建 `packages/core/src/__tests__/external-cli-abort.test.ts`，用假 `claude`（`PATH` 注入）跑两个真实进程场景；首跑两条均失败于 `run did not stop within 8000ms`（不是超时噪声，是「运行压根没停」）。
+- **实现**：`spawn` 传 `{ signal }` + `detached: true`；新增 `killGroup()` 用 `process.kill(-pid, sig)` 杀整棵进程树；SIGTERM 后 3 秒升级 SIGKILL（`unref` 定时器，不占事件循环）；`AbortError` 不再被当成运行失败；中断后停止转发输出但**仍等进程树真正退出**——`interruptAllRunsAndWait()` 依赖该保证才能安全关库。
+- **改动文件**：`packages/core/src/runtime/external-cli-runtime.ts`（+32/-4）、`packages/core/src/__tests__/external-cli-abort.test.ts`（新增）、`docs/RESEARCH.md`、`BACKLOG.md`、`LOG.md`。对外接口未变，`docs/FEATURE_MAP.md` 按规则无需更新。
+- **验证**：`pnpm test`（core **114/114** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；两条新用例修复后 832ms 通过，并断言孙进程已死。
+- **已知代价（如实记录）**：`detached: true` 下若 Kite 异常崩溃且未走 abort 路径，CLI 进程组会存活到自然结束。取舍理由与影响已写入 R-W02。
+
+
 
 

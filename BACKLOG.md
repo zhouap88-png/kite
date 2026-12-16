@@ -161,11 +161,14 @@
   - **证据**（探针 `/tmp/wb-probe/p6.mjs`）：12 条标题共享「关键经验标题」等通用词时，查询「排查 LESSON-01 相关问题」返回的是 `LESSON-12 … LESSON-08`，真正精确匹配的 `LESSON-01` 反而被挤出 5 条上限。`recallRelatedHistory`（`orchestrator.ts:699`）用 `tokens.some(...)` 判定命中即入列，命中数不参与排序。
   - **预期改动**：按「命中 token 数」排序（并列取最新），再取前 5；需为排序后的稳定次序补单测（<40 行）。
 
+- [x] **[W-05] `[体验修复]` 外部 CLI 运行在「开跑前已中断」时无法被暂停，且暂停只杀 CLI 本体、工具子进程继续写 worktree** — `已完成`
+  - **证据**：① `external-cli-runtime.ts:148-151` 仅注册 `signal.addEventListener('abort', onAbort)`；实测 `AbortSignal` 在**已 aborted** 状态下新增监听器**不会触发**（`node -e` 复现 `listener added AFTER abort fired -> false`）。`executeBatonRun` 在注册 controller 后还要 `await captureCheckpoint`（git 子进程），此窗口内点「暂停」即落入该状态。② 探针 `/tmp/wb-probe/p8.mjs`：`child.kill('SIGTERM')` 后孙进程仍存活（`= true`），`detached` + `process.kill(-pid)` 后消失（`= false`）。调研依据 R-W02。
+  - **实现**：`spawn` 传 `{ signal }`（Node 覆盖「已 aborted」边界）并设 `detached: true`；新增 `killGroup()` 用 `process.kill(-pid, sig)` 杀整棵进程树；SIGTERM 后 3 秒升级 SIGKILL（`unref` 定时器）；`AbortError` 不再被当成运行失败；中断后停止转发输出但**仍等进程树真正退出**（`interruptAllRunsAndWait()` 依赖此保证才能安全关库）。
+  - **验证**：`pnpm test`（core 114/114 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；新增 2 个用假 `claude` 的集成用例，修复前均「run did not stop within 8000ms」，修复后 832ms 通过且孙进程确认已死。
+  - **已知代价**：`detached: true` 下若 Kite 异常崩溃且未走 abort 路径，CLI 进程组会存活到自然结束（已在 R-W02 如实记录）。
+
 - [ ] **[W-04] `[体验修复]` Sync Server 对畸形 percent-encoding 的需求 ID 返回 500 并外泄 Node 内部错误** — `待处理`
   - **证据**（探针 `/tmp/wb-probe/p3.mjs`）：`GET /api/requirements/%`、`/%E0%A4%A`、`/REQ-1%zz` 均返回 `500 {"error":"URI malformed"}`——`requireRequirement`（`packages/server/src/index.ts:119`）的 `decodeURIComponent` 抛 `URIError`，落到兜底 catch 的 500。
-
-- [ ] **[W-05] `[体验修复]` 外部 CLI 运行在「开跑前已中断」时无法被暂停** — `待处理`
-  - **证据**：`external-cli-runtime.ts:148-151` 仅注册 `signal.addEventListener('abort', onAbort)`；实测 `AbortSignal` 在**已 aborted** 状态下新增的监听器**不会触发**（`node -e` 复现 `listener added AFTER abort fired? -> false`）。`executeBatonRun` 在注册 controller 后还要 `await captureCheckpoint`（git 子进程），此窗口内点「暂停」后信号已 aborted，随后 `run()` 内的监听器永不触发，子进程跑到底且 `while (!ended || queue.length > 0)` 循环不检查 `signal.aborted`。
 
 - [ ] **[W-06] `[体验修复]` `git worktree remove --force` 可跨需求删除他人未提交工作** — `待处理`
   - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令"deletes a worktree with its uncommitted changes"，与 W-01 同属「丢弃未提交工作」危害类，但 Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 可删掉别的需求的工作区。本轮未纳入 W-01 以控制改动面。

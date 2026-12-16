@@ -60,6 +60,22 @@
 - **对 Kite 的差异化取舍**：Kite 天生具备「多角色接力（`@Dev` 与 `@Reviewer` 角色隔离且可绑不同模型）+ 一等公民 Evidence」架构优势；只需将上述 4 项反盲区核对清单直接内化进 `@Reviewer` 预设角色规范，并提供程序化的 **AC 证据完整度校验器（`auditAcEvidenceReadiness`）**，在最终人工 Gate 验收前明确标出「哪些 AC 仍缺真实证据」，就能以极小代码量获得一线 AI Review 产品的核心保障。
 - **拆解提案**：`[B-10]` 程序化 AC 证据完整度校验器（`auditAcEvidenceReadiness`）+ 最终验收门控自动附带缺失证据告警与 `@Reviewer` 反盲区评审规范强化。
 
+## R-W02 · 可靠中断无头 CLI 子进程：单发 SIGTERM 为什么不够 (2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
+
+- **对象与事实**：
+  - Node 官方文档明确两点：**(1) `child.kill()` 只作用于直接子进程**——"On Linux, child processes of child processes will not be terminated when attempting to kill their parent"；**(2) 信号不保证终止**——"the signal delivered to the child process may not actually terminate the process"，且 `subprocess.killed` "does not indicate that the child process has been terminated"。来源：[Node.js child_process 文档](https://nodejs.org/dist/v23.9.0/docs/api/child_process.html)。
+  - `spawn()` 的 **`signal` 选项**会在对应 `AbortController` 上 `.abort()` 时终止子进程，并抛出 `AbortError`；**且实测在信号已处于 aborted 状态时依然生效**（探针 `p7.mjs`：已 aborted 的 signal 传入 spawn → 子进程启动后立即被杀、抛 `AbortError`、pid 随后不存在）。来源同上 + 本机实测。
+  - 孤儿进程的根治方式是**进程组**：`detached: true` 让子进程成为新进程组/session 的组长，随后 `process.kill(-pid, sig)` 即可覆盖整棵进程树。来源：[StackOverflow 33135663](https://stackoverflow.com/q/33135663)。
+  - **本机实测（探针 `p8.mjs`）**：`child.kill('SIGTERM')` 后孙进程存活（`grandchild still alive = true`）；`detached: true` + `process.kill(-pid, 'SIGTERM')` 后孙进程消失（`= false`）。
+- **核心亮点 / 解决的真实痛点**：Kite 的产品承诺是「点暂停立即中断」（用户路径 4.4）。但绑定外部 CLI 的角色实际会派生 shell 工具 / 子智能体——**`child.kill()` 只杀掉 CLI 本体，它启动的工具进程继续在 worktree 里写文件**，"暂停"在事实层面失效，且用户无法从界面察觉。更隐蔽的是**中断窗口**：`executeBatonRun` 注册 controller 后还要 `await captureCheckpoint`（git 子进程），此窗口内点暂停会让信号先于 `runtime.run()` 变为 aborted，而 `AbortSignal` 对**已 aborted 状态新增的监听器不会触发**（探针复现 `listener added AFTER abort fired -> false`），于是整个运行完全不可中断。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：① `spawn` 传 `{ signal }`，把「已 aborted」的正确处理交给 Node（它已覆盖该边界，无需自造）；② `detached: true` + `process.kill(-pid, sig)` 杀整棵进程树；③ SIGTERM 后 **3 秒升级 SIGKILL**（信号是建议性的，不能让忽略 SIGTERM 的 CLI 活过暂停）；④ 中断后不再转发输出，但**仍然等进程树真正退出**才 resolve——因为 `interruptAllRunsAndWait()` 依赖「运行已收尾」才能安全关库。
+  - **刻意不照搬**：不引入 `tree-kill` 之类第三方依赖（任务书禁止擅自新增依赖，且进程组信号已足够）；不在 POSIX 之外做 Windows 分支处理（Kite 定位 macOS 桌面端，Node 在 Windows 上对 SIGTERM 的处理本就是强杀）。
+  - **已知代价（如实记录）**：`detached: true` 使 CLI 脱离 Kite 的进程组，若 Kite 异常崩溃而未走 abort 路径，CLI 进程组会存活到自然结束。取舍理由：正常退出/暂停路径已显式杀组，而"暂停真的停"是面向用户的硬承诺；崩溃场景本就没有清理机会（旧实现同样会留下孤儿）。
+- **可落地的拆解提案**：`[W-05]` 外部 CLI 暂停真正停止进程树（已落地）。
+
+---
+
 ## R-W01 · 「丢弃未提交工作」类 git 命令：为什么工作区沙箱挡不住 (2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
 
 - **对象与事实**：
