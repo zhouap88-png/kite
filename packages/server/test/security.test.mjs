@@ -80,3 +80,43 @@ test('Q-04 still serves allow-listed browser origins and non-browser clients', a
     assert.equal((await cli.json()).length, 1);
   });
 });
+
+test('Q-05 requires a bearer token on every API route once one is configured', async () => {
+  await withHub({ authToken: 's3cret-token' }, async (hub, base, ws) => {
+    const anon = await fetch(`${base}/api/requirements?workspaceId=${ws.id}`);
+    assert.equal(anon.status, 401);
+    assert.match(anon.headers.get('www-authenticate') ?? '', /Bearer/);
+
+    const wrong = await fetch(`${base}/api/requirements`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer nope' },
+      body: createBody(ws),
+    });
+    assert.equal(wrong.status, 401);
+    assert.equal(hub.orchestrator.listRequirements(ws.id).length, 0);
+
+    const ok = await fetch(`${base}/api/requirements`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer s3cret-token' },
+      body: createBody(ws),
+    });
+    assert.equal(ok.status, 201);
+
+    const anonSse = await fetch(`${base}/api/events`);
+    assert.equal(anonSse.status, 401);
+    const controller = new AbortController();
+    const sse = await fetch(`${base}/api/events?token=s3cret-token`, { signal: controller.signal });
+    assert.equal(sse.status, 200);
+    controller.abort();
+
+    const health = await (await fetch(`${base}/api/health`)).json();
+    assert.equal(health.ok, true);
+    assert.equal(health.runners, undefined, 'anonymous health must not leak runner hostnames / repo paths');
+  });
+});
+
+test('Q-05 keeps the zero-config local experience when no token is set', async () => {
+  await withHub({ authToken: '' }, async (_hub, base, ws) => {
+    assert.equal((await fetch(`${base}/api/requirements?workspaceId=${ws.id}`)).status, 200);
+  });
+});

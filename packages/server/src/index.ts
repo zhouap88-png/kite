@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -68,7 +69,21 @@ export async function createKiteSyncServer(options?: {
   host?: string;
   allowedOrigins?: string[];
   allowedHosts?: string[];
+  authToken?: string;
 }) {
+  const authToken = options?.authToken ?? process.env.KITE_SERVER_TOKEN ?? '';
+  const tokenDigest = createHash('sha256').update(authToken).digest();
+  // EventSource cannot send headers, so the SSE stream may pass the token as ?token=.
+  const isAuthorized = (req: IncomingMessage, url: URL): boolean => {
+    if (!authToken) return true;
+    const header = req.headers.authorization ?? '';
+    const presented = header.startsWith('Bearer ')
+      ? header.slice('Bearer '.length)
+      : url.pathname === '/api/events'
+        ? url.searchParams.get('token') ?? ''
+        : '';
+    return timingSafeEqual(createHash('sha256').update(presented).digest(), tokenDigest);
+  };
   const bindHost = options?.host ?? process.env.KITE_HOST ?? '127.0.0.1';
   const allowedOrigins = new Set(options?.allowedOrigins ?? listFromEnv(process.env.KITE_ALLOWED_ORIGINS));
   const allowedHosts = new Set([
@@ -132,6 +147,12 @@ export async function createKiteSyncServer(options?: {
 
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const pathname = url.pathname;
+    const authorized = isAuthorized(req, url);
+    if (!authorized && pathname !== '/api/health') {
+      res.setHeader('WWW-Authenticate', 'Bearer');
+      sendJson(res, 401, { error: 'Missing or invalid bearer token' });
+      return;
+    }
 
     try {
       // Real-time multi-client SSE stream + live online actor presence tracking
@@ -170,11 +191,13 @@ export async function createKiteSyncServer(options?: {
       }
 
       if (req.method === 'GET' && pathname === '/api/health') {
-        sendJson(res, 200, {
-          ok: true,
-          clients: sseClients.size,
-          runners: Array.from(runners.values()),
-        });
+        sendJson(
+          res,
+          200,
+          authorized
+            ? { ok: true, clients: sseClients.size, runners: Array.from(runners.values()) }
+            : { ok: true }
+        );
         return;
       }
 

@@ -66,7 +66,7 @@
   - **预期改动**：默认绑 `127.0.0.1`（`host` 选项 / `KITE_HOST`，Dockerfile 显式 `0.0.0.0`）；未在白名单的 `Origin` 回 403；loopback 绑定时非本机 `Host` 回 403（防 DNS rebinding）；写请求非 `application/json` 回 415；CORS 仅回显白名单 Origin + 新增 `test/security.test.mjs`（<150 行）。
   - **验收**：上述跨站请求被拒且未创建需求；原 `server.test.mjs` 不改仍通过。
 
-- [ ] **[Q-05] `[战略演进]` Sync Server 可选 Bearer Token 鉴权（内网多端部署）**
+- [x] **[Q-05] `[战略演进]` Sync Server 可选 Bearer Token 鉴权（内网多端部署）** — `已完成`
   - **证据**：`packages/server/src/index.ts` 所有 `/api/*` 路由无任何鉴权；容器以 `0.0.0.0:7878` 暴露（`packages/server/Dockerfile`），同网段任何机器可读写需求、驱动 Agent。调研依据 R-Q02。
   - **预期改动**：`authToken` 选项 / `KITE_SERVER_TOKEN`，配置后除 `/api/health` 外均需 `Authorization: Bearer`（SSE 允许 `?token=`），比较用 `timingSafeEqual` + 单测（<80 行）。
 

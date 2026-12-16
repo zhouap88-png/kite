@@ -114,3 +114,10 @@
 - **TDD**：`routing-rules.test.ts` 新增 3 个用例，首跑按预期失败（`expected 'idle' to be 'human'`、`focusGroupOf is not a function`）；实现：`deriveRequirementWorkflow` 增加 `archived → 已归档`、`blocked → 运行失败 · 待人处理`；新增纯函数 `focusGroupOf()` 作为聚焦视图分组唯一规则（经 `@relay-space/core/shared` 导出），`ProjectBoardView` 的 5 个分组与概览卡「球在你手里」计数改用它。
 - **改动文件**：`packages/core/src/state-machine/brigade-workflow.ts`, `packages/core/src/__tests__/routing-rules.test.ts`, `packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 58/58 + server 7/7）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：当前 shell 无法启动 Electron 界面，聚焦视图未做肉眼走查，分组逻辑由 core 单测覆盖。
+
+## Q-Round 9 · [Q-05] `[战略演进]` Sync Server 可选 Bearer Token 鉴权（2026-12-16）
+- **调研依据**：R-Q02（MCP 传输规范建议本机/内网 HTTP Agent 服务实现鉴权；容器部署必须绑 `0.0.0.0` 时 Origin/Host 守卫不足以防同网段直连）。
+- **问题证据**：`packages/server/src/index.ts` 全部 `/api/*` 无鉴权，`Dockerfile` 以 `0.0.0.0:7878` 暴露；`/api/health` 匿名返回 runner 主机名与仓库路径。
+- **TDD**：`security.test.mjs` 新增 2 个用例（配置 token 后匿名/错误 token 401 且不落库、正确 token 201、SSE 支持 `?token=`、匿名 health 不泄露 runners；未配置 token 保持零配置可用），首跑按预期失败（`actual: 200, expected: 401`）；实现 `authToken` 选项 / `KITE_SERVER_TOKEN`，SHA-256 摘要 + `timingSafeEqual` 比较，401 带 `WWW-Authenticate: Bearer`，CORS 预检不要求 token。
+- **改动文件**：`packages/server/src/index.ts`, `packages/server/test/security.test.mjs`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 58/58 + server 9/9）、`pnpm typecheck`、`pnpm build` 全绿。
