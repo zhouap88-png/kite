@@ -296,6 +296,14 @@
 - **验证**：`pnpm test`（core **136/136** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；探针 `p17.mjs` 复跑：`payload_json` **28.0 MB → 0.2 MB**；`p16.mjs` 复跑确认 W-11 未回归（默认调用仍 `chars=20889`、显式大区间仍 `101413`）。
 - **如实记录**：`heapUsed` 仅由 94.3 MB 降到 69.1 MB —— 兜底只能约束落库与广播，运行时自己已构造出的 28 MB 字符串仍在堆里，**不宣称运行期内存有界**。
 
+## W-Round 11 · [W-08] `[体验修复]` 经验召回按命中数排序（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **选题依据**：W-Round 3 修好「旧经验被静默截断」后留下的同源缺陷——召回窗口里看到的都是经验，但**看到哪几条**仍由「是否命中任一 token」决定，命中数不参与排序。
+- **TDD**：在 `memory-ledger.test.ts` 新增 `W-08 experience recall ranks by relevance` 三条用例，首跑 `expected '项目经验账本：[2026-12-16] LESSON-12 经验标题 (by probe)' to contain 'LESSON-01'`（精确匹配的最旧条目被 5 条上限挤出）。另两条守护用例首跑即通过，用于锁定「并列仍取最新」与「无 token 仍全量返回」不被排序改坏。
+- **实现**：抽出 `scoreHay(hay)` 统计命中 token 数。经验账本标题改为「命中数降序 → 并列取最新 → 截到 `5 - hits.length` 条」；历史需求扫描同样改为按命中数排序后取前 3（原先按 DB 顺序撞满 3 条就 `break`，属同一缺陷）。**两处口径差异刻意保留**：账本在无任何 token 时仍返回全部，历史需求在无 token 时仍不返回（原 `tokens.some` 对空数组为 `false`）——本轮只加排序，不改既有筛选语义。
+- **改动文件**：`packages/core/src/orchestrator.ts`（+17/-14）、`packages/core/src/__tests__/memory-ledger.test.ts`（+68）、`BACKLOG.md`、`LOG.md`。对外接口与返回格式未变，`docs/FEATURE_MAP.md` 按规则无需更新。
+- **验证**：`pnpm test`（core **139/139** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿。
+
 
 
 

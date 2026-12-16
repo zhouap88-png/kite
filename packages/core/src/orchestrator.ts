@@ -677,30 +677,32 @@ export class RelayOrchestrator {
     }
     const tokens = Array.from(tokenSet);
     const hits: string[] = [];
+    // Relevance, not just "does it match at all": an entry that hits more query tokens is a
+    // better recall than one that only shares a generic word. Ties keep the scan order.
+    const scoreHay = (hay: string) =>
+      tokens.reduce((n, t) => (hay.includes(t) ? n + 1 : n), 0);
 
     // 1. Scan past workspace requirements
     const pastReqs = this.db
       .listRequirements(workspace.id)
-      .filter((r) => r.id !== currentReqId);
-    for (const r of pastReqs) {
-      const hay = r.title.toLowerCase();
-      if (tokens.some((t) => hay.includes(t))) {
-        hits.push(`相似历史需求 ${r.id}「${r.title}」（当前阶段：${STAGE_LABELS[r.stage]}）`);
-      }
-      if (hits.length >= 3) break;
+      .filter((r) => r.id !== currentReqId)
+      .map((r) => ({ r, score: scoreHay(r.title.toLowerCase()) }))
+      .filter((e) => e.score > 0)
+      .sort((a, b) => b.score - a.score);
+    for (const { r } of pastReqs.slice(0, 3)) {
+      hits.push(`相似历史需求 ${r.id}「${r.title}」（当前阶段：${STAGE_LABELS[r.stage]}）`);
     }
 
     // 2. Scan .kite/memory.md entries. Headers come from the whole file, not from the
     // prompt-injection window, so an old lesson stays recallable after it stops fitting.
-    // Newest first, so a long ledger still surfaces its most recent lessons instead of
-    // letting older entries that share generic keywords fill the slots.
-    const memHeaders = listProjectMemoryHeaders(workspace.repoPath);
-    for (let i = memHeaders.length - 1; i >= 0; i--) {
-      const h = memHeaders[i];
-      if (tokens.length === 0 || tokens.some((t) => h.toLowerCase().includes(t))) {
-        hits.push(`项目经验账本：${h}`);
-      }
-      if (hits.length >= 5) break;
+    // Ranked by matched-token count, then newest first, so a precise match is never squeezed out
+    // by newer entries that only share generic keywords.
+    const memScored = listProjectMemoryHeaders(workspace.repoPath)
+      .map((h, idx) => ({ h, idx, score: scoreHay(h.toLowerCase()) }))
+      .filter((e) => tokens.length === 0 || e.score > 0)
+      .sort((a, b) => b.score - a.score || b.idx - a.idx);
+    for (const { h } of memScored.slice(0, Math.max(0, 5 - hits.length))) {
+      hits.push(`项目经验账本：${h}`);
     }
 
     return hits;

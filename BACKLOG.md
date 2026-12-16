@@ -157,9 +157,10 @@
   - **实现**：`loadProjectMemory` 截断时对齐到条目边界（`\n## `，无条目边界则退到行首），并前置一行说明「共 N 字符，已省略较早的 M 字符」；新增导出 `listProjectMemoryHeaders(repoRoot)` 从**完整文件**读取全部 `## ` 标题，`recallRelatedHistory` 改用它；为避免长账本下旧条目挤占名额，记忆标题改为**最新优先**遍历。
   - **验证**：`pnpm test`（core 112/112 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针 `p6.mjs`：header 扫描 12/12（注入窗口仍 11），单测验证最旧经验可被召回。
 
-- [ ] **[W-08] `[体验修复]` 经验召回按「是否命中任一 token」筛选，无相关性排序** — `待处理`
+- [x] **[W-08] `[体验修复]` 经验召回按「是否命中任一 token」筛选，无相关性排序** — `已完成`
   - **证据**（探针 `/tmp/wb-probe/p6.mjs`）：12 条标题共享「关键经验标题」等通用词时，查询「排查 LESSON-01 相关问题」返回的是 `LESSON-12 … LESSON-08`，真正精确匹配的 `LESSON-01` 反而被挤出 5 条上限。`recallRelatedHistory`（`orchestrator.ts:699`）用 `tokens.some(...)` 判定命中即入列，命中数不参与排序。
-  - **预期改动**：按「命中 token 数」排序（并列取最新），再取前 5；需为排序后的稳定次序补单测（<40 行）。
+  - **实现**：抽出 `scoreHay(hay)` 统计命中 token 数。经验账本标题改为「命中数降序 → 并列取最新（`idx` 大者新）→ 截到 `5 - hits.length` 条」；历史需求扫描同样改为按命中数排序后取前 3（原先是按 DB 顺序撞到 3 条就 `break`）。两处口径差异刻意保留：账本在**无任何 token** 时仍返回全部（既有行为，已被单测锁定），历史需求在无 token 时仍不返回（原 `tokens.some` 对空数组为 `false`）。
+  - **验证**：`pnpm test`（core **139/139** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；新用例首跑 `expected '项目经验账本：[2026-12-16] LESSON-12 经验标题 (by probe)' to contain 'LESSON-01'`，修复后通过；同时新增两条守护用例锁定「并列仍取最新」与「无 token 仍全量返回」未被排序改坏。
 
 - [x] **[W-05] `[体验修复]` 外部 CLI 运行在「开跑前已中断」时无法被暂停，且暂停只杀 CLI 本体、工具子进程继续写 worktree** — `已完成`
   - **证据**：① `external-cli-runtime.ts:148-151` 仅注册 `signal.addEventListener('abort', onAbort)`；实测 `AbortSignal` 在**已 aborted** 状态下新增监听器**不会触发**（`node -e` 复现 `listener added AFTER abort fired -> false`）。`executeBatonRun` 在注册 controller 后还要 `await captureCheckpoint`（git 子进程），此窗口内点「暂停」即落入该状态。② 探针 `/tmp/wb-probe/p8.mjs`：`child.kill('SIGTERM')` 后孙进程仍存活（`= true`），`detached` + `process.kill(-pid)` 后消失（`= false`）。调研依据 R-W02。

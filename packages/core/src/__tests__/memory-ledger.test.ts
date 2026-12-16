@@ -112,3 +112,64 @@ describe('W-03 experience ledger truncation', () => {
     }
   });
 });
+
+describe('W-08 experience recall ranks by relevance', () => {
+  // Every header carries the generic word "经验标题"; only the oldest one carries the subject the
+  // query is actually about. Newest-first alone would hand all 5 slots to LESSON-12..08.
+  const seedGenericLedger = (root: string) => {
+    for (let i = 1; i <= 12; i++) {
+      appendProjectMemory(root, {
+        title: `LESSON-${String(i).padStart(2, '0')} 经验标题${i === 1 ? ' 缓存雪崩' : ''}`,
+        detail: 'x'.repeat(300),
+        author: 'probe',
+      });
+    }
+  };
+
+  it('puts the precise subject match first even when it is the oldest entry', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-ledger-rank-'));
+    seedGenericLedger(root);
+    const db = await RelayDatabase.open(null);
+    try {
+      const orch = new RelayOrchestrator(db);
+      const ws = await orch.createWorkspace({ name: 'ledger-repo', repoPath: root });
+      const hits = orch.recallRelatedHistory(ws, 'REQ-NEW', '排查 经验标题 缓存雪崩', '');
+
+      expect(hits).toHaveLength(5);
+      expect(hits[0]).toContain('LESSON-01');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('still falls back to newest-first when every entry scores the same', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-ledger-tie-'));
+    seedGenericLedger(root);
+    const db = await RelayDatabase.open(null);
+    try {
+      const orch = new RelayOrchestrator(db);
+      const ws = await orch.createWorkspace({ name: 'ledger-repo', repoPath: root });
+      const hits = orch.recallRelatedHistory(ws, 'REQ-NEW', '经验标题', '');
+
+      expect(hits[0]).toContain('LESSON-12');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('keeps returning everything when the query has no usable tokens', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-ledger-notoken-'));
+    seedGenericLedger(root);
+    const db = await RelayDatabase.open(null);
+    try {
+      const orch = new RelayOrchestrator(db);
+      const ws = await orch.createWorkspace({ name: 'ledger-repo', repoPath: root });
+      const hits = orch.recallRelatedHistory(ws, 'REQ-NEW', '', '');
+
+      expect(hits).toHaveLength(5);
+      expect(hits[0]).toContain('LESSON-12');
+    } finally {
+      db.close();
+    }
+  });
+});
