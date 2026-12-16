@@ -83,7 +83,7 @@ pnpm test    # Run core engine & runtime verification tests
 pnpm dev     # Launch Kite macOS Desktop App (zero-key Demo mode ready!)
 ```
 
-To package a macOS `.dmg`:
+To package a macOS `.app` / `.dmg` / `.zip` (see [docs/BUILD_AND_PACKAGE.md](./docs/BUILD_AND_PACKAGE.md) for mirror acceleration, unsigned local builds & troubleshooting):
 ```bash
 pnpm dist:mac
 ```
