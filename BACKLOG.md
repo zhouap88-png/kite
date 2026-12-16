@@ -185,7 +185,7 @@
   - **证据**：`resolveGate`（`orchestrator.ts:1121-1129`）不校验 `payload.decision === 'pending'`，`submitClarificationAnswers`（`:1046-1064`）不校验 `payload.answered`。探针 `/tmp/kite-probe-k/probe7.mjs`：同一 `gate_card` 先 `approved` 再 `rejected` 被接受，卡片最终 `decision='rejected'` 而需求阶段已是 `design`；同一澄清卡提交两次生成 2 条「已完成需求澄清回答」回复且答案被覆盖为后者。
   - **预期改动**：非 `pending` 门控卡 / 已 `answered` 澄清卡拒绝再次决议（抛明确错误），<20 行 + 单测。
 
-- [ ] **[K-13] `[体验修复]` 设置弹窗表单状态只在首次挂载初始化，取消后重开仍显示未保存的旧输入**
+- [ ] **[K-13] `[体验修复]` 设置弹窗表单状态只在首次挂载初始化，取消后重开仍显示未保存的旧输入** — `进行中`
   - **证据**：`Modals.tsx:853-862` `SettingsModal` 用 `useState<AppSettings>(settings)` 初始化且无 `useEffect` 随 `open/settings` 同步；组件在 App 中常驻挂载（`App.tsx:942-952`，`open=false` 仅返回 `null`），编辑 API Key/模型后点取消（X）再打开，表单仍是未保存内容；保存后父级 `settings` 更新也不会刷新表单（与已修 B-03 RolesManagerModal 同类问题）。
   - **预期改动**：`useEffect([open, settings])` 中打开时重置 `form` 为最新 `settings`（<10 行）。
 

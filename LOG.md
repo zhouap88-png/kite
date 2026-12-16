@@ -276,3 +276,9 @@
 - **TDD**：新增 `packages/core/src/__tests__/backlog-metrics.test.ts`（含 archived bug / archived feature / done bug / 活跃 bug+feature 的集合，断言未闭环缺陷=1、在办负载=2），首跑按预期失败（函数不存在）；实现 `brigade-workflow.ts` 导出 `isActiveWorkItem()` / `isOpenBug()`，`ProjectBoardView` 3 处改用。
 - **改动文件**：`packages/core/src/state-machine/brigade-workflow.ts`, `packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`, `packages/core/src/__tests__/backlog-metrics.test.ts`, `docs/FEATURE_MAP.md`（M-02 接口清单补两个共享纯函数）, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 103/103 + server 11/11）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：当前 shell 无法拉起 Electron 界面，看板徽标/里程碑阻断/负载 UI 仅由共享函数单测与类型/构建检查覆盖，未做肉眼走查。
+
+## K-Round 15 · [K-13] `[体验修复]` 设置弹窗打开时同步最新 settings（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`SettingsModal`（`Modals.tsx:853-862`）用 `useState<AppSettings>(settings)` 仅首次挂载初始化，组件常驻挂载；取消后重开仍展示未保存输入，保存后父级 settings 更新也不刷新表单（与 B-03 同类）。
+- **实现**：新增 `useEffect(() => { if (open) setForm(settings); }, [open, settings])`，每次打开弹窗重置为最新已保存设置。
+- **改动文件**：`packages/desktop/src/renderer/src/components/Modals.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 103/103 + server 11/11）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：桌面端无自动化测试框架（GAP-05），当前 shell 无法拉起 Electron 界面，弹窗交互未做肉眼走查；改动仅为受控表单状态同步，由类型检查/构建覆盖。
