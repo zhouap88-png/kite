@@ -21,7 +21,7 @@
   - **调研证据**：R-04（ACP/MCP 桌面端零配置架构）表明工作区级 MCP 配置自动透传是桌面 AI 工具的标配。
   - **预期改动**：在 `packages/core` 实现 `loadWorkspaceMcpServers()` + 单测，并在 `ContextCompiler` 注入已配置 MCP 服务清单（<120 行）。
 
-- [ ] **[B-06] `[战略演进]` 子任务评审轮次 ≥ 3 自动触发人工升级门控（防 AI 无限返工）**
+- [x] **[B-06] `[战略演进]` 子任务评审轮次 ≥ 3 自动触发人工升级门控（防 AI 无限返工）** — `已完成`
   - **调研证据**：R-02（Brigade）+ R-05（Claude Code/OpenHands 程序化守卫）指出必须程序化拦截无限返工循环。
   - **预期改动**：在 `orchestrator.ts` 中检测 `subtask.reviewRounds >= 3` 且进入 `rework` 时，自动发出人工升级门控卡片并置需求为 `waiting_human` + TDD 单测（<100 行）。
 

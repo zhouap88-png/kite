@@ -267,6 +267,7 @@ export class RelayOrchestrator {
     title: string;
     defectSource: DefectSource;
     reproSteps?: string;
+    autoStart?: boolean;
   }): Promise<Requirement> {
     const parent = this.db.getRequirement(input.parentRequirementId);
     if (!parent) throw new Error(`Parent requirement not found: ${input.parentRequirementId}`);
@@ -306,8 +307,57 @@ export class RelayOrchestrator {
     });
     this.emit({ type: 'requirement_updated', requirement: bugReq });
     this.emit({ type: 'message_created', requirementId: bugReq.id, message: intro });
-    void this.triggerBatonRun(bugReq.id);
+    if (input.autoStart !== false) {
+      void this.triggerBatonRun(bugReq.id);
+    }
     return bugReq;
+  }
+
+  transitionSubtaskWithGuard(
+    requirementId: string,
+    subtaskId: string,
+    status: SubtaskStatus,
+    note?: string,
+    actorId = 'actor_reviewer'
+  ): { subtask: Subtask | null; escalated: boolean } {
+    const updated = this.db.updateSubtask(requirementId, subtaskId, { status, note });
+    if (!updated) return { subtask: null, escalated: false };
+
+    // Brigade / OpenHands programmatic guardrail: >= 3 review rounds hitting rework -> escalate to Human Gate
+    if (status === 'rework' && updated.reviewRounds >= 3) {
+      this.interruptRun(requirementId);
+      const req = this.db.getRequirement(requirementId);
+      if (req) {
+        const waitingReq = this.db.updateRequirement(requirementId, { status: 'waiting_human' });
+        this.emit({ type: 'requirement_updated', requirement: waitingReq });
+        const gatePayload: GateCardPayload = {
+          gateTitle: `评审超限升级：${updated.id} 已返工第 ${updated.reviewRounds} 轮`,
+          description: `子任务「${updated.title}」连续 ${updated.reviewRounds} 轮评审未通过${note ? `（${note}）` : ''}，已自动暂停 AI 返工，请人类介入拍板。`,
+          fromStage: req.stage,
+          toStage: req.stage,
+          nextRole: 'dev',
+          lockSpecOnApprove: false,
+          decision: 'pending',
+        };
+        const gateMsg = this.db.createMessage({
+          requirementId,
+          actorId,
+          msgType: 'gate_card',
+          content: gatePayload.gateTitle,
+          payload: gatePayload,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: gateMsg });
+        this.db.appendWorkflowLog(
+          requirementId,
+          `[升级门控:${updated.id}]`,
+          `连续评审 ${updated.reviewRounds} 轮返工，自动移交人类介入`
+        );
+      }
+      return { subtask: updated, escalated: true };
+    }
+
+    return { subtask: updated, escalated: false };
   }
 
   attachEvidence(input: {
@@ -1231,10 +1281,17 @@ export class RelayOrchestrator {
         status: SubtaskStatus;
         note?: string;
       }) => {
-        return this.db.updateSubtask(requirementId, input.subtaskId, {
-          status: input.status,
-          note: input.note,
-        });
+        const res = this.transitionSubtaskWithGuard(
+          requirementId,
+          input.subtaskId,
+          input.status,
+          input.note,
+          actor.id
+        );
+        if (res.escalated) {
+          waitingHuman = true;
+        }
+        return res.subtask;
       },
 
       spawnSubagent: async (input: { roleName: string; task: string; readOnly?: boolean }) => {

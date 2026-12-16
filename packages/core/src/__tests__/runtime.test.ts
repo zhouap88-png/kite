@@ -224,6 +224,7 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
         title: '并发回调重复扣款',
         defectSource: 'prod',
         reproSteps: '并发 2 次 POST /pay/callback',
+        autoStart: false,
       });
       expect(bug.kind).toBe('bug');
       expect(bug.defectCode).toBe('D1');
@@ -239,6 +240,41 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
       const standup = orch.generateStandupSummary(ws.id);
       expect(standup.openBugs.length).toBe(1);
       expect(standup.markdown).toContain('未闭环线上缺陷');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('auto-escalates to Human Gate when a subtask hits >= 3 review rounds rework (B-06)', async () => {
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    try {
+      const ws = await orch.createWorkspace({ name: 'esc-repo', repoPath: os.tmpdir() });
+      const req = await orch.createRequirement({
+        workspaceId: ws.id,
+        title: '高复杂度状态机重构',
+        autoStartClarify: false,
+      });
+      const sub = db.createSubtask({
+        requirementId: req.id,
+        prefix: 'BE',
+        type: 'dev',
+        title: '核心状态转移逻辑',
+      });
+
+      // Simulate 3 review -> rework cycles
+      orch.transitionSubtaskWithGuard(req.id, sub.id, 'in_review', 'r1');
+      orch.transitionSubtaskWithGuard(req.id, sub.id, 'rework', 'fix 1');
+      orch.transitionSubtaskWithGuard(req.id, sub.id, 'in_review', 'r2');
+      orch.transitionSubtaskWithGuard(req.id, sub.id, 'rework', 'fix 2');
+      orch.transitionSubtaskWithGuard(req.id, sub.id, 'in_review', 'r3');
+      const res = orch.transitionSubtaskWithGuard(req.id, sub.id, 'rework', 'still failing');
+
+      expect(res.escalated).toBe(true);
+      expect(orch.db.getRequirement(req.id)?.status).toBe('waiting_human');
+      const gateCards = orch.db.listMessages(req.id).filter((m) => m.msgType === 'gate_card');
+      expect(gateCards.length).toBe(1);
+      expect(gateCards[0].content).toContain('评审超限升级');
     } finally {
       db.close();
     }
