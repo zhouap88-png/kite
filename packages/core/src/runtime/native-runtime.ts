@@ -101,6 +101,9 @@ export class NativeRuntime implements AgentRuntime {
     const localTools = createRuntimeTools(ctx, callbacks, this.worktreeManager);
     const messages = this.buildCoreMessages(ctx);
     const mcp = await buildMcpRuntimeTools(ctx);
+    for (const error of mcp.errors) {
+      await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
+    }
 
     try {
       const result = streamText({
@@ -205,6 +208,9 @@ export class NativeRuntime implements AgentRuntime {
     const model = this.resolveModel(subCtx);
     const localTools = createRuntimeTools(subCtx, callbacks, this.worktreeManager);
     const mcp = await buildMcpRuntimeTools(subCtx);
+    for (const error of mcp.errors) {
+      await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
+    }
     try {
       const { text } = await generateText({
         model,

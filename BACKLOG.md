@@ -203,9 +203,10 @@
 
 ## Harness 升级一期条目（分支 `iter/harness-phase1`，详见 `docs/HARNESS_UPGRADE_SPEC.md`）
 
-- [x] **[H1-1] `[战略演进]` 工作区 MCP 真实客户端（stdio + HTTP/SSE + 角色白名单）** — `已完成`
+- [x] **[H1-1] `[战略演进]` 工作区 MCP 真实客户端（stdio + HTTP/SSE + 角色白名单）** — `已完成`（含审查返工）
   - 证据/实现：`runtime/mcp-client.ts`、`runtime/skills-memory.ts`（`loadWorkspaceMcpConfigs` 与脱敏 `loadWorkspaceMcpServers` 分离）；NativeRuntime 真实 Provider 合并工具并在 `finally` 关闭；`resolveSubagentTools` 透传父角色 mcp 授权。
   - 验证：`mcp-client.test.ts` 5 例（假 stdio server、本地 HTTP JSON/SSE + session header、权限过滤、坏 server 隔离、prompt 不泄露 env 值）。
+  - 审查返工：无授权预检不加载/spawn；server 粒度预过滤 + `Promise.allSettled` 并行连接；0 可见工具立即 `close()`；仅信任 `.kite/mcp.json` 自动执行（`.mcp.json` 记入 `errors` 跳过）；stdio 注入 Worktree `cwd` 与调用方 `timeoutMs`、stdout 缓冲上限 1MB、`connect()` 失败自清理；返回 `errors` 并经 `reportNotice` 写 `[MCP]` 流转日志；默认仅研发角色持有 `mcp`。验证：`mcp-client.test.ts` 10 例 + `mcp-notice.test.ts` 1 例（真实 Provider 流程断言 `[MCP]` 日志）；已知限制：每次 run 冷启动连接 MCP。
 
 - [x] **[H1-2] `[战略演进]` Skills 规范化（SKILL.md 目录/frontmatter/资源）与渐进披露 `read_skill`** — `已完成`
   - 证据/实现：`skills-memory.ts` 支持 `.kite/skills` / `.claude/skills` / `.agents/skills`、目录/扁平兼容、资源清单、`parseFrontmatter`、`readSkillFile`（`resolveSafePath` 防越界）；`context-compiler` 只注入技能索引；`tools.ts` 恒暴露只读 `read_skill`。

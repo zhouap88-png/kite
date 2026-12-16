@@ -102,13 +102,13 @@
 ---
 
 ### M-04 · 上下文编译器、技能记忆与 MCP 连接 (`Core · Context, Memory & MCP Discovery`)
-- **职责**：为每次 Agent 运行构建高信噪比、受字符预算保护的上下文：过滤 `tool_trace` 噪音、按预算从新到旧折叠早期群聊、固定注入当前 Living Spec & AC、上一棒交接单、工作区技能目录（`.kite/skills` / `.claude/skills` / `.agents/skills`，支持 `SKILL.md` 目录与扁平 `.md`，只注入索引，正文由 `read_skill` 工具渐进披露）、自定义专家子智能体目录（`.kite/agents/*.md` / `.claude/agents/*.md`）、项目经验账本（`.kite/memory.md`）以及工作区 MCP 服务清单（脱敏不泄露环境变量值）；同时提供真实 stdio / HTTP MCP 客户端（JSON-RPC 2.0，支持 HTTP SSE 与 `mcp-session-id`），在运行期连接 MCP Server 并按角色白名单生成 `mcp__<server>__<tool>` 工具。
+- **职责**：为每次 Agent 运行构建高信噪比、受字符预算保护的上下文：过滤 `tool_trace` 噪音、按预算从新到旧折叠早期群聊、固定注入当前 Living Spec & AC、上一棒交接单、工作区技能目录（`.kite/skills` / `.claude/skills` / `.agents/skills`，支持 `SKILL.md` 目录与扁平 `.md`，只注入索引，正文由 `read_skill` 工具渐进披露）、自定义专家子智能体目录（`.kite/agents/*.md` / `.claude/agents/*.md`）、项目经验账本（`.kite/memory.md`）以及工作区 MCP 服务清单（脱敏不泄露环境变量值）；同时提供真实 stdio / HTTP MCP 客户端（JSON-RPC 2.0，支持 HTTP SSE 与 `mcp-session-id`），执行期仅信任 `.kite/mcp.json`（`.mcp.json` 仅发现/展示），先做角色授权预检，已授权 server 并行连接并按白名单生成 `mcp__<server>__<tool>` 工具，失败/跳过记入 `errors` 并通过 `reportNotice` 写入 `[MCP]` 流转日志。
 - **入口文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
 - **关键文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
-- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`loadWorkspaceSkills(repoRoot)`、`findWorkspaceSkill(repoRoot, name)`、`readSkillFile(skill, resource?, maxChars?)`、`parseFrontmatter(raw)`、`loadProjectMemory(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`（脱敏）、`loadWorkspaceMcpConfigs(repoRoot)`（含 env/headers，仅供运行期连接）、`createMcpClient(config)`、`McpStdioClient`、`McpHttpClient`、`buildMcpRuntimeTools(ctx)`、`isMcpToolAllowed(allowedTools, server, tool)`、`loadCustomAgents(repoRoot)`、`resolveCustomAgent(repoRoot, roleName)`。
+- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`loadWorkspaceSkills(repoRoot)`、`findWorkspaceSkill(repoRoot, name)`、`readSkillFile(skill, resource?, maxChars?)`、`parseFrontmatter(raw)`、`loadProjectMemory(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`（脱敏）、`loadWorkspaceMcpConfigs(repoRoot)`（含 env/headers，仅供运行期连接）、`createMcpClient(config, options?)`、`McpStdioClient`、`McpHttpClient`、`buildMcpRuntimeTools(ctx, options?)`、`hasAnyMcpGrant(allowedTools)`、`isMcpServerAllowed(allowedTools, server)`、`isMcpToolAllowed(allowedTools, server, tool)`、`loadCustomAgents(repoRoot)`、`resolveCustomAgent(repoRoot, roleName)`。
 - **依赖**：`M-01`、`M-02`、`M-07`（`resolveSafePath` 用于技能资源读取）、Node `node:fs` / `node:path` / `node:child_process`、`ai`（`jsonSchema` / `tool`）。
-- **状态**：`稳定`（由 `runtime.test.ts`、`mcp-client.test.ts`、`skills-progressive.test.ts`、`custom-agents.test.ts` 覆盖）。
-- **已知缺口**：无（MCP 客户端与渐进披露技能已一期落地；Hooks/Plugins/OS 沙箱不在本期范围，见 `docs/HARNESS_UPGRADE_SPEC.md`）。
+- **状态**：`稳定`（由 `runtime.test.ts`、`mcp-client.test.ts`、`mcp-notice.test.ts`、`skills-progressive.test.ts`、`custom-agents.test.ts` 覆盖）。
+- **已知缺口**：每次 `run()` 冷启动连接并关闭 MCP Server（未做跨 run 连接池复用）；Hooks/Plugins/OS 沙箱/细粒度 ask 审批不在本期范围（见 `docs/HARNESS_UPGRADE_SPEC.md`）。
 
 ---
 

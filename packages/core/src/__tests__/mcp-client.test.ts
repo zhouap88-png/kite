@@ -7,14 +7,19 @@ import { buildSystemPrompt, compileRunContext } from '../runtime/context-compile
 import {
   buildMcpRuntimeTools,
   createMcpClient,
+  hasAnyMcpGrant,
+  isMcpServerAllowed,
   isMcpToolAllowed,
   McpHttpClient,
   McpStdioClient,
 } from '../runtime/mcp-client.js';
 import { loadWorkspaceMcpConfigs, loadWorkspaceMcpServers } from '../runtime/skills-memory.js';
+import { DEFAULT_AGENT_ACTORS } from '../presets/roles.js';
 import type { CompiledRunContext } from '../types.js';
 
-const FAKE_STDIO_SERVER = `import readline from 'node:readline';
+const FAKE_STDIO_SERVER = `import fs from 'node:fs';
+import readline from 'node:readline';
+if (process.env.MCP_PID_FILE) fs.writeFileSync(process.env.MCP_PID_FILE, String(process.pid));
 const rl = readline.createInterface({ input: process.stdin });
 function send(msg) { process.stdout.write(JSON.stringify(msg) + '\\n'); }
 rl.on('line', (line) => {
@@ -27,18 +32,23 @@ rl.on('line', (line) => {
   } else if (msg.method === 'tools/list') {
     send({ jsonrpc: '2.0', id: msg.id, result: { tools: [
       { name: 'echo', description: 'Echo text', inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] } },
-      { name: 'env_probe', description: 'Show token', inputSchema: { type: 'object', properties: {} } },
+      { name: 'env_probe', description: 'Show token and cwd', inputSchema: { type: 'object', properties: {} } },
     ] } });
   } else if (msg.method === 'tools/call') {
     if (msg.params && msg.params.name === 'echo') {
       send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'echo:' + msg.params.arguments.text }] } });
     } else if (msg.params && msg.params.name === 'env_probe') {
-      send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: process.env.MCP_TEST_TOKEN || '' }] } });
+      send({ jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: (process.env.MCP_TEST_TOKEN || '') + '@' + process.cwd() }] } });
     } else {
       send({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'unknown tool' } });
     }
   }
 });
+`;
+
+const HANGING_STDIO_SERVER = `import fs from 'node:fs';
+if (process.env.MCP_PID_FILE) fs.writeFileSync(process.env.MCP_PID_FILE, String(process.pid));
+setInterval(() => {}, 1000);
 `;
 
 function makeWorkspace(withBrokenServer = false): { tmpDir: string; serverScript: string } {
@@ -62,6 +72,20 @@ function makeWorkspace(withBrokenServer = false): { tmpDir: string; serverScript
     'utf-8'
   );
   return { tmpDir, serverScript };
+}
+
+function makeMcpJsonOnlyWorkspace(serverScript: string): string {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-mcp-mcpjson-'));
+  fs.writeFileSync(
+    path.join(tmpDir, '.mcp.json'),
+    JSON.stringify({
+      mcpServers: {
+        echo: { command: process.execPath, args: [serverScript] },
+      },
+    }),
+    'utf-8'
+  );
+  return tmpDir;
 }
 
 function makeCtx(tmpDir: string, allowedTools: string[]): CompiledRunContext {
@@ -146,13 +170,21 @@ describe('H1-1 workspace MCP configs stay sanitized outside the runtime', () => 
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('only grants the default mcp wildcard to the writing dev role', () => {
+    const byId = new Map(DEFAULT_AGENT_ACTORS.map((a) => [a.id, a]));
+    expect(byId.get('actor_dev')!.allowedTools).toContain('mcp');
+    for (const id of ['actor_clarifier', 'actor_arch', 'actor_reviewer']) {
+      expect(byId.get(id)!.allowedTools).not.toContain('mcp');
+    }
+  });
 });
 
 describe('H1-1 MCP stdio client', () => {
-  it('connects, lists tools and calls tools with configured env', async () => {
+  it('connects, lists tools and calls tools with configured env and cwd', async () => {
     const { tmpDir } = makeWorkspace();
     const config = loadWorkspaceMcpConfigs(tmpDir)[0];
-    const client = createMcpClient(config);
+    const client = createMcpClient(config, { cwd: tmpDir });
     expect(client).toBeInstanceOf(McpStdioClient);
     try {
       await client.connect();
@@ -161,29 +193,154 @@ describe('H1-1 MCP stdio client', () => {
       const echoed = await client.callTool('echo', { text: 'hi' });
       expect(echoed.content?.[0]?.text).toBe('echo:hi');
       const envProbe = await client.callTool('env_probe', {});
-      expect(envProbe.content?.[0]?.text).toBe('top-secret-token');
+      const [token, cwd] = String(envProbe.content?.[0]?.text).split('@');
+      expect(token).toBe('top-secret-token');
+      expect(fs.realpathSync(cwd)).toBe(fs.realpathSync(tmpDir));
     } finally {
       await client.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 
-  it('filters MCP tools by role grant, isolates broken servers and formats results', async () => {
+  it('times out a hanging server and cleans up the spawned child process', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-mcp-hang-'));
+    fs.mkdirSync(path.join(tmpDir, '.kite'), { recursive: true });
+    const script = path.join(tmpDir, 'hang-server.mjs');
+    const pidFile = path.join(tmpDir, 'server.pid');
+    fs.writeFileSync(script, HANGING_STDIO_SERVER, 'utf-8');
+    fs.writeFileSync(
+      path.join(tmpDir, '.kite', 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          hang: {
+            command: process.execPath,
+            args: [script],
+            env: { MCP_PID_FILE: pidFile },
+          },
+        },
+      }),
+      'utf-8'
+    );
+    const config = loadWorkspaceMcpConfigs(tmpDir)[0];
+    const client = createMcpClient(config, { timeoutMs: 150 });
+    try {
+      await expect(client.connect()).rejects.toThrow(/timed out/);
+      const pid = Number(fs.readFileSync(pidFile, 'utf-8'));
+      expect(Number.isFinite(pid) && pid > 0).toBe(true);
+      const alive = () => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      for (let i = 0; i < 40 && alive(); i++) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(alive()).toBe(false);
+    } finally {
+      await client.close().catch(() => {});
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('skips all connections before spawning when the actor has no MCP grant', async () => {
     const { tmpDir } = makeWorkspace(true);
     try {
+      expect(hasAnyMcpGrant(['read_file'])).toBe(false);
       const denied = await buildMcpRuntimeTools(makeCtx(tmpDir, ['read_file']));
-      expect(Object.keys(denied.tools)).toEqual([]);
+      expect(denied.tools).toEqual({});
+      expect(denied.servers).toEqual([]);
+      // No spawn / no connection attempt happened, so the broken server is not reported.
+      expect(denied.errors).toEqual([]);
       await denied.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 
+  it('filters MCP tools by role grant, isolates broken servers and reports errors', async () => {
+    const { tmpDir } = makeWorkspace(true);
+    try {
       const allowed = await buildMcpRuntimeTools(makeCtx(tmpDir, ['mcp']));
       expect(allowed.servers).toEqual(['echo']);
       expect(Object.keys(allowed.tools).sort()).toEqual(['mcp__echo__echo', 'mcp__echo__env_probe']);
+      expect(allowed.errors).toHaveLength(1);
+      expect(allowed.errors[0].server).toBe('broken');
+      expect(allowed.errors[0].message.length).toBeGreaterThan(0);
       const res = await allowed.tools['mcp__echo__echo'].execute!(
         { text: 'hi' } as never,
         { toolCallId: 't', messages: [] } as never
       );
       expect(res).toEqual({ ok: true, text: 'echo:hi' });
       await allowed.close();
+
+      const serverScoped = await buildMcpRuntimeTools(makeCtx(tmpDir, ['mcp:echo']));
+      expect(serverScoped.servers).toEqual(['echo']);
+      expect(serverScoped.errors).toEqual([]);
+      await serverScoped.close();
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not auto-execute stdio servers discovered only in .mcp.json', async () => {
+    const { tmpDir: base } = makeWorkspace();
+    const serverScript = path.join(base, 'fake-mcp-server.mjs');
+    const mcpJsonOnly = makeMcpJsonOnlyWorkspace(serverScript);
+    try {
+      const bundle = await buildMcpRuntimeTools(makeCtx(mcpJsonOnly, ['mcp']));
+      expect(bundle.tools).toEqual({});
+      expect(bundle.servers).toEqual([]);
+      expect(bundle.errors).toHaveLength(1);
+      expect(bundle.errors[0].server).toBe('echo');
+      expect(bundle.errors[0].message).toContain('.kite/mcp.json');
+      await bundle.close();
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+      fs.rmSync(mcpJsonOnly, { recursive: true, force: true });
+    }
+  });
+
+  it('closes a server immediately when none of its tools are granted', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-mcp-empty-'));
+    fs.mkdirSync(path.join(tmpDir, '.kite'), { recursive: true });
+    const serverScript = path.join(tmpDir, 'fake-mcp-server.mjs');
+    const pidFile = path.join(tmpDir, 'server.pid');
+    fs.writeFileSync(serverScript, FAKE_STDIO_SERVER, 'utf-8');
+    fs.writeFileSync(
+      path.join(tmpDir, '.kite', 'mcp.json'),
+      JSON.stringify({
+        mcpServers: {
+          echo: {
+            command: process.execPath,
+            args: [serverScript],
+            env: { MCP_PID_FILE: pidFile },
+          },
+        },
+      }),
+      'utf-8'
+    );
+    try {
+      const bundle = await buildMcpRuntimeTools(makeCtx(tmpDir, ['mcp__echo__missing_tool']));
+      expect(bundle.tools).toEqual({});
+      expect(bundle.servers).toEqual([]);
+      expect(bundle.errors).toEqual([]);
+      const pid = Number(fs.readFileSync(pidFile, 'utf-8'));
+      const alive = () => {
+        try {
+          process.kill(pid, 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      for (let i = 0; i < 40 && alive(); i++) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(alive()).toBe(false);
+      await bundle.close();
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -196,6 +353,11 @@ describe('H1-1 MCP stdio client', () => {
     expect(isMcpToolAllowed(['mcp__echo__echo'], 'echo', 'echo')).toBe(true);
     expect(isMcpToolAllowed(['mcp__echo__echo'], 'echo', 'echo2')).toBe(false);
     expect(isMcpToolAllowed(['mcp__echo__*'], 'echo', 'anything')).toBe(true);
+
+    expect(isMcpServerAllowed(['mcp:echo'], 'echo')).toBe(true);
+    expect(isMcpServerAllowed(['mcp:echo'], 'other')).toBe(false);
+    expect(isMcpServerAllowed(['mcp__echo__echo'], 'echo')).toBe(true);
+    expect(isMcpServerAllowed(['mcp__echo__echo'], 'other')).toBe(false);
   });
 });
 

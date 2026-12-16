@@ -26,6 +26,12 @@ const MCP_PROTOCOL_VERSION = '2024-11-05';
 const MCP_CLIENT_INFO = { name: 'kite', version: '0.1.0' };
 const DEFAULT_TIMEOUT_MS = 15000;
 const MAX_TOOL_RESULT_CHARS = 8000;
+const MAX_STDIO_BUFFER_CHARS = 1024 * 1024;
+
+export interface McpClientOptions {
+  timeoutMs?: number;
+  cwd?: string;
+}
 
 interface JsonRpcMessage {
   jsonrpc?: string;
@@ -100,8 +106,16 @@ export class McpStdioClient implements McpClient {
   private child: ChildProcessWithoutNullStreams | null = null;
   private buffer = '';
   private readonly rpc = new RpcQueue();
+  private readonly timeoutMs: number;
+  private readonly cwd?: string;
 
-  constructor(private readonly config: McpServerConfig) {}
+  constructor(
+    private readonly config: McpServerConfig,
+    options: McpClientOptions = {}
+  ) {
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    this.cwd = options.cwd;
+  }
 
   private send(payload: string): void {
     if (!this.child) throw new Error('MCP stdio server is not running');
@@ -111,6 +125,7 @@ export class McpStdioClient implements McpClient {
   async connect(): Promise<void> {
     if (!this.config.command) throw new Error(`MCP stdio server missing command: ${this.config.name}`);
     const child = spawn(this.config.command, this.config.args ?? [], {
+      cwd: this.cwd,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: { ...process.env, ...(this.config.env ?? {}) },
     });
@@ -126,6 +141,9 @@ export class McpStdioClient implements McpClient {
     });
     child.stdout.on('data', (chunk: Buffer) => {
       this.buffer += chunk.toString('utf-8');
+      if (this.buffer.length > MAX_STDIO_BUFFER_CHARS) {
+        this.buffer = this.buffer.slice(-MAX_STDIO_BUFFER_CHARS);
+      }
       let idx: number;
       while ((idx = this.buffer.indexOf('\n')) >= 0) {
         const line = this.buffer.slice(0, idx).trim();
@@ -142,21 +160,26 @@ export class McpStdioClient implements McpClient {
       // drain stderr so the child never blocks on a full pipe
     });
 
-    await this.rpc.request(
-      'initialize',
-      {
-        protocolVersion: MCP_PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: MCP_CLIENT_INFO,
-      },
-      DEFAULT_TIMEOUT_MS,
-      (payload) => this.send(payload)
-    );
-    this.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+    try {
+      await this.rpc.request(
+        'initialize',
+        {
+          protocolVersion: MCP_PROTOCOL_VERSION,
+          capabilities: {},
+          clientInfo: MCP_CLIENT_INFO,
+        },
+        this.timeoutMs,
+        (payload) => this.send(payload)
+      );
+      this.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+    } catch (err) {
+      await this.close();
+      throw err;
+    }
   }
 
   private request(method: string, params: unknown): Promise<unknown> {
-    return this.rpc.request(method, params, DEFAULT_TIMEOUT_MS, (payload) => this.send(payload));
+    return this.rpc.request(method, params, this.timeoutMs, (payload) => this.send(payload));
   }
 
   async listTools(): Promise<McpToolInfo[]> {
@@ -328,11 +351,12 @@ export class McpHttpClient implements McpClient {
 
 export function createMcpClient(
   config: McpServerConfig,
-  timeoutMs = DEFAULT_TIMEOUT_MS
+  options: McpClientOptions | number = {}
 ): McpClient {
+  const opts: McpClientOptions = typeof options === 'number' ? { timeoutMs: options } : options;
   return config.transport === 'http'
-    ? new McpHttpClient(config, timeoutMs)
-    : new McpStdioClient(config);
+    ? new McpHttpClient(config, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+    : new McpStdioClient(config, opts);
 }
 
 export function sanitizeMcpName(part: string): string {
@@ -382,33 +406,77 @@ function normalizeInputSchema(schema: unknown): Record<string, unknown> {
   return { type: 'object', properties: {} };
 }
 
+export function hasAnyMcpGrant(allowedTools: string[]): boolean {
+  return allowedTools.some(
+    (t) => t === 'mcp' || t === 'mcp:*' || t.startsWith('mcp:') || t.startsWith('mcp__')
+  );
+}
+
+export function isMcpServerAllowed(allowedTools: string[], serverName: string): boolean {
+  if (allowedTools.includes('mcp') || allowedTools.includes('mcp:*')) return true;
+  if (allowedTools.includes(`mcp:${serverName}`) || allowedTools.includes(`mcp:${serverName}:*`)) {
+    return true;
+  }
+  if (allowedTools.includes(`mcp__${serverName}`) || allowedTools.includes(`mcp__${serverName}__*`)) {
+    return true;
+  }
+  const prefixes = [`mcp:${serverName}:`, `mcp__${serverName}__`];
+  return allowedTools.some((t) => prefixes.some((p) => t.startsWith(p)));
+}
+
+export interface McpToolError {
+  server: string;
+  message: string;
+}
+
 export interface McpToolBundle {
   tools: Record<string, CoreTool>;
   servers: string[];
+  errors: McpToolError[];
   close: () => Promise<void>;
 }
 
 /**
- * Connects to workspace MCP servers, discovers their tools and exposes the subset
- * granted to the current actor (see isMcpToolAllowed). Individual server failures
- * are isolated and never block the calling run.
+ * Connects to workspace MCP servers (only .kite/mcp.json is trusted for execution),
+ * discovers tools and exposes the subset granted to the current actor. Connections
+ * run in parallel; individual server failures are isolated and reported via `errors`.
  */
-export async function buildMcpRuntimeTools(ctx: CompiledRunContext): Promise<McpToolBundle> {
+export async function buildMcpRuntimeTools(
+  ctx: CompiledRunContext,
+  options: { timeoutMs?: number } = {}
+): Promise<McpToolBundle> {
+  if (!hasAnyMcpGrant(ctx.actor.allowedTools)) {
+    return { tools: {}, servers: [], errors: [], close: async () => {} };
+  }
   const configs = loadWorkspaceMcpConfigs(ctx.workspace.repoPath);
+  const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
   const clients: McpClient[] = [];
   const tools: Record<string, CoreTool> = {};
-  const connected: string[] = [];
+  const servers: string[] = [];
+  const errors: McpToolError[] = [];
 
-  for (const config of configs) {
+  const connectOne = async (config: McpServerConfig): Promise<void> => {
+    if (!isMcpServerAllowed(ctx.actor.allowedTools, config.name)) return;
+    if (config.sourceFile !== '.kite/mcp.json') {
+      errors.push({
+        server: config.name,
+        message: '已跳过：自动执行仅信任 .kite/mcp.json，请在该文件中显式声明以启用此 MCP Server',
+      });
+      return;
+    }
     let client: McpClient | null = null;
     try {
-      client = createMcpClient(config);
+      client = createMcpClient(config, { timeoutMs: options.timeoutMs, cwd: workingDir });
       await client.connect();
       const list = await client.listTools();
-      clients.push(client);
-      connected.push(config.name);
-      for (const remoteTool of list) {
-        if (!isMcpToolAllowed(ctx.actor.allowedTools, config.name, remoteTool.name)) continue;
+      const granted = list.filter((remoteTool) =>
+        isMcpToolAllowed(ctx.actor.allowedTools, config.name, remoteTool.name)
+      );
+      if (granted.length === 0) {
+        await client.close();
+        return;
+      }
+      for (const remoteTool of granted) {
         const qualifiedName = `mcp__${sanitizeMcpName(config.name)}__${sanitizeMcpName(remoteTool.name)}`;
         if (tools[qualifiedName]) continue;
         const activeClient = client;
@@ -430,14 +498,23 @@ export async function buildMcpRuntimeTools(ctx: CompiledRunContext): Promise<Mcp
           },
         });
       }
-    } catch {
+      clients.push(client);
+      servers.push(config.name);
+      client = null;
+    } catch (err) {
+      errors.push({
+        server: config.name,
+        message: err instanceof Error ? err.message : String(err),
+      });
       if (client) await client.close().catch(() => {});
     }
-  }
+  };
 
+  await Promise.allSettled(configs.map((config) => connectOne(config)));
   return {
     tools,
-    servers: connected,
+    servers,
+    errors,
     close: async () => {
       await Promise.allSettled(clients.map((client) => client.close()));
     },

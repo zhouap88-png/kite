@@ -304,3 +304,14 @@
 - **测试**：新增 `mcp-client.test.ts`(5)、`skills-progressive.test.ts`(3)、`custom-agents.test.ts`(5)；
 - **验证**：`pnpm test`（core 117/117 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。
 - **未做**：Electron 界面肉眼走查（仅角色工具选项数组改动）；Demo 模式不连接 MCP（保持零 Key 与现有测试）；Hooks/Plugins/OS 沙箱/细粒度 ask 审批属后续波次。
+
+## Harness 升级一期 · 审查返工（分支 `iter/harness-phase1`，2026-12-16）
+- **审查意见逐条整改**：
+  1. `buildMcpRuntimeTools` 先 `hasAnyMcpGrant` 预检（无授权直接空返回，不加载/不 spawn）；`isMcpServerAllowed` 按 server 预过滤；已授权 server 用 `Promise.allSettled` 并行连接；过滤后 0 工具立即 `close()` 且不计入 `servers`。
+  2. `presets/roles.ts` 只读默认角色（产品/架构/评审）移除 `mcp`，仅 `actor_dev` 保留，其余由用户在角色编辑中显式勾选。
+  3. `McpStdioClient` 支持 `cwd`（Worktree 路径）与 `timeoutMs`（`createMcpClient(config, { cwd, timeoutMs })` 透传）；stdout 缓冲上限 1MB；`connect()` 失败自清理子进程；`McpHttpClient` 同样接收 `timeoutMs`。
+  4. `buildMcpRuntimeTools` 返回 `errors: Array<{ server, message }>`；`types.ts` 增加 `RuntimeToolCallbacks.reportNotice?`，`orchestrator` 实现为 `[MCP]` 流转日志，`NativeRuntime.run` / `runIsolatedSubagent` 透出全部 errors（`mcp-notice.test.ts` 用本地 mock 模型走通真实 Provider 流程并断言日志）。
+  5. 信任边界：执行期仅信任 `.kite/mcp.json`；`.mcp.json` 仅发现/展示，不出现在执行路径，命中时记入 `errors` 并提示需在 `.kite/mcp.json` 显式声明（新增单测 `does not auto-execute stdio servers discovered only in .mcp.json`）。
+  6. 记录已知限制：每次 `run()` 冷启动连接/关闭 MCP，未做跨 run 连接池复用。
+- **测试**：`mcp-client.test.ts` 扩至 10 例（新增默认角色权限、挂起超时 + 子进程清理、无授权不连接、`.mcp.json` 不执行、0 工具关闭），新增 `mcp-notice.test.ts`（1）；
+- **验证**：`pnpm test`（core 123/123 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。
