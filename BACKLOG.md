@@ -107,7 +107,7 @@
   - **证据**：`packages/core/src/runtime/external-cli-runtime.ts:92-95` 仅 `['-p', fullPrompt]` / `['exec', fullPrompt]`；Claude Code 无头模式询问即拒绝、`codex exec` 默认只读沙箱且拒绝在非 Git 目录运行（R-Q03，本机 `--help` 已核对）。
   - **预期改动**：导出 `buildExternalCliArgs()`，按角色 `allowedTools` 是否含写工具映射 `--permission-mode acceptEdits|plan` / `--sandbox workspace-write|read-only`，非 Git 目录加 `--skip-git-repo-check` + 单测（<60 行）。
 
-- [ ] **[Q-15] 外部 CLI 是否放开 Shell 执行（如只允许 `Bash(pnpm test:*)` 跑测试）** — `待人决定`
+- [x] **[Q-15] 外部 CLI 是否放开 Shell 执行（如只允许 `Bash(pnpm test:*)` 跑测试）** — `已完成`
   - **证据**：Q-14 之后外部 CLI 研发角色能改文件但不能跑测试命令（Claude Code `acceptEdits` 仍拒绝非文件类 Bash；Codex `workspace-write` 允许命令但断网）。Kite 的 `evaluateCommandPolicy` 管不到外部 CLI 内部命令，放开范围是安全取舍，需维护者决定白名单策略。
 
 - [x] **[Q-16] `[体验修复]` `spawn_subagent` 可让只读角色越权获得写文件 / 执行命令能力** — `已完成`

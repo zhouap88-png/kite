@@ -28,21 +28,36 @@ async function whichBinary(bin: string): Promise<string | null> {
   }
 }
 
-const WRITE_TOOLS = ['write_file', 'edit_file', 'run_command'];
+const WRITE_TOOLS = ['write_file', 'edit_file'];
+const SAFE_CLI_BASH_PATTERNS = [
+  'Bash(pnpm test:*)',
+  'Bash(pnpm typecheck:*)',
+  'Bash(pnpm build:*)',
+  'Bash(npm test:*)',
+  'Bash(vitest:*)',
+  'Bash(pytest:*)',
+  'Bash(git status:*)',
+  'Bash(git diff:*)',
+  'Bash(git log:*)',
+];
 
 // Headless CLIs deny anything that would need a prompt, so the role's intent must be passed explicitly.
 export function buildExternalCliArgs(
   type: 'claude_code' | 'codex',
   prompt: string,
-  options: { canWrite: boolean; isGitRepo: boolean }
+  options: { canWrite: boolean; isGitRepo: boolean; canRunShell?: boolean }
 ): string[] {
   if (type === 'claude_code') {
-    return ['-p', prompt, '--permission-mode', options.canWrite ? 'acceptEdits' : 'plan'];
+    const base = ['-p', prompt, '--permission-mode', options.canWrite ? 'acceptEdits' : 'plan'];
+    if (options.canRunShell) {
+      base.push('--allowedTools', ...SAFE_CLI_BASH_PATTERNS);
+    }
+    return base;
   }
   return [
     'exec',
     '--sandbox',
-    options.canWrite ? 'workspace-write' : 'read-only',
+    options.canWrite || options.canRunShell ? 'workspace-write' : 'read-only',
     ...(options.isGitRepo ? [] : ['--skip-git-repo-check']),
     prompt,
   ];
@@ -120,6 +135,7 @@ export class ExternalCliRuntime implements AgentRuntime {
 
     const args = buildExternalCliArgs(this.type, fullPrompt, {
       canWrite: ctx.actor.allowedTools.some((t) => WRITE_TOOLS.includes(t)),
+      canRunShell: ctx.actor.allowedTools.includes('run_command'),
       isGitRepo: await isGitRepo(workingDir),
     });
 

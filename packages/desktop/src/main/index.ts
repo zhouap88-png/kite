@@ -468,9 +468,12 @@ app.on('window-all-closed', () => {
 });
 
 let readyToQuit = false;
+let isQuitting = false;
 app.on('before-quit', (event) => {
   if (readyToQuit || !orchestrator) return;
   event.preventDefault();
+  if (isQuitting) return;
+  isQuitting = true;
   const current = orchestrator;
   void current
     .interruptAllRunsAndWait()

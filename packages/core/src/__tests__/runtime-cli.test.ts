@@ -42,6 +42,18 @@ describe('Q-14 external CLI runtimes get permissions that match the role', () =>
     );
     expect(all.some((a) => /bypass|danger/i.test(a))).toBe(false);
   });
+
+  it('Q-15: grants only allow-listed test/read-only Bash patterns when canRunShell is true', () => {
+    const args = buildExternalCliArgs('claude_code', 'run tests', {
+      canWrite: true,
+      canRunShell: true,
+      isGitRepo: true,
+    });
+    expect(args).toContain('--allowedTools');
+    expect(args).toContain('Bash(pnpm test:*)');
+    expect(args).toContain('Bash(pnpm typecheck:*)');
+    expect(args.some((a) => a.includes('rm ') || a === 'Bash(*)')).toBe(false);
+  });
 });
 
 describe('Q-16 subagents never exceed their parent role', () => {

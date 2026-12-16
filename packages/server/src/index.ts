@@ -21,10 +21,18 @@ class HttpError extends Error {
   }
 }
 
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+
 async function readJsonBody<T>(req: IncomingMessage, required: string[] = []): Promise<T> {
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > MAX_BODY_BYTES) {
+      throw new HttpError(413, 'Payload too large (limit 2MB)');
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf-8').trim();
   let parsed: unknown;
