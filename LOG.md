@@ -61,3 +61,11 @@
 - **实现与测试**：在 `useEffect([open, actors])` 中按最新 `actors` 同步当前选中角色表单状态，并在 `runtime.test.ts` 补充自定义角色创建/更新/删除端到端单测。
 - **改动文件**：`packages/desktop/src/renderer/src/components/Modals.tsx`, `packages/core/src/__tests__/runtime.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm build`、`pnpm test`（core 16/16 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Q-Round 1 · [Q-01] `[体验修复]` + 调研飞轮 R-Q01（协作分支 `iter/autonomous-qoder`，2026-12-16）
+- **说明**：本分支由第二个 agent 基于 `iter/autonomous-v1@c9f3381` 并行迭代，条目用 `Q-` / `R-Q` 编号，避开主迭代分支正在做的 B-05/B-07 及其改动文件（`orchestrator.ts`、`App.tsx`、`MessageCards.tsx`）。
+- **调研飞轮**：R-Q01（Claude Code 规则拆段/剥包装器 + Codex Seatbelt `.git` 只读），提炼 `Q-01 / Q-02 / Q-03`。
+- **问题证据**：`rm -Rf`、`rm -r -f`、`rm --recursive --force`、`git push origin +main`、`git clean -fdx`、`chmod -R 777 /`、`curl | python3` 被判 `caution` 放行；`find . -delete`、`find -exec rm` 被判 `safe`；`grep -rn "rm -rf" docs` 被误拦。
+- **TDD**：先写 `packages/core/src/__tests__/sandbox-safety.test.ts`（16 条必拦 + safe 分级 + 误报回归），首跑 14 条按预期失败；再重写 `tool-policy.ts`：按 `&& || ; | & 换行 $( \`` 拆段、剥包装器与变量赋值、取 basename、`sh -c`/`eval` 递归、rm/git push/git clean/find/chmod 旗标归一化；`safe` 仅授予无管道/重定向的单段只读命令。
+- **改动文件**：`packages/core/src/runtime/tool-policy.ts`, `packages/core/src/__tests__/sandbox-safety.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 27/27 + server 1/1）、`pnpm typecheck`、`pnpm build` 全绿；用户路径 5.4（`rm -rf`/`sudo`/`git push --force` 拦截）原有断言保持通过。

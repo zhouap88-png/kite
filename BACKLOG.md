@@ -43,3 +43,20 @@
 
 - [ ] **[B-04] 飞书长连接（`FeishuChannelBridge`）真实事件收发与卡片回调接入**
   - **状态**：`待人决定`（需真实飞书应用 App ID / Secret 联调验证，且需决定是否引入 `@larksuiteoapi/node-sdk` 依赖）。
+
+## 协作分支 `iter/autonomous-qoder` 条目（Q 系列，避免与主迭代分支 B 系列编号冲突）
+
+- [x] **[Q-01] `[体验修复]` 命令安全策略可被常见写法绕过（用户路径 5.4）** — `已完成`
+  - **证据**：对 `evaluateCommandPolicy`（`packages/core/src/runtime/tool-policy.ts:10-16`）实测：`rm -Rf x`、`rm -fR x`、`rm -r -f x`、`rm --recursive --force x`、`git push origin +main`、`git clean -fdx`、`chmod -R 777 /`、`curl … | python3` 均判为 `caution`（放行）；`find . -delete`、`find . -exec rm {} +` 判为 `safe`。调研依据 R-Q01。
+  - **预期改动**：按 `&& || ; | 换行 $( \`` 拆段、剥 `timeout/nice/nohup/env/command/xargs` 包装与变量赋值、取命令 basename、`sh -c` 递归；对 rm/git push/git clean/find/chmod 做旗标归一化判定；`safe` 只授予单段且无重定向的只读命令 + 新增单测（<200 行）。
+  - **验收**：上述 10 种写法全部 `dangerous`；原有 4 条拦截与 `pnpm test` 判 safe 不变。
+
+- [ ] **[Q-02] `[体验修复]` 文件工具可经符号链接逃逸 Worktree 沙箱**
+  - **证据**：`resolveSafePath`（`packages/core/src/worktree/worktree-manager.ts:219-228`）只做字符串前缀比较；实测在临时根目录建 `escape -> /etc` 后 `resolveSafePath(root,'escape/hosts')` 通过，真实路径为 `/private/etc/hosts`。`write_file`/`edit_file`（`tools.ts:216,231`）依赖该函数。调研依据 R-Q01。
+  - **预期改动**：对已存在的最长前缀路径做 `fs.realpathSync` 后再比较根目录真实路径 + 单测（<60 行）。
+  - **验收**：symlink 指向根外时抛错；根内 symlink 与尚不存在的新文件仍可解析。
+
+- [ ] **[Q-03] `[战略演进]` 文件写工具禁止写 `.git/` 受保护路径**
+  - **证据**：`write_file`/`edit_file`（`tools.ts:209-240`）对 `.git/hooks/pre-commit` 等路径无限制，非 git 目录回退或主仓库工作目录时 Agent 可写入 git hook，在人类下次提交时执行任意代码。调研依据 R-Q01（Codex `:workspace` 将 `.git` 设为只读）。
+  - **预期改动**：新增 `assertWritablePath()`，拒绝任何路径段为 `.git` 的写入，`write_file`/`edit_file` 调用 + 单测（<60 行）。
+  - **验收**：写 `.git/hooks/x`、`sub/.git/config` 抛错；普通文件写入不受影响。
