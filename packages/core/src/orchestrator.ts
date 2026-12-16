@@ -815,6 +815,11 @@ export class RelayOrchestrator {
       stage: RequirementStage;
     }>
   ): Promise<Requirement> {
+    const current = this.db.getRequirement(requirementId);
+    if (!current) throw new Error(`Requirement not found: ${requirementId}`);
+    if (patch.stage && patch.stage !== current.stage) {
+      this.interruptRun(requirementId);
+    }
     let updated = this.db.updateRequirement(requirementId, patch);
     if (patch.stage) {
       const defaultRole = STAGE_DEFAULT_ROLE[patch.stage];

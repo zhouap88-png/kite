@@ -271,6 +271,12 @@
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/abort-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 100/100 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；`probe8.mjs` I 段输出 `stage=build baton=actor_dev status=idle evidences=0` 且无 handoff_card。
 
+## K-Round 13 · [K-15] `[体验修复]` 外部 CLI Runtime 预中止信号不再 spawn（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`ExternalCliRuntime.run` 未在 spawn 前检查 `signal.aborted`，spawn 后才注册 abort 监听；`probe8.mjs` 预中止信号下假 `claude` 仍被执行（marker 创建）并 yield `done`。
+- **TDD**：新增 `packages/core/src/__tests__/external-cli-abort.test.ts`（临时 PATH 放置假 `claude` 脚本，预中止信号运行后断言 chunks 为空且 marker 不存在），首跑失败于收到 CLI 输出；实现：`run()` 开头与 spawn 前各检查 `signal.aborted`，注册监听后再补一次 `if (signal.aborted) onAbort()`。
+- **改动文件**：`packages/core/src/runtime/external-cli-runtime.ts`, `packages/core/src/__tests__/external-cli-abort.test.ts`, `BACKLOG.md`, `LOG.md`（代码与测试随 K-Round 14 提交 `2f622f2` 一并入库，因当轮误用 `git add -A`；台账在此补齐）。
+- **验证**：`pnpm test`（core 101/101 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；`probe8.mjs` J 段变为 `chunks: []`、`marker exists = false`。
+
 ## K-Round 14 · [K-09] `[体验修复]` 归档项不再计入未闭环缺陷/在办负载（协作分支 `iter/agent-kite-20261216`，2026-12-16）
 - **问题证据**：`ProjectBoardView.tsx:115` `openBugsCount`、`:500` 里程碑 `blockers`、`:142` 负载 `stage !== 'done'` 均把 `archived` 算在内，与发版说明/站会（Q-19 已排除 archived）口径不一致。
 - **TDD**：新增 `packages/core/src/__tests__/backlog-metrics.test.ts`（含 archived bug / archived feature / done bug / 活跃 bug+feature 的集合，断言未闭环缺陷=1、在办负载=2），首跑按预期失败（函数不存在）；实现 `brigade-workflow.ts` 导出 `isActiveWorkItem()` / `isOpenBug()`，`ProjectBoardView` 3 处改用。
@@ -282,3 +288,10 @@
 - **实现**：新增 `useEffect(() => { if (open) setForm(settings); }, [open, settings])`，每次打开弹窗重置为最新已保存设置。
 - **改动文件**：`packages/desktop/src/renderer/src/components/Modals.tsx`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 103/103 + server 11/11）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：桌面端无自动化测试框架（GAP-05），当前 shell 无法拉起 Electron 界面，弹窗交互未做肉眼走查；改动仅为受控表单状态同步，由类型检查/构建覆盖。
+
+## K-Round 16 · [K-16] `[体验修复]` 手动改阶段/归档先中断在途运行（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`updateRequirementMeta` 不调用 `interruptRun`；`probe10.mjs` 实测运行中归档返回 `stage=archived, status=running`，450ms 后旧 run 仍挂载了 1 条证据才被写成 idle。
+- **TDD**：新增 `packages/core/src/__tests__/stage-override.test.ts`（运行中归档：返回即 `status=idle`，旧 run 收尾后 `evidences=0` 且无 handoff_card），首跑按预期失败（`expected 'running' to be 'idle'`）；实现：`updateRequirementMeta` 在 `patch.stage` 且与当前阶段不同时先 `interruptRun(requirementId)`（结合 K-14 中止守卫，旧 run 后续回调被拦截）。
+- **台账修正**：K-13 的 BACKLOG 状态补记为 `已完成`；K-15 的 LOG 记录补齐（其代码/测试随 `2f622f2` 入库）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/stage-override.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 104/104 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；`probe10.mjs` 输出 `archived idle baton null ... evidences= 0`。

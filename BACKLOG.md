@@ -185,7 +185,7 @@
   - **证据**：`resolveGate`（`orchestrator.ts:1121-1129`）不校验 `payload.decision === 'pending'`，`submitClarificationAnswers`（`:1046-1064`）不校验 `payload.answered`。探针 `/tmp/kite-probe-k/probe7.mjs`：同一 `gate_card` 先 `approved` 再 `rejected` 被接受，卡片最终 `decision='rejected'` 而需求阶段已是 `design`；同一澄清卡提交两次生成 2 条「已完成需求澄清回答」回复且答案被覆盖为后者。
   - **预期改动**：非 `pending` 门控卡 / 已 `answered` 澄清卡拒绝再次决议（抛明确错误），<20 行 + 单测。
 
-- [ ] **[K-13] `[体验修复]` 设置弹窗表单状态只在首次挂载初始化，取消后重开仍显示未保存的旧输入** — `进行中`
+- [x] **[K-13] `[体验修复]` 设置弹窗表单状态只在首次挂载初始化，取消后重开仍显示未保存的旧输入** — `已完成`
   - **证据**：`Modals.tsx:853-862` `SettingsModal` 用 `useState<AppSettings>(settings)` 初始化且无 `useEffect` 随 `open/settings` 同步；组件在 App 中常驻挂载（`App.tsx:942-952`，`open=false` 仅返回 `null`），编辑 API Key/模型后点取消（X）再打开，表单仍是未保存内容；保存后父级 `settings` 更新也不会刷新表单（与已修 B-03 RolesManagerModal 同类问题）。
   - **预期改动**：`useEffect([open, settings])` 中打开时重置 `form` 为最新 `settings`（<10 行）。
 
@@ -193,6 +193,10 @@
   - **证据**：`runDemoRelay`（`native-runtime.ts:188-372`）只在 `emitText` 逐字输出时检查 `signal.aborted`，回调（`checkAcItem` / `attachEvidence` / `updateSubtask` / `handoffBaton` 等）无中止检查；`executeBatonRun` 的 callbacks 也没校验 `controller.signal.aborted`。探针 `/tmp/kite-probe-k/probe8.mjs`：lite 需求 `@研发` 运行 20ms 后 `interruptRun()` 返回 true，400ms 后 `stage=verify`、`baton=actor_reviewer`、`evidences=1`、出现 `handoff_card`，而需求状态是 `idle`（暂停后仍在改状态并推进阶段）。
   - **预期改动**：在 `executeBatonRun` 的所有变更型 callbacks 入口加中止守卫（`controller.signal.aborted` 时抛中止错误，阻止 demo/任何未及时响应 abort 的 runtime 继续写状态），<30 行 + 单测。
 
-- [ ] **[K-15] `[体验修复]` 外部 CLI Runtime 在信号已中止时仍会 spawn 并跑完整条 CLI 任务（用户路径 4.4 / 5）** — `进行中`
+- [x] **[K-15] `[体验修复]` 外部 CLI Runtime 在信号已中止时仍会 spawn 并跑完整条 CLI 任务（用户路径 4.4 / 5）** — `已完成`
   - **证据**：`ExternalCliRuntime.run`（`external-cli-runtime.ts:114-151`）未在 spawn 前检查 `signal.aborted`，spawn 后才 `signal.addEventListener('abort', onAbort, { once: true })`（已中止信号不会触发）。探针 `/tmp/kite-probe-k/probe8.mjs`：预中止 `AbortSignal` 下仍执行假 `claude` 可执行文件（marker 文件被创建）并正常 yield `done`，没有抛错。暂停若发生在 checkpoint/status 等待期间（controller 已 abort、runtime 尚未进入 for-await），点击暂停无效且 CLI 继续改工作区。
   - **预期改动**：`run()` 开头 `if (signal.aborted) return;`（<5 行）+ 用临时 PATH 假 CLI 的单测。
+
+- [x] **[K-16] `[体验修复]` 看板拖拽改阶段/归档运行中的需求不中断旧 run：归档后仍为 `running` 且旧 run 继续挂证据** — `已完成`
+  - **证据**：`updateRequirementMeta`（`orchestrator.ts:798-823`）只更新 stage/baton，不调用 `interruptRun`。探针 `/tmp/kite-probe-k/probe10.mjs`：lite 需求 `@研发` 运行 20ms 后 `updateRequirementMeta({stage:'archived'})` 返回 `stage=archived, status=running, baton=null`；450ms 后旧 run 仍完成了 `attach_evidence`（`evidences=1`），最终才被写成 `idle`。
+  - **预期改动**：手动改阶段前中断该需求在途 run（`interruptRun`），使状态复位 idle 且旧 run 回调被中止守卫拦截（<5 行）+ 单测。
