@@ -1026,6 +1026,13 @@ export class RelayOrchestrator {
     return updatedReq;
   }
 
+  interruptAllRuns(): void {
+    for (const [key, controller] of this.activeControllers.entries()) {
+      controller.abort();
+      this.activeControllers.delete(key);
+    }
+  }
+
   interruptRun(requirementId: string): boolean {
     let interrupted = false;
     for (const [key, controller] of this.activeControllers.entries()) {

@@ -33,3 +33,21 @@
 1. **ACP (Agent Client Protocol) 与 MCP 桌面端零配置集成最佳实践**（调研 Zed / Cursor / Claude Desktop）。
 2. **AI Coding Agent 上下文压缩（Compaction）与长会话成本控制**（调研 Claude Code / Codex / OpenHands）。
 3. **群聊消息到结构化资产的一键转化交互**（调研 Slack Canvas / Linear Asks / Notion AI）。
+
+---
+
+## R-04 · ACP (Agent Client Protocol) & MCP 桌面端零配置架构 (2026-12-16)
+- **对象与事实**：Zed 与 JetBrains 推动的 **ACP**（类比 AI Agent 界的 LSP，通过 `stdio` JSON-RPC 2.0 连接桌面客户端与外部 Coding Agent）与 **MCP**（连接 Agent 与外部工具/数据源）形成清晰分层；桌面端负责原生 UI 渲染（Diff/Checklist/Session）并向下透传工作区级 MCP 配置。
+- **核心亮点**：无需启复杂本地端口或代理，客户端直接透传工作区 MCP 列表，避免用户重复鉴权。
+- **对 Kite 的差异化取舍**：Kite 一期已内置原生 Runtime 与 `Claude Code / Codex` CLI 适配器，无需重写全套 ACP；但**应当支持自动读取工作区 `.kite/mcp.json` / `.mcp.json` 并在界面可视化已挂载的 MCP 工具服务**，为后续完整 MCP 调用打好零配置地基。
+- **拆解提案**：`[B-05]` 工作区 `.kite/mcp.json` 自动探测与 UI 展示。
+
+## R-05 · Claude Code & OpenHands 长会话上下文压缩与防失控实践 (2026-12-16)
+- **对象与事实**：Claude Code 与 OpenHands 的长会话最佳实践强调 4 点：(1) **外部化状态**（不靠聊天历史记住进度，状态存在外部结构化文件/表）；(2) **微压缩**（优先裁剪冗长旧 `tool_result`）；(3) **出错及时 Rewind 回退**而非在错误上下文上叠加返工；(4) **程序化守卫**（不靠口头提醒记住约束）。
+- **对 Kite 的差异化取舍**：Kite 已有 Living Spec 外部真相源 + Git Checkpoint 回退 + `tool_trace` 过滤；结合 Brigade 的经验，还缺**程序化防无限返工守卫**：同一子任务返工/评审轮次达到 **3 轮** 时，系统必须程序化拦截并升级为人工门控（Escalation Gate），防止 AI 陷入死循环。
+- **拆解提案**：`[B-06]` 子任务评审轮次 ≥ 3 自动触发人工升级门控。
+
+## R-06 · Linear Asks / Slack 群消息一键转结构化资产 UX (2026-12-16)
+- **对象与事实**：Linear Asks / Slack 的高转化交互模式是给任意聊天消息提供低摩擦悬停快捷操作（Message Action Menu），把非结构化讨论一键沉淀为结构化需求/任务，并保留来源上下文链接。
+- **对 Kite 的差异化取舍**：Kite 的核心就是「群聊 + 需求一等公民」，绝不该让用户手动复制群聊里的结论再去右侧贴进 AC 或 `.kite/memory.md`！应在每条群聊消息悬停时提供极简 Muse 快捷按钮：**`+ 转为 AC`** 与 **`+ 存为经验`**，一键把群聊共识沉淀为结构化资产。
+- **拆解提案**：`[B-07]` 群消息悬停一键「转为 AC 验收项」与「沉淀至经验账本」。

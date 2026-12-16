@@ -164,6 +164,7 @@ export async function createKiteSyncServer(options?: {
           priority?: 'p0' | 'p1' | 'p2';
           dueDate?: string | null;
           initialPrompt?: string;
+          autoStartClarify?: boolean;
         }>(req);
         const created = await orchestrator.createRequirement(body);
         sendJson(res, 201, created);
@@ -210,15 +211,19 @@ export async function createKiteSyncServer(options?: {
     }
   });
 
-  const port = options?.port ?? Number(process.env.PORT || 7878);
-  await new Promise<void>((resolve) => server.listen(port, '0.0.0.0', resolve));
+  const requestedPort = options?.port ?? Number(process.env.PORT || 7878);
+  await new Promise<void>((resolve) => server.listen(requestedPort, '0.0.0.0', resolve));
+  const addr = server.address();
+  const actualPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
   return {
     server,
     orchestrator,
-    port,
+    port: actualPort,
     close: async () => {
+      orchestrator.interruptAllRuns();
       for (const client of sseClients) client.end();
       await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise((r) => setTimeout(r, 30));
       db.close();
     },
   };
