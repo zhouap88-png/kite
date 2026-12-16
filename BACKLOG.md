@@ -95,7 +95,7 @@
   - **证据**：`packages/core/src/db/database.ts` 行映射中的 `JSON.parse`（如 `ac_ids`、`allowed_tools`）无保护：subtask `ac_ids='AC-1,AC-2'` → `listSubtasks` 抛 `Unexpected token 'A', "AC-1,AC-2" is not valid JSON`；actor `allowed_tools='read_file'` → `RelayDatabase.open()`（`seedDefaults → listActors`）直接抛错，桌面端启动失败。同文件 `getSettings` 已有 try/catch，说明是遗漏。
   - **预期改动**：`safeJsonParse(raw, fallback)` 替换行映射中的裸 `JSON.parse`（<30 行）+ 单测。
 
-- [ ] **[Q-12] `[体验修复]` 同一毫秒写入的流转日志排序不稳定，`LIMIT` 可能截掉最新日志**
+- [x] **[Q-12] `[体验修复]` 同一毫秒写入的流转日志排序不稳定，`LIMIT` 可能截掉最新日志** — `已完成`
   - **证据**：`listWorkflowLogs`（`database.ts`）仅 `ORDER BY created_at DESC` 无次序键；同毫秒写入的 105 条日志 `LIMIT 80` 返回最旧的 80 条（审计脚本 `/tmp/kite-probe/ties.mjs`）。
   - **预期改动**：追加 `rowid DESC` 次序键（<5 行）+ 单测。
 

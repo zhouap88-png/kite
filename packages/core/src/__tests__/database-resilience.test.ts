@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { RelayDatabase } from '../db/database.js';
 
 type RawHandle = { db: { run: (sql: string, params?: unknown[]) => void }; persist: () => void };
@@ -32,5 +32,34 @@ describe('Q-11 a single malformed JSON row does not take the app down', () => {
     expect(reopened.getLatestSpec(req.id)?.acChecklist).toEqual([]);
     expect(reopened.listMessages(req.id).every((m) => m.payload === null)).toBe(true);
     reopened.close();
+  });
+});
+
+describe('Q-12 same-millisecond rows keep insertion order', () => {
+  it('returns the newest workflow logs first even when timestamps tie', async () => {
+    const db = await RelayDatabase.open(null);
+    const ws = db.createWorkspace({ name: 'w', repoPath: os.tmpdir() });
+    const req = db.createRequirement({ workspaceId: ws.id, title: 'T' });
+    const frozen = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    try {
+      for (let i = 0; i < 105; i += 1) db.appendWorkflowLog(req.id, '[t]', `n${i}`);
+      for (let i = 0; i < 5; i += 1) {
+        db.createMessage({ requirementId: req.id, actorId: 'actor_dev', msgType: 'text', content: `m${i}` });
+      }
+    } finally {
+      frozen.mockRestore();
+    }
+    const logs = db.listWorkflowLogs(req.id);
+    expect(logs).toHaveLength(80);
+    expect(logs[0].text).toBe('n104');
+    expect(logs[79].text).toBe('n25');
+    expect(db.listMessages(req.id).filter((m) => m.content.startsWith('m')).map((m) => m.content)).toEqual([
+      'm0',
+      'm1',
+      'm2',
+      'm3',
+      'm4',
+    ]);
+    db.close();
   });
 });

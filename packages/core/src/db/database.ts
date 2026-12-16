@@ -607,7 +607,7 @@ export class RelayDatabase {
 
   listEvidences(requirementId: string): VerificationEvidence[] {
     return this.queryAll(
-      'SELECT * FROM evidences WHERE requirement_id = ? ORDER BY created_at DESC',
+      'SELECT * FROM evidences WHERE requirement_id = ? ORDER BY created_at DESC, rowid DESC',
       [requirementId]
     ).map((r) => ({
       id: String(r.id),
@@ -652,7 +652,7 @@ export class RelayDatabase {
 
   listCheckpoints(requirementId: string): GitCheckpoint[] {
     return this.queryAll(
-      'SELECT * FROM git_checkpoints WHERE requirement_id = ? ORDER BY created_at DESC',
+      'SELECT * FROM git_checkpoints WHERE requirement_id = ? ORDER BY created_at DESC, rowid DESC',
       [requirementId]
     ).map((r) => ({
       id: String(r.id),
@@ -693,7 +693,7 @@ export class RelayDatabase {
 
   listSubtasks(requirementId: string): Subtask[] {
     return this.queryAll(
-      'SELECT * FROM subtasks WHERE requirement_id = ? ORDER BY created_at ASC',
+      'SELECT * FROM subtasks WHERE requirement_id = ? ORDER BY created_at ASC, rowid ASC',
       [requirementId]
     ).map((r) => this.mapSubtask(r));
   }
@@ -811,7 +811,7 @@ export class RelayDatabase {
 
   listWorkflowLogs(requirementId: string): WorkflowLogEntry[] {
     return this.queryAll(
-      'SELECT * FROM workflow_logs WHERE requirement_id = ? ORDER BY created_at DESC LIMIT 80',
+      'SELECT * FROM workflow_logs WHERE requirement_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 80',
       [requirementId]
     ).map((r) => ({
       id: String(r.id),
@@ -1097,7 +1097,7 @@ export class RelayDatabase {
 
   listMessages(requirementId: string): Message[] {
     return this.queryAll(
-      'SELECT * FROM messages WHERE requirement_id = ? ORDER BY created_at ASC',
+      'SELECT * FROM messages WHERE requirement_id = ? ORDER BY created_at ASC, rowid ASC',
       [requirementId]
     ).map((r) => this.mapMessage(r));
   }
@@ -1175,7 +1175,7 @@ export class RelayDatabase {
 
   listAgentRuns(requirementId: string): AgentRun[] {
     return this.queryAll(
-      'SELECT * FROM agent_runs WHERE requirement_id = ? ORDER BY started_at DESC',
+      'SELECT * FROM agent_runs WHERE requirement_id = ? ORDER BY started_at DESC, rowid DESC',
       [requirementId]
     ).map((r) => this.mapRun(r));
   }

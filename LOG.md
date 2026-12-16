@@ -133,3 +133,9 @@
 - **TDD**：新增 `packages/core/src/__tests__/lifecycle.test.ts`（落盘一个 `running` 需求 + `running` 运行记录，重开库并构造 orchestrator），首跑按预期失败（`expected 'running' to be 'blocked'`）；实现：`RelayOrchestrator` 构造时 `recoverInterruptedRuns()` 将遗留运行记为 `interrupted`、需求置 `blocked`（配合 Q-10 进入「等你拍板」）并写 `[运行中断]` 日志；桌面端 `before-quit` 改为 `preventDefault` → `interruptAllRunsAndWait()` → 关库 → 再 `app.quit()`。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/lifecycle.test.ts`, `packages/desktop/src/main/index.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 59/59 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。**未做**：Electron 退出流程无法在当前 shell 启动验证，退出路径仅经类型检查与构建；恢复逻辑由 core 单测覆盖。
+
+## Q-Round 12 · [Q-12] `[体验修复]` 同毫秒写入的时间线排序不稳定（2026-12-16）
+- **问题证据**：`listWorkflowLogs`（`database.ts`）`ORDER BY created_at DESC LIMIT 80` 无次序键；审计脚本同毫秒写入 105 条日志，返回的是最旧的 80 条。
+- **TDD**：`database-resilience.test.ts` 新增用例（`vi.spyOn(Date,'now')` 冻结时钟写 105 条日志 + 5 条消息），首跑按预期失败（`expected 'n0' to be 'n104'`）；实现：为需求时间线类查询（流转日志、消息、子任务、证据、Git 快照、运行记录）统一追加 `rowid` 次序键，方向与主排序一致。
+- **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/database-resilience.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 60/60 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
