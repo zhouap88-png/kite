@@ -18,6 +18,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  nextAcId,
   SUBTASK_STATUS_LABELS,
   type AcItem,
   type Actor,
@@ -146,7 +147,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
     if (!newAcText.trim()) return;
     setDraftAc((prev) => [
       ...prev,
-      { id: `AC-${prev.length + 1}`, text: newAcText.trim(), status: 'todo' },
+      { id: nextAcId(prev), text: newAcText.trim(), status: 'todo' },
     ]);
     setNewAcText('');
   };

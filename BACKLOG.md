@@ -165,7 +165,7 @@
   - **证据**：`createRequirement`（`orchestrator.ts:582-631`）对 `kind==='bug'` 强制 `resolvedTier='lite'`，但提示消息仍用 `autoClassified.reason`。探针 `/tmp/kite-probe-k/probe5e.mjs`：创建 bug「重构支付回调状态机」（auto）→ `已识别为「轻量直通」需求（涉及复杂能力（重构 / 状态机），自动走标准全流程）…`。
   - **预期改动**：提示理由按实际生效的 `resolvedTier` 生成（手动指定 / 缺陷默认轻量 / 自动识别），<15 行 + 单测。
 
-- [ ] **[K-08] `[体验修复]` 一键转 AC / 手写新增 AC 用 `length + 1` 生成编号，删除中间项后会产生重复 AC 编号**
+- [x] **[K-08] `[体验修复]` 一键转 AC / 手写新增 AC 用 `length + 1` 生成编号，删除中间项后会产生重复 AC 编号** — `已完成`
   - **证据**：`promoteMessageToAc`（`orchestrator.ts:852-855`）与 `SpecRightPanel.addAcItem`（`SpecRightPanel.tsx:145-152`）都用 `AC-${existing.length + 1}`；当 AC 清单为 `[AC-1, AC-3]`（删除过 AC-2 或手改）时新增得到重复 `AC-3`，证据挂载与 `auditAcEvidenceReadiness` 按 acId 聚合会串项。
   - **预期改动**：共享纯函数按最大数字后缀 +1 生成（`relay-rules.ts`，经 `core/shared` 导出供 UI 复用）+ 单测（<30 行）。
 

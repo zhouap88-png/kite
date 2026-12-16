@@ -238,3 +238,9 @@
 - **深度探查新发现**（探针 `probe7.mjs`）：新登记 `K-12`（同一 `gate_card` 可先 approved 再 rejected 且审计结论矛盾；同一澄清卡重复提交产生 2 条回复并覆盖答案）。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/tier-notice.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 95/95 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 8 · [K-08] `[体验修复]` AC 编号按最大数字后缀递增（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`promoteMessageToAc`（`orchestrator.ts:852-855`）与 `SpecRightPanel.addAcItem`（`:145-152`）用 `AC-${length + 1}`；`probe6.mjs` 复现：清单仅剩 `AC-2` 时转 AC 得到 `AC-2,AC-2`。
+- **TDD**：新增 `packages/core/src/__tests__/ac-id.test.ts`（纯函数 5 例 + promote 后清单为 `['AC-2','AC-3']` 且无重复），首跑按预期失败（`['AC-2','AC-2']`）；实现 `relay-rules.ts` 导出 `nextAcId(existing)` 并在 `promoteMessageToAc`、`SpecRightPanel.addAcItem` 复用。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/orchestrator.ts`, `packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`, `packages/core/src/__tests__/ac-id.test.ts`, `docs/FEATURE_MAP.md`（M-02 接口清单补 `nextAcId`）, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 97/97 + server 10/10）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：当前 shell 无法拉起 Electron 界面，`SpecRightPanel` 新增 AC 的 UI 交互仅由共享函数单测与类型/构建检查覆盖，未做肉眼走查。

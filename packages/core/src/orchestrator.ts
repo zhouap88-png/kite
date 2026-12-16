@@ -14,6 +14,7 @@ import {
   canTransitionStage,
   classifyRequirementIntent,
   matchMentionedActors,
+  nextAcId,
   parseMentionedRole,
   requiresHumanGate,
   STAGE_DEFAULT_ROLE,
@@ -857,7 +858,7 @@ export class RelayOrchestrator {
     const latest = this.db.getLatestSpec(requirementId);
     const existingAc = latest?.acChecklist ?? [];
     const nextAc: AcItem = {
-      id: `AC-${existingAc.length + 1}`,
+      id: nextAcId(existingAc),
       text: msg.content.replace(/\s+/g, ' ').trim().slice(0, 180),
       status: 'todo',
     };

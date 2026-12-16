@@ -263,6 +263,16 @@ export function cyclePriority(current: RequirementPriority): RequirementPriority
   return 'p0';
 }
 
+/** Next free `AC-n` id derived from the highest numeric suffix, safe after deletions. */
+export function nextAcId(existing: Array<{ id: string }>): string {
+  let max = 0;
+  for (const item of existing) {
+    const match = /^AC-(\d+)$/i.exec(item.id.trim());
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return `AC-${max + 1}`;
+}
+
 export function estimateContextBudget(
   latestSpec: RequirementSpec | null,
   messages: Message[],
