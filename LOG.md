@@ -95,3 +95,10 @@
 - **TDD**：新增 `packages/server/test/validation.test.mjs`，首跑按预期失败（`actual: 500`）；实现 `HttpError` + `readJsonBody(req, requiredFields)`（畸形/非对象 → 400，缺字段 → 400 并列出字段名），`requireWorkspace` / `requireRequirement`（基于 `db.getRequirement`，不靠匹配错误文案）→ 404；兜底 catch 按 `HttpError.status` 返回。
 - **改动文件**：`packages/server/src/index.ts`, `packages/server/test/validation.test.mjs`, `packages/server/package.json`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 38/38 + server 7/7）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 6 · [Q-09] `[体验修复]` Lite / Full 意图分级误判（用户路径 2.1，2026-12-16）
+- **发现**：本轮派只读子 agent 审计 `database.ts` / `relay-rules.ts` / `brigade-workflow.ts` / `roles.ts`，复现脚本在 `/tmp/kite-probe/`，登记 `Q-08`～`Q-12`。
+- **问题证据**：`调整权限弹窗的间距` 等 4 个 UI 小改被判 `full`；`Add OAuth login and payment integration` 被判 `lite`（理由「轻量改动（log）」）；`Refactor auth`、`实现用户注册与登录` 被短标题规则判 `lite`。
+- **TDD**：新增 `packages/core/src/__tests__/routing-rules.test.ts`（6 个应 lite + 6 个应 full + 子串误命中），首跑 9 条按预期失败；实现：全流程关键词拆为强/弱两级（弱关键词遇轻量线索不强制全流程），ASCII 关键词按词边界匹配，补英文强关键词（refactor/migrate/payment/oauth/auth…）、弱关键词（登录/注册/login/sync…）与英文轻量线索（color/copy/spacing…）。自查时修正了本轮新测试中一条过宽断言（`/（log/` 会误伤合理理由「（login）」），未改动任何既有测试。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/__tests__/routing-rules.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 54/54 + server 7/7）、`pnpm typecheck`、`pnpm build` 全绿；`runtime.test.ts` 原有分级断言（`修改按钮文案错别字`→lite、`重构支付回调状态机`→full、`微调首页按钮颜色和文案`→lite 直达 build）保持通过；复现脚本 10 例全部判对。

@@ -77,3 +77,24 @@
 - [ ] **[Q-07] `[体验修复]` Sync Server 关闭时在途 Agent 运行写已关闭数据库导致进程崩溃**
   - **证据**：经 `/api/requirements/:id/messages` 触发运行后立即 `hub.close()`，进程以未捕获的 `Error: out of memory { code: 'SQLITE_MISUSE' }`（`sql.js` 已关闭句柄）退出（复现脚本见 LOG Q-Round 4）。
   - **预期改动**：待定位：`close()` 需等待在途运行真正结束后再 `db.close()`（可能涉及 `orchestrator.ts`，与主迭代分支改动面重叠，先只做 server 侧等待）。
+
+- [ ] **[Q-08] `[体验修复]` `parseMentionedRole` 兜底匹配误判邮箱、且按固定顺序而非出现顺序选角色**
+  - **证据**：`packages/core/src/state-machine/relay-rules.ts`（`parseMentionedRole`）实测：`"发给 zhou@devops.example.com 看看"` → `dev`（应为 null，会把接力棒改交研发）；`"请 @dev 按 @arch 的方案改"` → `arch`（应为 dev）；`"@Dev 请直接修复，参考 @需求方 的截图"` → `clarifier`。调用点 `orchestrator.ts:993` 仅在未命中角色名时兜底，影响面小于 Q-09。
+  - **预期改动**：要求 `@` 前为行首/空白/标点，按最早出现位置选角色（<30 行）+ 单测。
+
+- [x] **[Q-09] `[体验修复]` Lite / Full 意图分级把常见小改动判成全流程、把支付/鉴权判成轻量（用户路径 2.1）** — `已完成`
+  - **证据**：`classifyRequirementIntent`（`relay-rules.ts:63-90`）实测：`调整权限弹窗的间距`、`修改平台首页标题文案`、`改一下系统设置页的错别字`、`把设置页「同步」按钮颜色改成蓝色` → `full`（「权限/平台/系统/同步」只是位置名词）；`Add OAuth login and payment integration` → `lite`（理由「轻量改动（log）」，`log` 子串命中 `login`）；`Build a blog with user accounts and comments` → `lite`；`Refactor auth`、`实现用户注册与登录` → `lite`（≤18 字短标题规则）。
+  - **预期改动**：全流程关键词分强/弱两级，弱关键词遇到轻量线索不强制全流程；ASCII 关键词按词边界匹配；补英文强关键词与注册/登录弱关键词（<60 行）+ 单测。
+  - **验收**：上述 10 例全部判对；原有 `runtime.test.ts` 分级断言不改仍通过。
+
+- [ ] **[Q-10] `[体验修复]` 运行失败（`status=blocked`）的需求在「球在谁手里」显示为「空闲」**
+  - **证据**：`deriveRequirementWorkflow`（`packages/core/src/state-machine/brigade-workflow.ts:40-58`）不处理 `blocked`：`{stage:'build', status:'blocked'}` → `ballLabel:'空闲'`；`orchestrator` 运行出错时把需求置为 `blocked`。`archived` 需求带遗留 `in_progress` 子任务仍显示「Agent 推进中」。影响聚焦视图（用户路径 1.2）。
+  - **预期改动**：`blocked` → 球在人类（需重试/处理），`archived` → 空闲（<15 行）+ 单测。
+
+- [ ] **[Q-11] `[体验修复]` 数据库中一行畸形 JSON 即导致列表崩溃甚至应用无法启动**
+  - **证据**：`packages/core/src/db/database.ts` 行映射中的 `JSON.parse`（如 `ac_ids`、`allowed_tools`）无保护：subtask `ac_ids='AC-1,AC-2'` → `listSubtasks` 抛 `Unexpected token 'A', "AC-1,AC-2" is not valid JSON`；actor `allowed_tools='read_file'` → `RelayDatabase.open()`（`seedDefaults → listActors`）直接抛错，桌面端启动失败。同文件 `getSettings` 已有 try/catch，说明是遗漏。
+  - **预期改动**：`safeJsonParse(raw, fallback)` 替换行映射中的裸 `JSON.parse`（<30 行）+ 单测。
+
+- [ ] **[Q-12] `[体验修复]` 同一毫秒写入的流转日志排序不稳定，`LIMIT` 可能截掉最新日志**
+  - **证据**：`listWorkflowLogs`（`database.ts`）仅 `ORDER BY created_at DESC` 无次序键；同毫秒写入的 105 条日志 `LIMIT 80` 返回最旧的 80 条（审计脚本 `/tmp/kite-probe/ties.mjs`）。
+  - **预期改动**：追加 `rowid DESC` 次序键（<5 行）+ 单测。

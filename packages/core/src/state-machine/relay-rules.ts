@@ -20,6 +20,11 @@ const LITE_KEYWORDS = [
   'typo',
   '样式',
   '颜色',
+  'color',
+  'copy',
+  'wording',
+  'spacing',
+  'padding',
   '间距',
   '图标',
   'icon',
@@ -34,27 +39,43 @@ const LITE_KEYWORDS = [
   'hotfix',
 ];
 
-const FULL_KEYWORDS = [
+// Always imply cross-cutting work, even inside an otherwise tiny-sounding request.
+const STRONG_FULL_KEYWORDS = [
   '架构',
   '重构',
   '状态机',
   '数据库',
   'schema',
-  '权限',
   '支付',
   '联机',
-  '同步',
   '工作流',
   'workflow',
   '审批',
   '多端',
   '集成',
-  '系统',
-  '平台',
   '接入',
   '拆分',
   '迁移',
+  'refactor',
+  'migrate',
+  'migration',
+  'payment',
+  'oauth',
+  'auth',
+  'authentication',
+  'database',
+  'architecture',
+  'integration',
 ];
+
+// Often just name where a UI tweak happens (e.g. 「系统设置页」), so a lite cue outweighs them.
+const WEAK_FULL_KEYWORDS = ['权限', '同步', '系统', '平台', '登录', '注册', 'login', 'signup', 'sync', 'permission'];
+
+function matchKeywords(text: string, keywords: string[]): string[] {
+  return keywords.filter((k) =>
+    /^[a-z]+$/.test(k) ? new RegExp(`\\b${k}s?\\b`).test(text) : text.includes(k)
+  );
+}
 
 /**
  * Classifies requirement intent into 'lite' (skip clarify/design, straight to build)
@@ -65,8 +86,10 @@ export function classifyRequirementIntent(
   initialPrompt = ''
 ): { tier: WorkflowTier; reason: string } {
   const combined = `${title} ${initialPrompt}`.toLowerCase();
-  const fullHits = FULL_KEYWORDS.filter((k) => combined.includes(k));
-  const liteHits = LITE_KEYWORDS.filter((k) => combined.includes(k));
+  const strongHits = matchKeywords(combined, STRONG_FULL_KEYWORDS);
+  const weakHits = matchKeywords(combined, WEAK_FULL_KEYWORDS);
+  const liteHits = matchKeywords(combined, LITE_KEYWORDS);
+  const fullHits = strongHits.length > 0 ? strongHits : liteHits.length === 0 ? weakHits : [];
 
   if (fullHits.length > 0) {
     return {
