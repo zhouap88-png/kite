@@ -177,3 +177,9 @@
 - **TDD**：新增 `packages/core/src/__tests__/release-notes.test.ts`，首跑失败（阻断数为 3）；实现：里程碑条目过滤 `stage !== 'archived'`。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 81/81 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 19 · [Q-20] `[体验修复]` 多行标题破坏发版说明 / 站会 / 交付报告 Markdown（用户路径 1.5 / 3.4，2026-12-16）
+- **问题证据**：标题 `'A | pipe # hash\nsecond line'` 在发版说明、站会、交付报告中产生孤立行 `second line`（7 处拼接点，`/tmp/kite_probe1.mjs`）。
+- **TDD**：`release-notes.test.ts` 新增用例（需求与子任务标题含换行，三类导出均检查），首跑失败（标题原样保存）；实现：在写入层（`createRequirement` / `updateRequirement` / `createSubtask`）用 `singleLine()` 折叠换行——根因处一次修复，覆盖所有导出与界面，而不是在 7 处拼接点逐一转义。
+- **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 82/82 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。

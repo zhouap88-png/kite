@@ -204,6 +204,11 @@ CREATE INDEX IF NOT EXISTS idx_messages_requirement ON messages(requirement_id, 
 CREATE INDEX IF NOT EXISTS idx_runs_requirement ON agent_runs(requirement_id, started_at);
 `;
 
+// Titles are rendered as single Markdown list items / headings everywhere.
+function singleLine(text: string): string {
+  return text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+}
+
 // A single hand-edited or truncated row must not stop the whole database from opening.
 function safeJsonParse<T>(raw: unknown, fallback: T): T {
   if (raw === null || raw === undefined || raw === '') return fallback;
@@ -717,7 +722,7 @@ export class RelayDatabase {
       id,
       requirementId: input.requirementId,
       type: input.type,
-      title: input.title,
+      title: singleLine(input.title),
       status: 'todo',
       ownerActorId: input.ownerActorId ?? null,
       acIds: input.acIds ?? [],
@@ -883,7 +888,7 @@ export class RelayDatabase {
       parentRequirementId: input.parentRequirementId ?? null,
       defectCode: input.defectCode ?? null,
       defectSource: input.defectSource ?? null,
-      title: input.title,
+      title: singleLine(input.title),
       priority: input.priority ?? (kind === 'bug' ? 'p0' : 'p2'),
       workflowTier: tier,
       dueDate: input.dueDate ?? null,
@@ -960,6 +965,7 @@ export class RelayDatabase {
       ...current,
       ...patch,
       updatedAt: Date.now(),
+      title: singleLine(patch.title ?? current.title),
     };
     this.exec(
       `UPDATE requirements

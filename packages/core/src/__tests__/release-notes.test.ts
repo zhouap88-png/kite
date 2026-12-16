@@ -38,3 +38,24 @@ describe('Q-19 release notes ignore archived items', () => {
     expect(notes).toContain('feature live');
   });
 });
+
+describe('Q-20 multi-line titles keep Markdown list items on one line', () => {
+  it('folds newlines in requirement and subtask titles across all exported reports', async () => {
+    const { db, orch, ms, add } = await setup();
+    const req = add('A | pipe # hash\nsecond line', 'bug');
+    db.createSubtask({ requirementId: req.id, prefix: 'BE', type: 'dev', title: 'sub one\nsub two' });
+
+    expect(db.getRequirement(req.id)?.title).toBe('A | pipe # hash second line');
+
+    const outputs = [
+      orch.generateReleaseNotes(ms.id),
+      orch.generateStandupSummary().markdown,
+      await orch.buildDeliveryReportMarkdown(req.id),
+    ];
+    for (const md of outputs) {
+      const lines = md.split('\n');
+      expect(lines.some((l) => l.includes(req.id) && l.includes('second line'))).toBe(true);
+      expect(lines.some((l) => l.trim() === 'second line' || l.trim() === 'sub two')).toBe(false);
+    }
+  });
+});
