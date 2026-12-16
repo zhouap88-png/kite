@@ -102,3 +102,10 @@
 - [x] **[Q-13] `[体验修复]` 桌面端在 Agent 运行中退出后，需求重启仍卡在「running」** — `已完成`
   - **证据**：`packages/desktop/src/main/index.ts:469-470` 的 `before-quit` 直接 `orchestrator?.db.close()`，未中断/等待在途运行；运行收尾写入（`status: idle/blocked`）在关库后丢失或抛 `SQLITE_MISUSE`（同 Q-07 机理）。重启后 `requirements.status` 仍为 `running`，但内存中已无对应 `AbortController`，聚焦视图长期显示「Agent 正在推进」，`triggerBatonRun` 对该需求的锁也不存在，状态与事实不符。
   - **预期改动**：`RelayOrchestrator` 启动时把遗留 `running` 需求复位为 `blocked`（需人工重试）并写流转日志 + 单测；`before-quit` 改为先 `interruptAllRunsAndWait()` 再关库（<60 行）。
+
+- [x] **[Q-14] `[战略演进]` 外部 CLI Runtime（Claude Code / Codex）无头调用不传权限参数，绑定后的研发角色无法改代码** — `已完成`
+  - **证据**：`packages/core/src/runtime/external-cli-runtime.ts:92-95` 仅 `['-p', fullPrompt]` / `['exec', fullPrompt]`；Claude Code 无头模式询问即拒绝、`codex exec` 默认只读沙箱且拒绝在非 Git 目录运行（R-Q03，本机 `--help` 已核对）。
+  - **预期改动**：导出 `buildExternalCliArgs()`，按角色 `allowedTools` 是否含写工具映射 `--permission-mode acceptEdits|plan` / `--sandbox workspace-write|read-only`，非 Git 目录加 `--skip-git-repo-check` + 单测（<60 行）。
+
+- [ ] **[Q-15] 外部 CLI 是否放开 Shell 执行（如只允许 `Bash(pnpm test:*)` 跑测试）** — `待人决定`
+  - **证据**：Q-14 之后外部 CLI 研发角色能改文件但不能跑测试命令（Claude Code `acceptEdits` 仍拒绝非文件类 Bash；Codex `workspace-write` 允许命令但断网）。Kite 的 `evaluateCommandPolicy` 管不到外部 CLI 内部命令，放开范围是安全取舍，需维护者决定白名单策略。

@@ -80,3 +80,9 @@
 - **核心亮点 / 解决的真实痛点**：「只在本机跑」不等于安全；浏览器 `text/plain` 简单请求无需预检即可送达，`Access-Control-Allow-Origin: *` 还让响应可读。Agent 服务一旦能被网页驱动，就等于把 `run_command` 暴露给任意网站。
 - **对 Kite 的差异化取舍**：`@relay-space/server` 是企业私有化的多端同步中枢，必须能部署在内网（不能只绑 loopback），但**默认值**应安全：默认绑 `127.0.0.1`、拒绝未知 Origin、写操作强制 `application/json`（迫使跨站请求走预检）、可选 Bearer Token；容器部署通过 `KITE_HOST=0.0.0.0` 显式放开。完整 OAuth/SSO 属企业版范围，不在开源核心实现。
 - **可落地的拆解提案**：`[Q-04]` 跨站/rebinding 守卫与默认 loopback 绑定；`[Q-05]` 可选 Bearer Token 鉴权；`[Q-06]` 请求体校验返回 400/404 而非 500。
+
+## R-Q03 · Claude Code / Codex CLI 无头（headless）调用的权限默认值 (2026-12-16 · 协作分支)
+- **对象与事实**：Claude Code `-p/--print` 无头模式没有交互确认，需要询问的操作一律转为拒绝，须用 `--permission-mode acceptEdits|plan|dontAsk` 或 `--allowedTools` 预先声明（本机 Claude Code 2.1.348 `--help` 可选值：acceptEdits/auto/bypassPermissions/manual/dontAsk/plan）；`codex exec` **默认只读沙箱**，改文件须显式 `--sandbox workspace-write`，且默认拒绝在 Git 仓库外运行（`--skip-git-repo-check` 放开；本机 codex-cli 0.165.0 `exec --help` 已核对）。来源：[docs.qoder.cn 在脚本中运行（同类 CLI 无头权限说明）](https://docs.qoder.cn/cli/run-in-scripts)、[code.claude.com 权限模式](https://code.claude.com/docs/zh-CN/permission-modes)、[docs.qcode.cc 权限配置](https://docs.qcode.cc/docs/usage/permissions)、[runoob Codex 自动化与 CI/CD](https://www.runoob.com/codex/codex-automation.html)、[CSDN Codex exec 默认值](https://blog.csdn.net/2611_97416078/article/details/170846684)。
+- **核心亮点 / 解决的真实痛点**：两家都把「无人值守」默认关在最保守的笼子里；调用方必须按角色意图显式放权，否则 Agent 只会「说」不会「改」。
+- **对 Kite 的差异化取舍**：README 宣称「可插拔 Claude Code / Codex CLI per role」，但 `external-cli-runtime.ts:92-95` 只传 `-p <prompt>` / `exec <prompt>`，绑定外部 CLI 的 `@研发` 实际无法写文件。按角色工具白名单映射：可写角色 → `acceptEdits` / `workspace-write`；只读角色 → `plan` / `read-only`；非 Git 目录才加 `--skip-git-repo-check`。不照搬 `bypassPermissions` / `--dangerously-bypass-approvals-and-sandbox`：Kite 的命令安全策略管不到外部 CLI 内部，放开 Shell 须人决定。
+- **可落地的拆解提案**：`[Q-14]` 外部 CLI 按角色权限传参；`[Q-15]` 外部 CLI 是否允许执行 Shell（如 `Bash(pnpm test:*)`）——`待人决定`。

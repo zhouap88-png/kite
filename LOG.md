@@ -145,3 +145,10 @@
 - **TDD**：`routing-rules.test.ts` 新增 10 例，首跑 6 例按预期失败；实现别名表（含默认角色显示名 研发/产品/架构/测试 与 pm/qa 等），`@` 前须为行首或非字母数字/点（排除邮箱），ASCII 别名须在词尾结束（`@devops` 不算 `@dev`），按最早出现位置选角色。
 - **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/__tests__/routing-rules.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 70/70 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 14 · [Q-14] `[战略演进]` + 调研飞轮 R-Q03：外部 CLI Runtime 按角色传权限（2026-12-16）
+- **调研飞轮**：R-Q03（Claude Code 无头模式询问即拒绝、`codex exec` 默认只读沙箱且拒绝非 Git 目录；本机 Claude Code 2.1.348 / codex-cli 0.165.0 `--help` 核对参数），提炼 `Q-14`、`Q-15（待人决定）`；并行派只读子 agent 审计用户路径 1.5 / 3.4 / 6.1（发版说明、交付报告、Fix-Forward），结果待下一轮登记。
+- **问题证据**：`external-cli-runtime.ts:92-95` 只传 `-p <prompt>` / `exec <prompt>`，绑定外部 CLI 的研发角色无法写文件。
+- **TDD**：新增 `packages/core/src/__tests__/runtime-cli.test.ts`（5 例：可写角色 acceptEdits/workspace-write、只读角色 plan/read-only、仅非 Git 目录加 `--skip-git-repo-check`、永不出现 bypass/danger 参数），首跑全部失败（函数不存在）；实现导出 `buildExternalCliArgs()`，运行时按 `actor.allowedTools` 是否含 `write_file/edit_file/run_command` 与工作目录是否为 Git 仓库传参。
+- **改动文件**：`packages/core/src/runtime/external-cli-runtime.ts`, `packages/core/src/__tests__/runtime-cli.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 75/75 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。**未做**：未用真实模型调用两款 CLI（需凭证且产生费用），参数形态仅按本机 `--help` 核对。

@@ -28,6 +28,35 @@ async function whichBinary(bin: string): Promise<string | null> {
   }
 }
 
+const WRITE_TOOLS = ['write_file', 'edit_file', 'run_command'];
+
+// Headless CLIs deny anything that would need a prompt, so the role's intent must be passed explicitly.
+export function buildExternalCliArgs(
+  type: 'claude_code' | 'codex',
+  prompt: string,
+  options: { canWrite: boolean; isGitRepo: boolean }
+): string[] {
+  if (type === 'claude_code') {
+    return ['-p', prompt, '--permission-mode', options.canWrite ? 'acceptEdits' : 'plan'];
+  }
+  return [
+    'exec',
+    '--sandbox',
+    options.canWrite ? 'workspace-write' : 'read-only',
+    ...(options.isGitRepo ? [] : ['--skip-git-repo-check']),
+    prompt,
+  ];
+}
+
+async function isGitRepo(dir: string): Promise<boolean> {
+  try {
+    await execFileAsync('git', ['rev-parse', '--is-inside-work-tree'], { cwd: dir });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> {
   const [claudePath, codexPath] = await Promise.all([
     whichBinary('claude'),
@@ -89,10 +118,10 @@ export class ExternalCliRuntime implements AgentRuntime {
 
     const fullPrompt = `${systemContext}\n\n## 当前指令\n${lastUserLine}`;
 
-    const args =
-      this.type === 'claude_code'
-        ? ['-p', fullPrompt]
-        : ['exec', fullPrompt];
+    const args = buildExternalCliArgs(this.type, fullPrompt, {
+      canWrite: ctx.actor.allowedTools.some((t) => WRITE_TOOLS.includes(t)),
+      isGitRepo: await isGitRepo(workingDir),
+    });
 
     const child = spawn(resolved, args, {
       cwd: workingDir,
