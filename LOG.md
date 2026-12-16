@@ -243,6 +243,18 @@
 - **改动文件**：`packages/server/src/index.ts`（+8/-1）、`packages/server/package.json`（test 脚本登记新文件）、`packages/server/test/encoding.test.mjs`（新增）、`BACKLOG.md`、`LOG.md`。HTTP 路由契约未变，`docs/FEATURE_MAP.md` 按规则无需更新。
 - **验证**：`pnpm test`（core 114/114 + server **11/11**）、`pnpm typecheck`、`pnpm build` 全绿。
 
+## W-Round 6 · [W-10] `[体验修复]` + 调研飞轮 R-W03：SSE 扇出背压与慢客户端丢弃（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **调研飞轮**：R-W03（`res.write()` 返回 false 即背压信号、忽略会 OOM；openclaw `#127368` 同类真实缺陷报告及其「关闭落后连接 + EventSource 重连拉有界快照」的修复建议；`await drain` 路线要求上游可暂停）。
+- **先证伪再动手**：原本怀疑「SSE 客户端断开后继续运行会崩溃」与「close() 时写已结束的响应会抛错」，两个假设经探针 `p9.mjs` / `p10.mjs` 实测**均不成立**（`req.on('close')` 已清理断连客户端），因此没有据此改动。真正的缺陷是背压。
+- **问题证据**：扇出在 `orchestrator.onEvent()` 同步监听器里完全忽略 `client.write()` 返回值。探针 `p12.mjs` 把**服务端放进独立进程**（第一版把客户端缓冲算进了服务端，已修正）实测：20k token delta + 一个从不读取的订阅者 → 服务端 RSS **108.5 → 207.7 MB（+99 MB）**；`p13.mjs` 无订阅者基线 +58.5 MB，即 SSE 扇出贡献约 +40 MB。
+- **TDD**：新增 `packages/server/test/sse-backpressure.test.mjs`（注入 20k delta 的假 runtime；一个从不读取的订阅者 + 一个正常读取的订阅者），登记进 `test` 脚本；首跑 `expected true / actual false`（服务端从不放弃慢客户端）。
+- **实现**：新增 `MAX_CLIENT_BUFFER_BYTES = 4MB`，按单连接 `writableLength` 判定——超限先跳过 `text_delta`（高频非持久状态，完整文本仍由 `message_created` 送达），仍跟不上则关闭连接（可经 REST 重新同步）；顺带清理 `writableEnded`/`destroyed` 连接。**刻意不采用 `await drain`**：扇出是同步监听器，等 drain 会把背压反向传导到 Agent 运行主循环，让一个卡住的订阅者拖慢真实运行。
+- **改动文件**：`packages/server/src/index.ts`（+17）、`packages/server/package.json`（登记新测试）、`packages/server/test/sse-backpressure.test.mjs`（新增）、`docs/RESEARCH.md`、`docs/FEATURE_MAP.md`（M-09 记录 SSE 投递语义变更）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core 114/114 + server **12/12**）、`pnpm typecheck`、`pnpm build` 全绿；断言「跟得上的订阅者仍能收到 text_delta」，证明能力未被移除。
+- **如实记录**：修复后同场景 SSE 归因增长由约 +40 MB 降至约 +17 MB，残余为内核 socket 缓冲（`writableLength` 观测不到），不宣称内存完全有界；基线 +58.5 MB 的主要来源（`accumulatedText` 无上限累积）已登记为 `W-09`。
+
+
 
 
 

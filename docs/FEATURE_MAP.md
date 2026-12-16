@@ -167,11 +167,12 @@
   - 函数导出：`createKiteSyncServer(options)`；
   - HTTP 路由：`GET /api/health`、`GET /api/events` (SSE)、`GET /api/presence`、`POST /api/runners/register`、`GET /api/workspaces`、`GET|POST /api/projects`、`GET|POST /api/requirements`、`GET /api/requirements/:id`、`POST /api/requirements/:id/messages`、`POST /api/requirements/:id/spec`。
 - **依赖**：`@relay-space/core` (`M-01`, `M-03`)、Node `node:http` / `node:crypto`。
-- **状态**：`进行中`（服务端自身由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`lifecycle.test.mjs` 10 项集成测试全覆盖）。
+- **状态**：`进行中`（服务端自身由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs` 12 项集成测试全覆盖）。
 - **已知缺口**：
   - **GAP-02**（② 未被桌面端接入调用）：桌面端尚未实现连接该 Server 的 HTTP/SSE 客户端；
   - **GAP-04**（② 未接入调度）：`/api/runners/register` 登记的 Runner 尚未接入远程任务调度与心跳超时清理；
   - **GAP-08**（② 缺配置文档）：环境变量与多端部署启动方式未写入 `README`。
+- **SSE 投递语义（对外行为约定）**：`GET /api/events` 按单连接 `writableLength` 施加 4 MB 背压上限——超限时先跳过 `text_delta`（非持久状态，完整文本由 `message_created` 送达），仍跟不上则服务端主动关闭该连接，客户端经 REST 重新同步。
 
 ---
 

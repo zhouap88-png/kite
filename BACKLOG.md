@@ -172,6 +172,16 @@
   - **实现**：`requireRequirement` 用 try/catch 包住 `decodeURIComponent`，畸形转义返回 `400 Malformed percent-encoding in requirement id`（不外泄 Node 内部文案）；`POST .../messages` 与 `POST .../spec` 走同一函数，一并覆盖；新增 `packages/server/test/encoding.test.mjs` 并登记进 `test` 脚本。
   - **验证**：`pnpm test`（core 114/114 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；首跑 `expected 400 / actual 500`，修复后 4 种畸形转义 × 3 条路由全部 400，合法但未知的 ID 仍为 404。
 
+- [x] **[W-10] `[体验修复]` SSE 扇出无背压，单个不读取的订阅者即可让同步服务端内存无上限增长** — `已完成`
+  - **证据**：扇出挂在 `orchestrator.onEvent()` 同步监听器里，**完全忽略 `client.write()` 返回值**（`packages/server/src/index.ts:124-129`）。探针 `p12.mjs`（**服务端跑在独立进程**，避免把客户端缓冲算进服务端）：一次 20k token delta 运行 + 一个从不读取的订阅者 → 服务端 RSS **108.5 → 207.7 MB（+99 MB）**；`p13.mjs` 无订阅者基线为 +58.5 MB，即 SSE 扇出本身贡献约 +40 MB。调研依据 R-W03。
+  - **实现**：新增 `MAX_CLIENT_BUFFER_BYTES = 4MB`，按单连接 `writableLength` 判定。超限时先**跳过 `text_delta`**（高频、非持久状态，完整文本仍由 `message_created` 送达）；若连状态事件都跟不上则**关闭该连接**（客户端可经 REST 重新同步，`EventSource` 会自动重连拉取有界快照）。顺带清理已 `writableEnded`/`destroyed` 的连接。
+  - **验证**：`pnpm test`（core 114/114 + server **12/12**）、`pnpm typecheck`、`pnpm build` 全绿；新用例首跑 `expected true / actual false`（服务端从不放弃慢客户端），修复后通过，且断言「跟得上的订阅者仍能收到 text_delta」证明能力未被移除。
+  - **如实记录**：修复后同场景 SSE 归因增长由约 +40 MB 降至约 +17 MB，残余为内核 socket 缓冲（`writableLength` 观测不到），故不宣称内存完全有界。
+
+- [ ] **[W-09] `[体验修复]` `accumulatedText` 无上限累积，一次长运行会落库单条巨型群消息** — `待处理`
+  - **证据**：W-06 实测中「无任何 SSE 订阅者」的基线，服务端 RSS 仍从 109.0 → 167.5 MB（+58.5 MB）。`executeBatonRun`（`orchestrator.ts:1523`）对每个 `text_delta` 做 `accumulatedText += chunk.text`，运行结束后把整串作为**一条** `text` 消息落库且 `syncToIm: true`。20k delta × 180 字节 = 3.6 MB 单条消息；`ContextCompiler` 读取时会截到 2000 字符，但 DB 行、UI 渲染与 IM 投影都不设上限。
+  - **预期改动**：对落库文本设上限（超出部分截断并注明），或按段落拆成多条消息；需补单测（<60 行）。
+
 - [ ] **[W-06] `[体验修复]` `git worktree remove --force` 可跨需求删除他人未提交工作** — `待处理`
   - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令"deletes a worktree with its uncommitted changes"，与 W-01 同属「丢弃未提交工作」危害类，但 Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 可删掉别的需求的工作区。本轮未纳入 W-01 以控制改动面。
 

@@ -60,6 +60,25 @@
 - **对 Kite 的差异化取舍**：Kite 天生具备「多角色接力（`@Dev` 与 `@Reviewer` 角色隔离且可绑不同模型）+ 一等公民 Evidence」架构优势；只需将上述 4 项反盲区核对清单直接内化进 `@Reviewer` 预设角色规范，并提供程序化的 **AC 证据完整度校验器（`auditAcEvidenceReadiness`）**，在最终人工 Gate 验收前明确标出「哪些 AC 仍缺真实证据」，就能以极小代码量获得一线 AI Review 产品的核心保障。
 - **拆解提案**：`[B-10]` 程序化 AC 证据完整度校验器（`auditAcEvidenceReadiness`）+ 最终验收门控自动附带缺失证据告警与 `@Reviewer` 反盲区评审规范强化。
 
+## R-W03 · SSE 扇出的背压：为什么「关掉慢客户端」优于「等 drain」(2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
+
+- **对象与事实**：
+  - `res.write()` 返回 `false` 表示内核 TCP 发送缓冲已满、客户端读得比服务端写得慢；**"Ignoring this will grow Node's internal write buffer until OOM."**（[server-sent-events.com 背压章节](https://server-sent-events.com/backend-stream-generation-connection-management/nodejs-streaming-architecture-basics)）。
+  - LLM 流式场景尤其危险：**"如果没有背压机制，内存和 GC 压力都会被放大"**——模型每几十毫秒吐一个 delta，而客户端可能处于弱网、后台标签页、移动网络或低性能 WebView；生产建议包含"为单连接设置最大 pending bytes"。（[oh-bug.com LLM Streaming SSE 生产实战](https://oh-bug.com/zh/posts/llm-streaming-sse-backpressure-production)）
+  - 真实同类缺陷报告：openclaw `#127368`「Session-history SSE ignores backpressure and queues unbounded live output」——其合成复现数据 `{"eventsProcessed":4096,"falseReturnsIgnored":8163,"acceptedBytes":8969133,"writableLength":8953809,"drainEvents":0}`，即 4096 个事件在 8163 次背压信号后仍继续写入，堆了约 8.95 MiB。（[openclaw#127368](https://github.com/openclaw/openclaw/issues/127368)）
+  - **该报告给出的修复建议正是「关连接」**："release route resources and close/destroy the response on the first false write, allowing EventSource reconnect to obtain a fresh bounded snapshot"，并强调 **"Merely moving bytes from Node's buffer into an unbounded application queue is not sufficient."**（同上）
+  - 另一条路线是 `await drain` 让生产者暂停（[ash-ai backpressure 方案](https://github.com/ash-ai-org/ash-ai/blob/main/docs/jeff-dean-plan/05-backpressure.md)），但它要求上游是可暂停的 async generator。
+  - 扇出效率的既有共识是"序列化一次、循环外复用"——Kite 已经这样做（`payload` 在循环外构造），无需改动。
+- **核心亮点 / 解决的真实痛点**：Kite 的 SSE 扇出挂在 `orchestrator.onEvent()` 这个**同步 EventEmitter 监听器**里，而事件源是 Agent 运行主循环——无法在监听器里 `await drain`，否则要么阻塞运行、要么把字节搬进一个无上限的应用层队列（研究明确指出这不算修复）。实测（**服务端独立进程**，避免把客户端缓冲算进服务端）：一次 20k token delta 的运行 + 一个从不读取的订阅者，服务端 RSS **108.5 → 207.7 MB（+99 MB）**；无订阅者基线为 +58.5 MB，即 SSE 扇出本身贡献约 +40 MB 且随运行增长无上限。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：按单连接 `writableLength` 设 4 MB 上限。超限时**先跳过 `text_delta`**（高频且非持久状态，完整文本仍会通过 `message_created` 送达）；若连状态事件都跟不上，则**关闭该连接**——它可通过 REST 重新同步，且浏览器 `EventSource` 会自动重连并重新拉取有界快照。
+  - **刻意不照搬 `await drain`**：Kite 的扇出是同步监听器，等待 drain 会把背压反向传导到 Agent 运行主循环（让「一个卡住的订阅者」拖慢或挂起真实运行），这比丢弃一个落后客户端更糟。
+  - **刻意不改**：不把 `text_delta` 从 SSE 整体移除——健康的远端客户端确实需要实时 token 流，能力应当保留。
+  - **如实记录残余**：修复后同一场景 SSE 归因增长由约 +40 MB 降到约 +17 MB，剩余部分是内核 socket 缓冲（不在 Node 堆内，`writableLength` 观测不到），因此不宣称「内存完全有界」。
+- **可落地的拆解提案**：`[W-06]` SSE 扇出背压与慢客户端丢弃（已落地）；`[W-09]` `accumulatedText` 无上限累积成单条巨型消息（基线 +58 MB 的主要来源）。
+
+---
+
 ## R-W02 · 可靠中断无头 CLI 子进程：单发 SIGTERM 为什么不够 (2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
 
 - **对象与事实**：
