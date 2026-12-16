@@ -108,3 +108,9 @@
 - **TDD**：新增 `packages/core/src/__tests__/database-resilience.test.ts`：破坏 subtask/actor/spec/message 四类 JSON 列后持久化并重新打开，首跑按预期失败（`SyntaxError: Expected property name…`，来自 `open()`）；实现 `safeJsonParse(raw, fallback)`（解析失败或数组字段解析出非数组时回退），替换 6 处调用，与已有 `getSettings` 的容错策略一致。
 - **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/database-resilience.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 55/55 + server 7/7）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 8 · [Q-10] `[体验修复]` 运行失败 / 已归档需求在「球在谁手里」分组错误（用户路径 1.2，2026-12-16）
+- **问题证据**：`deriveRequirementWorkflow`（`brigade-workflow.ts`）对 `status:'blocked'`（`orchestrator.ts:1579` 运行出错时设置）返回「空闲」，对 `archived` + 遗留 `in_progress` 子任务返回「Agent 推进中」；桌面端聚焦视图（`ProjectBoardView.tsx:122-137`）只认 `waiting_human`，失败需求落入「推进中 / 待继续」而非「等你拍板」，归档需求也混在其中。
+- **TDD**：`routing-rules.test.ts` 新增 3 个用例，首跑按预期失败（`expected 'idle' to be 'human'`、`focusGroupOf is not a function`）；实现：`deriveRequirementWorkflow` 增加 `archived → 已归档`、`blocked → 运行失败 · 待人处理`；新增纯函数 `focusGroupOf()` 作为聚焦视图分组唯一规则（经 `@relay-space/core/shared` 导出），`ProjectBoardView` 的 5 个分组与概览卡「球在你手里」计数改用它。
+- **改动文件**：`packages/core/src/state-machine/brigade-workflow.ts`, `packages/core/src/__tests__/routing-rules.test.ts`, `packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 58/58 + server 7/7）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：当前 shell 无法启动 Electron 界面，聚焦视图未做肉眼走查，分组逻辑由 core 单测覆盖。

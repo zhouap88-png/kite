@@ -49,6 +49,12 @@ export function deriveRequirementWorkflow(
   if (req.stage === 'done') {
     ballInCourt = 'idle';
     ballLabel = '已交付';
+  } else if (req.stage === 'archived') {
+    ballInCourt = 'idle';
+    ballLabel = '已归档';
+  } else if (req.status === 'blocked') {
+    ballInCourt = 'human';
+    ballLabel = '运行失败 · 待人处理';
   } else if (anyWaitingHuman) {
     ballInCourt = 'human';
     ballLabel = '等人确认';
@@ -65,4 +71,15 @@ export function deriveRequirementWorkflow(
     devDone,
     verifyDone,
   };
+}
+
+export type FocusGroupKey = 'human' | 'agent' | 'bugs' | 'flow' | 'done' | 'archived';
+
+/** Buckets a requirement for the project Focus View ("whose court is the ball in"). */
+export function focusGroupOf(req: Pick<Requirement, 'stage' | 'status' | 'kind'>): FocusGroupKey {
+  if (req.stage === 'done') return 'done';
+  if (req.stage === 'archived') return 'archived';
+  if (req.status === 'waiting_human' || req.status === 'blocked') return 'human';
+  if (req.status === 'running') return 'agent';
+  return req.kind === 'bug' ? 'bugs' : 'flow';
 }

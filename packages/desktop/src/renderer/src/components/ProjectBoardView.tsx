@@ -11,8 +11,10 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  focusGroupOf,
   STAGE_LABELS,
   STAGE_ORDER,
+  type FocusGroupKey,
   type Actor,
   type Milestone,
   type Project,
@@ -119,23 +121,12 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
   );
 
   const focusGroups = useMemo(() => {
-    const waitingHuman = filtered.filter((r) => r.stage !== 'done' && r.status === 'waiting_human');
-    const agentRunning = filtered.filter((r) => r.stage !== 'done' && r.status === 'running');
-    const openBugs = filtered.filter(
-      (r) =>
-        r.stage !== 'done' &&
-        r.kind === 'bug' &&
-        r.status !== 'waiting_human' &&
-        r.status !== 'running'
-    );
-    const inFlow = filtered.filter(
-      (r) =>
-        r.stage !== 'done' &&
-        r.kind !== 'bug' &&
-        r.status !== 'waiting_human' &&
-        r.status !== 'running'
-    );
-    const completed = filtered.filter((r) => r.stage === 'done');
+    const inGroup = (key: FocusGroupKey) => filtered.filter((r) => focusGroupOf(r) === key);
+    const waitingHuman = inGroup('human');
+    const agentRunning = inGroup('agent');
+    const openBugs = inGroup('bugs');
+    const inFlow = inGroup('flow');
+    const completed = inGroup('done');
     return [
       { key: 'human', title: '等你拍板 · 球在你手里', dot: 'bg-amber-500', items: waitingHuman },
       { key: 'agent', title: 'Agent 正在推进', dot: 'bg-[#1D1D1F] animate-pulse', items: agentRunning },
@@ -567,7 +558,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                 { label: '未闭环缺陷', value: openBugsCount, sub: openBugsCount > 0 ? '需优先修复' : '质量健康' },
                 {
                   label: '等你拍板',
-                  value: scoped.filter((r) => r.status === 'waiting_human').length,
+                  value: scoped.filter((r) => focusGroupOf(r) === 'human').length,
                   sub: '球在你手里',
                 },
               ].map((m) => (

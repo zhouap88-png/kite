@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classifyRequirementIntent } from '../state-machine/relay-rules.js';
+import { deriveRequirementWorkflow, focusGroupOf } from '../state-machine/brigade-workflow.js';
+import type { Requirement, Subtask } from '../types.js';
 
 describe('Q-09 Lite vs Full intent routing', () => {
   it.each([
@@ -28,5 +30,33 @@ describe('Q-09 Lite vs Full intent routing', () => {
     const result = classifyRequirementIntent('Improve login page copy');
     expect(result.tier).toBe('lite');
     expect(result.reason).not.toMatch(/（log[ ）]/);
+  });
+});
+
+describe('Q-10 failed and archived requirements land in the right ball-in-court bucket', () => {
+  const req = (patch: Partial<Requirement>) => ({ stage: 'build', status: 'idle', kind: 'feature', ...patch }) as Requirement;
+  const staleSubtask = { type: 'dev', status: 'in_progress' } as Subtask;
+
+  it('treats a blocked (failed run) requirement as waiting on a human', () => {
+    const derived = deriveRequirementWorkflow(req({ status: 'blocked' }), []);
+    expect(derived.ballInCourt).toBe('human');
+    expect(derived.ballLabel).not.toBe('空闲');
+    expect(focusGroupOf(req({ status: 'blocked' }))).toBe('human');
+    expect(focusGroupOf(req({ status: 'blocked', kind: 'bug' }))).toBe('human');
+  });
+
+  it('does not show archived requirements as in progress', () => {
+    const derived = deriveRequirementWorkflow(req({ stage: 'archived' }), [staleSubtask]);
+    expect(derived.ballInCourt).toBe('idle');
+    expect(derived.ballLabel).toBe('已归档');
+    expect(focusGroupOf(req({ stage: 'archived' }))).toBe('archived');
+  });
+
+  it('keeps the existing buckets for other states', () => {
+    expect(focusGroupOf(req({ status: 'waiting_human' }))).toBe('human');
+    expect(focusGroupOf(req({ status: 'running' }))).toBe('agent');
+    expect(focusGroupOf(req({ kind: 'bug' }))).toBe('bugs');
+    expect(focusGroupOf(req({}))).toBe('flow');
+    expect(focusGroupOf(req({ stage: 'done', status: 'waiting_human' }))).toBe('done');
   });
 });

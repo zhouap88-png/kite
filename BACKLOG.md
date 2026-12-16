@@ -87,7 +87,7 @@
   - **预期改动**：全流程关键词分强/弱两级，弱关键词遇到轻量线索不强制全流程；ASCII 关键词按词边界匹配；补英文强关键词与注册/登录弱关键词（<60 行）+ 单测。
   - **验收**：上述 10 例全部判对；原有 `runtime.test.ts` 分级断言不改仍通过。
 
-- [ ] **[Q-10] `[体验修复]` 运行失败（`status=blocked`）的需求在「球在谁手里」显示为「空闲」**
+- [x] **[Q-10] `[体验修复]` 运行失败（`status=blocked`）的需求在「球在谁手里」显示为「空闲」** — `已完成`
   - **证据**：`deriveRequirementWorkflow`（`packages/core/src/state-machine/brigade-workflow.ts:40-58`）不处理 `blocked`：`{stage:'build', status:'blocked'}` → `ballLabel:'空闲'`；`orchestrator` 运行出错时把需求置为 `blocked`。`archived` 需求带遗留 `in_progress` 子任务仍显示「Agent 推进中」。影响聚焦视图（用户路径 1.2）。
   - **预期改动**：`blocked` → 球在人类（需重试/处理），`archived` → 空闲（<15 行）+ 单测。
 
