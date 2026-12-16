@@ -139,3 +139,9 @@
 - **TDD**：`database-resilience.test.ts` 新增用例（`vi.spyOn(Date,'now')` 冻结时钟写 105 条日志 + 5 条消息），首跑按预期失败（`expected 'n0' to be 'n104'`）；实现：为需求时间线类查询（流转日志、消息、子任务、证据、Git 快照、运行记录）统一追加 `rowid` 次序键，方向与主排序一致。
 - **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/database-resilience.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 60/60 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 13 · [Q-08] `[体验修复]` 角色 @ 兜底解析误判邮箱与提及顺序（用户路径 4.3/4.4，2026-12-16）
+- **问题证据**：`parseMentionedRole`（`relay-rules.ts`，`orchestrator.ts` 未命中角色名时兜底）实测：`zhou@devops.example.com` → `dev`（会把接力棒改交研发）；`请 @dev 按 @arch 的方案改` → `arch`；`@Dev … 参考 @需求方` → `clarifier`；`@研发`/`@产品经理` → `null`。
+- **TDD**：`routing-rules.test.ts` 新增 10 例，首跑 6 例按预期失败；实现别名表（含默认角色显示名 研发/产品/架构/测试 与 pm/qa 等），`@` 前须为行首或非字母数字/点（排除邮箱），ASCII 别名须在词尾结束（`@devops` 不算 `@dev`），按最早出现位置选角色。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/__tests__/routing-rules.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 70/70 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。

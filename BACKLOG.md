@@ -78,7 +78,7 @@
   - **证据**：经 `/api/requirements/:id/messages` 触发运行后立即 `hub.close()`，进程以未捕获的 `Error: out of memory { code: 'SQLITE_MISUSE' }`（`sql.js` 已关闭句柄）退出（复现脚本见 LOG Q-Round 4）。
   - **预期改动**：待定位：`close()` 需等待在途运行真正结束后再 `db.close()`（可能涉及 `orchestrator.ts`，与主迭代分支改动面重叠，先只做 server 侧等待）。
 
-- [ ] **[Q-08] `[体验修复]` `parseMentionedRole` 兜底匹配误判邮箱、且按固定顺序而非出现顺序选角色**
+- [x] **[Q-08] `[体验修复]` `parseMentionedRole` 兜底匹配误判邮箱、且按固定顺序而非出现顺序选角色** — `已完成`
   - **证据**：`packages/core/src/state-machine/relay-rules.ts`（`parseMentionedRole`）实测：`"发给 zhou@devops.example.com 看看"` → `dev`（应为 null，会把接力棒改交研发）；`"请 @dev 按 @arch 的方案改"` → `arch`（应为 dev）；`"@Dev 请直接修复，参考 @需求方 的截图"` → `clarifier`。调用点 `orchestrator.ts:993` 仅在未命中角色名时兜底，影响面小于 Q-09。
   - **预期改动**：要求 `@` 前为行首/空白/标点，按最早出现位置选角色（<30 行）+ 单测。
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyRequirementIntent } from '../state-machine/relay-rules.js';
+import { classifyRequirementIntent, parseMentionedRole } from '../state-machine/relay-rules.js';
 import { deriveRequirementWorkflow, focusGroupOf } from '../state-machine/brigade-workflow.js';
 import type { Requirement, Subtask } from '../types.js';
 
@@ -58,5 +58,22 @@ describe('Q-10 failed and archived requirements land in the right ball-in-court 
     expect(focusGroupOf(req({ kind: 'bug' }))).toBe('bugs');
     expect(focusGroupOf(req({}))).toBe('flow');
     expect(focusGroupOf(req({ stage: 'done', status: 'waiting_human' }))).toBe('done');
+  });
+});
+
+describe('Q-08 role mention fallback', () => {
+  it.each([
+    ['发给 zhou@devops.example.com 看看', null],
+    ['请 @dev 按 @arch 的方案改', 'dev'],
+    ['@Dev 请直接修复，参考 @需求方 的截图', 'dev'],
+    ['@devops 看下流水线', null],
+    ['@研发 帮忙看下', 'dev'],
+    ['@产品经理 再澄清一下', 'clarifier'],
+    ['@架构师 出方案', 'arch'],
+    ['（@评审）看看', 'reviewer'],
+    ['@QA 回归一下', 'reviewer'],
+    ['@clarifier', 'clarifier'],
+  ])('%s → %s', (text, expected) => {
+    expect(parseMentionedRole(text)).toBe(expected);
   });
 });

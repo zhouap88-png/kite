@@ -205,13 +205,25 @@ export function canTransitionStage(from: RequirementStage, to: RequirementStage)
   return ALLOWED_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
+const ROLE_MENTION_ALIASES: Array<[RoleKey, string[]]> = [
+  ['clarifier', ['clarifier', 'pm', '需求', '产品']],
+  ['arch', ['arch', 'architect', '架构']],
+  ['dev', ['dev', 'developer', '开发', '研发']],
+  ['reviewer', ['reviewer', 'qa', '评审', '测试']],
+];
+
+// `@` must start a token (so e-mail addresses never match); ASCII aliases must also end one (`@devops` ≠ `@dev`).
 export function parseMentionedRole(text: string): RoleKey | null {
   const lower = text.toLowerCase();
-  if (lower.includes('@clarifier') || lower.includes('@需求')) return 'clarifier';
-  if (lower.includes('@arch') || lower.includes('@架构')) return 'arch';
-  if (lower.includes('@dev') || lower.includes('@开发')) return 'dev';
-  if (lower.includes('@reviewer') || lower.includes('@评审') || lower.includes('@qa')) return 'reviewer';
-  return null;
+  let best: { role: RoleKey; index: number } | null = null;
+  for (const [role, aliases] of ROLE_MENTION_ALIASES) {
+    for (const alias of aliases) {
+      const tail = /^[a-z]+$/.test(alias) ? '(?![a-z0-9_])' : '';
+      const match = new RegExp(`(^|[^a-z0-9_.])@${alias}${tail}`).exec(lower);
+      if (match && (!best || match.index < best.index)) best = { role, index: match.index };
+    }
+  }
+  return best?.role ?? null;
 }
 
 /**
