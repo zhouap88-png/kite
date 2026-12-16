@@ -169,7 +169,7 @@
   - **证据**：`promoteMessageToAc`（`orchestrator.ts:852-855`）与 `SpecRightPanel.addAcItem`（`SpecRightPanel.tsx:145-152`）都用 `AC-${existing.length + 1}`；当 AC 清单为 `[AC-1, AC-3]`（删除过 AC-2 或手改）时新增得到重复 `AC-3`，证据挂载与 `auditAcEvidenceReadiness` 按 acId 聚合会串项。
   - **预期改动**：共享纯函数按最大数字后缀 +1 生成（`relay-rules.ts`，经 `core/shared` 导出供 UI 复用）+ 单测（<30 行）。
 
-- [ ] **[K-09] `[体验修复]` 归档缺陷仍被看板计为「未闭环缺陷 / Bug 阻断」与发版/站会口径不一致（用户路径 1.2 / 1.5）**
+- [x] **[K-09] `[体验修复]` 归档缺陷仍被看板计为「未闭环缺陷 / Bug 阻断」与发版/站会口径不一致（用户路径 1.2 / 1.5）** — `已完成`
   - **证据**：`ProjectBoardView.tsx:115` `openBugsCount = scoped.filter(r => r.kind === 'bug' && r.stage !== 'done')`、`:500` `blockers` 同样只排除 `done`，归档缺陷仍计入徽标与里程碑阻断；而 `generateReleaseNotes`（`orchestrator.ts:254-260`）与 `generateStandupSummary`（`:429`）已排除 `archived`（Q-19）。另 `ProjectBoardView.tsx:142` 负载统计 `stage !== 'done'` 同样把归档需求算作在办。
   - **预期改动**：统一排除 `archived`（最好抽共享纯函数按 focusGroup 口径）+ 单测/构建校验（<25 行）。
 
@@ -193,6 +193,6 @@
   - **证据**：`runDemoRelay`（`native-runtime.ts:188-372`）只在 `emitText` 逐字输出时检查 `signal.aborted`，回调（`checkAcItem` / `attachEvidence` / `updateSubtask` / `handoffBaton` 等）无中止检查；`executeBatonRun` 的 callbacks 也没校验 `controller.signal.aborted`。探针 `/tmp/kite-probe-k/probe8.mjs`：lite 需求 `@研发` 运行 20ms 后 `interruptRun()` 返回 true，400ms 后 `stage=verify`、`baton=actor_reviewer`、`evidences=1`、出现 `handoff_card`，而需求状态是 `idle`（暂停后仍在改状态并推进阶段）。
   - **预期改动**：在 `executeBatonRun` 的所有变更型 callbacks 入口加中止守卫（`controller.signal.aborted` 时抛中止错误，阻止 demo/任何未及时响应 abort 的 runtime 继续写状态），<30 行 + 单测。
 
-- [ ] **[K-15] `[体验修复]` 外部 CLI Runtime 在信号已中止时仍会 spawn 并跑完整条 CLI 任务（用户路径 4.4 / 5）**
+- [ ] **[K-15] `[体验修复]` 外部 CLI Runtime 在信号已中止时仍会 spawn 并跑完整条 CLI 任务（用户路径 4.4 / 5）** — `进行中`
   - **证据**：`ExternalCliRuntime.run`（`external-cli-runtime.ts:114-151`）未在 spawn 前检查 `signal.aborted`，spawn 后才 `signal.addEventListener('abort', onAbort, { once: true })`（已中止信号不会触发）。探针 `/tmp/kite-probe-k/probe8.mjs`：预中止 `AbortSignal` 下仍执行假 `claude` 可执行文件（marker 文件被创建）并正常 yield `done`，没有抛错。暂停若发生在 checkpoint/status 等待期间（controller 已 abort、runtime 尚未进入 for-await），点击暂停无效且 CLI 继续改工作区。
   - **预期改动**：`run()` 开头 `if (signal.aborted) return;`（<5 行）+ 用临时 PATH 假 CLI 的单测。

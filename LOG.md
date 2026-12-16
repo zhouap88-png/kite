@@ -270,3 +270,9 @@
 - **深度探查新发现**（`probe8.mjs`）：登记 `K-15`（`ExternalCliRuntime.run` 在已中止信号下仍 spawn 假 CLI 并完成任务，marker 文件被创建）。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/abort-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 100/100 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；`probe8.mjs` I 段输出 `stage=build baton=actor_dev status=idle evidences=0` 且无 handoff_card。
+
+## K-Round 14 · [K-09] `[体验修复]` 归档项不再计入未闭环缺陷/在办负载（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`ProjectBoardView.tsx:115` `openBugsCount`、`:500` 里程碑 `blockers`、`:142` 负载 `stage !== 'done'` 均把 `archived` 算在内，与发版说明/站会（Q-19 已排除 archived）口径不一致。
+- **TDD**：新增 `packages/core/src/__tests__/backlog-metrics.test.ts`（含 archived bug / archived feature / done bug / 活跃 bug+feature 的集合，断言未闭环缺陷=1、在办负载=2），首跑按预期失败（函数不存在）；实现 `brigade-workflow.ts` 导出 `isActiveWorkItem()` / `isOpenBug()`，`ProjectBoardView` 3 处改用。
+- **改动文件**：`packages/core/src/state-machine/brigade-workflow.ts`, `packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`, `packages/core/src/__tests__/backlog-metrics.test.ts`, `docs/FEATURE_MAP.md`（M-02 接口清单补两个共享纯函数）, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 103/103 + server 11/11）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：当前 shell 无法拉起 Electron 界面，看板徽标/里程碑阻断/负载 UI 仅由共享函数单测与类型/构建检查覆盖，未做肉眼走查。
