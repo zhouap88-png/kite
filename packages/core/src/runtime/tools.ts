@@ -1,15 +1,13 @@
-import { exec } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { tool, type CoreTool } from 'ai';
 import { z } from 'zod';
 import { isProtectedWritePath, resolveSafePath, WorktreeManager } from '../worktree/worktree-manager.js';
 import { evaluateCommandPolicy } from './tool-policy.js';
+import { execInSeatbeltSandbox } from './seatbelt-sandbox.js';
+import { runLifecycleHooks } from './hooks-runner.js';
 import { appendProjectMemory } from './skills-memory.js';
 import type { CompiledRunContext, RuntimeToolCallbacks } from '../types.js';
-
-const execAsync = promisify(exec);
 
 const protectedPathBlocked = (filePath: string) => ({
   ok: false,
@@ -83,7 +81,10 @@ export function createRuntimeTools(
         openRisks: z.array(z.string()).default([]).describe('遗留风险或提醒下一棒注意的事项'),
       }),
       execute: async (input) => {
-        await callbacks.handoffBaton(input);
+        const res = await callbacks.handoffBaton(input);
+        if (res && typeof res === 'object') {
+          return res;
+        }
         return { ok: true, handedOffTo: input.toRole, nextStage: input.toStage };
       },
     }),
@@ -219,10 +220,38 @@ export function createRuntimeTools(
         content: z.string(),
       }),
       execute: async ({ filePath, content }) => {
+        if (ctx.planMode) {
+          return {
+            ok: false,
+            blockedByPlanMode: true,
+            error: '当前处于只读规划模式 (Plan Mode)，请先探索代码并调用 submit_plan 提交执行方案，获批后自动解锁写权限。',
+          };
+        }
         const target = resolveSafePath(workingDir, filePath);
         if (isProtectedWritePath(workingDir, target)) return protectedPathBlocked(filePath);
+        const pre = await runLifecycleHooks({
+          repoRoot: ctx.workspace.repoPath,
+          cwd: workingDir,
+          event: 'preToolUse',
+          toolName: 'write_file',
+          targetFile: filePath,
+          requirementId: ctx.requirement.id,
+          actorRole: ctx.actor.roleKey ?? undefined,
+        });
+        if (!pre.allowed) {
+          return { ok: false, blockedByHook: true, error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}` };
+        }
         fs.mkdirSync(path.dirname(target), { recursive: true });
         fs.writeFileSync(target, content, 'utf-8');
+        await runLifecycleHooks({
+          repoRoot: ctx.workspace.repoPath,
+          cwd: workingDir,
+          event: 'postToolUse',
+          toolName: 'write_file',
+          targetFile: filePath,
+          requirementId: ctx.requirement.id,
+          actorRole: ctx.actor.roleKey ?? undefined,
+        });
         return { ok: true, filePath, bytes: Buffer.byteLength(content, 'utf-8') };
       },
     }),
@@ -235,20 +264,48 @@ export function createRuntimeTools(
         replacement: z.string().describe('替换后的文本'),
       }),
       execute: async ({ filePath, target, replacement }) => {
+        if (ctx.planMode) {
+          return {
+            ok: false,
+            blockedByPlanMode: true,
+            error: '当前处于只读规划模式 (Plan Mode)，请先探索代码并调用 submit_plan 提交执行方案，获批后自动解锁写权限。',
+          };
+        }
         const full = resolveSafePath(workingDir, filePath);
         if (isProtectedWritePath(workingDir, full)) return protectedPathBlocked(filePath);
+        const pre = await runLifecycleHooks({
+          repoRoot: ctx.workspace.repoPath,
+          cwd: workingDir,
+          event: 'preToolUse',
+          toolName: 'edit_file',
+          targetFile: filePath,
+          requirementId: ctx.requirement.id,
+          actorRole: ctx.actor.roleKey ?? undefined,
+        });
+        if (!pre.allowed) {
+          return { ok: false, blockedByHook: true, error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}` };
+        }
         const content = fs.readFileSync(full, 'utf-8');
         if (!content.includes(target)) {
           return { ok: false, error: 'Target snippet not found in file' };
         }
         const updated = content.replace(target, replacement);
         fs.writeFileSync(full, updated, 'utf-8');
+        await runLifecycleHooks({
+          repoRoot: ctx.workspace.repoPath,
+          cwd: workingDir,
+          event: 'postToolUse',
+          toolName: 'edit_file',
+          targetFile: filePath,
+          requirementId: ctx.requirement.id,
+          actorRole: ctx.actor.roleKey ?? undefined,
+        });
         return { ok: true, filePath };
       },
     }),
 
     run_command: tool({
-      description: '在当前需求的隔离 Worktree 目录中执行 Shell 命令（受安全策略保护，高危命令会被自动拦截）。',
+      description: '在当前需求的隔离 Worktree 目录中执行 Shell 命令（默认运行在 macOS Seatbelt OS 级写边界沙箱内，高危命令会被自动拦截）。',
       parameters: z.object({
         command: z.string(),
       }),
@@ -262,27 +319,62 @@ export function createRuntimeTools(
             error: policy.reason,
           };
         }
-        try {
-          const { stdout, stderr } = await execAsync(command, {
-            cwd: workingDir,
-            timeout: 60_000,
-            maxBuffer: 2 * 1024 * 1024,
-          });
+        const pre = await runLifecycleHooks({
+          repoRoot: ctx.workspace.repoPath,
+          cwd: workingDir,
+          event: 'preToolUse',
+          toolName: 'run_command',
+          requirementId: ctx.requirement.id,
+          actorRole: ctx.actor.roleKey ?? undefined,
+        });
+        if (!pre.allowed) {
+          return { ok: false, blockedByHook: true, error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}` };
+        }
+        const res = await execInSeatbeltSandbox(command, {
+          cwd: workingDir,
+          timeoutMs: 60_000,
+          maxBufferBytes: 2 * 1024 * 1024,
+        });
+        await runLifecycleHooks({
+          repoRoot: ctx.workspace.repoPath,
+          cwd: workingDir,
+          event: 'postToolUse',
+          toolName: 'run_command',
+          requirementId: ctx.requirement.id,
+          actorRole: ctx.actor.roleKey ?? undefined,
+        });
+        if (res.ok) {
           return {
             ok: true,
+            sandboxed: res.sandboxed,
             riskLevel: policy.level,
-            stdout: stdout.slice(0, 8000),
-            stderr: stderr.slice(0, 4000),
-          };
-        } catch (err: unknown) {
-          const e = err as { stdout?: string; stderr?: string; message?: string };
-          return {
-            ok: false,
-            error: e.message ?? 'Command failed',
-            stdout: (e.stdout ?? '').slice(0, 4000),
-            stderr: (e.stderr ?? '').slice(0, 4000),
+            stdout: res.stdout.slice(0, 8000),
+            stderr: res.stderr.slice(0, 4000),
           };
         }
+        return {
+          ok: false,
+          sandboxed: res.sandboxed,
+          exitCode: res.exitCode,
+          error: `Command exited with code ${res.exitCode}`,
+          stdout: res.stdout.slice(0, 4000),
+          stderr: res.stderr.slice(0, 4000),
+        };
+      },
+    }),
+
+    submit_plan: tool({
+      description: '在只读规划模式 (Plan Mode) 下提交结构化修改与测试计划，等待人类批准后解锁写文件权限。',
+      parameters: z.object({
+        title: z.string().describe('执行计划标题'),
+        planMd: z.string().describe('包含改动文件清单、关键逻辑与验证步骤的 Markdown 计划'),
+      }),
+      execute: async ({ title, planMd }) => {
+        if (!callbacks.submitPlan) {
+          return { ok: false, error: 'Plan submission callback not bound' };
+        }
+        const msg = await callbacks.submitPlan({ title, planMd });
+        return { ok: true, messageId: msg.id, status: 'waiting_plan_approval' };
       },
     }),
 
@@ -341,10 +433,10 @@ export function createRuntimeTools(
     }),
   };
 
-  // Filter strictly by actor's allowedTools whitelist
+  // Filter strictly by actor's allowedTools whitelist (plus submit_plan whenever planMode is active)
   const filtered: Record<string, CoreTool> = {};
   for (const [name, definition] of Object.entries(allTools)) {
-    if (allowed.has(name)) {
+    if (allowed.has(name) || (name === 'submit_plan' && ctx.planMode)) {
       filtered[name] = definition;
     }
   }

@@ -209,6 +209,21 @@ export interface ClarificationCardPayload {
   answered: boolean;
 }
 
+export interface HarnessCommandRun {
+  command: string;
+  exitCode: number;
+  durationMs: number;
+  outputSnippet: string;
+}
+
+export interface HarnessAttestation {
+  verifiedByHarness: boolean;
+  touchedFiles: string[];
+  diffStat: string;
+  verificationRuns: HarnessCommandRun[];
+  attestedAt: number;
+}
+
 export interface HandoffCardPayload {
   fromRole: string;
   toRole: RoleKey;
@@ -217,6 +232,7 @@ export interface HandoffCardPayload {
   summary: string;
   artifacts: string[];
   openRisks: string[];
+  harnessAttestation?: HarnessAttestation;
 }
 
 export interface GateCardPayload {
@@ -227,6 +243,8 @@ export interface GateCardPayload {
   nextRole: RoleKey | null;
   lockSpecOnApprove: boolean;
   decision: 'pending' | 'approved' | 'rejected';
+  gateKind?: 'stage_transition' | 'escalation' | 'execution_plan';
+  planMd?: string;
   decidedBy?: string;
   decidedAt?: number;
   feedback?: string;
@@ -311,6 +329,7 @@ export interface CompiledRunContext {
   worktreeStatusSummary: string;
   settings: AppSettings;
   budget?: ContextBudgetEstimate;
+  planMode?: boolean;
 }
 
 export type ActorPresence = 'online' | 'busy' | 'offline';
@@ -364,7 +383,15 @@ export interface RuntimeToolCallbacks {
     summary: string;
     artifacts: string[];
     openRisks: string[];
-  }) => Promise<void>;
+  }) => Promise<{
+    ok: boolean;
+    gateBlocked?: boolean;
+    failedCommand?: string;
+    output?: string;
+    handedOffTo?: RoleKey;
+    nextStage?: RequirementStage;
+  } | void>;
+  submitPlan?: (input: { title: string; planMd: string }) => Promise<Message>;
   checkAcItem: (input: {
     acId: string;
     status: AcStatus;

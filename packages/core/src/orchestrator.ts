@@ -3,6 +3,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
 import { compileRunContext } from './runtime/context-compiler.js';
+import { runHarnessVerificationGate } from './runtime/harness-gate.js';
 import {
   detectInstalledRuntimes,
   ExternalCliRuntime,
@@ -79,6 +80,7 @@ export class RelayOrchestrator {
   private activeControllers = new Map<string, AbortController>();
   private inflightRuns = new Set<Promise<AgentRun | null>>();
   private humanPresenceOverrides = new Map<string, ActorPresence>();
+  private planModeRequirements = new Set<string>();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -1112,6 +1114,7 @@ export class RelayOrchestrator {
     messageId: string;
     decision: 'approved' | 'rejected';
     feedback?: string;
+    autoTriggerRun?: boolean;
   }): Promise<Requirement> {
     const msg = this.db.getMessage(input.messageId);
     if (!msg || msg.msgType !== 'gate_card' || !msg.payload) {
@@ -1140,7 +1143,18 @@ export class RelayOrchestrator {
       this.emit({ type: 'message_created', requirementId: input.requirementId, message: feedbackMsg });
       const updatedReq = this.db.updateRequirement(input.requirementId, { status: 'idle' });
       this.emit({ type: 'requirement_updated', requirement: updatedReq });
-      if (input.feedback?.trim()) {
+      if (input.feedback?.trim() && input.autoTriggerRun !== false) {
+        void this.triggerBatonRun(input.requirementId);
+      }
+      return updatedReq;
+    }
+
+    if (payload.gateKind === 'execution_plan') {
+      this.planModeRequirements.delete(input.requirementId);
+      this.db.appendWorkflowLog(input.requirementId, '[计划获批]', '人类已批准执行计划，已解锁写文件权限');
+      const updatedReq = this.db.updateRequirement(input.requirementId, { status: 'idle' });
+      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      if (input.autoTriggerRun !== false && updatedReq.batonActorId) {
         void this.triggerBatonRun(input.requirementId);
       }
       return updatedReq;
@@ -1170,11 +1184,203 @@ export class RelayOrchestrator {
 
     this.emit({ type: 'requirement_updated', requirement: updatedReq });
 
-    if (payload.toStage !== 'done' && updatedReq.batonActorId) {
+    if (input.autoTriggerRun !== false && payload.toStage !== 'done' && updatedReq.batonActorId) {
       void this.triggerBatonRun(input.requirementId);
     }
 
     return updatedReq;
+  }
+
+  setPlanMode(requirementId: string, active: boolean): void {
+    if (active) {
+      this.planModeRequirements.add(requirementId);
+    } else {
+      this.planModeRequirements.delete(requirementId);
+    }
+  }
+
+  isPlanModeActive(requirementId: string): boolean {
+    return this.planModeRequirements.has(requirementId);
+  }
+
+  async submitExecutionPlan(
+    requirementId: string,
+    actorId: string,
+    input: { title: string; planMd: string }
+  ): Promise<Message> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const actor = this.db.getActor(actorId);
+    const gatePayload: GateCardPayload = {
+      gateTitle: `执行计划审批：${input.title}`,
+      description: input.planMd,
+      fromStage: req.stage,
+      toStage: req.stage,
+      nextRole: actor?.roleKey ?? 'dev',
+      lockSpecOnApprove: false,
+      decision: 'pending',
+      gateKind: 'execution_plan',
+      planMd: input.planMd,
+    };
+    const gateMsg = this.db.createMessage({
+      requirementId,
+      actorId,
+      msgType: 'gate_card',
+      content: gatePayload.gateTitle,
+      payload: gatePayload,
+      syncToIm: true,
+    });
+    this.emit({ type: 'message_created', requirementId, message: gateMsg });
+    const waitingReq = this.db.updateRequirement(requirementId, { status: 'waiting_human' });
+    this.emit({ type: 'requirement_updated', requirement: waitingReq });
+    return gateMsg;
+  }
+
+  /**
+   * Host-enforced deterministic handoff: runs `.kite/verify.json` + `preHandoff` hooks
+   * inside the Seatbelt sandbox before letting @Dev hand off to @Reviewer or Done,
+   * and stamps real git touched-files + command exit codes onto the HandoffCard.
+   */
+  async attemptVerifiedHandoff(
+    requirementId: string,
+    actorId: string,
+    input: {
+      toRole: RoleKey;
+      toStage: RequirementStage;
+      summary: string;
+      artifacts: string[];
+      openRisks: string[];
+    }
+  ): Promise<{
+    ok: boolean;
+    gateBlocked?: boolean;
+    failedCommand?: string;
+    output?: string;
+    waitingHuman?: boolean;
+    autoWakeNextBaton?: boolean;
+    handedOffTo?: RoleKey;
+    nextStage?: RequirementStage;
+  }> {
+    const currentReq = this.db.getRequirement(requirementId);
+    if (!currentReq) throw new Error(`Requirement not found: ${requirementId}`);
+    const workspace = this.db.getWorkspace(currentReq.workspaceId);
+    if (!workspace) throw new Error(`Workspace not found: ${currentReq.workspaceId}`);
+    const actor = this.db.getActor(actorId);
+    const workingDir = currentReq.worktreePath ?? workspace.repoPath;
+
+    const targetStage = canTransitionStage(currentReq.stage, input.toStage)
+      ? input.toStage
+      : currentReq.stage;
+
+    const shouldRunVerification =
+      currentReq.stage === 'build' && (targetStage === 'verify' || targetStage === 'done');
+
+    let attestation: HandoffCardPayload['harnessAttestation'];
+    if (shouldRunVerification) {
+      const gateRes = await runHarnessVerificationGate(
+        workspace.repoPath,
+        workingDir,
+        requirementId,
+        actor?.roleKey ?? undefined
+      );
+      if (!gateRes.passed) {
+        this.db.appendWorkflowLog(
+          requirementId,
+          '[宿主门禁拦截]',
+          `交棒被宿主拦截：校验命令 \`${gateRes.failedCommand}\` 未通过`
+        );
+        return {
+          ok: false,
+          gateBlocked: true,
+          failedCommand: gateRes.failedCommand,
+          output: `宿主强制验收门禁未通过（命令: ${gateRes.failedCommand}）。请先修复以下真实报错后再调用 handoff_baton：\n${gateRes.failureOutput ?? ''}`,
+        };
+      }
+      attestation = gateRes.attestation;
+      if (gateRes.configured && gateRes.runs.length > 0) {
+        const latestSpec = this.db.getLatestSpec(requirementId);
+        const firstAcId = latestSpec?.acChecklist[0]?.id ?? 'HARNESS-GATE';
+        this.db.createEvidence({
+          requirementId,
+          acId: firstAcId,
+          kind: 'test_log',
+          title: `[宿主实测通过] ${gateRes.runs.map((r) => r.command).join(' && ')}`,
+          content: gateRes.runs
+            .map((r) => `$ ${r.command} (exit=${r.exitCode}, ${r.durationMs}ms)\n${r.outputSnippet}`)
+            .join('\n\n'),
+          createdBy: 'Kite Harness',
+        });
+      }
+    }
+
+    const mergedArtifacts = Array.from(
+      new Set([...(input.artifacts ?? []), ...(attestation?.touchedFiles ?? [])])
+    );
+
+    const handoffPayload: HandoffCardPayload = {
+      fromRole: actor?.name ?? actorId,
+      toRole: input.toRole,
+      fromStage: currentReq.stage,
+      toStage: targetStage,
+      summary: input.summary,
+      artifacts: mergedArtifacts,
+      openRisks: input.openRisks,
+      ...(attestation ? { harnessAttestation: attestation } : {}),
+    };
+    const handoffMsg = this.db.createMessage({
+      requirementId,
+      actorId,
+      msgType: 'handoff_card',
+      content: input.summary,
+      payload: handoffPayload,
+      syncToIm: true,
+    });
+    this.emit({ type: 'message_created', requirementId, message: handoffMsg });
+
+    const gate = requiresHumanGate(currentReq.stage, targetStage, currentReq.workflowTier);
+    if (gate.required) {
+      const gatePayload: GateCardPayload = {
+        gateTitle: gate.gateTitle,
+        description: input.summary,
+        fromStage: currentReq.stage,
+        toStage: targetStage,
+        nextRole: targetStage === 'done' ? null : input.toRole,
+        lockSpecOnApprove: gate.lockSpecOnApprove,
+        decision: 'pending',
+        gateKind: 'stage_transition',
+      };
+      const gateMsg = this.db.createMessage({
+        requirementId,
+        actorId,
+        msgType: 'gate_card',
+        content: gate.gateTitle,
+        payload: gatePayload,
+        syncToIm: true,
+      });
+      this.emit({ type: 'message_created', requirementId, message: gateMsg });
+      return {
+        ok: true,
+        waitingHuman: true,
+        handedOffTo: input.toRole,
+        nextStage: targetStage,
+      };
+    }
+
+    const nextActor = this.db.getActorByRole(input.toRole);
+    let nextReq = this.db.updateRequirement(requirementId, {
+      stage: targetStage,
+      batonActorId: nextActor?.id ?? null,
+    });
+    if (targetStage === 'build' && !nextReq.worktreePath) {
+      nextReq = await this.ensureRequirementWorktree(requirementId);
+    }
+    this.emit({ type: 'requirement_updated', requirement: nextReq });
+    return {
+      ok: true,
+      autoWakeNextBaton: Boolean(nextActor),
+      handedOffTo: input.toRole,
+      nextStage: targetStage,
+    };
   }
 
   interruptAllRuns(): void {
@@ -1292,16 +1498,19 @@ export class RelayOrchestrator {
       runningReq.worktreePath ?? workspace.repoPath
     );
 
-    const ctx = compileRunContext({
-      requirement: runningReq,
-      workspace,
-      actor,
-      latestSpec: this.db.getLatestSpec(requirementId),
-      allMessages: this.db.listMessages(requirementId),
-      actorsById,
-      worktreeStatusSummary,
-      settings: this.db.getSettings(),
-    });
+    const ctx = {
+      ...compileRunContext({
+        requirement: runningReq,
+        workspace,
+        actor,
+        latestSpec: this.db.getLatestSpec(requirementId),
+        allMessages: this.db.listMessages(requirementId),
+        actorsById,
+        worktreeStatusSummary,
+        settings: this.db.getSettings(),
+      }),
+      planMode: this.isPlanModeActive(requirementId),
+    };
 
     let waitingHuman = false;
     let autoWakeNextBaton = false;
@@ -1445,6 +1654,11 @@ export class RelayOrchestrator {
         });
       },
 
+      submitPlan: async (input: { title: string; planMd: string }) => {
+        waitingHuman = true;
+        return this.submitExecutionPlan(requirementId, actor.id, input);
+      },
+
       handoffBaton: async (input: {
         toRole: RoleKey;
         toStage: RequirementStage;
@@ -1452,64 +1666,10 @@ export class RelayOrchestrator {
         artifacts: string[];
         openRisks: string[];
       }) => {
-        const currentReq = this.db.getRequirement(requirementId)!;
-        const targetStage = canTransitionStage(currentReq.stage, input.toStage)
-          ? input.toStage
-          : currentReq.stage;
-
-        const handoffPayload: HandoffCardPayload = {
-          fromRole: actor.name,
-          toRole: input.toRole,
-          fromStage: currentReq.stage,
-          toStage: targetStage,
-          summary: input.summary,
-          artifacts: input.artifacts,
-          openRisks: input.openRisks,
-        };
-        const handoffMsg = this.db.createMessage({
-          requirementId,
-          actorId: actor.id,
-          msgType: 'handoff_card',
-          content: input.summary,
-          payload: handoffPayload,
-          syncToIm: true,
-        });
-        this.emit({ type: 'message_created', requirementId, message: handoffMsg });
-
-        const gate = requiresHumanGate(currentReq.stage, targetStage, currentReq.workflowTier);
-        if (gate.required) {
-          waitingHuman = true;
-          const gatePayload: GateCardPayload = {
-            gateTitle: gate.gateTitle,
-            description: input.summary,
-            fromStage: currentReq.stage,
-            toStage: targetStage,
-            nextRole: targetStage === 'done' ? null : input.toRole,
-            lockSpecOnApprove: gate.lockSpecOnApprove,
-            decision: 'pending',
-          };
-          const gateMsg = this.db.createMessage({
-            requirementId,
-            actorId: actor.id,
-            msgType: 'gate_card',
-            content: gate.gateTitle,
-            payload: gatePayload,
-            syncToIm: true,
-          });
-          this.emit({ type: 'message_created', requirementId, message: gateMsg });
-        } else {
-          // Automatic relay (e.g. build -> verify or verify -> build)
-          const nextActor = this.db.getActorByRole(input.toRole);
-          let nextReq = this.db.updateRequirement(requirementId, {
-            stage: targetStage,
-            batonActorId: nextActor?.id ?? null,
-          });
-          if (targetStage === 'build' && !nextReq.worktreePath) {
-            nextReq = await this.ensureRequirementWorktree(requirementId);
-          }
-          this.emit({ type: 'requirement_updated', requirement: nextReq });
-          autoWakeNextBaton = Boolean(nextActor);
-        }
+        const res = await this.attemptVerifiedHandoff(requirementId, actor.id, input);
+        if (res.waitingHuman) waitingHuman = true;
+        if (res.autoWakeNextBaton) autoWakeNextBaton = true;
+        return res;
       },
     };
 
