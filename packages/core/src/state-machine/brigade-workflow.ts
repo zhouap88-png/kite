@@ -83,3 +83,13 @@ export function focusGroupOf(req: Pick<Requirement, 'stage' | 'status' | 'kind'>
   if (req.status === 'running') return 'agent';
   return req.kind === 'bug' ? 'bugs' : 'flow';
 }
+
+/** Work items that are still in flight (neither delivered nor archived). */
+export function isActiveWorkItem(req: Pick<Requirement, 'stage'>): boolean {
+  return req.stage !== 'done' && req.stage !== 'archived';
+}
+
+/** Bugs still blocking a release: bug-kind items that are neither delivered nor archived. */
+export function isOpenBug(req: Pick<Requirement, 'kind' | 'stage'>): boolean {
+  return req.kind === 'bug' && isActiveWorkItem(req);
+}

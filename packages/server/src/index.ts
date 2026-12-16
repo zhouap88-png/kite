@@ -116,7 +116,12 @@ export async function createKiteSyncServer(options?: {
     }
   };
   const requireRequirement = (encodedId: string) => {
-    const id = decodeURIComponent(encodedId);
+    let id: string;
+    try {
+      id = decodeURIComponent(encodedId);
+    } catch {
+      throw new HttpError(400, 'Malformed URL encoding in requirement id');
+    }
     if (!db.getRequirement(id)) throw new HttpError(404, `Requirement not found: ${id}`);
     return id;
   };

@@ -190,3 +190,108 @@
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 83/83 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；审计脚本输出变为 `BUG-108 (BUG-105/D1) regression of fix`。
 - **停止**：达到任务书 20 轮上限，停止迭代。
+
+## K-Round 1 · [K-01] `[体验修复]` + 调研飞轮 R-K01 / R-K02（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **说明**：第三条迭代线，基于 `main@31c6856`，条目用 `K-` / `R-K` 编号，改动避开 B/Q 已修范围。
+- **现状盘点**：通读 `FEATURE_MAP.md` / `BACKLOG.md` / `LOG.md` / `docs/RESEARCH.md` / `BLOCKED.md` / `docs/用户路径.md` 与 core/server/desktop 主要源码；基线 `pnpm test`（core 84 + server 10）、`pnpm typecheck`、`pnpm build` 全绿。
+- **深度探查 + 调研飞轮**：写探针 `/tmp/kite-probe-k/probe1..5e.mjs` 走查真实调用链，登记 `K-01`～`K-09`；外部调研 R-K01（AI SDK `fullStream` error part 静默结束不抛错，官方示例需显式 `throw part.error`）与 R-K02（取消后旧任务迟到写入的 generation/ownership 校验模式）。
+- **问题证据**：`NativeRuntime.run`（`native-runtime.ts:57-92`）忽略 `fullStream` 的 `error` 事件；`probe3.mjs` 以本地 mock 401 实测修复前 `run.status='completed'`、需求 `idle`、群聊无报错。
+- **TDD**：新增 `packages/core/src/__tests__/native-runtime-errors.test.ts`（本地 `http.createServer` 返回 401 → 断言 run=failed / errorMessage 含服务端错误 / 需求 blocked / 群聊出现「执行出错」），首跑按预期失败（`expected 'completed' to be 'failed'`）；实现 `normalizeStreamError()` 并在流循环中 `part.type === 'error'` 时抛出（abort 时循环已提前 break，不误报）。
+- **改动文件**：`packages/core/src/runtime/native-runtime.ts`, `packages/core/src/__tests__/native-runtime-errors.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 85/85 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；`probe3.mjs` 输出变为 `status=blocked`、`runs=[failed: Incorrect API key provided]`、群聊出现「执行出错：Incorrect API key provided」。
+
+## K-Round 2 · [K-02] `[体验修复]` 运行收尾 controller 归属校验（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **调研依据**：R-K02（取消后旧任务迟到写入需校验代次/归属）。
+- **问题证据**：`executeBatonRun` 的 `finally` 无条件 `activeControllers.delete(lockKey)`、catch 固定写 `status: aborted ? 'idle' : 'blocked'`；探针 `probe4b.mjs` 修复前 ~100ms 时 `keys=[]`、`status=idle` 而第二个 run 仍 `running`，`interruptRun()` 返回 false；升级门控后旧 run 收尾也会把 `waiting_human` 覆盖回 `idle`。
+- **TDD**：新增 `packages/core/src/__tests__/run-ownership.test.ts`（2 例：中断后立即重跑时旧 run 迟到退场不得删除新 controller / 不得把状态写回 idle；`transitionSubtaskWithGuard` 升级后旧 run 退场不得覆盖 `waiting_human`），首跑分别失败于 `activeControllers.has(lockKey) === false` 与 `expected 'idle' to be 'waiting_human'`；实现 `ownsController()` / `canWriteRequirementStatus()`：只有当前 controller 持有者或被 `interruptAllRuns` 清空且需求仍 `running` 时才写终态，`finally` 仅在仍持有 controller 时删除条目与触发 `autoWakeNextBaton`。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/run-ownership.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 87/87 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；`probe4b.mjs` 现输出 ~100–200ms 期间 `keys=["REQ-101:actor_dev"]`、`status=running`。
+
+## K-Round 3 · [K-03] `[体验修复]` 子任务流转省略可选 `note` 崩溃（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`update_subtask` 的 `note` 为可选（`tools.ts:127`），真实模型省略该字段时 `transitionSubtaskWithGuard` → `db.updateSubtask(req, id, { status, note: undefined })`，`{...current, ...patch}` 将 `note` 覆盖为 `undefined` 后传给 sql.js，抛 `Wrong API use : tried to bind a value of an unknown type (undefined)`（`probe1.mjs` 复现），整轮运行失败且子任务状态未更新。
+- **TDD**：新增 `packages/core/src/__tests__/subtask-transition.test.ts`，先设有效 note 再调用省略 note 的流转与显式 `note: undefined`，首跑按预期抛 sql.js 绑定错误；实现：`database.ts` `updateSubtask` 对 `status / note / ownerActorId` 的 `undefined` 回退到当前值。
+- **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/subtask-transition.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 88/88 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；`probe1.mjs` 输出 `in_progress` 不再抛错。
+
+## K-Round 4 · [K-04] `[体验修复]` + 深度探查（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`checkAcItem` 回调（`orchestrator.ts:1360-1378`）调用 `createSpecVersion` 后未 `mirrorSpecToDisk`（同文件 `saveHumanSpecEdit` / `updateSpec` 都有），`probe5.mjs` 实测 DB 已 `passed` 而 `.kite/specs/<REQ>.md` 仍无 `[x]`。
+- **TDD**：新增 `packages/core/src/__tests__/spec-mirror.test.ts`（先 `saveHumanSpecEdit` 生成 todo 落盘 → 经 fake runtime 调 `callbacks.checkAcItem` → 断言磁盘出现 `- [x] **AC-1**` 与证据文本），首跑按预期失败（磁盘仍是 `- [ ] **AC-1**`）；实现：`checkAcItem` 内补 `this.mirrorSpecToDisk(workspace, spec)`。
+- **深度探查新发现**（探针 `probe6.mjs`）：`K-08` 重复 AC 编号复现（AC 清单仅剩 AC-2 时转 AC 得到 `AC-2,AC-2`）；新登记 `K-10`（跨需求 messageId 调 `resolveGate` / `submitClarificationAnswers` 被接受并改写另一需求阶段/落消息）、`K-11`（`GET /api/requirements/%E0%A4%A` 返回 500 `URI malformed`）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/spec-mirror.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 89/89 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 5 · [K-05] `[体验修复]` 显式 `@` 角色匹配边界与最长名称优先（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`sendHumanMessage` 用 `content.includes('@'+name)` 匹配；`probe5.mjs` 实测自定义角色「前端」+「前端助手」时 `@前端助手 请检查样式` 同时启动两个 run；`zhou@前端.example.com` 也误触发「前端」运行。
+- **TDD**：新增 `packages/core/src/__tests__/mention-matching.test.ts`（3 例：最长名优先并消费区间 / 排除邮箱与 ASCII 词内命中 / `sendHumanMessage` 仅唤醒被提及角色），首跑失败于同时唤醒两个 actor；实现 `relay-rules.ts` 导出 `matchMentionedActors(text, actors)`（`@` 前须为行首或非 `[a-z0-9_.]`，ASCII 名称需词尾边界，长名优先消费区间，保持原角色顺序返回），`sendHumanMessage` 改用它。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/mention-matching.test.ts`, `docs/FEATURE_MAP.md`（M-02 接口清单补 `matchMentionedActors`）, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 92/92 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 6 · [K-06] `[体验修复]` 升级全流程中断旧 run + 非法阶段交接忽略（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`upgradeToFullWorkflow`（`orchestrator.ts:709-721`）未中断在途 run；旧 run 走 `handoffBaton` 时 `canTransitionStage('clarify','verify')=false` 被夹成 `targetStage='clarify'`，但仍按请求的 `toRole='reviewer'` 切 baton 并 `autoWakeNextBaton=true`（`:1500-1512`），`probe5.mjs` 观察到 `stage=clarify baton=actor_reviewer status=running` 且链式触发新 run。
+- **TDD**：新增 `packages/core/src/__tests__/upgrade-workflow.test.ts`（2 例：lite 运行中升级后旧 run 迟到 handoff 不得改坏阶段/执棒；非法 `clarify→verify` handoff 应被忽略且不唤醒下一棒），首跑均失败于 `expected 'actor_reviewer' to be 'actor_clarifier'`；实现：`upgradeToFullWorkflow` 先 `interruptRun(requirementId)`；`handoffBaton` 在 `canTransitionStage` 不成立时写 `[交接忽略]` 日志并直接返回（不建卡、不切 baton、不唤醒）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/upgrade-workflow.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 94/94 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 7 · [K-07] `[体验修复]` + 深度探查（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`createRequirement`（`orchestrator.ts:582-631`）对 `kind==='bug'` 强制 lite，却仍用 `autoClassified.reason` 生成提示；`probe5e.mjs` 输出「已识别为『轻量直通』需求（涉及复杂能力（重构 / 状态机），自动走标准全流程）…」自相矛盾。
+- **TDD**：新增 `packages/core/src/__tests__/tier-notice.test.ts`（bug auto → 提示含「缺陷默认走轻量直通」且不含「自动走标准全流程」；显式 full → 含「手动指定为标准全流程」），首跑按预期失败；实现：按实际生效 tier（手动指定 / 缺陷默认 / 自动识别）生成 `tierReason`。
+- **深度探查新发现**（探针 `probe7.mjs`）：新登记 `K-12`（同一 `gate_card` 可先 approved 再 rejected 且审计结论矛盾；同一澄清卡重复提交产生 2 条回复并覆盖答案）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/tier-notice.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 95/95 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 8 · [K-08] `[体验修复]` AC 编号按最大数字后缀递增（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`promoteMessageToAc`（`orchestrator.ts:852-855`）与 `SpecRightPanel.addAcItem`（`:145-152`）用 `AC-${length + 1}`；`probe6.mjs` 复现：清单仅剩 `AC-2` 时转 AC 得到 `AC-2,AC-2`。
+- **TDD**：新增 `packages/core/src/__tests__/ac-id.test.ts`（纯函数 5 例 + promote 后清单为 `['AC-2','AC-3']` 且无重复），首跑按预期失败（`['AC-2','AC-2']`）；实现 `relay-rules.ts` 导出 `nextAcId(existing)` 并在 `promoteMessageToAc`、`SpecRightPanel.addAcItem` 复用。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/orchestrator.ts`, `packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`, `packages/core/src/__tests__/ac-id.test.ts`, `docs/FEATURE_MAP.md`（M-02 接口清单补 `nextAcId`）, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 97/97 + server 10/10）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：当前 shell 无法拉起 Electron 界面，`SpecRightPanel` 新增 AC 的 UI 交互仅由共享函数单测与类型/构建检查覆盖，未做肉眼走查。
+
+## K-Round 9 · [K-10] `[体验修复]` 卡片/消息归属需求校验（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`resolveGate` / `submitClarificationAnswers` / `promoteMessageToAc` / `promoteMessageToMemory` 仅按 messageId 取消息；`probe6.mjs` 实测用 REQ-101 的 `gate_card` 以 REQ-102 决议可把 REQ-102 推进到 design 并触发运行，澄清卡跨需求提交会在错误需求落消息并改掉原卡状态。
+- **TDD**：新增 `packages/core/src/__tests__/message-ownership.test.ts`（跨需求 resolveGate / submitClarificationAnswers 被拒且原需求状态与卡片未变；promoteMessageToAc / Memory 拒绝他需求消息，不生成 spec/memory/消息），首跑按预期失败（resolveGate 未拒绝）；实现：4 个入口统一校验 `msg.requirementId === requirementId`，否则抛明确错误。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/message-ownership.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 98/98 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 10 · [K-11] `[体验修复]` + 深度探查（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`packages/server/src/index.ts:118-122` `requireRequirement` 裸调 `decodeURIComponent`；`GET /api/requirements/%E0%A4%A` 返回 500 `URI malformed`（`probe6.mjs`）。
+- **TDD**：`packages/server/test/validation.test.mjs` 追加 `K-11` 用例（非法编码 → 400 且 error 含 encoding），首跑按预期失败（`500 !== 400`）；实现：捕获 `decodeURIComponent` 异常并抛 `HttpError(400, 'Malformed URL encoding in requirement id')`。
+- **深度探查记录**：核对 `Modals.tsx` 各弹窗表单状态生命周期，新登记 `K-13`（`SettingsModal` 仅在首次挂载用 `useState(settings)` 初始化、组件常驻，取消后重开/保存后仍显示旧值，与 B-03 同类）。
+- **改动文件**：`packages/server/src/index.ts`, `packages/server/test/validation.test.mjs`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 98/98 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 11 · [K-12] `[体验修复]` 已决议卡片不可重复决议/提交（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`resolveGate` / `submitClarificationAnswers` 不校验卡片终态；`probe7.mjs` 实测同一 gate card 先 approved 再 rejected 被接受（阶段 design 而卡片 decision=rejected），同一澄清卡重复提交生成 2 条回复并覆盖答案。
+- **TDD**：新增 `packages/core/src/__tests__/card-state.test.ts`（二次决议 / 二次提交均抛 `already` 错误，原决策、答案、回复条数保持不变），首跑按预期失败；实现：`resolveGate` 校验 `payload.decision === 'pending'`，`submitClarificationAnswers` 校验 `!payload.answered`。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/card-state.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 99/99 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 12 · [K-14] `[体验修复]` + 深度探查：中止后回调守卫（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`runDemoRelay` 仅在 `emitText` 逐字输出检查 abort，后续 callbacks 继续执行；`executeBatonRun` callbacks 无 abort 校验。`probe8.mjs`：lite 需求 `@研发` 运行 20ms 后 `interruptRun()` 返回 true，400ms 后 `stage=verify`、`baton=actor_reviewer`、`evidences=1`、出现 `handoff_card`，而状态为 `idle`。
+- **TDD**：新增 `packages/core/src/__tests__/abort-safety.test.ts`（demo dev 运行中暂停后 stage 仍 build / baton dev / status idle / 0 evidence / 无 handoff_card / run=interrupted），首跑按预期失败（`expected 'verify' to be 'build'`）；实现：`executeBatonRun` 内 `assertRunActive()`，在所有变更型回调（`updateSpec` / `askClarification` / `checkAcItem` / `createSubtask` / `updateSubtask` / `spawnSubagent` / `attachEvidence` / `handoffBaton`）入口校验 `controller.signal.aborted`，已中止则抛出中止错误终止运行。
+- **深度探查新发现**（`probe8.mjs`）：登记 `K-15`（`ExternalCliRuntime.run` 在已中止信号下仍 spawn 假 CLI 并完成任务，marker 文件被创建）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/abort-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 100/100 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；`probe8.mjs` I 段输出 `stage=build baton=actor_dev status=idle evidences=0` 且无 handoff_card。
+
+## K-Round 13 · [K-15] `[体验修复]` 外部 CLI Runtime 预中止信号不再 spawn（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`ExternalCliRuntime.run` 未在 spawn 前检查 `signal.aborted`，spawn 后才注册 abort 监听；`probe8.mjs` 预中止信号下假 `claude` 仍被执行（marker 创建）并 yield `done`。
+- **TDD**：新增 `packages/core/src/__tests__/external-cli-abort.test.ts`（临时 PATH 放置假 `claude` 脚本，预中止信号运行后断言 chunks 为空且 marker 不存在），首跑失败于收到 CLI 输出；实现：`run()` 开头与 spawn 前各检查 `signal.aborted`，注册监听后再补一次 `if (signal.aborted) onAbort()`。
+- **改动文件**：`packages/core/src/runtime/external-cli-runtime.ts`, `packages/core/src/__tests__/external-cli-abort.test.ts`, `BACKLOG.md`, `LOG.md`（代码与测试随 K-Round 14 提交 `2f622f2` 一并入库，因当轮误用 `git add -A`；台账在此补齐）。
+- **验证**：`pnpm test`（core 101/101 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；`probe8.mjs` J 段变为 `chunks: []`、`marker exists = false`。
+
+## K-Round 14 · [K-09] `[体验修复]` 归档项不再计入未闭环缺陷/在办负载（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`ProjectBoardView.tsx:115` `openBugsCount`、`:500` 里程碑 `blockers`、`:142` 负载 `stage !== 'done'` 均把 `archived` 算在内，与发版说明/站会（Q-19 已排除 archived）口径不一致。
+- **TDD**：新增 `packages/core/src/__tests__/backlog-metrics.test.ts`（含 archived bug / archived feature / done bug / 活跃 bug+feature 的集合，断言未闭环缺陷=1、在办负载=2），首跑按预期失败（函数不存在）；实现 `brigade-workflow.ts` 导出 `isActiveWorkItem()` / `isOpenBug()`，`ProjectBoardView` 3 处改用。
+- **改动文件**：`packages/core/src/state-machine/brigade-workflow.ts`, `packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`, `packages/core/src/__tests__/backlog-metrics.test.ts`, `docs/FEATURE_MAP.md`（M-02 接口清单补两个共享纯函数）, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 103/103 + server 11/11）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：当前 shell 无法拉起 Electron 界面，看板徽标/里程碑阻断/负载 UI 仅由共享函数单测与类型/构建检查覆盖，未做肉眼走查。
+
+## K-Round 15 · [K-13] `[体验修复]` 设置弹窗打开时同步最新 settings（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`SettingsModal`（`Modals.tsx:853-862`）用 `useState<AppSettings>(settings)` 仅首次挂载初始化，组件常驻挂载；取消后重开仍展示未保存输入，保存后父级 settings 更新也不刷新表单（与 B-03 同类）。
+- **实现**：新增 `useEffect(() => { if (open) setForm(settings); }, [open, settings])`，每次打开弹窗重置为最新已保存设置。
+- **改动文件**：`packages/desktop/src/renderer/src/components/Modals.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 103/103 + server 11/11）、`pnpm typecheck`（含 desktop）、`pnpm build` 全绿。**未做**：桌面端无自动化测试框架（GAP-05），当前 shell 无法拉起 Electron 界面，弹窗交互未做肉眼走查；改动仅为受控表单状态同步，由类型检查/构建覆盖。
+
+## K-Round 16 · [K-16] `[体验修复]` 手动改阶段/归档先中断在途运行（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`updateRequirementMeta` 不调用 `interruptRun`；`probe10.mjs` 实测运行中归档返回 `stage=archived, status=running`，450ms 后旧 run 仍挂载了 1 条证据才被写成 idle。
+- **TDD**：新增 `packages/core/src/__tests__/stage-override.test.ts`（运行中归档：返回即 `status=idle`，旧 run 收尾后 `evidences=0` 且无 handoff_card），首跑按预期失败（`expected 'running' to be 'idle'`）；实现：`updateRequirementMeta` 在 `patch.stage` 且与当前阶段不同时先 `interruptRun(requirementId)`（结合 K-14 中止守卫，旧 run 后续回调被拦截）。
+- **台账修正**：K-13 的 BACKLOG 状态补记为 `已完成`；K-15 的 LOG 记录补齐（其代码/测试随 `2f622f2` 入库）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/stage-override.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 104/104 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；`probe10.mjs` 输出 `archived idle baton null ... evidences= 0`。

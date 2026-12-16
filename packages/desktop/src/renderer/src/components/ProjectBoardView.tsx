@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import {
   focusGroupOf,
+  isActiveWorkItem,
+  isOpenBug,
   STAGE_LABELS,
   STAGE_ORDER,
   type FocusGroupKey,
@@ -112,7 +114,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
 
   const totalCount = scoped.length;
   const doneCount = scoped.filter((r) => r.stage === 'done').length;
-  const openBugsCount = scoped.filter((r) => r.kind === 'bug' && r.stage !== 'done').length;
+  const openBugsCount = scoped.filter(isOpenBug).length;
   const progressPct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
 
   const visibleMilestones = useMemo(
@@ -139,7 +141,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
   const workload = useMemo(() => {
     const roleActors = actors.filter((a) => a.id !== 'actor_human_local');
     return roleActors.map((a) => {
-      const assigned = scoped.filter((r) => r.batonActorId === a.id && r.stage !== 'done');
+      const assigned = scoped.filter((r) => r.batonActorId === a.id && isActiveWorkItem(r));
       return { actor: a, count: assigned.length, items: assigned };
     });
   }, [actors, scoped]);
@@ -497,7 +499,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                 {visibleMilestones.map((ms) => {
                   const items = requirements.filter((r) => r.milestoneId === ms.id);
                   const done = items.filter((r) => r.stage === 'done').length;
-                  const blockers = items.filter((r) => r.kind === 'bug' && r.stage !== 'done').length;
+                  const blockers = items.filter(isOpenBug).length;
                   const pct = items.length > 0 ? Math.round((done / items.length) * 100) : 0;
                   return (
                     <div

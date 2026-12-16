@@ -116,6 +116,7 @@ export class ExternalCliRuntime implements AgentRuntime {
     _callbacks: RuntimeToolCallbacks,
     signal: AbortSignal
   ): AsyncGenerator<InternalRuntimeChunk> {
+    if (signal.aborted) return;
     const bin = this.type === 'claude_code' ? 'claude' : 'codex';
     const resolved = await whichBinary(bin);
     if (!resolved) {
@@ -139,6 +140,7 @@ export class ExternalCliRuntime implements AgentRuntime {
       isGitRepo: await isGitRepo(workingDir),
     });
 
+    if (signal.aborted) return;
     const child = spawn(resolved, args, {
       cwd: workingDir,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -149,6 +151,7 @@ export class ExternalCliRuntime implements AgentRuntime {
       child.kill('SIGTERM');
     };
     signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
 
     const queue: string[] = [];
     let ended = false;

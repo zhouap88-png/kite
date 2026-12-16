@@ -14,6 +14,16 @@ import type {
 const SUBAGENT_READ_TOOLS = ['list_dir', 'read_file', 'grep_search', 'git_diff'];
 const SUBAGENT_WRITE_TOOLS = ['edit_file', 'write_file', 'run_command'];
 
+function normalizeStreamError(error: unknown): Error {
+  if (error instanceof Error) return error;
+  if (typeof error === 'string' && error.trim()) return new Error(error);
+  if (error && typeof error === 'object') {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return new Error(message);
+  }
+  return new Error('模型服务返回错误');
+}
+
 // A subagent may only inherit write/shell tools its parent role was already granted.
 export function resolveSubagentTools(parentAllowed: string[], readOnly: boolean): string[] {
   if (readOnly) return [...SUBAGENT_READ_TOOLS];
@@ -63,11 +73,15 @@ export class NativeRuntime implements AgentRuntime {
         toolName?: string;
         args?: unknown;
         result?: unknown;
+        error?: unknown;
         usage?: { promptTokens?: number; completionTokens?: number };
       };
 
       if (part.type === 'text-delta' && part.textDelta) {
         yield { type: 'text_delta', text: part.textDelta };
+      } else if (part.type === 'error') {
+        // fullStream reports provider/network failures as an `error` part instead of throwing.
+        throw normalizeStreamError(part.error);
       } else if (part.type === 'tool-call' && part.toolCallId && part.toolName) {
         yield {
           type: 'tool_call',

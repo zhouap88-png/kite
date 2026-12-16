@@ -50,3 +50,14 @@ test('Q-06 maps client mistakes to 4xx instead of leaking 500s', async () => {
     await hub.close();
   }
 });
+
+test('K-11 malformed percent-encoding in requirement routes maps to 400', async () => {
+  const hub = await createKiteSyncServer({ dbPath: null, port: 0 });
+  try {
+    const res = await fetch(`http://127.0.0.1:${hub.port}/api/requirements/%E0%A4%A`);
+    assert.equal(res.status, 400);
+    assert.match((await res.json()).error, /encoding/i);
+  } finally {
+    await hub.close();
+  }
+});

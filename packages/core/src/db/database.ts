@@ -771,6 +771,9 @@ export class RelayDatabase {
     const next: Subtask = {
       ...current,
       ...patch,
+      status: patch.status ?? current.status,
+      note: patch.note ?? current.note,
+      ownerActorId: patch.ownerActorId === undefined ? current.ownerActorId : patch.ownerActorId,
       reviewRounds: nextRounds,
       updatedAt: Date.now(),
     };

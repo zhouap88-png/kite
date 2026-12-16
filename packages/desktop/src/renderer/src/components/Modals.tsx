@@ -859,6 +859,10 @@ export const SettingsModal: React.FC<{
   const [form, setForm] = useState<AppSettings>(settings);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (open) setForm(settings);
+  }, [open, settings]);
+
   if (!open) return null;
 
   const handleSave = async (e: React.FormEvent) => {

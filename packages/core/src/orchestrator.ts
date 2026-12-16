@@ -13,6 +13,8 @@ import {
   auditAcEvidenceReadiness,
   canTransitionStage,
   classifyRequirementIntent,
+  matchMentionedActors,
+  nextAcId,
   parseMentionedRole,
   requiresHumanGate,
   STAGE_DEFAULT_ROLE,
@@ -581,12 +583,17 @@ export class RelayOrchestrator {
   }): Promise<Requirement> {
     const kind: WorkItemKind = input.kind ?? 'feature';
     const autoClassified = classifyRequirementIntent(input.title, input.initialPrompt ?? '');
-    const resolvedTier: WorkflowTier =
-      input.workflowTier && input.workflowTier !== 'auto'
-        ? input.workflowTier
-        : kind === 'bug'
-          ? 'lite'
-          : autoClassified.tier;
+    const explicitTier = Boolean(input.workflowTier && input.workflowTier !== 'auto');
+    const resolvedTier: WorkflowTier = explicitTier
+      ? (input.workflowTier as WorkflowTier)
+      : kind === 'bug'
+        ? 'lite'
+        : autoClassified.tier;
+    const tierReason = explicitTier
+      ? `手动指定为${resolvedTier === 'lite' ? '轻量直通' : '标准全流程'}`
+      : kind === 'bug'
+        ? '缺陷默认走轻量直通'
+        : autoClassified.reason;
 
     let req = this.db.createRequirement({
       workspaceId: input.workspaceId,
@@ -625,8 +632,8 @@ export class RelayOrchestrator {
       msgType: 'text',
       content:
         resolvedTier === 'lite'
-          ? `已识别为「轻量直通」需求（${autoClassified.reason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
-          : `已进入「标准全流程」（${autoClassified.reason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
+          ? `已识别为「轻量直通」需求（${tierReason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
+          : `已进入「标准全流程」（${tierReason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
       syncToIm: false,
     });
     this.emit({ type: 'message_created', requirementId: req.id, message: tierMsg });
@@ -709,6 +716,7 @@ export class RelayOrchestrator {
   upgradeToFullWorkflow(requirementId: string): Requirement {
     const req = this.db.getRequirement(requirementId);
     if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    this.interruptRun(requirementId);
     const updated = this.db.updateRequirement(requirementId, {
       workflowTier: 'full',
       stage: 'clarify',
@@ -807,6 +815,11 @@ export class RelayOrchestrator {
       stage: RequirementStage;
     }>
   ): Promise<Requirement> {
+    const current = this.db.getRequirement(requirementId);
+    if (!current) throw new Error(`Requirement not found: ${requirementId}`);
+    if (patch.stage && patch.stage !== current.stage) {
+      this.interruptRun(requirementId);
+    }
     let updated = this.db.updateRequirement(requirementId, patch);
     if (patch.stage) {
       const defaultRole = STAGE_DEFAULT_ROLE[patch.stage];
@@ -847,10 +860,13 @@ export class RelayOrchestrator {
     if (!req) throw new Error(`Requirement not found: ${requirementId}`);
     const msg = this.db.getMessage(messageId);
     if (!msg) throw new Error(`Message not found: ${messageId}`);
+    if (msg.requirementId !== requirementId) {
+      throw new Error(`Message does not belong to requirement ${requirementId}: ${messageId}`);
+    }
     const latest = this.db.getLatestSpec(requirementId);
     const existingAc = latest?.acChecklist ?? [];
     const nextAc: AcItem = {
-      id: `AC-${existingAc.length + 1}`,
+      id: nextAcId(existingAc),
       text: msg.content.replace(/\s+/g, ' ').trim().slice(0, 180),
       status: 'todo',
     };
@@ -870,6 +886,9 @@ export class RelayOrchestrator {
     if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
     const msg = this.db.getMessage(messageId);
     if (!msg) throw new Error(`Message not found: ${messageId}`);
+    if (msg.requirementId !== requirementId) {
+      throw new Error(`Message does not belong to requirement ${requirementId}: ${messageId}`);
+    }
     const author = this.db.getActor(msg.actorId)?.name ?? '团队成员';
     const memPath = appendProjectMemory(ws.repoPath, {
       title: `${req.id} ${req.title}`,
@@ -972,9 +991,7 @@ export class RelayOrchestrator {
     const allRoleActors = this.db
       .listActors()
       .filter((a) => a.id !== 'actor_human_local');
-    const matchedActors = allRoleActors.filter((a) =>
-      input.content.toLowerCase().includes(`@${a.name.replace(/^@/, '').toLowerCase()}`)
-    );
+    const matchedActors = matchMentionedActors(input.content, allRoleActors);
 
     if (matchedActors.length > 0) {
       const primary = matchedActors[0];
@@ -1047,8 +1064,14 @@ export class RelayOrchestrator {
     if (!msg || msg.msgType !== 'clarification_card' || !msg.payload) {
       throw new Error('Clarification card not found');
     }
+    if (msg.requirementId !== input.requirementId) {
+      throw new Error('Clarification card does not belong to this requirement');
+    }
 
     const payload = msg.payload as ClarificationCardPayload;
+    if (payload.answered) {
+      throw new Error('Clarification card already answered');
+    }
     const updatedQuestions = payload.questions.map((q) => ({
       ...q,
       answer: input.answers[q.id] ?? q.answer ?? '',
@@ -1117,8 +1140,14 @@ export class RelayOrchestrator {
     if (!msg || msg.msgType !== 'gate_card' || !msg.payload) {
       throw new Error('Gate card not found');
     }
+    if (msg.requirementId !== input.requirementId) {
+      throw new Error('Gate card does not belong to this requirement');
+    }
 
     const payload = msg.payload as GateCardPayload;
+    if (payload.decision !== 'pending') {
+      throw new Error(`Gate card already resolved: ${payload.decision}`);
+    }
     const updatedPayload: GateCardPayload = {
       ...payload,
       decision: input.decision,
@@ -1260,6 +1289,16 @@ export class RelayOrchestrator {
     const controller = new AbortController();
     this.activeControllers.set(lockKey, controller);
 
+    // A stale run (interrupted/replaced) must not clobber the state owned by a newer run or human gate.
+    const ownsController = () => this.activeControllers.get(lockKey) === controller;
+    const canWriteRequirementStatus = () => {
+      if (ownsController()) return true;
+      const hasActiveRun = Array.from(this.activeControllers.keys()).some((k) =>
+        k.startsWith(`${requirementId}:`)
+      );
+      return !hasActiveRun && this.db.getRequirement(requirementId)?.status === 'running';
+    };
+
     const runningReq = this.db.updateRequirement(requirementId, { status: 'running' });
     this.emit({ type: 'requirement_updated', requirement: runningReq });
 
@@ -1306,12 +1345,17 @@ export class RelayOrchestrator {
     let waitingHuman = false;
     let autoWakeNextBaton = false;
 
+    const assertRunActive = () => {
+      if (controller.signal.aborted) throw new Error('运行已被中止');
+    };
+
     const callbacks: RuntimeToolCallbacks = {
       updateSpec: async (input: {
         contentMd: string;
         acChecklist: AcItem[];
         changeSummary: string;
       }) => {
+        assertRunActive();
         const spec = this.db.createSpecVersion({
           requirementId,
           contentMd: input.contentMd,
@@ -1339,6 +1383,7 @@ export class RelayOrchestrator {
       },
 
       askClarification: async (input: { title: string; questions: ClarificationQuestion[] }) => {
+        assertRunActive();
         waitingHuman = true;
         const cardPayload: ClarificationCardPayload = {
           title: input.title,
@@ -1358,6 +1403,7 @@ export class RelayOrchestrator {
       },
 
       checkAcItem: async (input: { acId: string; status: AcStatus; evidence: string }) => {
+        assertRunActive();
         const latest = this.db.getLatestSpec(requirementId);
         if (!latest) return null;
         const updatedAc = latest.acChecklist.map((item) =>
@@ -1373,6 +1419,7 @@ export class RelayOrchestrator {
           changeSummary: `更新 ${input.acId} 状态为 ${input.status}`,
           isLocked: latest.isLocked,
         });
+        this.mirrorSpecToDisk(workspace, spec);
         this.emit({ type: 'spec_updated', requirementId, spec });
         return spec;
       },
@@ -1384,6 +1431,7 @@ export class RelayOrchestrator {
         ownerRole?: RoleKey;
         acIds?: string[];
       }) => {
+        assertRunActive();
         const ownerActor = input.ownerRole ? this.db.getActorByRole(input.ownerRole) : actor;
         return this.db.createSubtask({
           requirementId,
@@ -1400,6 +1448,7 @@ export class RelayOrchestrator {
         status: SubtaskStatus;
         note?: string;
       }) => {
+        assertRunActive();
         const res = this.transitionSubtaskWithGuard(
           requirementId,
           input.subtaskId,
@@ -1414,6 +1463,7 @@ export class RelayOrchestrator {
       },
 
       spawnSubagent: async (input: { roleName: string; task: string; readOnly?: boolean }) => {
+        assertRunActive();
         const nativeRt = this.runtimes.get('native') as NativeRuntime;
         this.db.appendWorkflowLog(
           requirementId,
@@ -1435,6 +1485,7 @@ export class RelayOrchestrator {
         title: string;
         content: string;
       }) => {
+        assertRunActive();
         return this.db.createEvidence({
           requirementId,
           acId: input.acId,
@@ -1452,10 +1503,17 @@ export class RelayOrchestrator {
         artifacts: string[];
         openRisks: string[];
       }) => {
+        assertRunActive();
         const currentReq = this.db.getRequirement(requirementId)!;
-        const targetStage = canTransitionStage(currentReq.stage, input.toStage)
-          ? input.toStage
-          : currentReq.stage;
+        if (!canTransitionStage(currentReq.stage, input.toStage)) {
+          this.db.appendWorkflowLog(
+            requirementId,
+            '[交接忽略]',
+            `${actor.name} 请求交棒至 ${STAGE_LABELS[input.toStage]}（${input.toRole}），当前阶段「${STAGE_LABELS[currentReq.stage]}」不允许该流转`
+          );
+          return;
+        }
+        const targetStage = input.toStage;
 
         const handoffPayload: HandoffCardPayload = {
           fromRole: actor.name,
@@ -1594,8 +1652,10 @@ export class RelayOrchestrator {
       this.emit({ type: 'run_finished', run: finishedRun });
 
       const nextReqStatus = waitingHuman ? 'waiting_human' : 'idle';
-      const updatedReq = this.db.updateRequirement(requirementId, { status: nextReqStatus });
-      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      if (canWriteRequirementStatus()) {
+        const updatedReq = this.db.updateRequirement(requirementId, { status: nextReqStatus });
+        this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      }
 
       return finishedRun;
     } catch (err) {
@@ -1619,14 +1679,19 @@ export class RelayOrchestrator {
         this.emit({ type: 'message_created', requirementId, message: errMsg });
       }
 
-      const updatedReq = this.db.updateRequirement(requirementId, {
-        status: controller.signal.aborted ? 'idle' : 'blocked',
-      });
-      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      if (canWriteRequirementStatus()) {
+        const updatedReq = this.db.updateRequirement(requirementId, {
+          status: controller.signal.aborted ? 'idle' : 'blocked',
+        });
+        this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      }
       return failedRun;
     } finally {
-      this.activeControllers.delete(lockKey);
-      if (autoWakeNextBaton && !controller.signal.aborted) {
+      const stillOwner = ownsController();
+      if (stillOwner) {
+        this.activeControllers.delete(lockKey);
+      }
+      if (autoWakeNextBaton && stillOwner && !controller.signal.aborted) {
         void this.triggerBatonRun(requirementId);
       }
     }
