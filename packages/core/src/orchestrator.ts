@@ -20,6 +20,7 @@ import {
 } from './state-machine/relay-rules.js';
 import { appendProjectMemory, listProjectMemoryHeaders } from './runtime/skills-memory.js';
 import { createBoundedRunText } from './runtime/run-text-buffer.js';
+import { boundToolResult } from './runtime/tool-result-bound.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
 import type {
   AcItem,
@@ -1538,6 +1539,9 @@ export class RelayOrchestrator {
             args: chunk.args,
           });
         } else if (chunk.type === 'tool_result') {
+          // Individual tools cap their own output; this is the generic guard so a new tool or a
+          // third-party runtime cannot write a multi-megabyte row or broadcast one huge event.
+          const boundedResult = boundToolResult(chunk.result);
           this.emit({
             type: 'tool_result',
             requirementId,
@@ -1545,14 +1549,14 @@ export class RelayOrchestrator {
             actorId: actor.id,
             callId: chunk.callId,
             toolName: chunk.toolName,
-            result: chunk.result,
+            result: boundedResult,
             isError: chunk.isError,
           });
           const tracePayload: ToolTracePayload = {
             callId: chunk.callId,
             toolName: chunk.toolName,
             args: {},
-            result: chunk.result,
+            result: boundedResult,
             isError: chunk.isError,
           };
           const traceMsg = this.db.createMessage({

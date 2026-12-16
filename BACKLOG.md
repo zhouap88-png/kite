@@ -190,9 +190,11 @@
   - **实现**：`read_file` 加三重上限并导出常量 —— `MAX_READ_FILE_LINES = 2000`（与 Claude Code Read 对齐）、`MAX_READ_FILE_LINE_CHARS = 2000`（超长单行截断并标注 `…(单行超长已截断)`）、`MAX_READ_FILE_CHARS = 100000`（总预算，刻意放宽到能容纳一次合法的「整读 2000 行源码」，2000 × ~40 字符）。返回体新增 `startLine / endLine / truncated / nextStartLine / note?`，超限时给出可续读行号让模型分页；`endLine` 的历史「不含」切片语义**未改动**（测试中显式锁定为 11 行而非 10 行）。
   - **验证**：`pnpm test`（core **131/131** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；新测试首跑 6/6 失败（`truncated` 为 `undefined`、单行返回 1,000,000 字符）。探针 `p16.mjs` 复跑：显式大区间 `29088889 → 101413` 字符（约 287 倍），**默认 300 行调用保持 `chars=20889` 不变**。
 
-- [ ] **[W-12] `[体验修复]` `tool_result` 落库与广播没有通用体积兜底，上限只靠逐个工具自律** — `待处理`
-  - **证据**（探针 `/tmp/wb-probe/p17.mjs`，向真实 `executeBatonRun` 注入一个 yield 28 MB `tool_result` 的假 runtime）：落库 `tool_trace msg_... payload_json=28.0 MB`，进程 `heapUsed` 94.3 MB。W-11 修的是 `read_file` 这一个工具；`orchestrator.ts` 对任何 `chunk.result` 都不设防，因此新增工具或第三方 runtime 仍可写入巨型行并广播巨型 SSE 事件。
-  - **预期改动**：在 `executeBatonRun` 的 `tool_result` 分支对 `result` 落库与广播体积设统一上限（超出截断并注明，保留 tool-call/tool-result 配对），需补单测（<60 行）。
+- [x] **[W-12] `[体验修复]` `tool_result` 落库与广播没有通用体积兜底，上限只靠逐个工具自律** — `已完成`
+  - **证据**（探针 `/tmp/wb-probe/p17.mjs`，向真实 `executeBatonRun` 注入一个 yield 28 MB `tool_result` 的假 runtime）：落库 `tool_trace msg_... payload_json=28.0 MB`，进程 `heapUsed` 94.3 MB。W-11 修的是 `read_file` 这一个工具；`orchestrator.ts` 对任何 `chunk.result` 都不设防，因此新增工具或第三方 runtime 仍可写入巨型行并广播巨型 SSE 事件。渲染侧 `MessageCards.tsx` 的 `ToolTracePill` 会 `JSON.stringify(payload?.result ?? payload, null, 2)` 整块塞进 `<pre>`。
+  - **实现**：新增 `packages/core/src/runtime/tool-result-bound.ts` —— `boundToolResult(result, maxChars = MAX_TOOL_RESULT_CHARS = 200000)`。先 `JSON.stringify` 测长（上限刻意高于最大的合法工具输出 `read_file` 的 10 万字符）；超限则替换为 `{ __truncated, originalChars, note, preview }`，`preview` 保留序列化文本的开头与结尾并注明省略字数；**若 stub 序列化后不比原文小则原样返回**（标记比被标记的东西还大毫无意义）；**不可序列化的结果（循环引用）不再抛出**，改为返回 `__unserializable` stub。`executeBatonRun` 的 `tool_result` 分支对 **SSE 事件与 `tool_trace` 落库**同时使用该有界值，tool-call / tool-result 配对关系不变。
+  - **验证**：`pnpm test`（core **136/136** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；新测试首跑因模块不存在而失败。探针 `p17.mjs` 复跑：`payload_json` 由 **28.0 MB → 0.2 MB**；`p16.mjs` 复跑确认 W-11 行为未回归（默认调用仍 `chars=20889`）。
+  - **如实记录**：`heapUsed` 仅由 94.3 MB 降到 69.1 MB —— 兜底只能约束**落库与广播**，运行时自己已经构造出的 28 MB 字符串仍在堆里，因此不宣称「运行期内存有界」。
 
 - [x] **[W-06] `[体验修复]` `git worktree remove --force` 可跨需求删除他人未提交工作** — `已完成`
   - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针 `p1.mjs` 显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令 "deletes a worktree with its uncommitted changes"。Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 在 req-1 的工作区里可删掉 req-2 正在进行的工作。

@@ -90,9 +90,10 @@
 ### M-03 · 需求编排中枢与活文档引擎 (`Core · Relay Orchestrator & Living Spec`)
 - **职责**：作为核心应用服务层，协调需求创建（含历史经验主动召回）、人机混编群消息路由（真人被 `@` 触发在/离线检测与通知，多 AI 角色支持并行执棒）、澄清卡片回答与 `[暂定` 待决项自动写入 Living Spec、群消息一键转 AC / 经验账本、Living Spec 双向镜像落盘 `.kite/specs/<REQ>.md`、子任务评审 ≥ 3 轮自动升级人工门控、线上缺陷修复前滚（`父需求/Dn`）、发版说明与每日站会摘要生成、在途运行跟踪及崩溃遗留 `running` 状态自动恢复。
 - **入口文件**：`packages/core/src/orchestrator.ts`
-- **关键文件**：`packages/core/src/orchestrator.ts`、`packages/core/src/runtime/run-text-buffer.ts`
+- **关键文件**：`packages/core/src/orchestrator.ts`、`packages/core/src/runtime/run-text-buffer.ts`、`packages/core/src/runtime/tool-result-bound.ts`
 - **对外接口**：`RelayOrchestrator` 类（核心方法：`createRequirement`、`sendHumanMessage`、`submitClarificationAnswers`、`resolveGate`、`saveHumanSpecEdit`、`promoteMessageToAc`、`promoteMessageToMemory`、`transitionSubtaskWithGuard`、`createFixForwardBug`、`generateReleaseNotes`、`generateStandupSummary`、`buildDeliveryReportMarkdown`、`interruptRun`、`interruptAllRunsAndWait`、`onEvent`）。
 - **运行输出落库语义**：`executeBatonRun` 不再用字符串累加整场运行的 `text_delta`，改用 `createBoundedRunText(maxChars = MAX_PERSISTED_RUN_TEXT_CHARS = 20000)`（`runtime/run-text-buffer.ts`）：内存中只保留开头 `ceil(max/2)` 与结尾 `floor(max/2)` 字符，超出部分计入 `elidedChars`，落库时在中间插入一行「共输出 N 字符，已省略中间 M 字符」的说明；SSE `text_delta` 事件仍按原始分片全量广播，不受影响。
+- **工具结果落库语义**：`tool_result` 分支对 SSE 事件与 `tool_trace` 落库统一使用 `boundToolResult(result, maxChars = MAX_TOOL_RESULT_CHARS = 200000)`（`runtime/tool-result-bound.ts`）：超限替换为 `{ __truncated, originalChars, note, preview }`（保留序列化文本的开头与结尾），stub 不比原文小时原样返回，不可序列化的结果返回 `__unserializable` stub 而不再抛错；tool-call / tool-result 配对不变。
 - **依赖**：`M-01`、`M-02`、`M-04`、`M-05`、`M-07`。
 - **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`lifecycle.test.ts`、`release-notes.test.ts`、`run-text-buffer.test.ts` 覆盖）。
 - **已知缺口**：
@@ -133,7 +134,7 @@
 - **工具返回体积契约**：`read_file` 返回 `{ filePath, totalLines, startLine, endLine, content, truncated, nextStartLine, note? }`，受三重上限约束 —— `MAX_READ_FILE_LINES = 2000`（与 Claude Code Read 对齐）、`MAX_READ_FILE_LINE_CHARS = 2000`（超长单行截断并标注）、`MAX_READ_FILE_CHARS = 100000`（总预算）。超限时 `truncated: true` 且 `nextStartLine` 给出可续读的行号，模型据此分页；`endLine` 保持历史「不含」的切片语义未改。其余工具各自设限（`run_command` stdout 8000 / stderr 4000、`git_diff` 12000、`list_dir` 100 条、`grep_search` 40 条 × 160 字符）。
 - **依赖**：`ai`、`zod`、`M-04`、`M-07`、Node `node:fs` / `node:child_process`。
 - **状态**：`稳定`（由 `sandbox-safety.test.ts` 25 项红队绕过回归用例 + `read-file-bounds.test.ts` 7 项体积边界用例覆盖）。
-- **已知缺口**：`tool_result` 落库 / 广播在 `M-03` 侧没有通用体积兜底 —— 单个工具的返回体上限是逐个工具自律保证的，新增工具或第三方 runtime 仍可写入巨型 `tool_trace` 行（**W-12**，探针 `p17.mjs` 实测 28 MB）。
+- **已知缺口**：`tool_result` 的通用体积兜底已在 `M-03` 侧补齐（`boundToolResult`），但它只能约束**落库与广播**——运行时自己构造出的超大字符串仍在堆里，运行期内存仍可能瞬时膨胀（探针 `p17.mjs`：`heapUsed` 94.3 → 69.1 MB）。
 
 ---
 

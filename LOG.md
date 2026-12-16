@@ -287,6 +287,15 @@
 - **验证**：`pnpm test`（core **131/131** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；探针 `p16.mjs` 复跑：显式大区间 `29088889 → 101413` 字符（约 287 倍）。
 - **本轮新登记**：`W-12` —— 探针 `p17.mjs`（假 runtime yield 28 MB `tool_result`）实测仍可落库 `payload_json=28.0 MB`、`heapUsed` 94.3 MB，即 orchestrator 侧没有通用兜底、体积上限只靠逐个工具自律。
 
+## W-Round 10 · [W-12] `[体验修复]` `tool_result` 落库与广播的通用体积兜底（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **选题依据**：W-Round 9 修的是 `read_file` 一个工具，但 `p17.mjs` 证明 orchestrator 侧对任何 `chunk.result` 都不设防——上限只靠逐个工具自律，新增工具或第三方 runtime 即可绕过。
+- **TDD**：新增 `packages/core/src/__tests__/tool-result-bound.test.ts`（4 个纯函数用例 + 1 个走真实 `executeBatonRun` 的集成用例），首跑因 `../runtime/tool-result-bound.js` 不存在而失败。
+- **实现**：新增 `packages/core/src/runtime/tool-result-bound.ts` —— `boundToolResult(result, maxChars = MAX_TOOL_RESULT_CHARS = 200000)`。先 `JSON.stringify` 测长（上限刻意高于最大的合法工具输出 `read_file` 的 10 万字符）；超限替换为 `{ __truncated, originalChars, note, preview }`，`preview` 保留序列化文本的开头与结尾并注明省略字数。三条刻意约束：① **stub 序列化后不比原文小则原样返回**（标记比被标记的东西还大毫无意义）；② **不可序列化的结果（循环引用）不再抛出**，改为 `__unserializable` stub——旧实现里这类结果会让 `createMessage` 抛错并把整场运行判为失败；③ tool-call / tool-result 配对不变，只改内容。`executeBatonRun` 对 **SSE 事件与 `tool_trace` 落库**同时使用该有界值。
+- **改动文件**：`packages/core/src/runtime/tool-result-bound.ts`（新增 45 行）、`packages/core/src/orchestrator.ts`（+5/-2）、`packages/core/src/__tests__/tool-result-bound.test.ts`（新增）、`docs/FEATURE_MAP.md`（M-03 记录工具结果落库语义、M-06 已知缺口改写）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **136/136** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；探针 `p17.mjs` 复跑：`payload_json` **28.0 MB → 0.2 MB**；`p16.mjs` 复跑确认 W-11 未回归（默认调用仍 `chars=20889`、显式大区间仍 `101413`）。
+- **如实记录**：`heapUsed` 仅由 94.3 MB 降到 69.1 MB —— 兜底只能约束落库与广播，运行时自己已构造出的 28 MB 字符串仍在堆里，**不宣称运行期内存有界**。
+
 
 
 
