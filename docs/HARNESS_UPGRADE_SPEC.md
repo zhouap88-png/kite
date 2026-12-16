@@ -1,0 +1,137 @@
+# Kite Harness 能力升级 Spec（一期）
+
+- 日期：2026-12-16
+- 分支：`iter/harness-phase1`（基于 `iter/agent-kite-20261216@4921a4c`）
+- 背景：Harness 对标调研（Qoder / WorkBuddy / Claude Code / Codex / OpenCode）结论表明，Kite 的差异化优势在「需求一等公民 + 人机接力 + Living Spec/AC 证据审计 + 人审门控」，但运行时底座存在三个 P0 级缺口：MCP 只探测不连接、Skills 只是全文拼 Prompt、子智能体只有演示级隔离。
+- 本期目标：补齐运行时扩展底座的三件套——**真实 MCP 工具接入**、**SKILL.md 渐进披露**、**自定义子智能体配置**，并保持零新增依赖、本地优先、角色权限不越权。
+
+---
+
+## 一、范围与不做什么
+
+### 本期范围（In Scope）
+
+| 任务 | 能力 | 对标依据 |
+| :--- | :--- | :--- |
+| **H1-1** | **MCP 真实客户端**：stdio + HTTP 两种传输；连接工作区 `.kite/mcp.json` / `.mcp.json` 配置的 MCP Server，发现并注册工具到 Agent 运行期；按角色白名单过滤；运行结束关闭连接 | Qoder Connectors / Claude Code MCP / Codex MCP / OpenCode MCP（含 v2 Code Mode）；GAP-03 |
+| **H1-2** | **Skills 规范化与渐进披露**：兼容 `<dir>/SKILL.md` 目录与扁平 `.md`；解析 frontmatter（name/description）；支持 `.kite/skills` / `.claude/skills` / `.agents/skills` 三个目录；系统提示词只注入技能索引，新增只读工具 `read_skill` 按需读取正文与资源文件 | Claude Code / Codex / Qoder / OpenCode 的 Skills 机制 |
+| **H1-3** | **自定义子智能体（Custom Agents）**：`.kite/agents/*.md`（兼容 `.claude/agents/*.md`）定义名称/描述/允许工具/系统提示词；`spawn_subagent` 按名称解析配置；工具 = 父角色工具 ∩ 预设子智能体工具 ∩ 配置文件工具，永不越权；系统提示词注入可用专家目录 | Qoder Subagent / Claude Code Subagents / Codex `/agents` / OpenCode 自定义 Agent |
+
+### 本期不做（Out of Scope，后续波次）
+
+- Hooks 生命周期脚本、Plugins 打包分发、Agent/Skill 市场。
+- allow / ask / deny 细粒度权限引擎与人工审批卡、OS 级沙箱（Seatbelt/Landlock/容器）、密钥迁移 Keychain。
+- 桌面端接入 Sync Server / Runner 派发 / 飞书桥接、CLI/headless、后台任务队列、定时/事件触发、浏览器自动化、Repo Wiki、成本计价看板、企业 SSO/审计。
+- 不新增第三方依赖（MCP 客户端与 frontmatter 解析均用 Node 标准库实现）。
+
+---
+
+## 二、接口与行为契约
+
+### H1-1 MCP 客户端
+
+**配置读取（`packages/core/src/runtime/skills-memory.ts`）**
+
+- 保留既有 `loadWorkspaceMcpServers(repoRoot)` 返回脱敏信息（仅 `envKeys`，绝不含 env 值）。
+- 新增 `loadWorkspaceMcpConfigs(repoRoot): McpServerConfig[]`：在脱敏信息之外附带 `env?: Record<string, string>`（值强制字符串）与 `headers?: Record<string, string>` 供运行期连接使用；**该函数返回值不得进入 System Prompt**。
+- 读取优先级：`.kite/mcp.json` > `.mcp.json`，同名 server 以先读为准；最多 16 个；畸形 JSON 忽略。
+
+**传输（新增 `packages/core/src/runtime/mcp-client.ts`）**
+
+- JSON-RPC 2.0；`initialize`（`protocolVersion: '2024-11-05'`、`clientInfo: { name: 'kite', version: '0.1.0' }`）→ `notifications/initialized` → `tools/list` / `tools/call`。
+- `stdio`：`child_process.spawn(command, args, { env: { ...process.env, ...config.env } })`；stdout 按行解析 JSON-RPC 消息（忽略非 JSON 行）；请求超时（默认 15s）与 `close()` 清理子进程并 reject 所有 pending；进程退出时 reject pending。
+- `http`：向 `url` POST JSON-RPC（`Content-Type: application/json`、`Accept: application/json, text/event-stream`、自定义 `headers`）；记录响应头 `mcp-session-id` 并在后续请求携带；响应为 `text/event-stream` 时按 SSE `data:` 行解析匹配 id 的 JSON-RPC 响应；通知请求不等待结果（202/204 可接受）。
+- 导出 `McpClient` 接口、`McpStdioClient`、`McpHttpClient`、`buildMcpRuntimeTools(ctx)`：
+  - 每个 server 独立 try/catch，连接/列工具失败只跳过该 server，不阻塞本轮运行。
+  - 工具命名：`mcp__<server>__<tool>`（非 `[A-Za-z0-9_-]` 字符替换为 `_`）。
+  - 工具描述 = `[MCP:server] ` + 远端 description；参数 schema 使用 AI SDK `jsonSchema(inputSchema)`，缺省为空对象 schema。
+  - 调用结果序列化：提取 `content[].text` 拼接（无 text 则 JSON 序列化整体结果），截断至 8000 字符；`isError: true` 时在返回值中透出 `ok:false` 与错误文本。
+  - 角色白名单：`actor.allowedTools` 含 `mcp`（全部）、`mcp:*`、`mcp:<server>`、`mcp:<server>:*`、`mcp__<server>`、`mcp__<server>__*` 或精确 `mcp__<server>__<tool>` 才暴露该工具；未授权工具不注册。
+- **运行期接入（`native-runtime.ts`）**：
+  - `NativeRuntime.run` 在真实 Provider 分支构建工具后合并 `mcp.tools`，流结束/出错/中止均在 `finally` 调用 `mcp.close()`；Demo 模式不连接 MCP（保持零 Key 演示与现有测试不拉起子进程）。（本 spec 实现为真实 Provider 分支；`runIsolatedSubagent` 同样按子智能体白名单接入并在结束时关闭。）
+  - `resolveSubagentTools(parentAllowed, readOnly)` 保留既有行为，并透传父角色以 `mcp` 开头的授权条目（父未授权的 MCP 能力子智能体不会获得）。
+- **角色与 UI**：
+  - `DEFAULT_AGENT_ACTORS`（产品经理/架构师/研发/评审）`allowedTools` 增加 `'mcp'`（工作区配置可信时零配置可用）。
+  - `Modals.tsx` 角色能力选项增加 `{ key: 'mcp', label: '外部 MCP 工具' }`。
+  - 不做旧数据库批量迁移（避免覆盖自定义角色）；老库可在「自定义角色」中勾选启用。
+
+### H1-2 Skills 规范化与渐进披露
+
+**加载器（`skills-memory.ts`）**
+
+- 扫描目录：`.kite/skills` → `.claude/skills` → `.agents/skills`（同名先到先得，最多 8 个）。
+- 支持两种布局：扁平 `foo.md`；目录 `foo/SKILL.md`（`foo/` 为资源目录）。
+- `LoadedSkill` 扩展字段（保持向后兼容：`name` / `filePath` / `content` 不变）：
+  - `description: string`（frontmatter `description`，否则取正文首个非标题非空行截断 120 字）
+  - `baseDir: string`（资源根目录：目录型为技能目录，扁平型为所在目录）
+  - `sourceDir: string`（`.kite/skills` / `.claude/skills` / `.agents/skills`）
+  - `resources: string[]`（目录型技能下除 `SKILL.md` 外的相对路径，深度 ≤2，最多 20 条）
+  - frontmatter 解析：文件以 `---` 开头，解析 `key: value`（去首尾引号）；`name` 覆盖默认名称。
+- 新增 `findWorkspaceSkill(repoRoot, name)`（大小写不敏感精确匹配）与 `readSkillFile(skill, resource?)`：
+  - 无 resource：返回正文（上限 8000 字符）；
+  - 有 resource：`resolveSafePath(skill.baseDir, resource)` 后读取（上限 8000 字符，拒绝目录与越界路径）。
+- 保持 `content` 上限 3000 字符不变（旧行为）。
+
+**提示词与工具**
+
+- `context-compiler.buildSystemPrompt` 的 Skills 段落改为「技能索引」（名称、描述、来源、资源列表、提示用 `read_skill` 按需读取），不再把全部技能正文拼进每次上下文；正文只在 `read_skill` 调用时返回。
+- `createRuntimeTools` 新增 `read_skill` 工具（**始终对 Agent 暴露的只读元工具**，不受 `allowedTools` 白名单过滤；参数 `{ name: string, resource?: string }`；返回 `{ ok, name, description, content, resources }` 或 `{ ok:false, error }`）。
+- 不做技能脚本自动执行（仅列出并可按需读取 `scripts/*` 等资源）。
+
+### H1-3 自定义子智能体（Custom Agents）
+
+**加载器（新增 `packages/core/src/runtime/agent-profiles.ts`）**
+
+- 扫描 `.kite/agents/*.md` 与 `.claude/agents/*.md`（同名先到先得，最多 20 个）。
+- frontmatter 字段：`name`（默认文件名）、`description`、`tools`（逗号或空格分隔的允许工具名，可选）。正文为系统提示词。
+- 导出 `loadCustomAgents(repoRoot): CustomAgentProfile[]`、`resolveCustomAgent(repoRoot, roleName)`（不区分大小写、trim 后精确匹配）。
+- `CustomAgentProfile`：`{ name, description, tools: string[] | null, systemPrompt, filePath, sourceDir }`。
+
+**运行时**
+
+- `context-compiler.buildSystemPrompt` 增加「可派生专家子智能体 (Custom Agents)」目录段落（名称 + 描述 + 工具），仅列存在自定义配置时展示。
+- `resolveSubagentTools(parentAllowed, readOnly, profileTools?)`：
+  - 先按既有规则得到 `base = 只读工具 + 父已授权的写/命令工具 + 父授权的 mcp 条目`；
+  - 若 `profileTools` 非空，再与 `profileTools` 求交集（永不超过父权限），并追加始终可用的 `read_skill`（由 createRuntimeTools 恒暴露）。
+- `NativeRuntime.runIsolatedSubagent`：
+  - `roleName` 命中自定义专家时使用该专家的 `systemPrompt` 作为系统提示词主体、`tools` 作为进一步收窄集合；未命中保持原有通用子智能体行为。
+  - Demo 模式仍直接返回摘要（不调用模型），行为不变。
+
+---
+
+## 三、完成计划（可核对清单）
+
+| 任务 | 步骤 | 验收 | 状态 |
+| :--- | :--- | :--- | :---: |
+| H1-1 | ① `skills-memory.ts` 增加 `loadWorkspaceMcpConfigs`（带 env/headers 原始值，prompt 仍只用脱敏数据） | 单测：env 值可读到且 `buildSystemPrompt` 不泄露 env 值 | [ ] |
+| H1-1 | ② 新增 `mcp-client.ts`：JSON-RPC + stdio/http 客户端 + `buildMcpRuntimeTools` + 白名单过滤 | 单测：本地假 stdio MCP server（node 脚本）initialize/list/call；本地 HTTP（含 SSE 响应/`mcp-session-id`）list/call；未授权工具不注册；连接失败被隔离 | [ ] |
+| H1-1 | ③ 接入 `NativeRuntime.run` / `runIsolatedSubagent`，`finally` 关闭连接；`resolveSubagentTools` 透传 mcp 授权 | 单测：resolveSubagentTools 不放大权限；现有 Provider 测试不回归 | [ ] |
+| H1-1 | ④ 预设角色与 UI 选项增加 `mcp` | typecheck / build 通过 | [ ] |
+| H1-2 | ① `skills-memory.ts` 支持 SKILL.md 目录/frontmatter/资源清单/三目录/`readSkillFile` | 单测：目录技能解析、frontmatter 覆盖、资源列出与越界拒绝、`.agents/skills` 兼容、扁平 `.md` 旧行为保持 | [ ] |
+| H1-2 | ② `buildSystemPrompt` 技能段落改为索引（含 description/path/resources） | 单测：prompt 含索引与 `read_skill` 指引、不含技能正文 | [ ] |
+| H1-2 | ③ 新增恒暴露只读工具 `read_skill`（正文/资源读取） | 单测：读取正文与资源、拒绝越界资源、缺名报错；现有工具白名单测试不回归 | [ ] |
+| H1-3 | ① 新增 `agent-profiles.ts` 加载器 | 单测：`.kite/agents/*.md` 与 `.claude/agents` 解析、tools 两种分隔符、frontmatter 覆盖 | [ ] |
+| H1-3 | ② `resolveSubagentTools` 第三参 profileTools 交集 + `runIsolatedSubagent` 使用专家提示词/工具 | 单测：专家工具不超父角色；父只读不可借专家写文件；`buildSystemPrompt` 含专家目录 | [ ] |
+| 文档 | 更新 `docs/FEATURE_MAP.md`（M-04/M-05 接口与状态）、`BACKLOG.md`（H1 条目）、`LOG.md`（实施记录） | 三文件同步 | [ ] |
+| 验证 | `pnpm test`、`pnpm typecheck`、`pnpm build` 全绿 | 记录命令与数量 | [ ] |
+
+---
+
+## 四、验证计划
+
+- 新增 core 单测（vitest）：
+  - `mcp-client.test.ts`：stdio / http / 权限过滤 / 错误隔离
+  - `skills-progressive.test.ts`：SKILL.md、frontmatter、资源、read_skill、prompt 索引
+  - `custom-agents.test.ts`：加载、prompt 目录、子智能体工具交集与系统提示词
+- 回归：全部既有 core/server 测试不修改断言（除非被明确的接口扩展影响，优先保持向后兼容）。
+- 命令：`pnpm test`（core + server）、`pnpm typecheck`、`pnpm build`。
+- 环境限制：不涉及 Electron 界面渲染改动（仅角色工具选项数组），不做肉眼走查；MCP 测试使用本地假 server，不访问外网。
+
+---
+
+## 五、风险与边界
+
+1. **安全**：MCP 配置来自工作区文件，`buildMcpRuntimeTools` 只把 `env` 传给子进程，不写日志/消息/Prompt；`read_skill` 资源读取走 `resolveSafePath`，禁止越出技能目录；自定义专家工具只能收窄父角色权限。
+2. **稳定性**：MCP 服务不可用/超时不能让整轮运行失败；单 server 失败不影响其他 server；`close()` 必须清理子进程，避免孤儿进程与测试挂起。
+3. **兼容性**：`loadWorkspaceSkills` 旧字段与扁平 `.md` 行为保持；`loadWorkspaceMcpServers` 返回形状保持（不含密钥值）；`resolveSubagentTools` 双参调用行为不回归。
+4. **零新依赖**：不修改 `package.json` 依赖版本，不引入 MCP SDK 或 YAML 解析库。
