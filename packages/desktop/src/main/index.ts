@@ -466,6 +466,16 @@ app.on('window-all-closed', () => {
   }
 });
 
-app.on('before-quit', () => {
-  orchestrator?.db.close();
+let readyToQuit = false;
+app.on('before-quit', (event) => {
+  if (readyToQuit || !orchestrator) return;
+  event.preventDefault();
+  const current = orchestrator;
+  void current
+    .interruptAllRunsAndWait()
+    .finally(() => {
+      current.db.close();
+      readyToQuit = true;
+      app.quit();
+    });
 });

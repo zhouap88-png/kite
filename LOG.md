@@ -127,3 +127,9 @@
 - **TDD**：新增 `packages/server/test/lifecycle.test.mjs`（连续 3 次：建需求 → `@研发` 触发运行 → 立即 `close()`，收集 `unhandledRejection`/`uncaughtException`），首跑按预期失败（`SQLITE_MISUSE`）；实现：`RelayOrchestrator` 用 `inflightRuns` 跟踪运行 Promise（原方法体改名为私有 `executeBatonRun`，公开 `triggerBatonRun` 签名不变），新增 `interruptAllRunsAndWait()`；`close()` 改为等待在途运行收尾后再关库，移除 30ms 定时猜测。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/server/src/index.ts`, `packages/server/test/lifecycle.test.mjs`, `packages/server/package.json`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 58/58 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。走查中发现桌面端退出有同类问题，登记 `Q-13`。
+
+## Q-Round 11 · [Q-13] `[体验修复]` 桌面端运行中退出后需求永久卡在 running（2026-12-16）
+- **问题证据**：`packages/desktop/src/main/index.ts` 的 `before-quit` 直接 `db.close()`，在途运行的收尾写入丢失（Q-07 同机理）；重启后 `status='running'` 却没有任何 `AbortController`，聚焦视图长期显示「Agent 正在推进」。
+- **TDD**：新增 `packages/core/src/__tests__/lifecycle.test.ts`（落盘一个 `running` 需求 + `running` 运行记录，重开库并构造 orchestrator），首跑按预期失败（`expected 'running' to be 'blocked'`）；实现：`RelayOrchestrator` 构造时 `recoverInterruptedRuns()` 将遗留运行记为 `interrupted`、需求置 `blocked`（配合 Q-10 进入「等你拍板」）并写 `[运行中断]` 日志；桌面端 `before-quit` 改为 `preventDefault` → `interruptAllRunsAndWait()` → 关库 → 再 `app.quit()`。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/lifecycle.test.ts`, `packages/desktop/src/main/index.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 59/59 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。**未做**：Electron 退出流程无法在当前 shell 启动验证，退出路径仅经类型检查与构建；恢复逻辑由 core 单测覆盖。

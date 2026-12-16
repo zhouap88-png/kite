@@ -99,6 +99,6 @@
   - **证据**：`listWorkflowLogs`（`database.ts`）仅 `ORDER BY created_at DESC` 无次序键；同毫秒写入的 105 条日志 `LIMIT 80` 返回最旧的 80 条（审计脚本 `/tmp/kite-probe/ties.mjs`）。
   - **预期改动**：追加 `rowid DESC` 次序键（<5 行）+ 单测。
 
-- [ ] **[Q-13] `[体验修复]` 桌面端在 Agent 运行中退出后，需求重启仍卡在「running」**
+- [x] **[Q-13] `[体验修复]` 桌面端在 Agent 运行中退出后，需求重启仍卡在「running」** — `已完成`
   - **证据**：`packages/desktop/src/main/index.ts:469-470` 的 `before-quit` 直接 `orchestrator?.db.close()`，未中断/等待在途运行；运行收尾写入（`status: idle/blocked`）在关库后丢失或抛 `SQLITE_MISUSE`（同 Q-07 机理）。重启后 `requirements.status` 仍为 `running`，但内存中已无对应 `AbortController`，聚焦视图长期显示「Agent 正在推进」，`triggerBatonRun` 对该需求的锁也不存在，状态与事实不符。
   - **预期改动**：`RelayOrchestrator` 启动时把遗留 `running` 需求复位为 `blocked`（需人工重试）并写流转日志 + 单测；`before-quit` 改为先 `interruptAllRunsAndWait()` 再关库（<60 行）。

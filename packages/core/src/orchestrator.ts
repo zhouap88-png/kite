@@ -78,6 +78,21 @@ export class RelayOrchestrator {
     this.runtimes.set(native.type, native);
     this.runtimes.set('claude_code', new ExternalCliRuntime('claude_code'));
     this.runtimes.set('codex', new ExternalCliRuntime('codex'));
+    this.recoverInterruptedRuns();
+  }
+
+  // A fresh process owns no AbortControllers, so any persisted 'running' state is stale.
+  private recoverInterruptedRuns(): void {
+    for (const req of this.db.listRequirements()) {
+      if (req.status !== 'running') continue;
+      for (const run of this.db.listAgentRuns(req.id)) {
+        if (run.status === 'running') {
+          this.db.finishAgentRun(run.id, { status: 'interrupted', errorMessage: '应用退出时运行被中断' });
+        }
+      }
+      this.db.updateRequirement(req.id, { status: 'blocked' });
+      this.db.appendWorkflowLog(req.id, '[运行中断]', '上次运行在应用退出时被中断，请人工确认后重新执棒');
+    }
   }
 
   async detectRuntimes(): Promise<DetectedRuntimeInfo[]> {
