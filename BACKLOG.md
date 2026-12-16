@@ -177,10 +177,14 @@
   - **证据**：`resolveGate`（`orchestrator.ts:1116-1119`）与 `submitClarificationAnswers`（`orchestrator.ts:1046-1048`）只按 id 取消息、不校验 `msg.requirementId === input.requirementId`；`promoteMessageToAc`（`:848`）/ `promoteMessageToMemory`（`:871`）同样只按 id 取消息。探针 `/tmp/kite-probe-k/probe6.mjs`：用 REQ-101 的 `gate_card` id 以 `requirementId=REQ-102` 调 `resolveGate(approved)` → REQ-102 阶段变为 design 并触发架构师运行，REQ-101 的卡片未动；用 REQ-101 的澄清卡 id 以 REQ-102 提交答案 → REQ-102 多出 3 条消息而 REQ-101 卡片被标 `answered=true`。
   - **预期改动**：4 处入口统一校验消息归属，非法组合抛错（<25 行）+ 单测。
 
-- [ ] **[K-11] `[体验修复]` Sync Server 非法百分号编码路径返回 500 而非 4xx**
+- [x] **[K-11] `[体验修复]` Sync Server 非法百分号编码路径返回 500 而非 4xx** — `已完成`
   - **证据**：`packages/server/src/index.ts:119` `decodeURIComponent(encodedId)` 未保护；探针 `/tmp/kite-probe-k/probe6.mjs`：`GET /api/requirements/%E0%A4%A` → `500 {"error":"URI malformed"}`，违背 Q-06 建立的「客户端错误返回 4xx」约定。
   - **预期改动**：解码失败映射为 400（<10 行）+ `validation.test.mjs` 用例。
 
 - [ ] **[K-12] `[体验修复]` 已决议门控卡 / 已提交澄清卡仍可被重复决议与重复提交，产生矛盾审计记录**
   - **证据**：`resolveGate`（`orchestrator.ts:1121-1129`）不校验 `payload.decision === 'pending'`，`submitClarificationAnswers`（`:1046-1064`）不校验 `payload.answered`。探针 `/tmp/kite-probe-k/probe7.mjs`：同一 `gate_card` 先 `approved` 再 `rejected` 被接受，卡片最终 `decision='rejected'` 而需求阶段已是 `design`；同一澄清卡提交两次生成 2 条「已完成需求澄清回答」回复且答案被覆盖为后者。
   - **预期改动**：非 `pending` 门控卡 / 已 `answered` 澄清卡拒绝再次决议（抛明确错误），<20 行 + 单测。
+
+- [ ] **[K-13] `[体验修复]` 设置弹窗表单状态只在首次挂载初始化，取消后重开仍显示未保存的旧输入**
+  - **证据**：`Modals.tsx:853-862` `SettingsModal` 用 `useState<AppSettings>(settings)` 初始化且无 `useEffect` 随 `open/settings` 同步；组件在 App 中常驻挂载（`App.tsx:942-952`，`open=false` 仅返回 `null`），编辑 API Key/模型后点取消（X）再打开，表单仍是未保存内容；保存后父级 `settings` 更新也不会刷新表单（与已修 B-03 RolesManagerModal 同类问题）。
+  - **预期改动**：`useEffect([open, settings])` 中打开时重置 `form` 为最新 `settings`（<10 行）。

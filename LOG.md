@@ -250,3 +250,10 @@
 - **TDD**：新增 `packages/core/src/__tests__/message-ownership.test.ts`（跨需求 resolveGate / submitClarificationAnswers 被拒且原需求状态与卡片未变；promoteMessageToAc / Memory 拒绝他需求消息，不生成 spec/memory/消息），首跑按预期失败（resolveGate 未拒绝）；实现：4 个入口统一校验 `msg.requirementId === requirementId`，否则抛明确错误。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/message-ownership.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 98/98 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 10 · [K-11] `[体验修复]` + 深度探查（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`packages/server/src/index.ts:118-122` `requireRequirement` 裸调 `decodeURIComponent`；`GET /api/requirements/%E0%A4%A` 返回 500 `URI malformed`（`probe6.mjs`）。
+- **TDD**：`packages/server/test/validation.test.mjs` 追加 `K-11` 用例（非法编码 → 400 且 error 含 encoding），首跑按预期失败（`500 !== 400`）；实现：捕获 `decodeURIComponent` 异常并抛 `HttpError(400, 'Malformed URL encoding in requirement id')`。
+- **深度探查记录**：核对 `Modals.tsx` 各弹窗表单状态生命周期，新登记 `K-13`（`SettingsModal` 仅在首次挂载用 `useState(settings)` 初始化、组件常驻，取消后重开/保存后仍显示旧值，与 B-03 同类）。
+- **改动文件**：`packages/server/src/index.ts`, `packages/server/test/validation.test.mjs`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 98/98 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。
