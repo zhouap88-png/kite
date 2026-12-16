@@ -121,3 +121,9 @@
 - **TDD**：`security.test.mjs` 新增 2 个用例（配置 token 后匿名/错误 token 401 且不落库、正确 token 201、SSE 支持 `?token=`、匿名 health 不泄露 runners；未配置 token 保持零配置可用），首跑按预期失败（`actual: 200, expected: 401`）；实现 `authToken` 选项 / `KITE_SERVER_TOKEN`，SHA-256 摘要 + `timingSafeEqual` 比较，401 带 `WWW-Authenticate: Bearer`，CORS 预检不要求 token。
 - **改动文件**：`packages/server/src/index.ts`, `packages/server/test/security.test.mjs`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 58/58 + server 9/9）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 10 · [Q-07] `[体验修复]` Sync Server 关闭时在途运行写已关闭数据库致进程崩溃（2026-12-16）
+- **问题证据 / 根因**：`sendHumanMessage` 以 `void this.triggerBatonRun()` 启动运行，运行在注册 `AbortController` 后还要 `await` git 子进程（checkpoint / status）；`close()` 只 `interruptAllRuns()` + 固定 `setTimeout(30)` 就 `db.close()`，运行恢复后写库抛 `Error: out of memory { code: 'SQLITE_MISUSE' }`，成为未处理拒绝。
+- **TDD**：新增 `packages/server/test/lifecycle.test.mjs`（连续 3 次：建需求 → `@研发` 触发运行 → 立即 `close()`，收集 `unhandledRejection`/`uncaughtException`），首跑按预期失败（`SQLITE_MISUSE`）；实现：`RelayOrchestrator` 用 `inflightRuns` 跟踪运行 Promise（原方法体改名为私有 `executeBatonRun`，公开 `triggerBatonRun` 签名不变），新增 `interruptAllRunsAndWait()`；`close()` 改为等待在途运行收尾后再关库，移除 30ms 定时猜测。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/server/src/index.ts`, `packages/server/test/lifecycle.test.mjs`, `packages/server/package.json`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 58/58 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。走查中发现桌面端退出有同类问题，登记 `Q-13`。

@@ -321,10 +321,9 @@ export async function createKiteSyncServer(options?: {
     orchestrator,
     port: actualPort,
     close: async () => {
-      orchestrator.interruptAllRuns();
       for (const client of sseClients) client.end();
       await new Promise<void>((resolve) => server.close(() => resolve()));
-      await new Promise((r) => setTimeout(r, 30));
+      await orchestrator.interruptAllRunsAndWait();
       db.close();
     },
   };

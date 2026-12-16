@@ -68,6 +68,7 @@ export class RelayOrchestrator {
   private runtimes: Map<string, AgentRuntime> = new Map();
   private emitter = new EventEmitter();
   private activeControllers = new Map<string, AbortController>();
+  private inflightRuns = new Set<Promise<AgentRun | null>>();
   private humanPresenceOverrides = new Map<string, ActorPresence>();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
@@ -1158,6 +1159,14 @@ export class RelayOrchestrator {
     }
   }
 
+  /** Aborts every run and resolves once their final DB writes are done, so the DB can be closed safely. */
+  async interruptAllRunsAndWait(): Promise<void> {
+    this.interruptAllRuns();
+    while (this.inflightRuns.size > 0) {
+      await Promise.allSettled([...this.inflightRuns]);
+    }
+  }
+
   interruptRun(requirementId: string): boolean {
     let interrupted = false;
     for (const [key, controller] of this.activeControllers.entries()) {
@@ -1179,6 +1188,16 @@ export class RelayOrchestrator {
   // --- Core Baton Execution Engine ---
 
   async triggerBatonRun(requirementId: string, overrideActorId?: string): Promise<AgentRun | null> {
+    const run = this.executeBatonRun(requirementId, overrideActorId);
+    this.inflightRuns.add(run);
+    try {
+      return await run;
+    } finally {
+      this.inflightRuns.delete(run);
+    }
+  }
+
+  private async executeBatonRun(requirementId: string, overrideActorId?: string): Promise<AgentRun | null> {
     const req = this.db.getRequirement(requirementId);
     const targetActorId = overrideActorId ?? req?.batonActorId ?? null;
     if (!req || !targetActorId) return null;

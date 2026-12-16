@@ -74,7 +74,7 @@
   - **证据**：实测 `POST /api/projects` 发 `{bad` → `500 Expected property name…`；`POST /api/requirements` 发 `{}` → `500 Wrong API use : tried to bind a value of an unknown type (undefined)`（sql.js 内部错误外泄）；`POST /api/runners/register` 发 `{}` → `200` 并登记一个无 `runnerId` 的节点；`GET /api/requirements/NOPE` → `500 Requirement not found`。
   - **预期改动**：畸形 JSON → 400；必填字段缺失 → 400（列出字段）；未找到 → 404 + 单测（<80 行）。
 
-- [ ] **[Q-07] `[体验修复]` Sync Server 关闭时在途 Agent 运行写已关闭数据库导致进程崩溃**
+- [x] **[Q-07] `[体验修复]` Sync Server 关闭时在途 Agent 运行写已关闭数据库导致进程崩溃** — `已完成`
   - **证据**：经 `/api/requirements/:id/messages` 触发运行后立即 `hub.close()`，进程以未捕获的 `Error: out of memory { code: 'SQLITE_MISUSE' }`（`sql.js` 已关闭句柄）退出（复现脚本见 LOG Q-Round 4）。
   - **预期改动**：待定位：`close()` 需等待在途运行真正结束后再 `db.close()`（可能涉及 `orchestrator.ts`，与主迭代分支改动面重叠，先只做 server 侧等待）。
 
@@ -98,3 +98,7 @@
 - [ ] **[Q-12] `[体验修复]` 同一毫秒写入的流转日志排序不稳定，`LIMIT` 可能截掉最新日志**
   - **证据**：`listWorkflowLogs`（`database.ts`）仅 `ORDER BY created_at DESC` 无次序键；同毫秒写入的 105 条日志 `LIMIT 80` 返回最旧的 80 条（审计脚本 `/tmp/kite-probe/ties.mjs`）。
   - **预期改动**：追加 `rowid DESC` 次序键（<5 行）+ 单测。
+
+- [ ] **[Q-13] `[体验修复]` 桌面端在 Agent 运行中退出后，需求重启仍卡在「running」**
+  - **证据**：`packages/desktop/src/main/index.ts:469-470` 的 `before-quit` 直接 `orchestrator?.db.close()`，未中断/等待在途运行；运行收尾写入（`status: idle/blocked`）在关库后丢失或抛 `SQLITE_MISUSE`（同 Q-07 机理）。重启后 `requirements.status` 仍为 `running`，但内存中已无对应 `AbortController`，聚焦视图长期显示「Agent 正在推进」，`triggerBatonRun` 对该需求的锁也不存在，状态与事实不符。
+  - **预期改动**：`RelayOrchestrator` 启动时把遗留 `running` 需求复位为 `blocked`（需人工重试）并写流转日志 + 单测；`before-quit` 改为先 `interruptAllRunsAndWait()` 再关库（<60 行）。
