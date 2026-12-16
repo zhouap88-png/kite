@@ -425,4 +425,59 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('computes structured context budget telemetry and health levels in compileRunContext (B-09)', async () => {
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    try {
+      const ws = await orch.createWorkspace({ name: 'budget-repo', repoPath: os.tmpdir() });
+      const req = await orch.createRequirement({
+        workspaceId: ws.id,
+        title: '上下文预算遥测测试',
+        autoStartClarify: false,
+      });
+      const actor = db.listActors().find((a) => a.roleKey === 'dev')!;
+      const actorsById = new Map(db.listActors().map((a) => [a.id, a]));
+
+      // Healthy case
+      const ctxHealthy = compileRunContext({
+        requirement: req,
+        workspace: ws,
+        actor,
+        latestSpec: null,
+        allMessages: [],
+        actorsById,
+        worktreeStatusSummary: 'clean',
+        settings: db.getSettings(),
+      });
+      expect(ctxHealthy.budget).toBeDefined();
+      expect(ctxHealthy.budget!.level).toBe('healthy');
+      expect(ctxHealthy.budget!.droppedMessages).toBe(0);
+
+      // Over-budget case triggers compaction and reports droppedMessages
+      for (let i = 0; i < 12; i++) {
+        db.createMessage({
+          requirementId: req.id,
+          actorId: 'actor_human_local',
+          msgType: 'text',
+          content: `第 ${i} 条较长的讨论消息：${'x'.repeat(800)}`,
+        });
+      }
+      const ctxHeavy = compileRunContext({
+        requirement: req,
+        workspace: ws,
+        actor,
+        latestSpec: null,
+        allMessages: db.listMessages(req.id),
+        actorsById,
+        worktreeStatusSummary: 'clean',
+        settings: db.getSettings(),
+        maxDialogueChars: 3000,
+      });
+      expect(ctxHeavy.budget!.droppedMessages).toBeGreaterThan(0);
+      expect(ctxHeavy.budget!.level).toBe('compact_recommended');
+    } finally {
+      db.close();
+    }
+  });
 });

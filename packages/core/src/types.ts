@@ -285,6 +285,16 @@ export interface AppSettings {
   userDisplayName: string;
 }
 
+export interface ContextBudgetEstimate {
+  specChars: number;
+  historyChars: number;
+  totalChars: number;
+  maxBudgetChars: number;
+  usageRatio: number;
+  level: 'healthy' | 'caution' | 'compact_recommended';
+  droppedMessages: number;
+}
+
 export interface CompiledRunContext {
   requirement: Requirement;
   workspace: Workspace;
@@ -300,6 +310,7 @@ export interface CompiledRunContext {
   }>;
   worktreeStatusSummary: string;
   settings: AppSettings;
+  budget?: ContextBudgetEstimate;
 }
 
 export type ActorPresence = 'online' | 'busy' | 'offline';

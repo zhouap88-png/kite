@@ -33,7 +33,7 @@
   - **调研证据**：R-02（Brigade Tentative）+ R-07（Devin/Cursor/Linear Ask vs. Defer vs. Default）。
   - **预期改动**：在 `MessageCards.tsx` 的澄清卡片上增加每题「暂定（留待方案阶段）」选项按钮及底部「全部采用首项推荐」快捷提交，附 `core` 层测试验证暂定答案落盘至 Living Spec（<120 行）。
 
-- [ ] **[B-09] `[战略演进]` `ContextCompiler` 结构化上下文预算统计与群聊底部健康度胶囊**
+- [x] **[B-09] `[战略演进]` `ContextCompiler` 结构化上下文预算统计与群聊底部健康度胶囊** — `已完成`
   - **调研证据**：R-08（Claude Code `/context` 与 Cursor 上下文预算可视化）。
   - **预期改动**：`ContextCompiler.compile()` 返回按模块拆分的估算 Token 与使用率（`spec / memory / history / mcp`），增加 TDD 单测，并在 `App.tsx` 输入框上方或顶栏展示轻量上下文占用指示（<140 行）。
 

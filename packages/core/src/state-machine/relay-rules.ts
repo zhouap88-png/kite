@@ -1,4 +1,11 @@
-import type { RequirementStage, RoleKey, WorkflowTier } from '../types.js';
+import type {
+  ContextBudgetEstimate,
+  Message,
+  RequirementStage,
+  RequirementSpec,
+  RoleKey,
+  WorkflowTier,
+} from '../types.js';
 
 export const WORKFLOW_TIER_LABELS: Record<WorkflowTier, string> = {
   lite: '轻量直通',
@@ -180,4 +187,38 @@ export function parseMentionedRole(text: string): RoleKey | null {
   if (lower.includes('@dev') || lower.includes('@开发')) return 'dev';
   if (lower.includes('@reviewer') || lower.includes('@评审') || lower.includes('@qa')) return 'reviewer';
   return null;
+}
+
+/**
+ * Estimates context window pressure for a requirement thread so both ContextCompiler
+ * and the macOS UI can display transparent health cues without extra IPC calls.
+ */
+export function estimateContextBudget(
+  latestSpec: RequirementSpec | null,
+  messages: Message[],
+  maxDialogueChars = 14000,
+  droppedMessages = 0
+): ContextBudgetEstimate {
+  const specChars = latestSpec ? latestSpec.contentMd.length : 0;
+  const historyChars = messages
+    .filter((m) => m.msgType !== 'tool_trace')
+    .reduce((acc, m) => acc + Math.min(m.content.length, 2000), 0);
+  const maxBudgetChars = maxDialogueChars + 6000;
+  const totalChars = specChars + historyChars;
+  const usageRatio = Math.min(1, Number((totalChars / Math.max(1, maxBudgetChars)).toFixed(2)));
+  const level: ContextBudgetEstimate['level'] =
+    droppedMessages > 0 || usageRatio >= 0.8
+      ? 'compact_recommended'
+      : usageRatio >= 0.55
+        ? 'caution'
+        : 'healthy';
+  return {
+    specChars,
+    historyChars,
+    totalChars,
+    maxBudgetChars,
+    usageRatio,
+    level,
+    droppedMessages,
+  };
 }

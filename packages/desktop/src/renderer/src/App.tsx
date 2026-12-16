@@ -12,6 +12,7 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  estimateContextBudget,
   STAGE_LABELS,
   WORKFLOW_TIER_LABELS,
   type Actor,
@@ -719,6 +720,25 @@ export default function App() {
                             <Plus className="h-3 w-3" />
                             <span>自定义</span>
                           </button>
+                          {(() => {
+                            const budget = estimateContextBudget(specs[0] ?? null, messages);
+                            const pct = Math.round(budget.usageRatio * 100);
+                            const dotClass =
+                              budget.level === 'compact_recommended'
+                                ? 'bg-rose-500'
+                                : budget.level === 'caution'
+                                  ? 'bg-amber-500'
+                                  : 'bg-emerald-500';
+                            return (
+                              <span
+                                title={`Living Spec ${budget.specChars} 字符 · 群聊 ${budget.historyChars} 字符（超出阈值时 ContextCompiler 会自动折叠旧消息）`}
+                                className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] text-zinc-500"
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
+                                <span>上下文 {pct}%</span>
+                              </span>
+                            );
+                          })()}
                         </div>
 
                         <div className="flex items-end gap-2 rounded-[20px] bg-white p-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.04),0_8px_28px_rgba(0,0,0,0.05)] ring-1 ring-black/[0.08] transition focus-within:ring-black/20">

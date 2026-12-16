@@ -37,3 +37,9 @@
 - **TDD 实现**：先在 `runtime.test.ts` 写失败单测，随后在 `orchestrator.ts` 的 `submitClarificationAnswers` 中识别 `[暂定` 回答并自动调用 `saveHumanSpecEdit` 沉淀至 Living Spec 的 `## 暂定待决事项（留待方案阶段）`（同步落盘 `.kite/specs/<REQ>.md` 并记审计日志）；在 `MessageCards.tsx` 的 `ClarificationCard` 增加单题「暂定（留待方案阶段）」按钮和底部「全部采用推荐默认」快捷提交。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/renderer/src/components/MessageCards.tsx`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm build`、`pnpm test`（core 12/12 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 6 · [B-09] `[战略演进]` ContextCompiler 上下文预算遥测与群聊健康度胶囊 (2026-12-16)
+- **调研依据**：R-08（Claude Code `/context` 与 Cursor 上下文预算可视化）。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测，随后在 `types.ts` 定义 `ContextBudgetEstimate`，在浏览器安全的 `relay-rules.ts` 实现 `estimateContextBudget()`，在 `context-compiler.ts` 的 `compileRunContext` 统计 `droppedMessages` 与三档健康度（`healthy / caution / compact_recommended`），并在 `App.tsx` 快捷 `@` 工具栏右侧展示极简 Muse 色阶胶囊（`上下文 XX%` + Hover 详情）。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/renderer/src/App.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 13/13 + server 1/1）、`pnpm typecheck` 全绿。

@@ -8,7 +8,7 @@ import type {
   RequirementSpec,
   Workspace,
 } from '../types.js';
-import { STAGE_LABELS } from '../state-machine/relay-rules.js';
+import { estimateContextBudget, STAGE_LABELS } from '../state-machine/relay-rules.js';
 import {
   loadProjectMemory,
   loadWorkspaceMcpServers,
@@ -71,10 +71,15 @@ export function compileRunContext(params: {
   // Token-budget compaction from newest back to oldest
   const compacted: CompiledRunContext['recentMessages'] = [];
   let charBudget = maxDialogueChars;
+  let droppedMessages = Math.max(
+    0,
+    allMessages.filter((m) => m.msgType !== 'tool_trace').length - candidates.length
+  );
   for (let i = candidates.length - 1; i >= 0; i--) {
     const item = candidates[i];
     const size = item.content.length + (item.payload ? JSON.stringify(item.payload).length : 0);
     if (compacted.length > 0 && charBudget - size < 0) {
+      droppedMessages += i + 1;
       compacted.unshift({
         actorName: 'System',
         actorKind: 'agent',
@@ -88,6 +93,8 @@ export function compileRunContext(params: {
     compacted.unshift(item);
   }
 
+  const budget = estimateContextBudget(latestSpec, allMessages, maxDialogueChars, droppedMessages);
+
   return {
     requirement,
     workspace,
@@ -97,6 +104,7 @@ export function compileRunContext(params: {
     recentMessages: compacted,
     worktreeStatusSummary,
     settings,
+    budget,
   };
 }
 
