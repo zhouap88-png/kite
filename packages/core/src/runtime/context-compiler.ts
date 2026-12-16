@@ -198,5 +198,9 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
     sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
   }
 
+  if (ctx.resumeContext) {
+    sections.push(ctx.resumeContext);
+  }
+
   return sections.join('\n\n---\n\n');
 }

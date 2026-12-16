@@ -115,6 +115,7 @@ export type MessageType =
   | 'clarification_card'
   | 'handoff_card'
   | 'gate_card'
+  | 'tool_approval_card'
   | 'tool_trace'
   | 'spec_diff';
 
@@ -173,12 +174,20 @@ export interface RequirementSpec {
   createdAt: number;
 }
 
+export interface RunBudget {
+  maxSteps?: number;
+  maxTokens?: number;
+  maxDurationMs?: number;
+}
+
 export interface ModelConfig {
   provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
   model: string;
+  fallbackModel?: string;
   baseUrl?: string;
   apiKey?: string;
   temperature?: number;
+  budget?: RunBudget;
 }
 
 export interface Actor {
@@ -245,6 +254,16 @@ export interface GateCardPayload {
   decision: 'pending' | 'approved' | 'rejected';
   gateKind?: 'stage_transition' | 'escalation' | 'execution_plan';
   planMd?: string;
+  decidedBy?: string;
+  decidedAt?: number;
+  feedback?: string;
+}
+
+export interface ToolApprovalCardPayload {
+  toolName: string;
+  commandOrTarget: string;
+  reason: string;
+  decision: 'pending' | 'approved' | 'rejected';
   decidedBy?: string;
   decidedAt?: number;
   feedback?: string;
@@ -330,6 +349,8 @@ export interface CompiledRunContext {
   settings: AppSettings;
   budget?: ContextBudgetEstimate;
   planMode?: boolean;
+  runBudget?: RunBudget;
+  resumeContext?: string;
 }
 
 export type ActorPresence = 'online' | 'busy' | 'offline';
@@ -392,6 +413,12 @@ export interface RuntimeToolCallbacks {
     nextStage?: RequirementStage;
   } | void>;
   submitPlan?: (input: { title: string; planMd: string }) => Promise<Message>;
+  drainSteerMessages?: () => string[];
+  requestToolApproval?: (input: {
+    toolName: string;
+    commandOrTarget: string;
+    reason: string;
+  }) => Promise<{ approved: boolean; feedback?: string }>;
   checkAcItem: (input: {
     acId: string;
     status: AcStatus;

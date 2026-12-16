@@ -4,6 +4,8 @@ import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
 import { compileRunContext } from './runtime/context-compiler.js';
 import { runHarnessVerificationGate } from './runtime/harness-gate.js';
+import { calculateModelCostUsd } from './runtime/model-pricing.js';
+import { appendRunTraceEvent, buildResumeContextFromTrace } from './runtime/run-trace.js';
 import {
   detectInstalledRuntimes,
   ExternalCliRuntime,
@@ -54,6 +56,7 @@ import type {
   Subtask,
   SubtaskStatus,
   SubtaskType,
+  ToolApprovalCardPayload,
   ToolTracePayload,
   VerificationEvidence,
   WorkflowLogEntry,
@@ -81,6 +84,12 @@ export class RelayOrchestrator {
   private inflightRuns = new Set<Promise<AgentRun | null>>();
   private humanPresenceOverrides = new Map<string, ActorPresence>();
   private planModeRequirements = new Set<string>();
+  private steerQueues = new Map<string, string[]>();
+  private resumeContexts = new Map<string, string>();
+  private pendingToolApprovals = new Map<
+    string,
+    { requirementId: string; resolve: (res: { approved: boolean; feedback?: string }) => void }
+  >();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -108,6 +117,17 @@ export class RelayOrchestrator {
 
   async detectRuntimes(): Promise<DetectedRuntimeInfo[]> {
     return detectInstalledRuntimes();
+  }
+
+  registerRuntime(runtime: AgentRuntime): void {
+    this.runtimes.set(runtime.type, runtime);
+  }
+
+  hasActiveRun(requirementId: string): boolean {
+    for (const key of this.activeControllers.keys()) {
+      if (key.startsWith(`${requirementId}:`)) return true;
+    }
+    return false;
   }
 
   setActorPresence(actorId: string, presence: ActorPresence): void {
@@ -958,7 +978,39 @@ export class RelayOrchestrator {
     const req = this.db.getRequirement(input.requirementId);
     if (!req) throw new Error(`Requirement not found: ${input.requirementId}`);
 
-    // Human always has preemption priority: interrupt any running agent
+    // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
+    const allRoleActors = this.db
+      .listActors()
+      .filter((a) => a.id !== 'actor_human_local');
+    const matchedActors = allRoleActors.filter((a) =>
+      input.content.toLowerCase().includes(`@${a.name.replace(/^@/, '').toLowerCase()}`)
+    );
+    const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(input.content) : null;
+    const explicitRoleActor = mentionedRole ? this.db.getActorByRole(mentionedRole) : null;
+
+    // Mid-run Streaming Steer: if an agent is actively running and human didn't reassign to a different actor,
+    // inject the message live into the running control loop instead of killing the run!
+    const switchingActor =
+      (matchedActors.length > 0 && (matchedActors.length > 1 || matchedActors[0].id !== req.batonActorId)) ||
+      (explicitRoleActor && explicitRoleActor.id !== req.batonActorId);
+
+    if (this.hasActiveRun(req.id) && !switchingActor) {
+      const msg = this.db.createMessage({
+        requirementId: req.id,
+        actorId: input.actorId ?? 'actor_human_local',
+        msgType: 'text',
+        content: input.content,
+        sourceChannel: input.sourceChannel ?? 'desktop',
+      });
+      this.emit({ type: 'message_created', requirementId: req.id, message: msg });
+      const queue = this.steerQueues.get(req.id) ?? [];
+      queue.push(input.content);
+      this.steerQueues.set(req.id, queue);
+      this.db.appendWorkflowLog(req.id, '[实时插话]', `已向运行中 Agent 注入实时纠偏指令：${input.content.slice(0, 80)}`);
+      return msg;
+    }
+
+    // Human baton-switch or idle prompt: interrupt any running agent on reassignment
     this.interruptRun(req.id);
 
     const msg = this.db.createMessage({
@@ -969,14 +1021,6 @@ export class RelayOrchestrator {
       sourceChannel: input.sourceChannel ?? 'desktop',
     });
     this.emit({ type: 'message_created', requirementId: req.id, message: msg });
-
-    // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
-    const allRoleActors = this.db
-      .listActors()
-      .filter((a) => a.id !== 'actor_human_local');
-    const matchedActors = allRoleActors.filter((a) =>
-      input.content.toLowerCase().includes(`@${a.name.replace(/^@/, '').toLowerCase()}`)
-    );
 
     if (matchedActors.length > 0) {
       const primary = matchedActors[0];
@@ -1018,18 +1062,14 @@ export class RelayOrchestrator {
       return msg;
     }
 
-    const mentionedRole = parseMentionedRole(input.content);
     let targetActorId = req.batonActorId;
-    if (mentionedRole) {
-      const targetActor = this.db.getActorByRole(mentionedRole);
-      if (targetActor) {
-        targetActorId = targetActor.id;
-        const updated = this.db.updateRequirement(req.id, {
-          batonActorId: targetActor.id,
-          status: 'idle',
-        });
-        this.emit({ type: 'requirement_updated', requirement: updated });
-      }
+    if (explicitRoleActor) {
+      targetActorId = explicitRoleActor.id;
+      const updated = this.db.updateRequirement(req.id, {
+        batonActorId: explicitRoleActor.id,
+        status: 'idle',
+      });
+      this.emit({ type: 'requirement_updated', requirement: updated });
     }
 
     if (targetActorId) {
@@ -1384,6 +1424,10 @@ export class RelayOrchestrator {
   }
 
   interruptAllRuns(): void {
+    for (const [msgId, pending] of this.pendingToolApprovals.entries()) {
+      pending.resolve({ approved: false, feedback: 'Run interrupted' });
+      this.pendingToolApprovals.delete(msgId);
+    }
     for (const [key, controller] of this.activeControllers.entries()) {
       controller.abort();
       this.activeControllers.delete(key);
@@ -1399,6 +1443,12 @@ export class RelayOrchestrator {
   }
 
   interruptRun(requirementId: string): boolean {
+    for (const [msgId, pending] of this.pendingToolApprovals.entries()) {
+      if (pending.requirementId === requirementId) {
+        pending.resolve({ approved: false, feedback: 'Run interrupted' });
+        this.pendingToolApprovals.delete(msgId);
+      }
+    }
     let interrupted = false;
     for (const [key, controller] of this.activeControllers.entries()) {
       if (key === requirementId || key.startsWith(`${requirementId}:`)) {
@@ -1414,6 +1464,58 @@ export class RelayOrchestrator {
       this.emit({ type: 'requirement_updated', requirement: updated });
     }
     return true;
+  }
+
+  async resolveToolApproval(input: {
+    requirementId: string;
+    messageId: string;
+    approved: boolean;
+    feedback?: string;
+  }): Promise<void> {
+    const msg = this.db.getMessage(input.messageId);
+    if (!msg || msg.msgType !== 'tool_approval_card' || !msg.payload) {
+      throw new Error('Tool approval card not found');
+    }
+    const payload = msg.payload as ToolApprovalCardPayload;
+    const updatedPayload: ToolApprovalCardPayload = {
+      ...payload,
+      decision: input.approved ? 'approved' : 'rejected',
+      decidedBy: 'actor_human_local',
+      decidedAt: Date.now(),
+      feedback: input.feedback,
+    };
+    this.db.updateMessagePayload(msg.id, updatedPayload);
+
+    const runningReq = this.db.updateRequirement(input.requirementId, { status: 'running' });
+    this.emit({ type: 'requirement_updated', requirement: runningReq });
+
+    const pending = this.pendingToolApprovals.get(msg.id);
+    if (pending) {
+      this.pendingToolApprovals.delete(msg.id);
+      pending.resolve({ approved: input.approved, feedback: input.feedback });
+    }
+  }
+
+  /**
+   * Resumes the most recent interrupted, failed, or budget-paused run on a requirement
+   * by injecting its distilled JSONL checkpoint trace into the next run context.
+   */
+  async resumeLastRun(requirementId: string): Promise<AgentRun | null> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+
+    const runs = this.db.listAgentRuns(requirementId);
+    const lastRun = runs[0];
+    if (lastRun) {
+      const resumeCtx = buildResumeContextFromTrace(ws.repoPath, lastRun.id);
+      if (resumeCtx) {
+        this.resumeContexts.set(requirementId, resumeCtx);
+      }
+    }
+    this.db.appendWorkflowLog(requirementId, '[断点续跑]', `从上次运行 ${lastRun?.id ?? 'latest'} 恢复执行`);
+    return this.triggerBatonRun(requirementId);
   }
 
   // --- Core Baton Execution Engine ---
@@ -1498,6 +1600,11 @@ export class RelayOrchestrator {
       runningReq.worktreePath ?? workspace.repoPath
     );
 
+    const resumeContext = this.resumeContexts.get(requirementId);
+    if (resumeContext) {
+      this.resumeContexts.delete(requirementId);
+    }
+    const settings = this.db.getSettings();
     const ctx = {
       ...compileRunContext({
         requirement: runningReq,
@@ -1507,10 +1614,25 @@ export class RelayOrchestrator {
         allMessages: this.db.listMessages(requirementId),
         actorsById,
         worktreeStatusSummary,
-        settings: this.db.getSettings(),
+        settings,
       }),
       planMode: this.isPlanModeActive(requirementId),
+      ...(resumeContext ? { resumeContext } : {}),
     };
+
+    const effectiveProvider = actor.modelConfig?.provider ?? settings.provider;
+    const effectiveModelName =
+      effectiveProvider === 'demo'
+        ? 'demo'
+        : actor.modelConfig?.model || settings.defaultModel || effectiveProvider;
+
+    appendRunTraceEvent(workspace.repoPath, run.id, {
+      type: 'run_start',
+      requirementId,
+      actorId: actor.id,
+      model: effectiveModelName,
+      ts: Date.now(),
+    });
 
     let waitingHuman = false;
     let autoWakeNextBaton = false;
@@ -1659,6 +1781,49 @@ export class RelayOrchestrator {
         return this.submitExecutionPlan(requirementId, actor.id, input);
       },
 
+      drainSteerMessages: () => {
+        const queued = this.steerQueues.get(requirementId);
+        if (!queued || queued.length === 0) return [];
+        const drained = [...queued];
+        this.steerQueues.delete(requirementId);
+        for (const text of drained) {
+          appendRunTraceEvent(workspace.repoPath, run.id, {
+            type: 'steer_injected',
+            content: text,
+            ts: Date.now(),
+          });
+        }
+        return drained;
+      },
+
+      requestToolApproval: async (input: {
+        toolName: string;
+        commandOrTarget: string;
+        reason: string;
+      }) => {
+        const cardPayload: ToolApprovalCardPayload = {
+          toolName: input.toolName,
+          commandOrTarget: input.commandOrTarget,
+          reason: input.reason,
+          decision: 'pending',
+        };
+        const approvalMsg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'tool_approval_card',
+          content: `请求执行审批：${input.commandOrTarget}`,
+          payload: cardPayload,
+          syncToIm: true,
+        });
+        const pauseReq = this.db.updateRequirement(requirementId, { status: 'waiting_human' });
+        this.emit({ type: 'requirement_updated', requirement: pauseReq });
+        this.emit({ type: 'message_created', requirementId, message: approvalMsg });
+
+        return new Promise<{ approved: boolean; feedback?: string }>((resolve) => {
+          this.pendingToolApprovals.set(approvalMsg.id, { requirementId, resolve });
+        });
+      },
+
       handoffBaton: async (input: {
         toRole: RoleKey;
         toStage: RequirementStage;
@@ -1689,6 +1854,13 @@ export class RelayOrchestrator {
             text: chunk.text,
           });
         } else if (chunk.type === 'tool_call') {
+          appendRunTraceEvent(workspace.repoPath, run.id, {
+            type: 'tool_call',
+            callId: chunk.callId,
+            toolName: chunk.toolName,
+            args: chunk.args,
+            ts: Date.now(),
+          });
           this.emit({
             type: 'tool_call',
             requirementId,
@@ -1699,6 +1871,18 @@ export class RelayOrchestrator {
             args: chunk.args,
           });
         } else if (chunk.type === 'tool_result') {
+          const resultObj =
+            chunk.result && typeof chunk.result === 'object'
+              ? (chunk.result as Record<string, unknown>)
+              : null;
+          appendRunTraceEvent(workspace.repoPath, run.id, {
+            type: 'tool_result',
+            callId: chunk.callId,
+            toolName: chunk.toolName,
+            ok: !chunk.isError && resultObj?.ok !== false,
+            summary: JSON.stringify(chunk.result ?? '').slice(0, 300),
+            ts: Date.now(),
+          });
           this.emit({
             type: 'tool_result',
             requirementId,
@@ -1745,11 +1929,26 @@ export class RelayOrchestrator {
       const finalStatus = controller.signal.aborted
         ? 'interrupted'
         : 'completed';
+      const costUsd = calculateModelCostUsd(effectiveModelName, inputTokens, outputTokens);
+      const hitBudgetPause = accumulatedText.includes('⏸️ 预算触顶 · 续跑断点');
+      if (hitBudgetPause) {
+        waitingHuman = true;
+      }
+      appendRunTraceEvent(workspace.repoPath, run.id, {
+        type: 'run_end',
+        status: finalStatus,
+        reason: hitBudgetPause ? 'budget_paused' : undefined,
+        partialText: accumulatedText.slice(-1500),
+        inputTokens,
+        outputTokens,
+        costUsd,
+        ts: Date.now(),
+      });
       const finishedRun = this.db.finishAgentRun(run.id, {
         status: finalStatus,
         inputTokens,
         outputTokens,
-        costUsd: Number(((inputTokens * 0.000003) + (outputTokens * 0.000015)).toFixed(6)),
+        costUsd,
       })!;
       this.emit({ type: 'run_finished', run: finishedRun });
 
