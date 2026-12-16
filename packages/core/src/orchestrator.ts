@@ -19,6 +19,7 @@ import {
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
 import { appendProjectMemory, listProjectMemoryHeaders } from './runtime/skills-memory.js';
+import { createBoundedRunText } from './runtime/run-text-buffer.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
 import type {
   AcItem,
@@ -1511,14 +1512,14 @@ export class RelayOrchestrator {
       },
     };
 
-    let accumulatedText = '';
+    const runText = createBoundedRunText();
     let inputTokens = 0;
     let outputTokens = 0;
 
     try {
       for await (const chunk of runtime.run(ctx, callbacks, controller.signal)) {
         if (chunk.type === 'text_delta') {
-          accumulatedText += chunk.text;
+          runText.append(chunk.text);
           this.emit({
             type: 'text_delta',
             requirementId,
@@ -1569,12 +1570,13 @@ export class RelayOrchestrator {
         }
       }
 
-      if (accumulatedText.trim()) {
+      const finalText = runText.toString().trim();
+      if (finalText) {
         const textMsg = this.db.createMessage({
           requirementId,
           actorId: actor.id,
           msgType: 'text',
-          content: accumulatedText.trim(),
+          content: finalText,
           syncToIm: true,
         });
         this.emit({ type: 'message_created', requirementId, message: textMsg });

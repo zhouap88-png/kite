@@ -90,10 +90,11 @@
 ### M-03 · 需求编排中枢与活文档引擎 (`Core · Relay Orchestrator & Living Spec`)
 - **职责**：作为核心应用服务层，协调需求创建（含历史经验主动召回）、人机混编群消息路由（真人被 `@` 触发在/离线检测与通知，多 AI 角色支持并行执棒）、澄清卡片回答与 `[暂定` 待决项自动写入 Living Spec、群消息一键转 AC / 经验账本、Living Spec 双向镜像落盘 `.kite/specs/<REQ>.md`、子任务评审 ≥ 3 轮自动升级人工门控、线上缺陷修复前滚（`父需求/Dn`）、发版说明与每日站会摘要生成、在途运行跟踪及崩溃遗留 `running` 状态自动恢复。
 - **入口文件**：`packages/core/src/orchestrator.ts`
-- **关键文件**：`packages/core/src/orchestrator.ts`
+- **关键文件**：`packages/core/src/orchestrator.ts`、`packages/core/src/runtime/run-text-buffer.ts`
 - **对外接口**：`RelayOrchestrator` 类（核心方法：`createRequirement`、`sendHumanMessage`、`submitClarificationAnswers`、`resolveGate`、`saveHumanSpecEdit`、`promoteMessageToAc`、`promoteMessageToMemory`、`transitionSubtaskWithGuard`、`createFixForwardBug`、`generateReleaseNotes`、`generateStandupSummary`、`buildDeliveryReportMarkdown`、`interruptRun`、`interruptAllRunsAndWait`、`onEvent`）。
+- **运行输出落库语义**：`executeBatonRun` 不再用字符串累加整场运行的 `text_delta`，改用 `createBoundedRunText(maxChars = MAX_PERSISTED_RUN_TEXT_CHARS = 20000)`（`runtime/run-text-buffer.ts`）：内存中只保留开头 `ceil(max/2)` 与结尾 `floor(max/2)` 字符，超出部分计入 `elidedChars`，落库时在中间插入一行「共输出 N 字符，已省略中间 M 字符」的说明；SSE `text_delta` 事件仍按原始分片全量广播，不受影响。
 - **依赖**：`M-01`、`M-02`、`M-04`、`M-05`、`M-07`。
-- **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`lifecycle.test.ts`、`release-notes.test.ts` 覆盖）。
+- **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`lifecycle.test.ts`、`release-notes.test.ts`、`run-text-buffer.test.ts` 覆盖）。
 - **已知缺口**：
   - 尚未接入 `M-08` `FeishuChannelBridge` 实例做外部 IM 自动投影（**GAP-01**）；
   - `getActorsPresence()` 目前仅以 `Boolean(settings.syncServerUrl)` 粗略判定远端真人在线，未连接真实 `M-09` Presence 接口（**GAP-02**）。

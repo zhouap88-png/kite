@@ -263,6 +263,18 @@
 - **改动文件**：`packages/core/src/runtime/tool-policy.ts`（+5）、`packages/core/src/__tests__/sandbox-safety.test.ts`（+24）、`BACKLOG.md`、`LOG.md`。对外接口未变，`docs/FEATURE_MAP.md` 按规则无需更新。
 - **验证**：`pnpm test`（core **116/116** + server 12/12）、`pnpm typecheck`、`pnpm build` 全绿。
 
+## W-Round 8 · [W-09] `[体验修复]` 单次运行落库的群消息体积设上限（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **选题依据**：W-Round 6 的「无订阅者基线仍 +58.5 MB」把根因指向 `executeBatonRun` 的无上限字符串累加，已登记为 `W-09`。
+- **问题证据**：探针 `p14.mjs`（向真实 `executeBatonRun` 注入假 runtime，20k × 180 字节 delta）实测落库 `text` 消息 `chars=3600000 / syncToIm=true`，单条群消息 3.6 MB；渲染侧 `MessageCards.tsx` 把 `content` 原样放进 `whitespace-pre-wrap` 容器，无上限。
+- **刻意拒绝的方案（附实测）**：BACKLOG 原写「或按段落拆成多条消息」。探针 `p15.mjs` 证明拆分更糟：同一份文本单条时 `historyChars=3400 / ratio=0.170`，拆成 20 条后 `historyChars=14000 / ratio=0.700`，且 `ContextCompiler` 的 `.slice(-24)` 窗口只剩 4 个槽位给历史（10 条历史被挤掉 6 条）。拆分会把一次运行的输出吃满整个对话预算并驱逐真实对话，故只保留「单条 + 截断注明」方案。
+- **TDD**：新增 `packages/core/src/__tests__/run-text-buffer.test.ts`（7 个纯函数用例 + 1 个走真实 `executeBatonRun` 的集成用例），首跑因 `../runtime/run-text-buffer.js` 不存在而失败。
+- **实现**：新增 `packages/core/src/runtime/run-text-buffer.ts` —— `createBoundedRunText(maxChars = MAX_PERSISTED_RUN_TEXT_CHARS = 20000)`，内存中只保留开头 `ceil(max/2)` 与结尾 `floor(max/2)` 字符（运行期内存同样有界），溢出计入 `elidedChars`；`toString()` 未溢出时原样返回，溢出时插入一行「共输出 N 字符，已省略中间 M 字符，仅保留开头与结尾」。`orchestrator.ts` 由 `accumulatedText += chunk.text` 改为 `runText.append(chunk.text)`，落库用 `runText.toString().trim()`。**SSE `text_delta` 仍按原始分片全量广播**，实时流与落库体积解耦。`maxChars < 200` 或非有限数抛 `RangeError`。
+- **改动文件**：`packages/core/src/runtime/run-text-buffer.ts`（新增 79 行）、`packages/core/src/orchestrator.ts`（+5/-4）、`packages/core/src/__tests__/run-text-buffer.test.ts`（新增）、`docs/FEATURE_MAP.md`（M-03 记录运行输出落库语义）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **124/124** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；探针 `p14.mjs` 复跑：单条落库消息 `3600000 → 20053` 字符，进程 `heapUsed` 22.5 → 16.6 MB。
+- **本轮新登记**：`W-11` —— 探针 `p16.mjs` 实测 `read_file` 显式传 `startLine/endLine` 时单次返回 29 MB，该 `chunk.result` 被原样写进一条 `tool_trace` 的 `payload_json` 并作为单个 SSE 事件广播。留待后续轮次。
+- **调研飞轮排期说明**：外部调研已在 W-Round 1 / 4 / 6 完成（R-W01 / R-W02 / R-W03），本轮不触发；下一次排在 W-Round 9，把 6 → 9 → 12 的三节奏接回来。
+
 
 
 

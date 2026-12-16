@@ -178,9 +178,15 @@
   - **验证**：`pnpm test`（core 114/114 + server **12/12**）、`pnpm typecheck`、`pnpm build` 全绿；新用例首跑 `expected true / actual false`（服务端从不放弃慢客户端），修复后通过，且断言「跟得上的订阅者仍能收到 text_delta」证明能力未被移除。
   - **如实记录**：修复后同场景 SSE 归因增长由约 +40 MB 降至约 +17 MB，残余为内核 socket 缓冲（`writableLength` 观测不到），故不宣称内存完全有界。
 
-- [ ] **[W-09] `[体验修复]` `accumulatedText` 无上限累积，一次长运行会落库单条巨型群消息** — `待处理`
-  - **证据**：W-06 实测中「无任何 SSE 订阅者」的基线，服务端 RSS 仍从 109.0 → 167.5 MB（+58.5 MB）。`executeBatonRun`（`orchestrator.ts:1523`）对每个 `text_delta` 做 `accumulatedText += chunk.text`，运行结束后把整串作为**一条** `text` 消息落库且 `syncToIm: true`。20k delta × 180 字节 = 3.6 MB 单条消息；`ContextCompiler` 读取时会截到 2000 字符，但 DB 行、UI 渲染与 IM 投影都不设上限。
-  - **预期改动**：对落库文本设上限（超出部分截断并注明），或按段落拆成多条消息；需补单测（<60 行）。
+- [x] **[W-09] `[体验修复]` `accumulatedText` 无上限累积，一次长运行会落库单条巨型群消息** — `已完成`
+  - **证据**（探针 `/tmp/wb-probe/p14.mjs`，用假 runtime 注入 20k × 180 字节 delta 跑通真实 `executeBatonRun`）：落库 3 条 `text` 消息，其中 Agent 那条 `chars=3600000 / bytes=3600000 / syncToIm=true` —— 单条群消息 3.6 MB。渲染侧 `MessageCards.tsx:129-133` 把 `message.content` 原样塞进 `whitespace-pre-wrap` 容器，无任何上限；`ContextCompiler` 虽截到 2000 字符，但 DB 行、DOM 与 IM 投影都不设上限。
+  - **刻意拒绝的方案**：把长文本**拆成多条消息**。探针 `p15.mjs` 实测：同一份 3.6 MB 文本，单条时 `historyChars=3400 / ratio=0.170`；拆成 20 条后 `historyChars=14000 / ratio=0.700`，且 `ContextCompiler` 的 `.slice(-24)` 窗口只剩 4 个槽位给历史（原有 10 条历史被挤掉 6 条）。拆分会把一次运行的输出吃满整个对话预算并驱逐真实对话，故不采用。
+  - **实现**：新增 `packages/core/src/runtime/run-text-buffer.ts`（`createBoundedRunText(maxChars = MAX_PERSISTED_RUN_TEXT_CHARS = 20000)`）：内存中只保留开头 `ceil(max/2)` 与结尾 `floor(max/2)` 字符（运行期间内存同样有界），溢出部分计入 `elidedChars`；`toString()` 在未溢出时原样返回，溢出时插入「本次运行共输出 N 字符，此处已省略中间 M 字符，仅保留开头与结尾」。`executeBatonRun` 改为 `runText.append(chunk.text)` + 落库 `runText.toString().trim()`；SSE `text_delta` 仍按原始分片全量广播，实时流不受影响。`maxChars < 200` 或非有限数抛 `RangeError`。
+  - **验证**：`pnpm test`（core **124/124** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；新测试首跑因模块不存在而失败。探针 `p14.mjs` 复跑：单条落库消息由 `3600000` 字符降为 `20053` 字符（20000 + 53 字符说明），进程 `heapUsed` 22.5 → 16.6 MB。
+
+- [ ] **[W-11] `[体验修复]` 单次 `read_file` 可把数十 MB 内容写进一条 `tool_trace` 消息的 `payload_json`** — `待处理`
+  - **证据**（探针 `/tmp/wb-probe/p16.mjs`，直接调用 `createRuntimeTools().read_file`）：27.7 MB / 40 万行文件，默认调用返回 `chars=20889`（受 `endLine ?? Math.min(lines.length, start + 300)` 保护）；但显式传 `startLine: 1, endLine: 400000` 时返回 `chars=29088889`，`JSON.stringify` 后约 **28.1 MB**。该 `chunk.result` 在 `orchestrator.ts` 中被原样写入 `ToolTracePayload.result` 并 `createMessage({ msgType: 'tool_trace' })` 落库，同时作为单个 `tool_result` 事件经 SSE 广播（单事件即远超 W-10 的 4 MB 背压阈值，会直接把订阅连接判为「跟不上」而关闭）。
+  - **预期改动**：给工具结果落库/广播体积设上限（超出截断并注明），或对 `read_file` 的显式行区间设上限；需补单测（<60 行）。
 
 - [x] **[W-06] `[体验修复]` `git worktree remove --force` 可跨需求删除他人未提交工作** — `已完成`
   - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针 `p1.mjs` 显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令 "deletes a worktree with its uncommitted changes"。Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 在 req-1 的工作区里可删掉 req-2 正在进行的工作。
