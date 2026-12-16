@@ -31,3 +31,9 @@
 - **TDD 实现**：先在 `runtime.test.ts` 写失败测试，随后在 `skills-memory.ts` 实现 `loadWorkspaceMcpServers()`（优先读取 `.kite/mcp.json`、兜底 `.mcp.json`，仅提取 `envKeys` 绝不泄露密钥值），并在 `context-compiler.ts` 自动注入 `Workspace MCP` 清单到系统提示词。
 - **改动文件**：`docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`, `packages/core/src/runtime/skills-memory.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/__tests__/runtime.test.ts`。
 - **验证**：`pnpm build`、`pnpm test`（core 11/11 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 5 · [B-08] `[战略演进]` 澄清卡片支持「暂定（留待方案阶段）」与一键推荐默认 (2026-12-16)
+- **调研依据**：R-02（Brigade Tentative）+ R-07（Devin/Cursor/Linear Ask vs. Defer vs. Default）。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测，随后在 `orchestrator.ts` 的 `submitClarificationAnswers` 中识别 `[暂定` 回答并自动调用 `saveHumanSpecEdit` 沉淀至 Living Spec 的 `## 暂定待决事项（留待方案阶段）`（同步落盘 `.kite/specs/<REQ>.md` 并记审计日志）；在 `MessageCards.tsx` 的 `ClarificationCard` 增加单题「暂定（留待方案阶段）」按钮和底部「全部采用推荐默认」快捷提交。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/renderer/src/components/MessageCards.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 12/12 + server 1/1）、`pnpm typecheck` 全绿。

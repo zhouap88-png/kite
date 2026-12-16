@@ -215,6 +215,8 @@ const ToolTracePill: React.FC<{ message: Message; actor?: Actor }> = ({ message,
   );
 };
 
+const TENTATIVE_ANSWER = '[暂定 · 留待方案阶段]';
+
 const ClarificationCard: React.FC<{
   messageId: string;
   payload: ClarificationCardPayload;
@@ -229,13 +231,22 @@ const ClarificationCard: React.FC<{
   });
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (overrideAnswers?: Record<string, string>) => {
     setSubmitting(true);
     try {
-      await onSubmit(messageId, answers);
+      await onSubmit(messageId, overrideAnswers ?? answers);
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleAcceptDefaults = async () => {
+    const defaults: Record<string, string> = {};
+    for (const q of payload.questions) {
+      defaults[q.id] = q.options?.[0] ?? TENTATIVE_ANSWER;
+    }
+    setAnswers(defaults);
+    await handleSubmit(defaults);
   };
 
   return (
@@ -262,28 +273,38 @@ const ClarificationCard: React.FC<{
             <div className="text-[13px] font-medium text-zinc-800">
               {idx + 1}. {q.question}
             </div>
-            {q.options && q.options.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {q.options.map((opt) => {
-                  const selected = answers[q.id] === opt;
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      disabled={payload.answered}
-                      onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
-                      className={`rounded-full px-3 py-1.5 text-[12px] font-medium transition-all duration-150 active:scale-[0.97] ${
-                        selected
-                          ? 'bg-[#1D1D1F] text-white shadow-xs'
-                          : 'bg-[#F5F5F7] text-zinc-700 hover:bg-zinc-200/80'
-                      } disabled:opacity-60`}
-                    >
-                      {opt}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <div className="flex flex-wrap gap-1.5">
+              {(q.options ?? []).map((opt) => {
+                const selected = answers[q.id] === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    disabled={payload.answered}
+                    onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: opt }))}
+                    className={`rounded-full px-3 py-1.5 text-[12px] font-medium transition-all duration-150 active:scale-[0.97] ${
+                      selected
+                        ? 'bg-[#1D1D1F] text-white shadow-xs'
+                        : 'bg-[#F5F5F7] text-zinc-700 hover:bg-zinc-200/80'
+                    } disabled:opacity-60`}
+                  >
+                    {opt}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                disabled={payload.answered}
+                onClick={() => setAnswers((prev) => ({ ...prev, [q.id]: TENTATIVE_ANSWER }))}
+                className={`rounded-full px-3 py-1.5 text-[12px] font-medium transition-all duration-150 active:scale-[0.97] ${
+                  answers[q.id] === TENTATIVE_ANSWER
+                    ? 'bg-amber-600 text-white shadow-xs'
+                    : 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                } disabled:opacity-60`}
+              >
+                暂定（留待方案阶段）
+              </button>
+            </div>
             <input
               type="text"
               disabled={payload.answered}
@@ -297,11 +318,19 @@ const ClarificationCard: React.FC<{
       </div>
 
       {!payload.answered && (
-        <div className="mt-4 flex justify-end">
+        <div className="mt-4 flex items-center justify-end gap-2">
           <button
             type="button"
             disabled={submitting}
-            onClick={handleSubmit}
+            onClick={handleAcceptDefaults}
+            className="rounded-full bg-[#F5F5F7] px-3.5 py-2 text-[12px] font-medium text-zinc-600 transition-all duration-150 hover:bg-zinc-200/80 hover:text-[#1D1D1F] active:scale-[0.97] disabled:opacity-50"
+          >
+            全部采用推荐默认
+          </button>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={() => handleSubmit()}
             className="rounded-full bg-[#1D1D1F] px-4 py-2 text-[12px] font-medium text-white transition-all duration-150 hover:bg-zinc-800 active:scale-[0.97] disabled:opacity-50"
           >
             {submitting ? '提交中...' : '确认并继续'}

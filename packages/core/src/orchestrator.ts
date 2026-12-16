@@ -1006,6 +1006,7 @@ export class RelayOrchestrator {
     requirementId: string;
     messageId: string;
     answers: Record<string, string>;
+    autoTriggerRun?: boolean;
   }): Promise<void> {
     const msg = this.db.getMessage(input.messageId);
     if (!msg || msg.msgType !== 'clarification_card' || !msg.payload) {
@@ -1025,6 +1026,31 @@ export class RelayOrchestrator {
     };
     this.db.updateMessagePayload(msg.id, updatedPayload);
 
+    const tentativeQuestions = updatedQuestions.filter((q) =>
+      (q.answer ?? '').includes('[暂定')
+    );
+    if (tentativeQuestions.length > 0) {
+      const req = this.db.getRequirement(input.requirementId);
+      const latest = this.db.getLatestSpec(input.requirementId);
+      const baseMd = latest?.contentMd ?? `# ${req?.title ?? input.requirementId}\n`;
+      const deferredBlock = [
+        '\n## 暂定待决事项（留待方案阶段）',
+        ...tentativeQuestions.map((q) => `- [ ] **${q.question}** — ${q.answer}`),
+      ].join('\n');
+      const nextMd = `${baseMd.trimEnd()}\n${deferredBlock}\n`;
+      this.saveHumanSpecEdit({
+        requirementId: input.requirementId,
+        contentMd: nextMd,
+        acChecklist: latest?.acChecklist ?? [],
+        changeSummary: `记录 ${tentativeQuestions.length} 项暂定待决问题（留待方案阶段）`,
+      });
+      this.db.appendWorkflowLog(
+        input.requirementId,
+        '我',
+        `[澄清暂定] 已将 ${tentativeQuestions.length} 项待决问题记录至 Living Spec，留待技术方案阶段定夺`
+      );
+    }
+
     const summaryLines = updatedQuestions.map(
       (q, idx) => `${idx + 1}. **${q.question}**\n   → ${q.answer || '（未填写）'}`
     );
@@ -1041,7 +1067,9 @@ export class RelayOrchestrator {
     const updatedReq = this.db.updateRequirement(input.requirementId, { status: 'idle' });
     this.emit({ type: 'requirement_updated', requirement: updatedReq });
 
-    void this.triggerBatonRun(input.requirementId);
+    if (input.autoTriggerRun !== false) {
+      void this.triggerBatonRun(input.requirementId);
+    }
   }
 
   async resolveGate(input: {

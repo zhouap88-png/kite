@@ -29,7 +29,7 @@
   - **调研证据**：R-06（Linear Asks / Slack Message Action UX）指出低摩擦悬停操作是打通非结构化群聊到结构化资产的关键。
   - **预期改动**：在 `orchestrator.ts` 增加 `promoteMessageToAc` / `promoteMessageToMemory`，IPC 透出，并在 `MessageCards.tsx` 增加极简悬停操作胶囊 + TDD 单测（<180 行）。
 
-- [ ] **[B-08] `[战略演进]` 澄清卡片支持单题「暂定（留待方案阶段）」与「一键采用推荐默认」**
+- [x] **[B-08] `[战略演进]` 澄清卡片支持单题「暂定（留待方案阶段）」与「一键采用推荐默认」** — `已完成`
   - **调研证据**：R-02（Brigade Tentative）+ R-07（Devin/Cursor/Linear Ask vs. Defer vs. Default）。
   - **预期改动**：在 `MessageCards.tsx` 的澄清卡片上增加每题「暂定（留待方案阶段）」选项按钮及底部「全部采用首项推荐」快捷提交，附 `core` 层测试验证暂定答案落盘至 Living Spec（<120 行）。
 

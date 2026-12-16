@@ -377,4 +377,52 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('persists tentative clarification answers into Living Spec deferred section (B-08)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-clarify-'));
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    try {
+      const ws = await orch.createWorkspace({ name: 'clarify-repo', repoPath: tmpDir });
+      const req = await orch.createRequirement({
+        workspaceId: ws.id,
+        title: '澄清暂定追踪测试',
+        autoStartClarify: false,
+      });
+      const cardMsg = db.createMessage({
+        requirementId: req.id,
+        actorId: 'actor_clarifier',
+        msgType: 'clarification_card',
+        content: '请确认关键边界',
+        payload: {
+          title: '需求澄清',
+          answered: false,
+          questions: [
+            { id: 'q1', question: '支持哪些导出格式？', options: ['Markdown', 'PDF'] },
+            { id: 'q2', question: '缓存过期时间设为多久？', options: ['5 分钟', '30 分钟'] },
+          ],
+        },
+      });
+
+      await orch.submitClarificationAnswers({
+        requirementId: req.id,
+        messageId: cardMsg.id,
+        answers: {
+          q1: 'Markdown',
+          q2: '[暂定 · 留待方案阶段]',
+        },
+        autoTriggerRun: false,
+      });
+
+      const spec = db.getLatestSpec(req.id);
+      expect(spec).not.toBeNull();
+      expect(spec!.contentMd).toContain('暂定待决事项');
+      expect(spec!.contentMd).toContain('缓存过期时间设为多久？');
+      const specFile = path.join(tmpDir, '.kite', 'specs', `${req.id}.md`);
+      expect(fs.existsSync(specFile)).toBe(true);
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
