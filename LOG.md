@@ -82,3 +82,10 @@
 - **TDD**：`sandbox-safety.test.ts` 新增 5 个用例，直接经 `createRuntimeTools` 调真实 `write_file`/`edit_file`：写 `.git/hooks/pre-commit`、`sub/.git/config`、`.GIT/hooks/post-checkout` 与改 `.git/config` 首跑 4 条按预期失败；`src/app.ts`、`.gitignore`、`.github/workflows/ci.yml` 仍可写。实现 `isProtectedWritePath()`（任一路径段小写为 `.git` 即拒绝），两个写工具返回与 `run_command` 一致的 `{ ok:false, blockedByPolicy:true }`。
 - **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/runtime/tools.ts`, `packages/core/src/__tests__/sandbox-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 34/34 + server 1/1）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 4 · [Q-04] `[体验修复]` + 调研飞轮 R-Q02：Sync Server 跨站 / DNS rebinding 守卫（2026-12-16）
+- **调研飞轮**（每 3 轮触发）：R-Q02（MCP 传输规范 Origin 必校验、默认绑 loopback；2026 多起 MCP CVE 均因默认配置被网页驱动），提炼 `Q-04 / Q-05 / Q-06`；走查中另发现 `Q-07`（关闭时在途运行崩溃）。
+- **问题证据**：复现脚本以 `Origin: https://evil.example` + `Content-Type: text/plain` 调 `POST /api/requirements` → `201 REQ-101`、`POST /api/requirements/REQ-101/messages` → `201`（触发 Agent 运行），响应带 `Access-Control-Allow-Origin: *`；服务绑定 `0.0.0.0`。
+- **TDD**：新增 `packages/server/test/security.test.mjs`（默认 loopback、text/plain 415、未知 Origin 403 含 SSE、伪造 Host 403、白名单 Origin 与无 Origin 的 CLI 正常），首跑 5 条按预期失败；实现：`host`/`KITE_HOST` 默认 `127.0.0.1`，`allowedOrigins`/`KITE_ALLOWED_ORIGINS`，`allowedHosts`/`KITE_ALLOWED_HOSTS`，CORS 只回显白名单 Origin，写请求强制 `application/json`；`Dockerfile` 显式 `ENV KITE_HOST=0.0.0.0` 保持容器部署可用。
+- **改动文件**：`packages/server/src/index.ts`, `packages/server/test/security.test.mjs`, `packages/server/package.json`（test 脚本加入新文件）, `packages/server/Dockerfile`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 38/38 + server 6/6）、`pnpm typecheck`、`pnpm build` 全绿；复现脚本两步均变为 `403`；原 `server.test.mjs` 未改动仍通过（用户路径 6.3）。

@@ -60,3 +60,20 @@
   - **证据**：`write_file`/`edit_file`（`tools.ts:209-240`）对 `.git/hooks/pre-commit` 等路径无限制，非 git 目录回退或主仓库工作目录时 Agent 可写入 git hook，在人类下次提交时执行任意代码。调研依据 R-Q01（Codex `:workspace` 将 `.git` 设为只读）。
   - **预期改动**：新增 `assertWritablePath()`，拒绝任何路径段为 `.git` 的写入，`write_file`/`edit_file` 调用 + 单测（<60 行）。
   - **验收**：写 `.git/hooks/x`、`sub/.git/config` 抛错；普通文件写入不受影响。
+
+- [x] **[Q-04] `[体验修复]` Sync Server 可被任意网页跨站驱动去启动 Agent 运行（用户路径 6.3）** — `已完成`
+  - **证据**：`packages/server/src/index.ts:215` 绑定 `0.0.0.0`，`:26/:71` 一律返回 `Access-Control-Allow-Origin: *`，`readJsonBody`（`:14`）不检查 Content-Type。实测以 `Origin: https://evil.example` + `Content-Type: text/plain`（浏览器简单请求，无预检）POST `/api/requirements` → `201 REQ-101`，再 POST `/messages` → `201` 并触发 Agent 运行。调研依据 R-Q02。
+  - **预期改动**：默认绑 `127.0.0.1`（`host` 选项 / `KITE_HOST`，Dockerfile 显式 `0.0.0.0`）；未在白名单的 `Origin` 回 403；loopback 绑定时非本机 `Host` 回 403（防 DNS rebinding）；写请求非 `application/json` 回 415；CORS 仅回显白名单 Origin + 新增 `test/security.test.mjs`（<150 行）。
+  - **验收**：上述跨站请求被拒且未创建需求；原 `server.test.mjs` 不改仍通过。
+
+- [ ] **[Q-05] `[战略演进]` Sync Server 可选 Bearer Token 鉴权（内网多端部署）**
+  - **证据**：`packages/server/src/index.ts` 所有 `/api/*` 路由无任何鉴权；容器以 `0.0.0.0:7878` 暴露（`packages/server/Dockerfile`），同网段任何机器可读写需求、驱动 Agent。调研依据 R-Q02。
+  - **预期改动**：`authToken` 选项 / `KITE_SERVER_TOKEN`，配置后除 `/api/health` 外均需 `Authorization: Bearer`（SSE 允许 `?token=`），比较用 `timingSafeEqual` + 单测（<80 行）。
+
+- [ ] **[Q-06] `[体验修复]` Sync Server 对客户端错误一律返回 500**
+  - **证据**：实测 `POST /api/projects` 发 `{bad` → `500 Expected property name…`；`POST /api/requirements` 发 `{}` → `500 Wrong API use : tried to bind a value of an unknown type (undefined)`（sql.js 内部错误外泄）；`POST /api/runners/register` 发 `{}` → `200` 并登记一个无 `runnerId` 的节点；`GET /api/requirements/NOPE` → `500 Requirement not found`。
+  - **预期改动**：畸形 JSON → 400；必填字段缺失 → 400（列出字段）；未找到 → 404 + 单测（<80 行）。
+
+- [ ] **[Q-07] `[体验修复]` Sync Server 关闭时在途 Agent 运行写已关闭数据库导致进程崩溃**
+  - **证据**：经 `/api/requirements/:id/messages` 触发运行后立即 `hub.close()`，进程以未捕获的 `Error: out of memory { code: 'SQLITE_MISUSE' }`（`sql.js` 已关闭句柄）退出（复现脚本见 LOG Q-Round 4）。
+  - **预期改动**：待定位：`close()` 需等待在途运行真正结束后再 `db.close()`（可能涉及 `orchestrator.ts`，与主迭代分支改动面重叠，先只做 server 侧等待）。

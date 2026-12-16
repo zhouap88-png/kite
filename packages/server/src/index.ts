@@ -21,19 +21,39 @@ async function readJsonBody<T>(req: IncomingMessage): Promise<T> {
 }
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
-  });
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(data));
+}
+
+const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
+const listFromEnv = (value: string | undefined) =>
+  (value ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+
+function hostnameOf(hostHeader: string | undefined): string {
+  try {
+    return new URL(`http://${hostHeader ?? ''}`).hostname;
+  } catch {
+    return '';
+  }
 }
 
 export async function createKiteSyncServer(options?: {
   dbPath?: string | null;
   port?: number;
+  host?: string;
+  allowedOrigins?: string[];
+  allowedHosts?: string[];
 }) {
+  const bindHost = options?.host ?? process.env.KITE_HOST ?? '127.0.0.1';
+  const allowedOrigins = new Set(options?.allowedOrigins ?? listFromEnv(process.env.KITE_ALLOWED_ORIGINS));
+  const allowedHosts = new Set([
+    ...LOOPBACK_HOSTNAMES,
+    ...(options?.allowedHosts ?? listFromEnv(process.env.KITE_ALLOWED_HOSTS)),
+  ]);
+  // Host checking defeats DNS rebinding; on a wildcard bind it only applies once hosts are configured.
+  const enforceHost = LOOPBACK_HOSTNAMES.has(bindHost) || allowedHosts.size > LOOPBACK_HOSTNAMES.size;
   const dbPath =
     options?.dbPath !== undefined
       ? options.dbPath
@@ -52,8 +72,27 @@ export async function createKiteSyncServer(options?: {
   });
 
   const server = http.createServer(async (req, res) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      if (!allowedOrigins.has(origin)) {
+        sendJson(res, 403, { error: `Origin not allowed: ${origin}` });
+        return;
+      }
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+    }
+    if (enforceHost && !allowedHosts.has(hostnameOf(req.headers.host))) {
+      sendJson(res, 403, { error: `Host not allowed: ${req.headers.host ?? ''}` });
+      return;
+    }
     if (req.method === 'OPTIONS') {
-      sendJson(res, 204, {});
+      res.writeHead(204).end();
+      return;
+    }
+    if (MUTATING_METHODS.has(req.method ?? '') && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
+      sendJson(res, 415, { error: 'Content-Type must be application/json' });
       return;
     }
 
@@ -68,7 +107,6 @@ export async function createKiteSyncServer(options?: {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache',
           Connection: 'keep-alive',
-          'Access-Control-Allow-Origin': '*',
         });
         res.write(`data: ${JSON.stringify({ type: 'connected', ts: Date.now() })}\n\n`);
         sseClients.add(res);
@@ -212,7 +250,7 @@ export async function createKiteSyncServer(options?: {
   });
 
   const requestedPort = options?.port ?? Number(process.env.PORT || 7878);
-  await new Promise<void>((resolve) => server.listen(requestedPort, '0.0.0.0', resolve));
+  await new Promise<void>((resolve) => server.listen(requestedPort, bindHost, resolve));
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
   return {
@@ -231,7 +269,9 @@ export async function createKiteSyncServer(options?: {
 
 // Direct CLI entry point
 if (import.meta.url === `file://${process.argv[1]}`) {
-  createKiteSyncServer().then(({ port }) => {
-    console.log(`[kite-server] Multi-client Sync Hub listening on http://0.0.0.0:${port}`);
+  createKiteSyncServer().then(({ server }) => {
+    const addr = server.address();
+    const where = typeof addr === 'object' && addr ? `${addr.address}:${addr.port}` : String(addr);
+    console.log(`[kite-server] Multi-client Sync Hub listening on http://${where}`);
   });
 }

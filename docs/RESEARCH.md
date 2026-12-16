@@ -74,3 +74,9 @@
 - **核心亮点 / 解决的真实痛点**：Agent 生成的命令写法千变万化（`rm -Rf`、`rm -r -f`、`git push origin +main`、`find . -delete`），只按单条正则匹配整串文本必然漏拦；文件工具按字符串前缀判断路径会被工作区内的符号链接绕出沙箱；能写 `.git/hooks` 等于能在下次人类 `git commit` 时执行任意代码。
 - **对 Kite 的差异化取舍**：Kite 内置原生 Runtime 直接 `exec` Agent 生成的命令（`packages/core/src/runtime/tools.ts:258`），没有 OS 沙箱兜底，因此「文本层守卫」是唯一防线，必须做到 Claude Code 级别的拆段 + 剥包装器 + 旗标归一化。完整 Seatbelt 沙箱改动大且涉及跨平台，暂不照搬（记为后续可选方向）；但「`.git` 只读」与「真实路径校验」改动小、收益高，直接借鉴。
 - **可落地的拆解提案**：`[Q-01]` 命令安全策略拆段与旗标归一化；`[Q-02]` 文件工具真实路径（symlink）沙箱校验；`[Q-03]` 文件工具禁止写入 `.git/` 受保护路径。
+
+## R-Q02 · 本机 Agent HTTP 服务的跨站 / DNS rebinding 攻击面（MCP 传输规范与 2026 CVE 复盘）(2026-12-16 · 协作分支)
+- **对象与事实**：MCP Streamable HTTP 规范要求本地服务**必须校验 `Origin`**（不合法回 403）、建议只绑 `127.0.0.1` 而非 `0.0.0.0`、并实现鉴权；2026 年多起 MCP 服务漏洞（Jupyter MCP Server CVE-2026-77359/77318、pgEdge Postgres MCP 等）都出在「默认配置」：缺 Origin/Host 白名单，受害者只需打开一个网页，页面即可借浏览器（跨站简单请求或 DNS rebinding）调用本机 Agent 工具执行命令/读文件。来源：[freebuf 一个月 23 条 MCP 漏洞](https://m.freebuf.com/articles/ai-security/501022.html)、[dev.to DNS rebinding 本地 MCP](https://dev.to/ginigenai_hp_0ae441ead91f/the-server-only-listened-on-127001-how-dns-rebinding-turned-local-mcp-servers-into-4emk)、[i10x Jupyter MCP CVE](https://i10x.ai/news/cve-2026-77359-cve-2026-77318-jupyter-mcp-server-management-routes-hijack)、[CSDN Streamable HTTP 迁移踩坑](https://m.blog.csdn.net/xixiaoyunya/article/details/170185912)。
+- **核心亮点 / 解决的真实痛点**：「只在本机跑」不等于安全；浏览器 `text/plain` 简单请求无需预检即可送达，`Access-Control-Allow-Origin: *` 还让响应可读。Agent 服务一旦能被网页驱动，就等于把 `run_command` 暴露给任意网站。
+- **对 Kite 的差异化取舍**：`@relay-space/server` 是企业私有化的多端同步中枢，必须能部署在内网（不能只绑 loopback），但**默认值**应安全：默认绑 `127.0.0.1`、拒绝未知 Origin、写操作强制 `application/json`（迫使跨站请求走预检）、可选 Bearer Token；容器部署通过 `KITE_HOST=0.0.0.0` 显式放开。完整 OAuth/SSO 属企业版范围，不在开源核心实现。
+- **可落地的拆解提案**：`[Q-04]` 跨站/rebinding 守卫与默认 loopback 绑定；`[Q-05]` 可选 Bearer Token 鉴权；`[Q-06]` 请求体校验返回 400/404 而非 500。
