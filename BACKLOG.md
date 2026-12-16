@@ -148,9 +148,12 @@
   - **保留**：`droppedMessages > 0 → compact_recommended` 语义不变（B-09 既有断言依赖，属既有设计而非缺陷）。
   - **验证**：`pnpm test`（core 106/106 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 100 条会话由 100% 变为 60%，空会话 + 满技能库由 `healthy` 变为 `compact_recommended`。
 
-- [ ] **[W-07] `[体验修复]` 桌面端上下文胶囊看不到固定注入段落，百分比仍偏低** — `待处理`
-  - **证据**：W-02 后运行时口径已正确（探针 `p5.mjs`：`pinnedChars=28203`），但渲染层 `App.tsx:764` 调用 `estimateContextBudget(specs[0], messages)` 时拿不到技能库 / 经验账本 / MCP 清单（这些是 Node 侧 fs 读取，renderer 无权限），`pinnedChars` 恒为 0。已在胶囊 tooltip 中如实标注「固定注入段落仅在 Agent 运行时统计，界面暂不计入」，但数值仍偏低。
-  - **预期改动**：经 IPC 暴露每个需求的最近一次编译预算（`CompiledRunContext.budget`），胶囊改用该值；改动面涉及 Main/Preload/`window.relayApi` 契约，需单独一轮。
+- [x] **[W-07] `[体验修复]` 桌面端上下文胶囊看不到固定注入段落，百分比仍偏低** — `已完成`
+  - **证据**：W-02 后运行时口径已正确（探针 `p5.mjs`：`pinnedChars=28203`），但渲染层 `App.tsx` 调用 `estimateContextBudget(specs[0], messages)` 时拿不到技能库 / 经验账本 / MCP 清单（这些是 Node 侧 fs 读取，renderer 无权限），`pinnedChars` 恒为 0。此前只能在 tooltip 里如实标注「界面暂不计入」，数值仍偏低。调研依据 R-W05。
+  - **实现**：① `orchestrator.ts` 新增 `private lastContextBudgets: Map<requirementId, ContextBudgetEstimate>`，在 `compileRunContext` 之后写入 `ctx.budget`，并暴露 `getLastContextBudget(requirementId): ContextBudgetEstimate | null`（**内存态、不持久化**——一次性遥测，重启后回到「未运行过」的诚实状态）；② `main/index.ts` 新增 `relay:getContextBudget` handler；③ `preload/index.ts` 的 `RelayDesktopApi` 增加 `getContextBudget`（新增 `ContextBudgetEstimate` 类型导入）；④ `App.tsx` 新增 `pinnedChars` / `pinnedKnown` 状态，在切换需求与 `run_started` 时拉取（预算在运行开始时编译），胶囊改为 `estimateContextBudget(specs[0], messages, undefined, undefined, pinnedChars)`。
+  - **如实呈现**：tooltip 分两种状态——运行过写「固定注入段落（技能库 / 经验账本 / MCP 清单）N 字符，取自最近一次 Agent 运行」；**未运行过写「该需求尚未运行过……暂按 0 计」**，不显示看似健康的百分比。
+  - **刻意不做**：不做 `/context` 式的按类别 / per-item 拆分（需要 per-item 明细与独立入口，超出本轮切口）；不做 deferred tools（Kite 的 MCP 只注入服务清单、不含工具描述，本就没有这块开销）。
+  - **验证**：`pnpm test`（core **141/141** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；新测试 `context-budget.test.ts` 首跑 `orch.getLastContextBudget is not a function`。
 
 - [x] **[W-03] `[体验修复]` `.kite/memory.md` 经验账本静默截断，最旧经验对提示词与跨需求召回同时失效** — `已完成`
   - **证据**（探针 `/tmp/wb-probe/p2.mjs`）：12 条经验 / 4181 字符时，`loadProjectMemory`（`skills-memory.ts:69` `content.slice(-maxChars)`）只返回末尾 4000 字符 → 11 条可见，`LESSON-01` 对提示词注入与 `recallRelatedHistory`（`orchestrator.ts:692`，同样调用被截断的 `loadProjectMemory`）**同时不可见**；且注入文本首行是行中间的 `xxxx...` 残片。

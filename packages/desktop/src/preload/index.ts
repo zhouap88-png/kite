@@ -4,6 +4,7 @@ import type {
   ActorPresenceInfo,
   AgentRun,
   AppSettings,
+  ContextBudgetEstimate,
   DefectSource,
   DerivedWorkflowState,
   EvidenceKind,
@@ -155,6 +156,7 @@ export interface RelayDesktopApi {
   interruptRun: (requirementId: string) => Promise<boolean>;
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
+  getContextBudget: (requirementId: string) => Promise<ContextBudgetEstimate | null>;
   onEvent: (listener: (event: RuntimeEvent) => void) => () => void;
   onFocusRequirement: (listener: (requirementId: string) => void) => () => void;
 }
@@ -209,6 +211,7 @@ const api: RelayDesktopApi = {
   interruptRun: (requirementId) => ipcRenderer.invoke('relay:interruptRun', requirementId),
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
+  getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),
   onEvent: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: RuntimeEvent) => listener(payload);
     ipcRenderer.on('relay:event', wrapped);

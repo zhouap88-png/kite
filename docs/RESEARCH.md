@@ -60,6 +60,25 @@
 - **对 Kite 的差异化取舍**：Kite 天生具备「多角色接力（`@Dev` 与 `@Reviewer` 角色隔离且可绑不同模型）+ 一等公民 Evidence」架构优势；只需将上述 4 项反盲区核对清单直接内化进 `@Reviewer` 预设角色规范，并提供程序化的 **AC 证据完整度校验器（`auditAcEvidenceReadiness`）**，在最终人工 Gate 验收前明确标出「哪些 AC 仍缺真实证据」，就能以极小代码量获得一线 AI Review 产品的核心保障。
 - **拆解提案**：`[B-10]` 程序化 AC 证据完整度校验器（`auditAcEvidenceReadiness`）+ 最终验收门控自动附带缺失证据告警与 `@Reviewer` 反盲区评审规范强化。
 
+## R-W05 · 上下文占用的「固定开销」怎么测、怎么给界面（2026-12-16 · 协作分支 `iter/autonomous-workbuddy`）
+
+- **对象与事实**：
+  - Claude Code 的 `/context` 按**类别**拆解当前会话占用：system prompt、system tools（含 deferred）、MCP tools、custom agents、skills、memory files、messages、free space、autocompact buffer（[code.claude.com · debug-your-config](http://code.claude.com/docs/en/debug-your-config)）。官方文档强调「Run it first to confirm whether your CLAUDE.md, rules, or skill descriptions are present at all」——即这个视图的首要用途是**确认固定注入到底有没有加载**，而不是看百分比。
+  - 一份真实输出（[mlq.ai · Context, compaction and cost](https://mlq.ai/academy/claude-code/claude-code-context-and-cost)，Claude Code 2.1.322）：空目录新会话 `13.9k / 1M`，其中 `Skills 9.7k (1.0%)`、`System tools (deferred) 16.9k`、`Custom agents 320`、`Messages 10`；作者结论是「installed skills and plugins add about 10,000 tokens to every session **before a single message**. Removing the ones you don't use is free context.」
+  - 同一来源给出**结构性观察**：固定开销（system prompt / system tools / skills / memory）在会话开始时就已就位且基本不变，**只有 Messages 一行随工作推进持续变大**——「盯着它就够了」。
+  - 同一来源还提到「the file-read tool stops at **25,000 tokens per read** by default」——按 4 字符/token 估算约 10 万字符，与 W-11 独立选定的 `MAX_READ_FILE_CHARS = 100000` 恰好同量级（**事后印证**：定这个数时并未参考该文档）。
+  - 中文资料同样指出「还没等您打出第一个字，窗口就已经被占了……Memory files 是加载进来的 CLAUDE.md 和项目规则，Skills 是可用 skill 的清单」（[codegym.cc](https://codegym.cc/zh/groups/posts/26646-claude-code-)）。
+- **核心亮点 / 解决的真实痛点**：Kite 的上下文胶囊（W-02 修正口径后）只算了 Living Spec + 群聊历史，**每次必注入的技能库 / 经验账本 / MCP 清单完全不计入**——探针 `p5.mjs` 实测 8 个技能 × 3000 + 账本 4000 = 28203 字符零计入，空会话也报 `healthy`。这正是 `/context` 文档说的那类「隐形开销」：界面显示健康，实际第一轮就已经吃掉一大块预算。根因是**渲染进程没有 fs 权限**，读不到 `.kite/*`，所以只能在 Node 侧编译时测量。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：在 orchestrator 侧按需求缓存最近一次 `compileRunContext` 的 `budget`（`getLastContextBudget`），经 IPC 暴露给渲染层，胶囊把它作为 `pinnedChars` 传入 `estimateContextBudget`。依据正是上面的结构性观察——**固定开销基本静态、只有历史在长**，因此「上次运行测得的 pinned + 实时估算的 history」这个混合口径是可接受的，而不是伪造一个实时值。
+  - **如实标注而非掩盖**：tooltip 明确区分两种状态——运行过则写「固定注入段落 N 字符，取自最近一次 Agent 运行」；**没运行过则写「该需求尚未运行过……暂按 0 计」**，而不是继续显示一个看似健康的百分比。
+  - **刻意不做按类别拆分**：`/context` 的价值在于「确认某个文件到底有没有加载」，那需要 per-item 明细与独立的 `/memory`、`/skills`、`/mcp` 入口；Kite 的胶囊是单色点 + 百分比，本轮只补齐缺失的 pinned **总量**，不扩 UI 契约。
+  - **刻意不做 deferred tools**：Claude Code 把 MCP 工具默认设为「只列名、不加载」以省窗口，Kite 的 MCP 目前只注入服务清单（不含工具描述），本来就没有这块开销，无需引入该机制。
+  - **刻意不持久化**：预算是一次性遥测而非记录，进程重启后回到「未运行过」的诚实状态，比留一个过期值更准确。
+- **可落地的拆解提案**：`[W-07]` 桌面端胶囊计入固定注入段落（本轮落地）。
+
+---
+
 ## R-W04 · 工具输出体积：为什么「截断 + 标出省略」是行业默认，而不是「摘要」或「存文件」(2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
 
 - **对象与事实**：

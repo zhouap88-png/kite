@@ -304,6 +304,17 @@
 - **改动文件**：`packages/core/src/orchestrator.ts`（+17/-14）、`packages/core/src/__tests__/memory-ledger.test.ts`（+68）、`BACKLOG.md`、`LOG.md`。对外接口与返回格式未变，`docs/FEATURE_MAP.md` 按规则无需更新。
 - **验证**：`pnpm test`（core **139/139** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿。
 
+## W-Round 12 · [W-07] `[体验修复]` + 调研飞轮 R-W05：桌面端胶囊计入固定注入段落（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **调研飞轮 R-W05**（`docs/RESEARCH.md`）：Claude Code `/context` 按类别拆解（system prompt / system tools 含 deferred / MCP tools / custom agents / skills / memory files / messages / free space / autocompact buffer），官方定位是「先确认固定注入到底有没有加载」；真实输出显示空会话就有 `Skills 9.7k (1.0%)`，即「装了的技能在第一条消息之前就占掉约 1 万 token」；结构性观察是**固定开销静态、只有 Messages 在长**。同一来源还提到「the file-read tool stops at 25,000 tokens per read」——按 4 字符/token 约 10 万字符，与 W-11 独立选定的 `MAX_READ_FILE_CHARS = 100000` 同量级（**事后印证**，定值时未参考该文档）。
+- **选题依据**：BACKLOG 中最后一条可执行项。根因是渲染进程没有 fs 权限、读不到 `.kite/*`，所以只能在 Node 侧编译时测量。
+- **TDD**：新增 `packages/core/src/__tests__/context-budget.test.ts`（2 用例），首跑 `orch.getLastContextBudget is not a function`。
+- **实现**：① `orchestrator.ts` 新增 `lastContextBudgets` Map，在 `compileRunContext` 后写入 `ctx.budget`，暴露 `getLastContextBudget(requirementId)`——**内存态、不持久化**，重启后回到「未运行过」的诚实状态；② `main/index.ts` 新增 `relay:getContextBudget`；③ `preload/index.ts` 的 `RelayDesktopApi` 增加 `getContextBudget` 并导入 `ContextBudgetEstimate`；④ `App.tsx` 新增 `pinnedChars` / `pinnedKnown`，在切换需求与 `run_started` 时拉取（预算在运行开始时编译），胶囊改为 `estimateContextBudget(specs[0], messages, undefined, undefined, pinnedChars)`。
+- **如实呈现**：tooltip 分两种状态——运行过写「固定注入段落（技能库 / 经验账本 / MCP 清单）N 字符，取自最近一次 Agent 运行」；未运行过写「该需求尚未运行过……暂按 0 计」，不显示看似健康的百分比。
+- **刻意不做**：不做 `/context` 式的按类别 / per-item 拆分（需 per-item 明细与独立入口，超出本轮切口）；不做 deferred tools（Kite 的 MCP 只注入服务清单、不含工具描述，本就没有这块开销）。
+- **改动文件**：`packages/core/src/orchestrator.ts`（+12）、`packages/core/src/__tests__/context-budget.test.ts`（新增）、`packages/desktop/src/main/index.ts`（+5）、`packages/desktop/src/preload/index.ts`（+3）、`packages/desktop/src/renderer/src/App.tsx`（+30/-6）、`docs/RESEARCH.md`（R-W05）、`docs/FEATURE_MAP.md`（M-03 / M-10 / M-11）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **141/141** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿。
+
 
 
 

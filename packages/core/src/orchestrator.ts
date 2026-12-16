@@ -32,6 +32,7 @@ import type {
   AgentRuntime,
   AppSettings,
   ClarificationCardPayload,
+  ContextBudgetEstimate,
   ClarificationQuestion,
   DefectSource,
   DerivedWorkflowState,
@@ -81,6 +82,9 @@ export class RelayOrchestrator {
   private activeControllers = new Map<string, AbortController>();
   private inflightRuns = new Set<Promise<AgentRun | null>>();
   private humanPresenceOverrides = new Map<string, ActorPresence>();
+  // Per-requirement budget of the most recent compiled run. The renderer cannot read `.kite/*`
+  // itself, so this is how the context capsule learns the size of the pinned sections.
+  private lastContextBudgets = new Map<string, ContextBudgetEstimate>();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -654,6 +658,14 @@ export class RelayOrchestrator {
     }
 
     return req;
+  }
+
+  /**
+   * Budget of the most recent compiled run for a requirement, or `null` when it has not run yet.
+   * In-memory only: it is live telemetry, not a record worth persisting.
+   */
+  getLastContextBudget(requirementId: string): ContextBudgetEstimate | null {
+    return this.lastContextBudgets.get(requirementId) ?? null;
   }
 
   recallRelatedHistory(
@@ -1304,6 +1316,8 @@ export class RelayOrchestrator {
       worktreeStatusSummary,
       settings: this.db.getSettings(),
     });
+
+    if (ctx.budget) this.lastContextBudgets.set(requirementId, ctx.budget);
 
     let waitingHuman = false;
     let autoWakeNextBaton = false;
