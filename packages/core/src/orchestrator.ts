@@ -1260,6 +1260,16 @@ export class RelayOrchestrator {
     const controller = new AbortController();
     this.activeControllers.set(lockKey, controller);
 
+    // A stale run (interrupted/replaced) must not clobber the state owned by a newer run or human gate.
+    const ownsController = () => this.activeControllers.get(lockKey) === controller;
+    const canWriteRequirementStatus = () => {
+      if (ownsController()) return true;
+      const hasActiveRun = Array.from(this.activeControllers.keys()).some((k) =>
+        k.startsWith(`${requirementId}:`)
+      );
+      return !hasActiveRun && this.db.getRequirement(requirementId)?.status === 'running';
+    };
+
     const runningReq = this.db.updateRequirement(requirementId, { status: 'running' });
     this.emit({ type: 'requirement_updated', requirement: runningReq });
 
@@ -1594,8 +1604,10 @@ export class RelayOrchestrator {
       this.emit({ type: 'run_finished', run: finishedRun });
 
       const nextReqStatus = waitingHuman ? 'waiting_human' : 'idle';
-      const updatedReq = this.db.updateRequirement(requirementId, { status: nextReqStatus });
-      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      if (canWriteRequirementStatus()) {
+        const updatedReq = this.db.updateRequirement(requirementId, { status: nextReqStatus });
+        this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      }
 
       return finishedRun;
     } catch (err) {
@@ -1619,14 +1631,19 @@ export class RelayOrchestrator {
         this.emit({ type: 'message_created', requirementId, message: errMsg });
       }
 
-      const updatedReq = this.db.updateRequirement(requirementId, {
-        status: controller.signal.aborted ? 'idle' : 'blocked',
-      });
-      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      if (canWriteRequirementStatus()) {
+        const updatedReq = this.db.updateRequirement(requirementId, {
+          status: controller.signal.aborted ? 'idle' : 'blocked',
+        });
+        this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      }
       return failedRun;
     } finally {
-      this.activeControllers.delete(lockKey);
-      if (autoWakeNextBaton && !controller.signal.aborted) {
+      const stillOwner = ownsController();
+      if (stillOwner) {
+        this.activeControllers.delete(lockKey);
+      }
+      if (autoWakeNextBaton && stillOwner && !controller.signal.aborted) {
         void this.triggerBatonRun(requirementId);
       }
     }

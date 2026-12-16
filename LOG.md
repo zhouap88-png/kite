@@ -199,3 +199,10 @@
 - **TDD**：新增 `packages/core/src/__tests__/native-runtime-errors.test.ts`（本地 `http.createServer` 返回 401 → 断言 run=failed / errorMessage 含服务端错误 / 需求 blocked / 群聊出现「执行出错」），首跑按预期失败（`expected 'completed' to be 'failed'`）；实现 `normalizeStreamError()` 并在流循环中 `part.type === 'error'` 时抛出（abort 时循环已提前 break，不误报）。
 - **改动文件**：`packages/core/src/runtime/native-runtime.ts`, `packages/core/src/__tests__/native-runtime-errors.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 85/85 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；`probe3.mjs` 输出变为 `status=blocked`、`runs=[failed: Incorrect API key provided]`、群聊出现「执行出错：Incorrect API key provided」。
+
+## K-Round 2 · [K-02] `[体验修复]` 运行收尾 controller 归属校验（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **调研依据**：R-K02（取消后旧任务迟到写入需校验代次/归属）。
+- **问题证据**：`executeBatonRun` 的 `finally` 无条件 `activeControllers.delete(lockKey)`、catch 固定写 `status: aborted ? 'idle' : 'blocked'`；探针 `probe4b.mjs` 修复前 ~100ms 时 `keys=[]`、`status=idle` 而第二个 run 仍 `running`，`interruptRun()` 返回 false；升级门控后旧 run 收尾也会把 `waiting_human` 覆盖回 `idle`。
+- **TDD**：新增 `packages/core/src/__tests__/run-ownership.test.ts`（2 例：中断后立即重跑时旧 run 迟到退场不得删除新 controller / 不得把状态写回 idle；`transitionSubtaskWithGuard` 升级后旧 run 退场不得覆盖 `waiting_human`），首跑分别失败于 `activeControllers.has(lockKey) === false` 与 `expected 'idle' to be 'waiting_human'`；实现 `ownsController()` / `canWriteRequirementStatus()`：只有当前 controller 持有者或被 `interruptAllRuns` 清空且需求仍 `running` 时才写终态，`finally` 仅在仍持有 controller 时删除条目与触发 `autoWakeNextBaton`。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/run-ownership.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 87/87 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；`probe4b.mjs` 现输出 ~100–200ms 期间 `keys=["REQ-101:actor_dev"]`、`status=running`。
