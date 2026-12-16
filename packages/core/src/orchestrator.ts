@@ -17,7 +17,7 @@ import {
   STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
-import { loadProjectMemory } from './runtime/skills-memory.js';
+import { appendProjectMemory, loadProjectMemory } from './runtime/skills-memory.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
 import type {
   AcItem,
@@ -805,6 +805,44 @@ export class RelayOrchestrator {
     } catch {
       // ignore read-only repo errors
     }
+  }
+
+  promoteMessageToAc(requirementId: string, messageId: string): RequirementSpec {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const msg = this.db.getMessage(messageId);
+    if (!msg) throw new Error(`Message not found: ${messageId}`);
+    const latest = this.db.getLatestSpec(requirementId);
+    const existingAc = latest?.acChecklist ?? [];
+    const nextAc: AcItem = {
+      id: `AC-${existingAc.length + 1}`,
+      text: msg.content.replace(/\s+/g, ' ').trim().slice(0, 180),
+      status: 'todo',
+    };
+    return this.saveHumanSpecEdit({
+      requirementId,
+      contentMd:
+        latest?.contentMd ?? `# ${req.id} ${req.title}\n\n## 背景与目标\n`,
+      acChecklist: [...existingAc, nextAc],
+      changeSummary: `从群消息一键沉淀 ${nextAc.id}`,
+    });
+  }
+
+  promoteMessageToMemory(requirementId: string, messageId: string): string {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const msg = this.db.getMessage(messageId);
+    if (!msg) throw new Error(`Message not found: ${messageId}`);
+    const author = this.db.getActor(msg.actorId)?.name ?? '团队成员';
+    const memPath = appendProjectMemory(ws.repoPath, {
+      title: `${req.id} ${req.title}`,
+      detail: msg.content.trim(),
+      author,
+    });
+    this.db.appendWorkflowLog(requirementId, '[经验账本]', `已将群消息沉淀至 .kite/memory.md`);
+    return memPath;
   }
 
   saveHumanSpecEdit(input: {

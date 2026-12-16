@@ -636,6 +636,14 @@ export default function App() {
                             actor={actorsById.get(msg.actorId)}
                             onSubmitClarification={handleSubmitClarification}
                             onResolveGate={handleResolveGate}
+                            onPromoteToAc={async (msgId) => {
+                              await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
+                              await reloadDetail(activeReq.id);
+                            }}
+                            onPromoteToMemory={async (msgId) => {
+                              await window.relayApi.promoteMessageToMemory(activeReq.id, msgId);
+                              await reloadDetail(activeReq.id);
+                            }}
                           />
                         ))}
 

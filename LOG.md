@@ -19,3 +19,9 @@
 - **TDD 实现**：先在 `runtime.test.ts` 写失败测试，实现 `orchestrator.transitionSubtaskWithGuard()` 并在 `updateSubtask` 工具回调中强制经过该守卫：当同一子任务 `reviewRounds >= 3` 且再次进入 `rework` 时，自动中断运行、生成 `gate_card` 升级卡片、置需求为 `waiting_human` 并写 `[升级门控]` 审计日志。顺带消除测试结束时异步后台运行触发的 `SQLITE_MISUSE` 竞态。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/runtime.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm build`、`pnpm test`（core 9/9 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 3 · [B-07] `[战略演进]` 群聊消息悬停一键转为 AC 验收项与沉淀经验账本 (2026-12-16)
+- **调研依据**：R-06（Linear Asks / Slack Message Action UX：低摩擦悬停动作打通非结构化群聊到结构化资产）。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败单测验证 `promoteMessageToAc` 与 `promoteMessageToMemory`，随后在 `orchestrator.ts` 实现落库与 `.kite/specs/<REQ>.md` / `.kite/memory.md` 同步，在 Electron Main/Preload 暴露 IPC，并在 `MessageCards.tsx` + `App.tsx` 为人类与 Agent 文本消息增加极简悬停操作胶囊（`+ 转为 AC`、`+ 存经验`）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/MessageCards.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm build`、`pnpm test`（core 10/10 + server 1/1）、`pnpm typecheck` 全绿。

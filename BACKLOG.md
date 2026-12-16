@@ -25,7 +25,7 @@
   - **调研证据**：R-02（Brigade）+ R-05（Claude Code/OpenHands 程序化守卫）指出必须程序化拦截无限返工循环。
   - **预期改动**：在 `orchestrator.ts` 中检测 `subtask.reviewRounds >= 3` 且进入 `rework` 时，自动发出人工升级门控卡片并置需求为 `waiting_human` + TDD 单测（<100 行）。
 
-- [ ] **[B-07] `[战略演进]` 群聊消息悬停一键「转为 AC 验收项」与「沉淀至经验账本」**
+- [x] **[B-07] `[战略演进]` 群聊消息悬停一键「转为 AC 验收项」与「沉淀至经验账本」** — `已完成`
   - **调研证据**：R-06（Linear Asks / Slack Message Action UX）指出低摩擦悬停操作是打通非结构化群聊到结构化资产的关键。
   - **预期改动**：在 `orchestrator.ts` 增加 `promoteMessageToAc` / `promoteMessageToMemory`，IPC 透出，并在 `MessageCards.tsx` 增加极简悬停操作胶囊 + TDD 单测（<180 行）。
 

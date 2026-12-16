@@ -363,6 +363,22 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle(
+    'relay:promoteMessageToAc',
+    async (_e, requirementId: string, messageId: string) => {
+      const orch = await initOrchestrator();
+      return orch.promoteMessageToAc(requirementId, messageId);
+    }
+  );
+
+  ipcMain.handle(
+    'relay:promoteMessageToMemory',
+    async (_e, requirementId: string, messageId: string) => {
+      const orch = await initOrchestrator();
+      return orch.promoteMessageToMemory(requirementId, messageId);
+    }
+  );
+
+  ipcMain.handle(
     'relay:saveSpecEdit',
     async (
       _e,

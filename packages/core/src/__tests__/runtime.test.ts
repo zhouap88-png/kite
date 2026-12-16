@@ -279,4 +279,35 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
       db.close();
     }
   });
+
+  it('promotes any chat message into an AC item or .kite/memory.md entry (B-07)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-promote-'));
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    try {
+      const ws = await orch.createWorkspace({ name: 'promo-repo', repoPath: tmpDir });
+      const req = await orch.createRequirement({
+        workspaceId: ws.id,
+        title: '群消息一键沉淀测试',
+        autoStartClarify: false,
+      });
+      const msg = db.createMessage({
+        requirementId: req.id,
+        actorId: 'actor_human_local',
+        msgType: 'text',
+        content: '支付超时关单必须保证优惠券同步退回，且接口幂等',
+      });
+
+      const updatedSpec = orch.promoteMessageToAc(req.id, msg.id);
+      expect(updatedSpec.acChecklist.length).toBe(1);
+      expect(updatedSpec.acChecklist[0].text).toContain('优惠券同步退回');
+
+      const memPath = orch.promoteMessageToMemory(req.id, msg.id);
+      expect(fs.existsSync(memPath)).toBe(true);
+      expect(loadProjectMemory(tmpDir)).toContain('优惠券同步退回');
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

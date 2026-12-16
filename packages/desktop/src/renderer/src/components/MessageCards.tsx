@@ -20,6 +20,8 @@ interface MessageCardProps {
     decision: 'approved' | 'rejected',
     feedback?: string
   ) => Promise<void>;
+  onPromoteToAc?: (messageId: string) => Promise<void>;
+  onPromoteToMemory?: (messageId: string) => Promise<void>;
 }
 
 export const MessageItem: React.FC<MessageCardProps> = ({
@@ -27,7 +29,10 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   actor,
   onSubmitClarification,
   onResolveGate,
+  onPromoteToAc,
+  onPromoteToMemory,
 }) => {
+  const [promotedLabel, setPromotedLabel] = useState<string | null>(null);
   if (message.msgType === 'tool_trace') {
     return <ToolTracePill message={message} actor={actor} />;
   }
@@ -48,7 +53,7 @@ export const MessageItem: React.FC<MessageCardProps> = ({
 
   if (isHuman && message.msgType === 'text') {
     return (
-      <div className="my-3.5 flex justify-end">
+      <div className="group my-3.5 flex flex-col items-end">
         <div className="max-w-[76%] rounded-[18px] rounded-br-[6px] bg-[#1D1D1F] px-4 py-2.5 text-[14px] leading-[1.6] text-white shadow-[0_2px_10px_rgba(0,0,0,0.08)]">
           <div className="whitespace-pre-wrap">{message.content}</div>
           <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-white/50">
@@ -61,12 +66,46 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             </span>
           </div>
         </div>
+        {(onPromoteToAc || onPromoteToMemory) && (
+          <div className="mt-1 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+            {promotedLabel ? (
+              <span className="text-[10px] text-emerald-600">{promotedLabel}</span>
+            ) : (
+              <>
+                {onPromoteToAc && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onPromoteToAc(message.id);
+                      setPromotedLabel('已转为 AC');
+                    }}
+                    className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-200/80 hover:text-[#1D1D1F]"
+                  >
+                    + 转为 AC
+                  </button>
+                )}
+                {onPromoteToMemory && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await onPromoteToMemory(message.id);
+                      setPromotedLabel('已存经验账本');
+                    }}
+                    className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-200/80 hover:text-[#1D1D1F]"
+                  >
+                    + 存经验
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 
   return (
-    <div className="my-4 flex items-start gap-3">
+    <div className="group my-4 flex items-start gap-3">
       <RoleAvatarBadge avatar={actor?.avatar} roleKey={actor?.roleKey} size="md" />
 
       <div className="min-w-0 flex-1">
@@ -88,9 +127,45 @@ export const MessageItem: React.FC<MessageCardProps> = ({
         </div>
 
         {message.msgType === 'text' && (
-          <div className="whitespace-pre-wrap text-[14px] leading-[1.65] text-zinc-700">
-            {message.content}
-          </div>
+          <>
+            <div className="whitespace-pre-wrap text-[14px] leading-[1.65] text-zinc-700">
+              {message.content}
+            </div>
+            {(onPromoteToAc || onPromoteToMemory) && (
+              <div className="mt-1.5 flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                {promotedLabel ? (
+                  <span className="text-[10px] text-emerald-600">{promotedLabel}</span>
+                ) : (
+                  <>
+                    {onPromoteToAc && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onPromoteToAc(message.id);
+                          setPromotedLabel('已转为 AC');
+                        }}
+                        className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-200/80 hover:text-[#1D1D1F]"
+                      >
+                        + 转为 AC
+                      </button>
+                    )}
+                    {onPromoteToMemory && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await onPromoteToMemory(message.id);
+                          setPromotedLabel('已存经验账本');
+                        }}
+                        className="rounded-full bg-[#F5F5F7] px-2 py-0.5 text-[10px] text-zinc-500 hover:bg-zinc-200/80 hover:text-[#1D1D1F]"
+                      >
+                        + 存经验
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+            )}
+          </>
         )}
 
         {message.msgType === 'clarification_card' && (
