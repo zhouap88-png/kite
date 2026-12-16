@@ -133,3 +133,42 @@
 - [x] **[Q-21] `[体验修复]` 发版说明缺陷编号重复显示且无法区分父需求（用户路径 6.1）** — `已完成`
   - **证据**：发版说明输出 `BUG-106 (D2) D2 bug two`；站会列出 `BUG-108 D1…`、`BUG-107 D1…`、`BUG-105 D1…` 不显示父需求（D 编号按父需求独立计数）（`orchestrator.ts` 约 265/305/455 行）。
   - **预期改动**：统一显示为 `父需求/Dn` 且只出现一次（<10 行）+ 单测。
+
+## 协作分支 `iter/agent-kite-20261216` 条目（K 系列，使用 `K-` / `R-K` 编号）
+
+- [x] **[K-01] `[体验修复]` 真实模型请求失败（401/限流/网络错误）被静默当作运行成功（用户路径 2/3/5 的全链路）** — `已完成`
+  - **证据**：`NativeRuntime.run`（`packages/core/src/runtime/native-runtime.ts:57-92`）遍历 `streamText().fullStream` 只处理 `text-delta` / `tool-call` / `tool-result` / `finish`，忽略 AI SDK 的 `{ type: 'error', error }` 事件（R-K01）。端到端探针 `/tmp/kite-probe-k/probe3.mjs`：本地 mock 服务返回 401 `Incorrect API key provided`，结果 `run.status='completed'`、`errorMessage=undefined`、需求 `status='idle'`、群聊没有任何「执行出错」提示、无 `run_finished` 失败事件。
+  - **预期改动**：处理 `part.type === 'error'`，抛出/转成失败 run，走 `executeBatonRun` 既有 catch（failed run + 「执行出错」消息 + 需求 `blocked`），abort 场景不受影响；新增本地 mock HTTP 服务单测（<40 行）。
+  - **验收**：401 mock 下 run=`failed`、需求=`blocked`、群聊出现「执行出错：Incorrect API key」；`signal.aborted` 时不误报失败。
+
+- [ ] **[K-02] `[体验修复]` 中断后立即重跑：旧 run 收尾删掉新 run 的 controller 并把状态覆盖为 idle（用户路径 4.4）**
+  - **证据**：`executeBatonRun` 的 `finally` 无条件 `this.activeControllers.delete(lockKey)`（`orchestrator.ts:1628`），catch 固定写 `status: aborted ? 'idle' : 'blocked'`（`orchestrator.ts:1622-1624`）；`interruptRun`（`orchestrator.ts:1195-1211`）删掉旧 controller 后立即触发新 run 会写入同一 `lockKey`。探针 `/tmp/kite-probe-k/probe4b.mjs`：`@研发 第一轮` → 15ms 后 `@研发 第二轮`，~100ms 时 `activeControllers=[]` 但第二个 run 仍在 `running`，`status=idle`；期间 `interruptRun()` 返回 false（暂停无效），且第二个 run 后来真的完成了 handoff。同类问题也影响 `transitionSubtaskWithGuard` 升级后旧 run 覆盖 `waiting_human`（orchestrator.ts:355-359）。
+  - **预期改动**：以 controller 对象身份作为 run 代次（`this.activeControllers.get(lockKey) === controller`），仅当前持有者才写需求状态、删除注册表条目、触发 `autoWakeNextBaton`（R-K02）（<25 行）+ 单测。
+
+- [ ] **[K-03] `[体验修复]` 子任务流转省略可选 `note` 时 sql.js 绑定 undefined 抛错，整轮运行失败（用户路径 4/5）**
+  - **证据**：`update_subtask` 工具的 `note` 是可选参数（`tools.ts:127`），回调经 `transitionSubtaskWithGuard` → `db.updateSubtask(req, id, { status, note })`（`orchestrator.ts:351`）；`note: undefined` 经 `{...current, ...patch}` 覆盖后传给 sql.js。探针 `/tmp/kite-probe-k/probe1.mjs`：`transitionSubtaskWithGuard(req.id, sub.id, 'in_progress')` 抛 `undefined`，子任务状态未变（真实模型按 schema 省略可选字段即触发，运行被置 `blocked`，消息「执行出错：undefined」）。
+  - **预期改动**：`RelayDatabase.updateSubtask`（`database.ts:756-799`）在合并 patch 时对 `undefined` 字段回退到当前值（`note` / `ownerActorId` / `status`）（<15 行）+ 单测。
+
+- [ ] **[K-04] `[体验修复]` Agent 勾选 AC 后 Living Spec 落盘文件不更新（用户路径 3.2 / 5.3）**
+  - **证据**：`checkAcItem` 回调（`orchestrator.ts:1360-1378`）调用 `createSpecVersion` 后未调用 `mirrorSpecToDisk`（对比 `saveHumanSpecEdit:904` 与 `updateSpec:1322` 都有）。探针 `/tmp/kite-probe-k/probe5.mjs`：DB 中 `AC-1.status='passed'`，但 `.kite/specs/<REQ>.md` 中仍无 `[x]`（磁盘镜像停留在旧 AC 状态）。
+  - **预期改动**：`checkAcItem` 后同步落盘（<5 行）+ 单测。
+
+- [ ] **[K-05] `[体验修复]` 真人消息 `@` 角色匹配用裸子串，重叠名称/邮箱误触发多个 Agent 运行（用户路径 4.4）**
+  - **证据**：`sendHumanMessage`（`orchestrator.ts:972-977`）用 `content.toLowerCase().includes('@' + name.toLowerCase())`。探针 `/tmp/kite-probe-k/probe5.mjs`：自定义角色「前端」+「前端助手」时，消息 `@前端助手 请检查样式` 同时启动了 `actor_custom_tLM4NqUk`（前端）和 `actor_custom_UeV2g5QT`（前端助手）两个 run；文本 `邮件是 zhou@前端.example.com 发来的` 也错误触发「前端」agent 运行。
+  - **预期改动**：提取提及匹配函数（`@` 前不能是字母数字/点，ASCII 名称词尾边界，长名优先并消费已匹配区间），供 `sendHumanMessage` 使用 + 单测（<60 行）。
+
+- [ ] **[K-06] `[体验修复]` lite 需求运行中点「升级全流程」不中断旧 run，旧 run 收尾把阶段/执棒改坏并可能链式唤醒（用户路径 2.2）**
+  - **证据**：`upgradeToFullWorkflow`（`orchestrator.ts:709-721`）只改 `workflowTier/stage/baton`，未 `interruptRun`。探针 `/tmp/kite-probe-k/probe5.mjs`：lite 需求 `@研发` 运行中升级为 full（stage=clarify），旧 run 完成后 `handoffBaton(to reviewer, verify)` 因 `canTransitionStage('clarify','verify')=false` 落到 `targetStage=clarify`，但 `nextActor` 仍按 reviewer 写入并 `autoWakeNextBaton=true`（`orchestrator.ts:1500-1512`），最终 `stage=clarify, baton=actor_reviewer, status=running` 且不断触发新 run（探针观察到 calls 持续增长）。
+  - **预期改动**：升级前 `interruptRun(requirementId)`（并保留原状态复位），同时 `handoffBaton` 在 `canTransitionStage` 不成立时不要沿用被拒的目标角色唤醒下一棒（<20 行）+ 单测。
+
+- [ ] **[K-07] `[体验修复]` 缺陷（bug）自动分级提示文案矛盾：「轻量直通」却写「自动走标准全流程」（用户路径 2.1）**
+  - **证据**：`createRequirement`（`orchestrator.ts:582-631`）对 `kind==='bug'` 强制 `resolvedTier='lite'`，但提示消息仍用 `autoClassified.reason`。探针 `/tmp/kite-probe-k/probe5e.mjs`：创建 bug「重构支付回调状态机」（auto）→ `已识别为「轻量直通」需求（涉及复杂能力（重构 / 状态机），自动走标准全流程）…`。
+  - **预期改动**：提示理由按实际生效的 `resolvedTier` 生成（手动指定 / 缺陷默认轻量 / 自动识别），<15 行 + 单测。
+
+- [ ] **[K-08] `[体验修复]` 一键转 AC / 手写新增 AC 用 `length + 1` 生成编号，删除中间项后会产生重复 AC 编号**
+  - **证据**：`promoteMessageToAc`（`orchestrator.ts:852-855`）与 `SpecRightPanel.addAcItem`（`SpecRightPanel.tsx:145-152`）都用 `AC-${existing.length + 1}`；当 AC 清单为 `[AC-1, AC-3]`（删除过 AC-2 或手改）时新增得到重复 `AC-3`，证据挂载与 `auditAcEvidenceReadiness` 按 acId 聚合会串项。
+  - **预期改动**：共享纯函数按最大数字后缀 +1 生成（`relay-rules.ts`，经 `core/shared` 导出供 UI 复用）+ 单测（<30 行）。
+
+- [ ] **[K-09] `[体验修复]` 归档缺陷仍被看板计为「未闭环缺陷 / Bug 阻断」与发版/站会口径不一致（用户路径 1.2 / 1.5）**
+  - **证据**：`ProjectBoardView.tsx:115` `openBugsCount = scoped.filter(r => r.kind === 'bug' && r.stage !== 'done')`、`:500` `blockers` 同样只排除 `done`，归档缺陷仍计入徽标与里程碑阻断；而 `generateReleaseNotes`（`orchestrator.ts:254-260`）与 `generateStandupSummary`（`:429`）已排除 `archived`（Q-19）。另 `ProjectBoardView.tsx:142` 负载统计 `stage !== 'done'` 同样把归档需求算作在办。
+  - **预期改动**：统一排除 `archived`（最好抽共享纯函数按 focusGroup 口径）+ 单测/构建校验（<25 行）。

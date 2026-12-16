@@ -190,3 +190,12 @@
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 83/83 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；审计脚本输出变为 `BUG-108 (BUG-105/D1) regression of fix`。
 - **停止**：达到任务书 20 轮上限，停止迭代。
+
+## K-Round 1 · [K-01] `[体验修复]` + 调研飞轮 R-K01 / R-K02（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **说明**：第三条迭代线，基于 `main@31c6856`，条目用 `K-` / `R-K` 编号，改动避开 B/Q 已修范围。
+- **现状盘点**：通读 `FEATURE_MAP.md` / `BACKLOG.md` / `LOG.md` / `docs/RESEARCH.md` / `BLOCKED.md` / `docs/用户路径.md` 与 core/server/desktop 主要源码；基线 `pnpm test`（core 84 + server 10）、`pnpm typecheck`、`pnpm build` 全绿。
+- **深度探查 + 调研飞轮**：写探针 `/tmp/kite-probe-k/probe1..5e.mjs` 走查真实调用链，登记 `K-01`～`K-09`；外部调研 R-K01（AI SDK `fullStream` error part 静默结束不抛错，官方示例需显式 `throw part.error`）与 R-K02（取消后旧任务迟到写入的 generation/ownership 校验模式）。
+- **问题证据**：`NativeRuntime.run`（`native-runtime.ts:57-92`）忽略 `fullStream` 的 `error` 事件；`probe3.mjs` 以本地 mock 401 实测修复前 `run.status='completed'`、需求 `idle`、群聊无报错。
+- **TDD**：新增 `packages/core/src/__tests__/native-runtime-errors.test.ts`（本地 `http.createServer` 返回 401 → 断言 run=failed / errorMessage 含服务端错误 / 需求 blocked / 群聊出现「执行出错」），首跑按预期失败（`expected 'completed' to be 'failed'`）；实现 `normalizeStreamError()` 并在流循环中 `part.type === 'error'` 时抛出（abort 时循环已提前 break，不误报）。
+- **改动文件**：`packages/core/src/runtime/native-runtime.ts`, `packages/core/src/__tests__/native-runtime-errors.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 85/85 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；`probe3.mjs` 输出变为 `status=blocked`、`runs=[failed: Incorrect API key provided]`、群聊出现「执行出错：Incorrect API key provided」。
