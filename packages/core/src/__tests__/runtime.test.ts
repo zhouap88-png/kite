@@ -6,9 +6,10 @@ import { evaluateCommandPolicy } from '../runtime/tool-policy.js';
 import {
   appendProjectMemory,
   loadProjectMemory,
+  loadWorkspaceMcpServers,
   loadWorkspaceSkills,
 } from '../runtime/skills-memory.js';
-import { compileRunContext } from '../runtime/context-compiler.js';
+import { buildSystemPrompt, compileRunContext } from '../runtime/context-compiler.js';
 import { detectInstalledRuntimes } from '../runtime/external-cli-runtime.js';
 import { classifyRequirementIntent } from '../state-machine/relay-rules.js';
 import { RelayDatabase } from '../db/database.js';
@@ -305,6 +306,72 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
       const memPath = orch.promoteMessageToMemory(req.id, msg.id);
       expect(fs.existsSync(memPath)).toBe(true);
       expect(loadProjectMemory(tmpDir)).toContain('优惠券同步退回');
+    } finally {
+      db.close();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('auto-detects workspace .kite/mcp.json and .mcp.json and injects into system prompt without leaking env secrets (B-05)', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-mcp-'));
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    try {
+      fs.mkdirSync(path.join(tmpDir, '.kite'), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmpDir, '.kite', 'mcp.json'),
+        JSON.stringify({
+          mcpServers: {
+            postgres: {
+              command: 'npx',
+              args: ['-y', '@modelcontextprotocol/server-postgres'],
+              env: { DATABASE_URL: 'postgres://super-secret-password@localhost/db' },
+            },
+          },
+        }),
+        'utf-8'
+      );
+      fs.writeFileSync(
+        path.join(tmpDir, '.mcp.json'),
+        JSON.stringify({
+          mcpServers: {
+            postgres: { command: 'ignored-override' },
+            linear: { url: 'https://mcp.linear.app/sse' },
+          },
+        }),
+        'utf-8'
+      );
+
+      const servers = loadWorkspaceMcpServers(tmpDir);
+      expect(servers.map((s) => s.name)).toEqual(['postgres', 'linear']);
+      expect(servers[0].transport).toBe('stdio');
+      expect(servers[0].command).toBe('npx');
+      expect(servers[0].sourceFile).toBe('.kite/mcp.json');
+      expect(servers[1].transport).toBe('http');
+      expect(servers[1].url).toBe('https://mcp.linear.app/sse');
+
+      const ws = await orch.createWorkspace({ name: 'mcp-repo', repoPath: tmpDir });
+      const req = await orch.createRequirement({
+        workspaceId: ws.id,
+        title: 'MCP 上下文注入测试',
+        autoStartClarify: false,
+      });
+      const actor = db.listActors().find((a) => a.roleKey === 'dev')!;
+      const ctx = compileRunContext({
+        requirement: req,
+        workspace: ws,
+        actor,
+        latestSpec: null,
+        allMessages: [],
+        actorsById: new Map(db.listActors().map((a) => [a.id, a])),
+        worktreeStatusSummary: 'clean',
+        settings: db.getSettings(),
+      });
+      const prompt = buildSystemPrompt(ctx);
+      expect(prompt).toContain('Workspace MCP');
+      expect(prompt).toContain('postgres');
+      expect(prompt).toContain('linear');
+      expect(prompt).not.toContain('super-secret-password');
     } finally {
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });

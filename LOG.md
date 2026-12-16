@@ -25,3 +25,9 @@
 - **TDD 实现**：先在 `runtime.test.ts` 写失败单测验证 `promoteMessageToAc` 与 `promoteMessageToMemory`，随后在 `orchestrator.ts` 实现落库与 `.kite/specs/<REQ>.md` / `.kite/memory.md` 同步，在 Electron Main/Preload 暴露 IPC，并在 `MessageCards.tsx` + `App.tsx` 为人类与 Agent 文本消息增加极简悬停操作胶囊（`+ 转为 AC`、`+ 存经验`）。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/runtime.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/MessageCards.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm build`、`pnpm test`（core 10/10 + server 1/1）、`pnpm typecheck` 全绿。
+
+## Round 4 · [B-05] `[战略演进]` + 战略调研飞轮 R-07 / R-08 (2026-12-16)
+- **调研飞轮**：调研 Devin/Cursor/Linear 需求澄清 Ask vs. Defer vs. Default（R-07）与 Claude Code/Cursor 上下文预算可视化（R-08），沉淀至 `docs/RESEARCH.md` 并拆出 `[B-08]`、`[B-09]`。
+- **TDD 实现**：先在 `runtime.test.ts` 写失败测试，随后在 `skills-memory.ts` 实现 `loadWorkspaceMcpServers()`（优先读取 `.kite/mcp.json`、兜底 `.mcp.json`，仅提取 `envKeys` 绝不泄露密钥值），并在 `context-compiler.ts` 自动注入 `Workspace MCP` 清单到系统提示词。
+- **改动文件**：`docs/RESEARCH.md`, `BACKLOG.md`, `LOG.md`, `packages/core/src/runtime/skills-memory.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/__tests__/runtime.test.ts`。
+- **验证**：`pnpm build`、`pnpm test`（core 11/11 + server 1/1）、`pnpm typecheck` 全绿。

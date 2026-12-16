@@ -9,7 +9,11 @@ import type {
   Workspace,
 } from '../types.js';
 import { STAGE_LABELS } from '../state-machine/relay-rules.js';
-import { loadProjectMemory, loadWorkspaceSkills } from './skills-memory.js';
+import {
+  loadProjectMemory,
+  loadWorkspaceMcpServers,
+  loadWorkspaceSkills,
+} from './skills-memory.js';
 
 /**
  * Compiles a clean, token-budgeted prompt context for an Agent run:
@@ -170,6 +174,20 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
   const memory = loadProjectMemory(ctx.workspace.repoPath);
   if (memory) {
     sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
+  }
+
+  // Inject auto-detected Workspace MCP Servers (`.kite/mcp.json` / `.mcp.json`)
+  const mcpServers = loadWorkspaceMcpServers(ctx.workspace.repoPath);
+  if (mcpServers.length > 0) {
+    const lines = mcpServers.map((s) => {
+      const endpoint =
+        s.transport === 'http'
+          ? `http: ${s.url}`
+          : `stdio: ${s.command}${s.args && s.args.length > 0 ? ` ${s.args.join(' ')}` : ''}`;
+      const envNote = s.envKeys.length > 0 ? ` (env keys: ${s.envKeys.join(', ')})` : '';
+      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
+    });
+    sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
   }
 
   return sections.join('\n\n---\n\n');

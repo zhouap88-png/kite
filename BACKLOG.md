@@ -17,7 +17,7 @@
   - **证据**：`packages/desktop/src/renderer/src/components/Modals.tsx` 中 `RolesManagerModal` 仅在挂载时初始化 `name / avatar / kind` state，关闭后再重新打开时可能保留上一次编辑的旧表单内容。
   - **预期改动**：在 `useEffect([open])` 中同步表单状态（<60 行）。
 
-- [ ] **[B-05] `[战略演进]` 工作区 `.kite/mcp.json` / `.mcp.json` 自动探测与 Runtime 上下文注入**
+- [x] **[B-05] `[战略演进]` 工作区 `.kite/mcp.json` / `.mcp.json` 自动探测与 Runtime 上下文注入** — `已完成`
   - **调研证据**：R-04（ACP/MCP 桌面端零配置架构）表明工作区级 MCP 配置自动透传是桌面 AI 工具的标配。
   - **预期改动**：在 `packages/core` 实现 `loadWorkspaceMcpServers()` + 单测，并在 `ContextCompiler` 注入已配置 MCP 服务清单（<120 行）。
 
@@ -28,6 +28,14 @@
 - [x] **[B-07] `[战略演进]` 群聊消息悬停一键「转为 AC 验收项」与「沉淀至经验账本」** — `已完成`
   - **调研证据**：R-06（Linear Asks / Slack Message Action UX）指出低摩擦悬停操作是打通非结构化群聊到结构化资产的关键。
   - **预期改动**：在 `orchestrator.ts` 增加 `promoteMessageToAc` / `promoteMessageToMemory`，IPC 透出，并在 `MessageCards.tsx` 增加极简悬停操作胶囊 + TDD 单测（<180 行）。
+
+- [ ] **[B-08] `[战略演进]` 澄清卡片支持单题「暂定（留待方案阶段）」与「一键采用推荐默认」**
+  - **调研证据**：R-02（Brigade Tentative）+ R-07（Devin/Cursor/Linear Ask vs. Defer vs. Default）。
+  - **预期改动**：在 `MessageCards.tsx` 的澄清卡片上增加每题「暂定（留待方案阶段）」选项按钮及底部「全部采用首项推荐」快捷提交，附 `core` 层测试验证暂定答案落盘至 Living Spec（<120 行）。
+
+- [ ] **[B-09] `[战略演进]` `ContextCompiler` 结构化上下文预算统计与群聊底部健康度胶囊**
+  - **调研证据**：R-08（Claude Code `/context` 与 Cursor 上下文预算可视化）。
+  - **预期改动**：`ContextCompiler.compile()` 返回按模块拆分的估算 Token 与使用率（`spec / memory / history / mcp`），增加 TDD 单测，并在 `App.tsx` 输入框上方或顶栏展示轻量上下文占用指示（<140 行）。
 
 - [ ] **[B-04] 飞书长连接（`FeishuChannelBridge`）真实事件收发与卡片回调接入**
   - **状态**：`待人决定`（需真实飞书应用 App ID / Secret 联调验证，且需决定是否引入 `@larksuiteoapi/node-sdk` 依赖）。
