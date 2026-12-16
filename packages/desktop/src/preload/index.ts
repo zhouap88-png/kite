@@ -1,0 +1,218 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  Actor,
+  ActorPresenceInfo,
+  AgentRun,
+  AppSettings,
+  DefectSource,
+  DerivedWorkflowState,
+  EvidenceKind,
+  GitCheckpoint,
+  Message,
+  Milestone,
+  Project,
+  Requirement,
+  RequirementPriority,
+  RequirementSpec,
+  RequirementStage,
+  RuntimeEvent,
+  StandupSummary,
+  Subtask,
+  VerificationEvidence,
+  WorkflowLogEntry,
+  WorkItemKind,
+  Workspace,
+} from '@relay-space/core';
+
+export interface RelayDesktopApi {
+  getSettings: () => Promise<AppSettings>;
+  saveSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
+  listWorkspaces: () => Promise<Workspace[]>;
+  pickAndCreateWorkspace: () => Promise<Workspace | null>;
+  listProjects: (workspaceId?: string) => Promise<Project[]>;
+  createProject: (input: {
+    workspaceId: string;
+    name: string;
+    description?: string;
+    targetDate?: string | null;
+  }) => Promise<Project>;
+  listMilestones: (projectId?: string) => Promise<Milestone[]>;
+  createMilestone: (input: {
+    projectId: string;
+    name: string;
+    targetDate?: string | null;
+  }) => Promise<Milestone>;
+  generateReleaseNotes: (
+    milestoneId: string
+  ) => Promise<{ saved: boolean; filePath?: string; content: string }>;
+  createFixForwardBug: (input: {
+    parentRequirementId: string;
+    title: string;
+    defectSource: DefectSource;
+    reproSteps?: string;
+  }) => Promise<Requirement>;
+  attachEvidence: (input: {
+    requirementId: string;
+    acId: string;
+    kind: EvidenceKind;
+    title: string;
+    content: string;
+  }) => Promise<VerificationEvidence>;
+  restoreCheckpoint: (
+    requirementId: string,
+    checkpointId: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  generateStandupSummary: (workspaceId?: string) => Promise<StandupSummary>;
+  createPullRequest: (
+    requirementId: string
+  ) => Promise<{ ok: boolean; prUrl?: string; message: string }>;
+  syncPrComments: (
+    requirementId: string
+  ) => Promise<{ ok: boolean; syncedCount: number; message: string }>;
+  listRequirements: (workspaceId?: string) => Promise<Requirement[]>;
+  updateRequirementMeta: (
+    requirementId: string,
+    patch: Partial<{
+      projectId: string | null;
+      title: string;
+      priority: RequirementPriority;
+      dueDate: string | null;
+      stage: RequirementStage;
+    }>
+  ) => Promise<Requirement>;
+  listActors: () => Promise<Actor[]>;
+  detectRuntimes: () => Promise<
+    Array<{ type: 'native' | 'claude_code' | 'codex'; label: string; available: boolean; binaryPath?: string }>
+  >;
+  getActorsPresence: () => Promise<ActorPresenceInfo[]>;
+  createActor: (input: {
+    name: string;
+    kind?: 'agent' | 'human_local' | 'human_feishu';
+    avatar: string;
+    systemPrompt: string;
+    allowedTools: string[];
+    runtimeType?: 'native' | 'claude_code' | 'codex';
+  }) => Promise<Actor>;
+  updateActor: (
+    id: string,
+    patch: Partial<{
+      name: string;
+      kind: 'agent' | 'human_local' | 'human_feishu';
+      avatar: string;
+      systemPrompt: string;
+      allowedTools: string[];
+      runtimeType: 'native' | 'claude_code' | 'codex';
+    }>
+  ) => Promise<Actor>;
+  deleteActor: (id: string) => Promise<boolean>;
+  createRequirement: (input: {
+    workspaceId: string;
+    projectId?: string | null;
+    milestoneId?: string | null;
+    kind?: WorkItemKind;
+    title: string;
+    priority?: RequirementPriority;
+    workflowTier?: 'lite' | 'full' | 'auto';
+    dueDate?: string | null;
+    initialPrompt?: string;
+  }) => Promise<Requirement>;
+  upgradeToFullWorkflow: (requirementId: string) => Promise<Requirement>;
+  rollbackWorktree: (requirementId: string) => Promise<{ ok: boolean; message: string }>;
+  exportSpecMarkdown: (requirementId: string) => Promise<{ saved: boolean; filePath?: string }>;
+  exportDeliveryReport: (requirementId: string) => Promise<{ saved: boolean; filePath?: string }>;
+  getRequirementDetail: (requirementId: string) => Promise<{
+    requirement: Requirement;
+    specs: RequirementSpec[];
+    messages: Message[];
+    runs: AgentRun[];
+    actors: Actor[];
+    subtasks: Subtask[];
+    logs: WorkflowLogEntry[];
+    evidences: VerificationEvidence[];
+    checkpoints: GitCheckpoint[];
+    derived: DerivedWorkflowState;
+  }>;
+  saveSpecEdit: (input: {
+    requirementId: string;
+    contentMd: string;
+    acChecklist: Array<{ id: string; text: string; status: 'todo' | 'passed' | 'failed'; evidence?: string }>;
+    changeSummary?: string;
+  }) => Promise<RequirementSpec>;
+  sendHumanMessage: (input: { requirementId: string; content: string }) => Promise<Message>;
+  submitClarificationAnswers: (input: {
+    requirementId: string;
+    messageId: string;
+    answers: Record<string, string>;
+  }) => Promise<{ ok: boolean }>;
+  resolveGate: (input: {
+    requirementId: string;
+    messageId: string;
+    decision: 'approved' | 'rejected';
+    feedback?: string;
+  }) => Promise<Requirement>;
+  interruptRun: (requirementId: string) => Promise<boolean>;
+  ensureWorktree: (requirementId: string) => Promise<Requirement>;
+  getWorktreeDiff: (requirementId: string) => Promise<string>;
+  onEvent: (listener: (event: RuntimeEvent) => void) => () => void;
+  onFocusRequirement: (listener: (requirementId: string) => void) => () => void;
+}
+
+const api: RelayDesktopApi = {
+  getSettings: () => ipcRenderer.invoke('relay:getSettings'),
+  saveSettings: (patch) => ipcRenderer.invoke('relay:saveSettings', patch),
+  listWorkspaces: () => ipcRenderer.invoke('relay:listWorkspaces'),
+  pickAndCreateWorkspace: () => ipcRenderer.invoke('relay:pickAndCreateWorkspace'),
+  listProjects: (workspaceId) => ipcRenderer.invoke('relay:listProjects', workspaceId),
+  createProject: (input) => ipcRenderer.invoke('relay:createProject', input),
+  listMilestones: (projectId) => ipcRenderer.invoke('relay:listMilestones', projectId),
+  createMilestone: (input) => ipcRenderer.invoke('relay:createMilestone', input),
+  generateReleaseNotes: (milestoneId) =>
+    ipcRenderer.invoke('relay:generateReleaseNotes', milestoneId),
+  createFixForwardBug: (input) => ipcRenderer.invoke('relay:createFixForwardBug', input),
+  attachEvidence: (input) => ipcRenderer.invoke('relay:attachEvidence', input),
+  restoreCheckpoint: (requirementId, checkpointId) =>
+    ipcRenderer.invoke('relay:restoreCheckpoint', requirementId, checkpointId),
+  generateStandupSummary: (workspaceId) =>
+    ipcRenderer.invoke('relay:generateStandupSummary', workspaceId),
+  createPullRequest: (requirementId) => ipcRenderer.invoke('relay:createPullRequest', requirementId),
+  syncPrComments: (requirementId) => ipcRenderer.invoke('relay:syncPrComments', requirementId),
+  listRequirements: (workspaceId) => ipcRenderer.invoke('relay:listRequirements', workspaceId),
+  updateRequirementMeta: (requirementId, patch) =>
+    ipcRenderer.invoke('relay:updateRequirementMeta', requirementId, patch),
+  listActors: () => ipcRenderer.invoke('relay:listActors'),
+  detectRuntimes: () => ipcRenderer.invoke('relay:detectRuntimes'),
+  getActorsPresence: () => ipcRenderer.invoke('relay:getActorsPresence'),
+  createActor: (input) => ipcRenderer.invoke('relay:createActor', input),
+  updateActor: (id, patch) => ipcRenderer.invoke('relay:updateActor', id, patch),
+  deleteActor: (id) => ipcRenderer.invoke('relay:deleteActor', id),
+  createRequirement: (input) => ipcRenderer.invoke('relay:createRequirement', input),
+  upgradeToFullWorkflow: (requirementId) =>
+    ipcRenderer.invoke('relay:upgradeToFullWorkflow', requirementId),
+  rollbackWorktree: (requirementId) => ipcRenderer.invoke('relay:rollbackWorktree', requirementId),
+  exportSpecMarkdown: (requirementId) =>
+    ipcRenderer.invoke('relay:exportSpecMarkdown', requirementId),
+  exportDeliveryReport: (requirementId) =>
+    ipcRenderer.invoke('relay:exportDeliveryReport', requirementId),
+  getRequirementDetail: (requirementId) =>
+    ipcRenderer.invoke('relay:getRequirementDetail', requirementId),
+  saveSpecEdit: (input) => ipcRenderer.invoke('relay:saveSpecEdit', input),
+  sendHumanMessage: (input) => ipcRenderer.invoke('relay:sendHumanMessage', input),
+  submitClarificationAnswers: (input) =>
+    ipcRenderer.invoke('relay:submitClarificationAnswers', input),
+  resolveGate: (input) => ipcRenderer.invoke('relay:resolveGate', input),
+  interruptRun: (requirementId) => ipcRenderer.invoke('relay:interruptRun', requirementId),
+  ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
+  getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
+  onEvent: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: RuntimeEvent) => listener(payload);
+    ipcRenderer.on('relay:event', wrapped);
+    return () => ipcRenderer.removeListener('relay:event', wrapped);
+  },
+  onFocusRequirement: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, reqId: string) => listener(reqId);
+    ipcRenderer.on('relay:focusRequirement', wrapped);
+    return () => ipcRenderer.removeListener('relay:focusRequirement', wrapped);
+  },
+};
+
+contextBridge.exposeInMainWorld('relayApi', api);

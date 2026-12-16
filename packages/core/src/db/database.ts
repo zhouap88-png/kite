@@ -1,0 +1,1260 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import initSqlJs, { type Database, type SqlValue } from 'sql.js';
+import { nanoid } from 'nanoid';
+import { DEFAULT_AGENT_ACTORS, LOCAL_HUMAN_ACTOR } from '../presets/roles.js';
+import type {
+  AcItem,
+  Actor,
+  AgentRun,
+  AppSettings,
+  DefectSource,
+  EvidenceKind,
+  GitCheckpoint,
+  Message,
+  MessageType,
+  Milestone,
+  Project,
+  Requirement,
+  RequirementPriority,
+  RequirementSpec,
+  RequirementStage,
+  RequirementStatus,
+  RoleKey,
+  SourceChannel,
+  Subtask,
+  SubtaskStatus,
+  SubtaskType,
+  VerificationEvidence,
+  WorkflowLogEntry,
+  WorkflowTier,
+  WorkItemKind,
+  Workspace,
+} from '../types.js';
+
+const DEFAULT_SETTINGS: AppSettings = {
+  provider: 'demo',
+  apiKey: '',
+  baseUrl: '',
+  defaultModel: 'claude-sonnet-4-20250514',
+  feishuAppId: '',
+  feishuAppSecret: '',
+  feishuEnabled: false,
+  syncServerUrl: '',
+  userDisplayName: '我',
+};
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS workspaces (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  repo_path TEXT NOT NULL,
+  default_branch TEXT NOT NULL DEFAULT 'main',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  target_date TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS milestones (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  target_date TEXT,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS evidences (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL,
+  ac_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS git_checkpoints (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL,
+  run_id TEXT,
+  actor_id TEXT,
+  commit_sha TEXT NOT NULL,
+  label TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS requirements (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  project_id TEXT,
+  milestone_id TEXT,
+  kind TEXT NOT NULL DEFAULT 'feature',
+  parent_requirement_id TEXT,
+  defect_code TEXT,
+  defect_source TEXT,
+  title TEXT NOT NULL,
+  priority TEXT NOT NULL DEFAULT 'p2',
+  workflow_tier TEXT NOT NULL DEFAULT 'full',
+  due_date TEXT,
+  stage TEXT NOT NULL,
+  baton_actor_id TEXT,
+  status TEXT NOT NULL,
+  worktree_path TEXT,
+  branch_name TEXT,
+  pr_url TEXT,
+  feishu_chat_id TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS subtasks (
+  id TEXT NOT NULL,
+  requirement_id TEXT NOT NULL,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'todo',
+  owner_actor_id TEXT,
+  ac_ids TEXT NOT NULL DEFAULT '[]',
+  review_rounds INTEGER NOT NULL DEFAULT 0,
+  note TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (requirement_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS workflow_logs (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  text TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS requirement_specs (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  content_md TEXT NOT NULL,
+  ac_checklist TEXT NOT NULL,
+  is_locked INTEGER NOT NULL DEFAULT 0,
+  author_actor_id TEXT NOT NULL,
+  change_summary TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS actors (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role_key TEXT,
+  avatar TEXT NOT NULL,
+  runtime_type TEXT NOT NULL DEFAULT 'native',
+  model_config TEXT,
+  system_prompt TEXT,
+  allowed_tools TEXT NOT NULL DEFAULT '[]',
+  skills_paths TEXT NOT NULL DEFAULT '[]',
+  external_id TEXT
+);
+
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  msg_type TEXT NOT NULL,
+  content TEXT NOT NULL,
+  payload_json TEXT,
+  source_channel TEXT NOT NULL DEFAULT 'desktop',
+  external_msg_id TEXT,
+  sync_to_im INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS agent_runs (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  stage TEXT NOT NULL,
+  status TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  error_message TEXT,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_requirements_workspace ON requirements(workspace_id);
+CREATE INDEX IF NOT EXISTS idx_specs_requirement ON requirement_specs(requirement_id, version);
+CREATE INDEX IF NOT EXISTS idx_messages_requirement ON messages(requirement_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_runs_requirement ON agent_runs(requirement_id, started_at);
+`;
+
+export class RelayDatabase {
+  private db: Database;
+  private filePath: string | null;
+
+  private constructor(db: Database, filePath: string | null) {
+    this.db = db;
+    this.filePath = filePath;
+  }
+
+  static async open(filePath: string | null = null): Promise<RelayDatabase> {
+    const SQL = await initSqlJs();
+    let db: Database;
+    if (filePath && fs.existsSync(filePath)) {
+      const buffer = fs.readFileSync(filePath);
+      db = new SQL.Database(buffer);
+    } else {
+      db = new SQL.Database();
+    }
+    const instance = new RelayDatabase(db, filePath);
+    instance.initSchema();
+    instance.seedDefaults();
+    return instance;
+  }
+
+  private initSchema(): void {
+    this.db.run(SCHEMA_SQL);
+    // Safe additive column migrations for existing v0.1 SQLite files
+    const cols = this.queryAll<{ name: string }>('PRAGMA table_info(requirements)').map((c) =>
+      String(c.name)
+    );
+    if (!cols.includes('project_id')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN project_id TEXT');
+    }
+    if (!cols.includes('priority')) {
+      this.db.run("ALTER TABLE requirements ADD COLUMN priority TEXT NOT NULL DEFAULT 'p2'");
+    }
+    if (!cols.includes('due_date')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN due_date TEXT');
+    }
+    if (!cols.includes('workflow_tier')) {
+      this.db.run("ALTER TABLE requirements ADD COLUMN workflow_tier TEXT NOT NULL DEFAULT 'full'");
+    }
+    if (!cols.includes('milestone_id')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN milestone_id TEXT');
+    }
+    if (!cols.includes('kind')) {
+      this.db.run("ALTER TABLE requirements ADD COLUMN kind TEXT NOT NULL DEFAULT 'feature'");
+    }
+    if (!cols.includes('parent_requirement_id')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN parent_requirement_id TEXT');
+    }
+    if (!cols.includes('defect_code')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN defect_code TEXT');
+    }
+    if (!cols.includes('defect_source')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN defect_source TEXT');
+    }
+    if (!cols.includes('pr_url')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN pr_url TEXT');
+    }
+    this.persist();
+  }
+
+  private seedDefaults(): void {
+    const existingActors = this.listActors();
+    if (existingActors.length === 0) {
+      this.upsertActor(LOCAL_HUMAN_ACTOR);
+      for (const actor of DEFAULT_AGENT_ACTORS) {
+        this.upsertActor(actor);
+      }
+      return;
+    }
+    // Migrate legacy v0.1 English actor display names to clean Chinese defaults
+    const legacyRenames: Record<string, { name: string; avatar?: string }> = {
+      actor_human_local: { name: '我', avatar: '我' },
+      actor_clarifier: { name: '产品经理' },
+      actor_arch: { name: '架构师' },
+      actor_dev: { name: '研发' },
+      actor_reviewer: { name: '评审' },
+    };
+    for (const actor of existingActors) {
+      const target = legacyRenames[actor.id];
+      if (target && (actor.name.startsWith('@') || actor.name === '你 (Owner)')) {
+        this.upsertActor({
+          ...actor,
+          name: target.name,
+          avatar: target.avatar ?? actor.avatar,
+        });
+      }
+    }
+  }
+
+  private persist(): void {
+    if (!this.filePath) return;
+    const dir = path.dirname(this.filePath);
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const data = this.db.export();
+    const tmpPath = `${this.filePath}.tmp`;
+    fs.writeFileSync(tmpPath, Buffer.from(data));
+    fs.renameSync(tmpPath, this.filePath);
+  }
+
+  private queryAll<T extends Record<string, SqlValue>>(sql: string, params: SqlValue[] = []): T[] {
+    const stmt = this.db.prepare(sql);
+    stmt.bind(params);
+    const rows: T[] = [];
+    while (stmt.step()) {
+      rows.push(stmt.getAsObject() as T);
+    }
+    stmt.free();
+    return rows;
+  }
+
+  private queryOne<T extends Record<string, SqlValue>>(sql: string, params: SqlValue[] = []): T | null {
+    const rows = this.queryAll<T>(sql, params);
+    return rows[0] ?? null;
+  }
+
+  private exec(sql: string, params: SqlValue[] = []): void {
+    this.db.run(sql, params);
+    this.persist();
+  }
+
+  close(): void {
+    this.persist();
+    this.db.close();
+  }
+
+  // --- Settings ---
+
+  getSettings(): AppSettings {
+    const row = this.queryOne<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      ['app_settings']
+    );
+    if (!row) return { ...DEFAULT_SETTINGS };
+    try {
+      return { ...DEFAULT_SETTINGS, ...JSON.parse(row.value) };
+    } catch {
+      return { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  saveSettings(partial: Partial<AppSettings>): AppSettings {
+    const merged = { ...this.getSettings(), ...partial };
+    this.exec(
+      'INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)',
+      ['app_settings', JSON.stringify(merged)]
+    );
+    return merged;
+  }
+
+  // --- Workspaces ---
+
+  listWorkspaces(): Workspace[] {
+    return this.queryAll(
+      'SELECT * FROM workspaces ORDER BY created_at DESC'
+    ).map((r) => ({
+      id: String(r.id),
+      name: String(r.name),
+      repoPath: String(r.repo_path),
+      defaultBranch: String(r.default_branch),
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  getWorkspace(id: string): Workspace | null {
+    const r = this.queryOne('SELECT * FROM workspaces WHERE id = ?', [id]);
+    if (!r) return null;
+    return {
+      id: String(r.id),
+      name: String(r.name),
+      repoPath: String(r.repo_path),
+      defaultBranch: String(r.default_branch),
+      createdAt: Number(r.created_at),
+    };
+  }
+
+  createWorkspace(input: { name: string; repoPath: string; defaultBranch?: string }): Workspace {
+    const ws: Workspace = {
+      id: `ws_${nanoid(8)}`,
+      name: input.name,
+      repoPath: input.repoPath,
+      defaultBranch: input.defaultBranch ?? 'main',
+      createdAt: Date.now(),
+    };
+    this.exec(
+      'INSERT INTO workspaces (id, name, repo_path, default_branch, created_at) VALUES (?, ?, ?, ?, ?)',
+      [ws.id, ws.name, ws.repoPath, ws.defaultBranch, ws.createdAt]
+    );
+    return ws;
+  }
+
+  // --- Actors ---
+
+  listActors(): Actor[] {
+    return this.queryAll('SELECT * FROM actors').map((r) => this.mapActor(r));
+  }
+
+  getActor(id: string): Actor | null {
+    const r = this.queryOne('SELECT * FROM actors WHERE id = ?', [id]);
+    return r ? this.mapActor(r) : null;
+  }
+
+  getActorByRole(roleKey: RoleKey): Actor | null {
+    const r = this.queryOne('SELECT * FROM actors WHERE role_key = ?', [roleKey]);
+    return r ? this.mapActor(r) : null;
+  }
+
+  upsertActor(actor: Actor): Actor {
+    this.exec(
+      `INSERT OR REPLACE INTO actors
+       (id, kind, name, role_key, avatar, runtime_type, model_config, system_prompt, allowed_tools, skills_paths, external_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        actor.id,
+        actor.kind,
+        actor.name,
+        actor.roleKey,
+        actor.avatar,
+        actor.runtimeType,
+        actor.modelConfig ? JSON.stringify(actor.modelConfig) : null,
+        actor.systemPrompt,
+        JSON.stringify(actor.allowedTools),
+        JSON.stringify(actor.skillsPaths),
+        actor.externalId,
+      ]
+    );
+    return actor;
+  }
+
+  createCustomAgentActor(input: {
+    name: string;
+    kind?: Actor['kind'];
+    avatar: string;
+    systemPrompt: string;
+    allowedTools: string[];
+    runtimeType?: Actor['runtimeType'];
+    roleKey?: RoleKey | null;
+  }): Actor {
+    const actor: Actor = {
+      id: `actor_custom_${nanoid(8)}`,
+      kind: input.kind ?? 'agent',
+      name: input.name.trim(),
+      roleKey: input.roleKey ?? null,
+      avatar: input.avatar || 'sparkle',
+      runtimeType: input.runtimeType ?? 'native',
+      modelConfig: null,
+      systemPrompt: input.systemPrompt,
+      allowedTools: input.allowedTools,
+      skillsPaths: [],
+      externalId: null,
+    };
+    return this.upsertActor(actor);
+  }
+
+  updateActor(
+    id: string,
+    patch: Partial<{
+      name: string;
+      kind: Actor['kind'];
+      avatar: string;
+      systemPrompt: string;
+      allowedTools: string[];
+      runtimeType: Actor['runtimeType'];
+    }>
+  ): Actor {
+    const current = this.getActor(id);
+    if (!current) throw new Error(`Actor not found: ${id}`);
+    return this.upsertActor({
+      ...current,
+      ...patch,
+      name: patch.name !== undefined ? patch.name.trim() : current.name,
+    });
+  }
+
+  deleteActor(id: string): boolean {
+    const current = this.getActor(id);
+    if (!current || current.id === 'actor_human_local') return false;
+    this.exec('DELETE FROM actors WHERE id = ?', [id]);
+    return true;
+  }
+
+  private mapActor(r: Record<string, SqlValue>): Actor {
+    return {
+      id: String(r.id),
+      kind: String(r.kind) as Actor['kind'],
+      name: String(r.name),
+      roleKey: r.role_key ? (String(r.role_key) as RoleKey) : null,
+      avatar: String(r.avatar),
+      runtimeType: String(r.runtime_type) as Actor['runtimeType'],
+      modelConfig: r.model_config ? JSON.parse(String(r.model_config)) : null,
+      systemPrompt: r.system_prompt ? String(r.system_prompt) : null,
+      allowedTools: JSON.parse(String(r.allowed_tools || '[]')),
+      skillsPaths: JSON.parse(String(r.skills_paths || '[]')),
+      externalId: r.external_id ? String(r.external_id) : null,
+    };
+  }
+
+  // --- Projects ---
+
+  listProjects(workspaceId?: string): Project[] {
+    const rows = workspaceId
+      ? this.queryAll('SELECT * FROM projects WHERE workspace_id = ? ORDER BY created_at DESC', [
+          workspaceId,
+        ])
+      : this.queryAll('SELECT * FROM projects ORDER BY created_at DESC');
+    return rows.map((r) => ({
+      id: String(r.id),
+      workspaceId: String(r.workspace_id),
+      name: String(r.name),
+      description: String(r.description || ''),
+      targetDate: r.target_date ? String(r.target_date) : null,
+      status: String(r.status) as Project['status'],
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  createProject(input: {
+    workspaceId: string;
+    name: string;
+    description?: string;
+    targetDate?: string | null;
+  }): Project {
+    const proj: Project = {
+      id: `proj_${nanoid(8)}`,
+      workspaceId: input.workspaceId,
+      name: input.name.trim(),
+      description: input.description?.trim() ?? '',
+      targetDate: input.targetDate ?? null,
+      status: 'active',
+      createdAt: Date.now(),
+    };
+    this.exec(
+      'INSERT INTO projects (id, workspace_id, name, description, target_date, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [
+        proj.id,
+        proj.workspaceId,
+        proj.name,
+        proj.description,
+        proj.targetDate,
+        proj.status,
+        proj.createdAt,
+      ]
+    );
+    return proj;
+  }
+
+  // --- Milestones ---
+
+  listMilestones(projectId?: string): Milestone[] {
+    const rows = projectId
+      ? this.queryAll('SELECT * FROM milestones WHERE project_id = ? ORDER BY created_at DESC', [
+          projectId,
+        ])
+      : this.queryAll('SELECT * FROM milestones ORDER BY created_at DESC');
+    return rows.map((r) => ({
+      id: String(r.id),
+      projectId: String(r.project_id),
+      name: String(r.name),
+      targetDate: r.target_date ? String(r.target_date) : null,
+      status: String(r.status) as Milestone['status'],
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  createMilestone(input: {
+    projectId: string;
+    name: string;
+    targetDate?: string | null;
+  }): Milestone {
+    const ms: Milestone = {
+      id: `ms_${nanoid(8)}`,
+      projectId: input.projectId,
+      name: input.name.trim(),
+      targetDate: input.targetDate ?? null,
+      status: 'open',
+      createdAt: Date.now(),
+    };
+    this.exec(
+      'INSERT INTO milestones (id, project_id, name, target_date, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [ms.id, ms.projectId, ms.name, ms.targetDate, ms.status, ms.createdAt]
+    );
+    return ms;
+  }
+
+  // --- Verification Evidences (First-Class Proof) ---
+
+  listEvidences(requirementId: string): VerificationEvidence[] {
+    return this.queryAll(
+      'SELECT * FROM evidences WHERE requirement_id = ? ORDER BY created_at DESC',
+      [requirementId]
+    ).map((r) => ({
+      id: String(r.id),
+      requirementId: String(r.requirement_id),
+      acId: String(r.ac_id),
+      kind: String(r.kind) as EvidenceKind,
+      title: String(r.title),
+      content: String(r.content),
+      createdBy: String(r.created_by),
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  createEvidence(input: {
+    requirementId: string;
+    acId: string;
+    kind: EvidenceKind;
+    title: string;
+    content: string;
+    createdBy: string;
+  }): VerificationEvidence {
+    const ev: VerificationEvidence = {
+      id: `ev_${nanoid(8)}`,
+      requirementId: input.requirementId,
+      acId: input.acId,
+      kind: input.kind,
+      title: input.title,
+      content: input.content,
+      createdBy: input.createdBy,
+      createdAt: Date.now(),
+    };
+    this.exec(
+      `INSERT INTO evidences (id, requirement_id, ac_id, kind, title, content, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [ev.id, ev.requirementId, ev.acId, ev.kind, ev.title, ev.content, ev.createdBy, ev.createdAt]
+    );
+    this.appendWorkflowLog(input.requirementId, `[证据:${ev.acId}]`, `${ev.title} (${ev.kind})`);
+    return ev;
+  }
+
+  // --- Git Checkpoints (Time-Travel Snapshots) ---
+
+  listCheckpoints(requirementId: string): GitCheckpoint[] {
+    return this.queryAll(
+      'SELECT * FROM git_checkpoints WHERE requirement_id = ? ORDER BY created_at DESC',
+      [requirementId]
+    ).map((r) => ({
+      id: String(r.id),
+      requirementId: String(r.requirement_id),
+      runId: r.run_id ? String(r.run_id) : null,
+      actorId: r.actor_id ? String(r.actor_id) : null,
+      commitSha: String(r.commit_sha),
+      label: String(r.label),
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  createCheckpoint(input: {
+    requirementId: string;
+    runId?: string | null;
+    actorId?: string | null;
+    commitSha: string;
+    label: string;
+  }): GitCheckpoint {
+    const cp: GitCheckpoint = {
+      id: `cp_${nanoid(8)}`,
+      requirementId: input.requirementId,
+      runId: input.runId ?? null,
+      actorId: input.actorId ?? null,
+      commitSha: input.commitSha,
+      label: input.label,
+      createdAt: Date.now(),
+    };
+    this.exec(
+      `INSERT INTO git_checkpoints (id, requirement_id, run_id, actor_id, commit_sha, label, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [cp.id, cp.requirementId, cp.runId, cp.actorId, cp.commitSha, cp.label, cp.createdAt]
+    );
+    return cp;
+  }
+
+  // --- Subtasks & Append-only Workflow Logs (Brigade pattern) ---
+
+  listSubtasks(requirementId: string): Subtask[] {
+    return this.queryAll(
+      'SELECT * FROM subtasks WHERE requirement_id = ? ORDER BY created_at ASC',
+      [requirementId]
+    ).map((r) => this.mapSubtask(r));
+  }
+
+  createSubtask(input: {
+    requirementId: string;
+    prefix: 'BE' | 'FE' | 'QA' | 'OP';
+    type: SubtaskType;
+    title: string;
+    ownerActorId?: string | null;
+    acIds?: string[];
+  }): Subtask {
+    const existing = this.listSubtasks(input.requirementId);
+    const maxNum = existing.reduce((max, s) => {
+      const m = s.id.match(new RegExp(`^${input.prefix}-(\\d+)$`));
+      return m ? Math.max(max, Number(m[1])) : max;
+    }, 0);
+    const id = `${input.prefix}-${maxNum + 1}`;
+    const now = Date.now();
+    const sub: Subtask = {
+      id,
+      requirementId: input.requirementId,
+      type: input.type,
+      title: input.title,
+      status: 'todo',
+      ownerActorId: input.ownerActorId ?? null,
+      acIds: input.acIds ?? [],
+      reviewRounds: 0,
+      note: '',
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.exec(
+      `INSERT INTO subtasks
+       (id, requirement_id, type, title, status, owner_actor_id, ac_ids, review_rounds, note, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        sub.id,
+        sub.requirementId,
+        sub.type,
+        sub.title,
+        sub.status,
+        sub.ownerActorId,
+        JSON.stringify(sub.acIds),
+        sub.reviewRounds,
+        sub.note,
+        sub.createdAt,
+        sub.updatedAt,
+      ]
+    );
+    this.appendWorkflowLog(input.requirementId, `[${sub.id}]`, `创建子任务：${sub.title}`);
+    return sub;
+  }
+
+  updateSubtask(
+    requirementId: string,
+    subtaskId: string,
+    patch: Partial<{ status: SubtaskStatus; note: string; ownerActorId: string | null }>
+  ): Subtask | null {
+    const r = this.queryOne('SELECT * FROM subtasks WHERE requirement_id = ? AND id = ?', [
+      requirementId,
+      subtaskId,
+    ]);
+    if (!r) return null;
+    const current = this.mapSubtask(r);
+    const nextRounds =
+      patch.status === 'in_review' && current.status !== 'in_review'
+        ? current.reviewRounds + 1
+        : current.reviewRounds;
+    const next: Subtask = {
+      ...current,
+      ...patch,
+      reviewRounds: nextRounds,
+      updatedAt: Date.now(),
+    };
+    this.exec(
+      `UPDATE subtasks
+       SET status = ?, note = ?, owner_actor_id = ?, review_rounds = ?, updated_at = ?
+       WHERE requirement_id = ? AND id = ?`,
+      [
+        next.status,
+        next.note,
+        next.ownerActorId,
+        next.reviewRounds,
+        next.updatedAt,
+        requirementId,
+        subtaskId,
+      ]
+    );
+    if (patch.status && patch.status !== current.status) {
+      this.appendWorkflowLog(
+        requirementId,
+        `[${subtaskId}]`,
+        `${current.status} → ${patch.status}${patch.note ? `（${patch.note}）` : ''}`
+      );
+    }
+    return next;
+  }
+
+  private mapSubtask(r: Record<string, SqlValue>): Subtask {
+    return {
+      id: String(r.id),
+      requirementId: String(r.requirement_id),
+      type: String(r.type) as SubtaskType,
+      title: String(r.title),
+      status: String(r.status) as SubtaskStatus,
+      ownerActorId: r.owner_actor_id ? String(r.owner_actor_id) : null,
+      acIds: JSON.parse(String(r.ac_ids || '[]')),
+      reviewRounds: Number(r.review_rounds || 0),
+      note: String(r.note || ''),
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    };
+  }
+
+  listWorkflowLogs(requirementId: string): WorkflowLogEntry[] {
+    return this.queryAll(
+      'SELECT * FROM workflow_logs WHERE requirement_id = ? ORDER BY created_at DESC LIMIT 80',
+      [requirementId]
+    ).map((r) => ({
+      id: String(r.id),
+      requirementId: String(r.requirement_id),
+      tag: String(r.tag),
+      text: String(r.text),
+      createdAt: Number(r.created_at),
+    }));
+  }
+
+  appendWorkflowLog(requirementId: string, tag: string, text: string): WorkflowLogEntry {
+    const entry: WorkflowLogEntry = {
+      id: `log_${nanoid(8)}`,
+      requirementId,
+      tag,
+      text,
+      createdAt: Date.now(),
+    };
+    this.exec(
+      'INSERT INTO workflow_logs (id, requirement_id, tag, text, created_at) VALUES (?, ?, ?, ?, ?)',
+      [entry.id, entry.requirementId, entry.tag, entry.text, entry.createdAt]
+    );
+    return entry;
+  }
+
+  // --- Requirements ---
+
+  listRequirements(workspaceId?: string): Requirement[] {
+    const rows = workspaceId
+      ? this.queryAll('SELECT * FROM requirements WHERE workspace_id = ? ORDER BY updated_at DESC', [workspaceId])
+      : this.queryAll('SELECT * FROM requirements ORDER BY updated_at DESC');
+    return rows.map((r) => this.mapRequirement(r));
+  }
+
+  getRequirement(id: string): Requirement | null {
+    const r = this.queryOne('SELECT * FROM requirements WHERE id = ?', [id]);
+    return r ? this.mapRequirement(r) : null;
+  }
+
+  createRequirement(input: {
+    workspaceId: string;
+    projectId?: string | null;
+    milestoneId?: string | null;
+    kind?: WorkItemKind;
+    parentRequirementId?: string | null;
+    defectCode?: string | null;
+    defectSource?: DefectSource | null;
+    title: string;
+    priority?: RequirementPriority;
+    workflowTier?: WorkflowTier;
+    initialStage?: RequirementStage;
+    dueDate?: string | null;
+    initialBatonActorId?: string | null;
+    feishuChatId?: string | null;
+  }): Requirement {
+    const existingCount = this.queryOne<{ cnt: number }>('SELECT COUNT(*) as cnt FROM requirements')?.cnt ?? 0;
+    const seq = 101 + Number(existingCount);
+    const now = Date.now();
+    const kind: WorkItemKind = input.kind ?? 'feature';
+    const tier: WorkflowTier = input.workflowTier ?? (kind === 'bug' ? 'lite' : 'full');
+    const stage: RequirementStage = input.initialStage ?? (tier === 'lite' ? 'build' : 'clarify');
+    const defaultBaton = tier === 'lite' ? 'actor_dev' : 'actor_clarifier';
+    const req: Requirement = {
+      id: kind === 'bug' ? `BUG-${seq}` : `REQ-${seq}`,
+      workspaceId: input.workspaceId,
+      projectId: input.projectId ?? null,
+      milestoneId: input.milestoneId ?? null,
+      kind,
+      parentRequirementId: input.parentRequirementId ?? null,
+      defectCode: input.defectCode ?? null,
+      defectSource: input.defectSource ?? null,
+      title: input.title,
+      priority: input.priority ?? (kind === 'bug' ? 'p0' : 'p2'),
+      workflowTier: tier,
+      dueDate: input.dueDate ?? null,
+      stage,
+      batonActorId: input.initialBatonActorId ?? defaultBaton,
+      status: 'idle',
+      worktreePath: null,
+      branchName: null,
+      prUrl: null,
+      feishuChatId: input.feishuChatId ?? null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.exec(
+      `INSERT INTO requirements
+       (id, workspace_id, project_id, milestone_id, kind, parent_requirement_id, defect_code, defect_source, title, priority, workflow_tier, due_date, stage, baton_actor_id, status, worktree_path, branch_name, pr_url, feishu_chat_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        req.id,
+        req.workspaceId,
+        req.projectId,
+        req.milestoneId,
+        req.kind,
+        req.parentRequirementId,
+        req.defectCode,
+        req.defectSource,
+        req.title,
+        req.priority,
+        req.workflowTier,
+        req.dueDate,
+        req.stage,
+        req.batonActorId,
+        req.status,
+        req.worktreePath,
+        req.branchName,
+        req.prUrl,
+        req.feishuChatId,
+        req.createdAt,
+        req.updatedAt,
+      ]
+    );
+    this.appendWorkflowLog(
+      req.id,
+      kind === 'bug' ? `[缺陷${req.defectCode ? ':' + req.defectCode : ''}]` : '[需求]',
+      `创建「${req.title}」（${tier === 'lite' ? '轻量直通' : '标准全流程'}）`
+    );
+    return req;
+  }
+
+  updateRequirement(
+    id: string,
+    patch: Partial<{
+      projectId: string | null;
+      milestoneId: string | null;
+      kind: WorkItemKind;
+      title: string;
+      priority: RequirementPriority;
+      workflowTier: WorkflowTier;
+      dueDate: string | null;
+      stage: RequirementStage;
+      batonActorId: string | null;
+      status: RequirementStatus;
+      worktreePath: string | null;
+      branchName: string | null;
+      prUrl: string | null;
+      feishuChatId: string | null;
+    }>
+  ): Requirement {
+    const current = this.getRequirement(id);
+    if (!current) {
+      throw new Error(`Requirement not found: ${id}`);
+    }
+    const next: Requirement = {
+      ...current,
+      ...patch,
+      updatedAt: Date.now(),
+    };
+    this.exec(
+      `UPDATE requirements
+       SET project_id = ?, milestone_id = ?, kind = ?, title = ?, priority = ?, workflow_tier = ?, due_date = ?, stage = ?, baton_actor_id = ?, status = ?, worktree_path = ?, branch_name = ?, pr_url = ?, feishu_chat_id = ?, updated_at = ?
+       WHERE id = ?`,
+      [
+        next.projectId,
+        next.milestoneId,
+        next.kind,
+        next.title,
+        next.priority,
+        next.workflowTier,
+        next.dueDate,
+        next.stage,
+        next.batonActorId,
+        next.status,
+        next.worktreePath,
+        next.branchName,
+        next.prUrl,
+        next.feishuChatId,
+        next.updatedAt,
+        next.id,
+      ]
+    );
+    if (patch.stage && patch.stage !== current.stage) {
+      this.appendWorkflowLog(id, '[阶段]', `${current.stage} → ${patch.stage}`);
+    }
+    return next;
+  }
+
+  private mapRequirement(r: Record<string, SqlValue>): Requirement {
+    return {
+      id: String(r.id),
+      workspaceId: String(r.workspace_id),
+      projectId: r.project_id ? String(r.project_id) : null,
+      milestoneId: r.milestone_id ? String(r.milestone_id) : null,
+      kind: (r.kind ? String(r.kind) : 'feature') as WorkItemKind,
+      parentRequirementId: r.parent_requirement_id ? String(r.parent_requirement_id) : null,
+      defectCode: r.defect_code ? String(r.defect_code) : null,
+      defectSource: r.defect_source ? (String(r.defect_source) as DefectSource) : null,
+      title: String(r.title),
+      priority: (r.priority ? String(r.priority) : 'p2') as RequirementPriority,
+      workflowTier: (r.workflow_tier ? String(r.workflow_tier) : 'full') as WorkflowTier,
+      dueDate: r.due_date ? String(r.due_date) : null,
+      stage: String(r.stage) as RequirementStage,
+      batonActorId: r.baton_actor_id ? String(r.baton_actor_id) : null,
+      status: String(r.status) as RequirementStatus,
+      worktreePath: r.worktree_path ? String(r.worktree_path) : null,
+      branchName: r.branch_name ? String(r.branch_name) : null,
+      prUrl: r.pr_url ? String(r.pr_url) : null,
+      feishuChatId: r.feishu_chat_id ? String(r.feishu_chat_id) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    };
+  }
+
+  // --- Living Specs ---
+
+  listSpecs(requirementId: string): RequirementSpec[] {
+    return this.queryAll(
+      'SELECT * FROM requirement_specs WHERE requirement_id = ? ORDER BY version DESC',
+      [requirementId]
+    ).map((r) => this.mapSpec(r));
+  }
+
+  getLatestSpec(requirementId: string): RequirementSpec | null {
+    const r = this.queryOne(
+      'SELECT * FROM requirement_specs WHERE requirement_id = ? ORDER BY version DESC LIMIT 1',
+      [requirementId]
+    );
+    return r ? this.mapSpec(r) : null;
+  }
+
+  createSpecVersion(input: {
+    requirementId: string;
+    contentMd: string;
+    acChecklist: AcItem[];
+    authorActorId: string;
+    changeSummary: string;
+    isLocked?: boolean;
+  }): RequirementSpec {
+    const latest = this.getLatestSpec(input.requirementId);
+    const spec: RequirementSpec = {
+      id: `spec_${nanoid(8)}`,
+      requirementId: input.requirementId,
+      version: latest ? latest.version + 1 : 1,
+      contentMd: input.contentMd,
+      acChecklist: input.acChecklist,
+      isLocked: input.isLocked ?? false,
+      authorActorId: input.authorActorId,
+      changeSummary: input.changeSummary,
+      createdAt: Date.now(),
+    };
+    this.exec(
+      `INSERT INTO requirement_specs
+       (id, requirement_id, version, content_md, ac_checklist, is_locked, author_actor_id, change_summary, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        spec.id,
+        spec.requirementId,
+        spec.version,
+        spec.contentMd,
+        JSON.stringify(spec.acChecklist),
+        spec.isLocked ? 1 : 0,
+        spec.authorActorId,
+        spec.changeSummary,
+        spec.createdAt,
+      ]
+    );
+    return spec;
+  }
+
+  lockLatestSpec(requirementId: string): RequirementSpec | null {
+    const latest = this.getLatestSpec(requirementId);
+    if (!latest) return null;
+    this.exec('UPDATE requirement_specs SET is_locked = 1 WHERE id = ?', [latest.id]);
+    return { ...latest, isLocked: true };
+  }
+
+  private mapSpec(r: Record<string, SqlValue>): RequirementSpec {
+    return {
+      id: String(r.id),
+      requirementId: String(r.requirement_id),
+      version: Number(r.version),
+      contentMd: String(r.content_md),
+      acChecklist: JSON.parse(String(r.ac_checklist || '[]')),
+      isLocked: Number(r.is_locked) === 1,
+      authorActorId: String(r.author_actor_id),
+      changeSummary: String(r.change_summary || ''),
+      createdAt: Number(r.created_at),
+    };
+  }
+
+  // --- Messages ---
+
+  listMessages(requirementId: string): Message[] {
+    return this.queryAll(
+      'SELECT * FROM messages WHERE requirement_id = ? ORDER BY created_at ASC',
+      [requirementId]
+    ).map((r) => this.mapMessage(r));
+  }
+
+  getMessage(id: string): Message | null {
+    const r = this.queryOne('SELECT * FROM messages WHERE id = ?', [id]);
+    return r ? this.mapMessage(r) : null;
+  }
+
+  createMessage(input: {
+    requirementId: string;
+    actorId: string;
+    msgType: MessageType;
+    content: string;
+    payload?: unknown | null;
+    sourceChannel?: SourceChannel;
+    externalMsgId?: string | null;
+    syncToIm?: boolean;
+  }): Message {
+    const msg: Message = {
+      id: `msg_${nanoid(10)}`,
+      requirementId: input.requirementId,
+      actorId: input.actorId,
+      msgType: input.msgType,
+      content: input.content,
+      payload: input.payload ?? null,
+      sourceChannel: input.sourceChannel ?? 'desktop',
+      externalMsgId: input.externalMsgId ?? null,
+      syncToIm: input.syncToIm ?? input.msgType !== 'tool_trace',
+      createdAt: Date.now(),
+    };
+    this.exec(
+      `INSERT INTO messages
+       (id, requirement_id, actor_id, msg_type, content, payload_json, source_channel, external_msg_id, sync_to_im, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        msg.id,
+        msg.requirementId,
+        msg.actorId,
+        msg.msgType,
+        msg.content,
+        msg.payload !== null ? JSON.stringify(msg.payload) : null,
+        msg.sourceChannel,
+        msg.externalMsgId,
+        msg.syncToIm ? 1 : 0,
+        msg.createdAt,
+      ]
+    );
+    return msg;
+  }
+
+  updateMessagePayload(id: string, payload: unknown): Message | null {
+    const current = this.getMessage(id);
+    if (!current) return null;
+    this.exec('UPDATE messages SET payload_json = ? WHERE id = ?', [JSON.stringify(payload), id]);
+    return { ...current, payload };
+  }
+
+  private mapMessage(r: Record<string, SqlValue>): Message {
+    return {
+      id: String(r.id),
+      requirementId: String(r.requirement_id),
+      actorId: String(r.actor_id),
+      msgType: String(r.msg_type) as MessageType,
+      content: String(r.content),
+      payload: r.payload_json ? JSON.parse(String(r.payload_json)) : null,
+      sourceChannel: String(r.source_channel) as SourceChannel,
+      externalMsgId: r.external_msg_id ? String(r.external_msg_id) : null,
+      syncToIm: Number(r.sync_to_im) === 1,
+      createdAt: Number(r.created_at),
+    };
+  }
+
+  // --- Agent Runs ---
+
+  listAgentRuns(requirementId: string): AgentRun[] {
+    return this.queryAll(
+      'SELECT * FROM agent_runs WHERE requirement_id = ? ORDER BY started_at DESC',
+      [requirementId]
+    ).map((r) => this.mapRun(r));
+  }
+
+  createAgentRun(input: {
+    requirementId: string;
+    actorId: string;
+    stage: RequirementStage;
+  }): AgentRun {
+    const run: AgentRun = {
+      id: `run_${nanoid(8)}`,
+      requirementId: input.requirementId,
+      actorId: input.actorId,
+      stage: input.stage,
+      status: 'running',
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+      startedAt: Date.now(),
+      finishedAt: null,
+    };
+    this.exec(
+      `INSERT INTO agent_runs
+       (id, requirement_id, actor_id, stage, status, input_tokens, output_tokens, cost_usd, error_message, started_at, finished_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        run.id,
+        run.requirementId,
+        run.actorId,
+        run.stage,
+        run.status,
+        run.inputTokens,
+        run.outputTokens,
+        run.costUsd,
+        null,
+        run.startedAt,
+        null,
+      ]
+    );
+    return run;
+  }
+
+  finishAgentRun(
+    id: string,
+    patch: {
+      status: AgentRun['status'];
+      inputTokens?: number;
+      outputTokens?: number;
+      costUsd?: number;
+      errorMessage?: string;
+    }
+  ): AgentRun | null {
+    const r = this.queryOne('SELECT * FROM agent_runs WHERE id = ?', [id]);
+    if (!r) return null;
+    const current = this.mapRun(r);
+    const next: AgentRun = {
+      ...current,
+      ...patch,
+      finishedAt: Date.now(),
+    };
+    this.exec(
+      `UPDATE agent_runs
+       SET status = ?, input_tokens = ?, output_tokens = ?, cost_usd = ?, error_message = ?, finished_at = ?
+       WHERE id = ?`,
+      [
+        next.status,
+        next.inputTokens,
+        next.outputTokens,
+        next.costUsd,
+        next.errorMessage ?? null,
+        next.finishedAt,
+        next.id,
+      ]
+    );
+    return next;
+  }
+
+  private mapRun(r: Record<string, SqlValue>): AgentRun {
+    return {
+      id: String(r.id),
+      requirementId: String(r.requirement_id),
+      actorId: String(r.actor_id),
+      stage: String(r.stage) as RequirementStage,
+      status: String(r.status) as AgentRun['status'],
+      inputTokens: Number(r.input_tokens),
+      outputTokens: Number(r.output_tokens),
+      costUsd: Number(r.cost_usd),
+      errorMessage: r.error_message ? String(r.error_message) : undefined,
+      startedAt: Number(r.started_at),
+      finishedAt: r.finished_at ? Number(r.finished_at) : null,
+    };
+  }
+}

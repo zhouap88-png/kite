@@ -1,0 +1,10 @@
+node_modules/
+dist/
+out/
+.vite/
+*.sqlite
+*.db
+.DS_Store
+.relay-worktrees/
+.env
+.env.local

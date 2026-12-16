@@ -1,0 +1,23 @@
+appId: com.kite.workspace
+productName: Kite
+directories:
+  buildResources: resources
+  output: dist-release
+files:
+  - out/**/*
+  - package.json
+mac:
+  category: public.app-category.developer-tools
+  icon: resources/icon.png
+  target:
+    - dmg
+    - zip
+dmg:
+  title: Kite
+  contents:
+    - x: 140
+      y: 220
+    - x: 400
+      y: 220
+      type: link
+      path: /Applications

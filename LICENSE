@@ -1,0 +1,35 @@
+Kite Open-Core Sustainable License v1.0
+Copyright (c) 2026 Kite Authors (https://github.com/zhouap88-png/kite)
+
+========================================================================
+1. FREE COMMUNITY & CO-CREATION RIGHTS (Personal Local Desktop Use)
+========================================================================
+Permission is hereby granted, free of charge, to any individual to use,
+copy, study, modify, and contribute to the source code of Kite under the
+following conditions:
+  (a) Personal, local macOS Desktop usage on a single user's machine;
+  (b) Open-source learning, research, and Pull Request contributions back
+      to https://github.com/zhouap88-png/kite.
+
+========================================================================
+2. COMMERCIAL & PRIVATE DEPLOYMENT RESTRICTION (Paid Enterprise License)
+========================================================================
+Without a separate written Commercial Enterprise License from the
+copyright holder, you MAY NOT:
+  (a) Deploy, host, or operate Kite in a private/on-premise/self-hosted
+      team or enterprise environment (including multi-client Sync Hub
+      `packages/server`, shared Runner pools, enterprise SSO, or team
+      Feishu/DingTalk/WeCom gateways);
+  (b) Offer Kite or any derivative work as a hosted SaaS, managed service,
+      or internal commercial platform for multiple seats/teams;
+  (c) Remove or obscure copyright notices, brand marks, or license files.
+
+For Private / On-Premise Deployment or Enterprise Licensing, please see
+COMMERCIAL_LICENSE.md or contact the maintainer directly.
+
+========================================================================
+3. DISCLAIMER OF WARRANTY
+========================================================================
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.

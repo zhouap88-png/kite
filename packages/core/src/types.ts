@@ -1,0 +1,391 @@
+export type RequirementStage = 'clarify' | 'design' | 'build' | 'verify' | 'done' | 'archived';
+
+export type RequirementStatus = 'idle' | 'running' | 'waiting_human' | 'blocked';
+
+export type RequirementPriority = 'p0' | 'p1' | 'p2';
+
+export type WorkflowTier = 'lite' | 'full';
+
+export type WorkItemKind = 'feature' | 'bug' | 'chore';
+
+export type DefectSource = 'prod' | 'qa' | 'uat' | 'user';
+
+export type EvidenceKind = 'test_log' | 'api_snapshot' | 'screenshot' | 'command_output';
+
+export interface Milestone {
+  id: string;
+  projectId: string;
+  name: string;
+  targetDate: string | null;
+  status: 'open' | 'released';
+  createdAt: number;
+}
+
+export interface VerificationEvidence {
+  id: string;
+  requirementId: string;
+  acId: string;
+  kind: EvidenceKind;
+  title: string;
+  content: string;
+  createdBy: string;
+  createdAt: number;
+}
+
+export interface GitCheckpoint {
+  id: string;
+  requirementId: string;
+  runId: string | null;
+  actorId: string | null;
+  commitSha: string;
+  label: string;
+  createdAt: number;
+}
+
+export interface StandupSummary {
+  generatedAt: number;
+  totalActive: number;
+  waitingHuman: Array<{ id: string; title: string; waitingHours: number; batonName: string }>;
+  openBugs: Array<{ id: string; defectCode: string | null; title: string; stage: RequirementStage }>;
+  recentlyCompleted: Array<{ id: string; title: string }>;
+  markdown: string;
+}
+
+export type SubtaskType = 'dev' | 'verify' | 'ops';
+
+export type SubtaskStatus =
+  | 'todo'
+  | 'in_progress'
+  | 'in_review'
+  | 'rework'
+  | 'waiting_human'
+  | 'done';
+
+export type BallInCourt = 'human' | 'agent' | 'idle';
+
+export interface Project {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  targetDate: string | null;
+  status: 'active' | 'completed' | 'archived';
+  createdAt: number;
+}
+
+export interface Subtask {
+  id: string; // e.g. BE-1, FE-1, QA-1, OP-1
+  requirementId: string;
+  type: SubtaskType;
+  title: string;
+  status: SubtaskStatus;
+  ownerActorId: string | null;
+  acIds: string[];
+  reviewRounds: number;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface WorkflowLogEntry {
+  id: string;
+  requirementId: string;
+  tag: string; // e.g. [BE-1], [G1], [需求]
+  text: string;
+  createdAt: number;
+}
+
+export interface DerivedWorkflowState {
+  ballInCourt: BallInCourt;
+  ballLabel: string;
+  totalSubtasks: number;
+  doneSubtasks: number;
+  devDone: boolean;
+  verifyDone: boolean;
+}
+
+export type ActorKind = 'human_local' | 'human_feishu' | 'agent';
+
+export type RoleKey = 'clarifier' | 'arch' | 'dev' | 'reviewer';
+
+export type RuntimeType = 'native' | 'claude_code' | 'codex';
+
+export type MessageType =
+  | 'text'
+  | 'clarification_card'
+  | 'handoff_card'
+  | 'gate_card'
+  | 'tool_trace'
+  | 'spec_diff';
+
+export type SourceChannel = 'desktop' | 'feishu';
+
+export type AcStatus = 'todo' | 'passed' | 'failed';
+
+export interface AcItem {
+  id: string;
+  text: string;
+  status: AcStatus;
+  evidence?: string;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  repoPath: string;
+  defaultBranch: string;
+  createdAt: number;
+}
+
+export interface Requirement {
+  id: string;
+  workspaceId: string;
+  projectId: string | null;
+  milestoneId: string | null;
+  kind: WorkItemKind;
+  parentRequirementId: string | null;
+  defectCode: string | null;
+  defectSource: DefectSource | null;
+  title: string;
+  priority: RequirementPriority;
+  workflowTier: WorkflowTier;
+  dueDate: string | null;
+  stage: RequirementStage;
+  batonActorId: string | null;
+  status: RequirementStatus;
+  worktreePath: string | null;
+  branchName: string | null;
+  prUrl: string | null;
+  feishuChatId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface RequirementSpec {
+  id: string;
+  requirementId: string;
+  version: number;
+  contentMd: string;
+  acChecklist: AcItem[];
+  isLocked: boolean;
+  authorActorId: string;
+  changeSummary: string;
+  createdAt: number;
+}
+
+export interface ModelConfig {
+  provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
+  model: string;
+  baseUrl?: string;
+  apiKey?: string;
+  temperature?: number;
+}
+
+export interface Actor {
+  id: string;
+  kind: ActorKind;
+  name: string;
+  roleKey: RoleKey | null;
+  avatar: string;
+  runtimeType: RuntimeType;
+  modelConfig: ModelConfig | null;
+  systemPrompt: string | null;
+  allowedTools: string[];
+  skillsPaths: string[];
+  externalId: string | null;
+}
+
+export interface ClarificationQuestion {
+  id: string;
+  question: string;
+  options?: string[];
+  multiSelect?: boolean;
+  answer?: string;
+}
+
+export interface ClarificationCardPayload {
+  title: string;
+  questions: ClarificationQuestion[];
+  answered: boolean;
+}
+
+export interface HandoffCardPayload {
+  fromRole: string;
+  toRole: RoleKey;
+  fromStage: RequirementStage;
+  toStage: RequirementStage;
+  summary: string;
+  artifacts: string[];
+  openRisks: string[];
+}
+
+export interface GateCardPayload {
+  gateTitle: string;
+  description: string;
+  fromStage: RequirementStage;
+  toStage: RequirementStage;
+  nextRole: RoleKey | null;
+  lockSpecOnApprove: boolean;
+  decision: 'pending' | 'approved' | 'rejected';
+  decidedBy?: string;
+  decidedAt?: number;
+  feedback?: string;
+}
+
+export interface ToolTracePayload {
+  callId: string;
+  toolName: string;
+  args: unknown;
+  result?: unknown;
+  isError?: boolean;
+}
+
+export interface SpecDiffPayload {
+  version: number;
+  summary: string;
+  acCount: number;
+}
+
+export interface Message {
+  id: string;
+  requirementId: string;
+  actorId: string;
+  msgType: MessageType;
+  content: string;
+  payload: unknown | null;
+  sourceChannel: SourceChannel;
+  externalMsgId: string | null;
+  syncToIm: boolean;
+  createdAt: number;
+}
+
+export interface AgentRun {
+  id: string;
+  requirementId: string;
+  actorId: string;
+  stage: RequirementStage;
+  status: 'running' | 'completed' | 'interrupted' | 'failed';
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+  errorMessage?: string;
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+export interface AppSettings {
+  provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
+  apiKey: string;
+  baseUrl: string;
+  defaultModel: string;
+  feishuAppId: string;
+  feishuAppSecret: string;
+  feishuEnabled: boolean;
+  syncServerUrl: string;
+  userDisplayName: string;
+}
+
+export interface CompiledRunContext {
+  requirement: Requirement;
+  workspace: Workspace;
+  actor: Actor;
+  latestSpec: RequirementSpec | null;
+  lastHandoff: HandoffCardPayload | null;
+  recentMessages: Array<{
+    actorName: string;
+    actorKind: ActorKind;
+    msgType: MessageType;
+    content: string;
+    payload: unknown | null;
+  }>;
+  worktreeStatusSummary: string;
+  settings: AppSettings;
+}
+
+export type ActorPresence = 'online' | 'busy' | 'offline';
+
+export interface ActorPresenceInfo {
+  actorId: string;
+  presence: ActorPresence;
+  reason?: string;
+}
+
+export type RuntimeEvent =
+  | { type: 'text_delta'; requirementId: string; runId: string; actorId: string; text: string }
+  | { type: 'tool_call'; requirementId: string; runId: string; actorId: string; callId: string; toolName: string; args: unknown }
+  | { type: 'tool_result'; requirementId: string; runId: string; actorId: string; callId: string; toolName: string; result: unknown; isError?: boolean }
+  | { type: 'message_created'; requirementId: string; message: Message }
+  | { type: 'spec_updated'; requirementId: string; spec: RequirementSpec }
+  | { type: 'requirement_updated'; requirement: Requirement }
+  | { type: 'run_started'; run: AgentRun }
+  | { type: 'run_finished'; run: AgentRun }
+  | {
+      type: 'human_mentioned';
+      requirementId: string;
+      requirementTitle: string;
+      targetActor: Actor;
+      isOnline: boolean;
+      previewText: string;
+    };
+
+export interface AgentRuntime {
+  readonly type: RuntimeType;
+  run(
+    ctx: CompiledRunContext,
+    toolContext: RuntimeToolCallbacks,
+    signal: AbortSignal
+  ): AsyncGenerator<InternalRuntimeChunk>;
+}
+
+export interface RuntimeToolCallbacks {
+  updateSpec: (input: {
+    contentMd: string;
+    acChecklist: AcItem[];
+    changeSummary: string;
+  }) => Promise<RequirementSpec>;
+  askClarification: (input: {
+    title: string;
+    questions: ClarificationQuestion[];
+  }) => Promise<Message>;
+  handoffBaton: (input: {
+    toRole: RoleKey;
+    toStage: RequirementStage;
+    summary: string;
+    artifacts: string[];
+    openRisks: string[];
+  }) => Promise<void>;
+  checkAcItem: (input: {
+    acId: string;
+    status: AcStatus;
+    evidence: string;
+  }) => Promise<RequirementSpec | null>;
+  createSubtask: (input: {
+    prefix: 'BE' | 'FE' | 'QA' | 'OP';
+    type: SubtaskType;
+    title: string;
+    ownerRole?: RoleKey;
+    acIds?: string[];
+  }) => Promise<Subtask>;
+  updateSubtask: (input: {
+    subtaskId: string;
+    status: SubtaskStatus;
+    note?: string;
+  }) => Promise<Subtask | null>;
+  spawnSubagent: (input: {
+    roleName: string;
+    task: string;
+    readOnly?: boolean;
+  }) => Promise<{ summary: string; roleName: string }>;
+  attachEvidence: (input: {
+    acId: string;
+    kind: EvidenceKind;
+    title: string;
+    content: string;
+  }) => Promise<VerificationEvidence>;
+}
+
+export type InternalRuntimeChunk =
+  | { type: 'text_delta'; text: string }
+  | { type: 'tool_call'; callId: string; toolName: string; args: unknown }
+  | { type: 'tool_result'; callId: string; toolName: string; result: unknown; isError?: boolean }
+  | { type: 'usage'; inputTokens: number; outputTokens: number };

@@ -1,0 +1,19 @@
+{
+  "name": "@relay-space/server",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Kite Lightweight Multi-Client Sync Hub & Runner Registry",
+  "main": "./dist/index.js",
+  "scripts": {
+    "dev": "tsc -p tsconfig.json && node dist/index.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@relay-space/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

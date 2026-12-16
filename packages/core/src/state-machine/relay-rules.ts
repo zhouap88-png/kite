@@ -1,0 +1,183 @@
+import type { RequirementStage, RoleKey, WorkflowTier } from '../types.js';
+
+export const WORKFLOW_TIER_LABELS: Record<WorkflowTier, string> = {
+  lite: '轻量直通',
+  full: '标准全流程',
+};
+
+const LITE_KEYWORDS = [
+  '文案',
+  '错别字',
+  'typo',
+  '样式',
+  '颜色',
+  '间距',
+  '图标',
+  'icon',
+  '日志',
+  'log',
+  '配置',
+  'config',
+  '注释',
+  '改个',
+  '微调',
+  '小修',
+  'hotfix',
+];
+
+const FULL_KEYWORDS = [
+  '架构',
+  '重构',
+  '状态机',
+  '数据库',
+  'schema',
+  '权限',
+  '支付',
+  '联机',
+  '同步',
+  '工作流',
+  'workflow',
+  '审批',
+  '多端',
+  '集成',
+  '系统',
+  '平台',
+  '接入',
+  '拆分',
+  '迁移',
+];
+
+/**
+ * Classifies requirement intent into 'lite' (skip clarify/design, straight to build)
+ * vs 'full' (Clarify -> Spec Lock -> Design/Tasks -> Build -> Verify -> Deliver).
+ */
+export function classifyRequirementIntent(
+  title: string,
+  initialPrompt = ''
+): { tier: WorkflowTier; reason: string } {
+  const combined = `${title} ${initialPrompt}`.toLowerCase();
+  const fullHits = FULL_KEYWORDS.filter((k) => combined.includes(k));
+  const liteHits = LITE_KEYWORDS.filter((k) => combined.includes(k));
+
+  if (fullHits.length > 0) {
+    return {
+      tier: 'full',
+      reason: `涉及复杂能力（${fullHits.slice(0, 2).join(' / ')}），自动走标准全流程`,
+    };
+  }
+  if (liteHits.length > 0 && combined.length < 120) {
+    return {
+      tier: 'lite',
+      reason: `轻量改动（${liteHits.slice(0, 2).join(' / ')}），跳过澄清与方案，直达研发`,
+    };
+  }
+  if (combined.trim().length <= 18 && !combined.includes('新')) {
+    return {
+      tier: 'lite',
+      reason: '简短明确的小需求，默认走轻量直通流程',
+    };
+  }
+  return {
+    tier: 'full',
+    reason: '标准需求，走「澄清 → Spec → 方案拆解 → 编码 → 验收」全流程',
+  };
+}
+
+export const STAGE_LABELS: Record<RequirementStage, string> = {
+  clarify: '需求澄清',
+  design: '技术方案',
+  build: '开发中',
+  verify: '评审验收',
+  done: '已交付',
+  archived: '已归档',
+};
+
+export const STAGE_ORDER: RequirementStage[] = [
+  'clarify',
+  'design',
+  'build',
+  'verify',
+  'done',
+];
+
+export const STAGE_DEFAULT_ROLE: Record<RequirementStage, RoleKey | null> = {
+  clarify: 'clarifier',
+  design: 'arch',
+  build: 'dev',
+  verify: 'reviewer',
+  done: null,
+  archived: null,
+};
+
+const ALLOWED_TRANSITIONS: Record<RequirementStage, RequirementStage[]> = {
+  clarify: ['design', 'build', 'archived'],
+  design: ['clarify', 'build', 'archived'],
+  build: ['verify', 'design', 'archived'],
+  verify: ['build', 'done', 'archived'],
+  done: ['archived', 'build'],
+  archived: ['clarify'],
+};
+
+/**
+ * Transitions that require explicit human Gate approval before waking the next baton holder.
+ */
+export function requiresHumanGate(
+  from: RequirementStage,
+  to: RequirementStage,
+  tier: WorkflowTier = 'full'
+): {
+  required: boolean;
+  lockSpecOnApprove: boolean;
+  gateTitle: string;
+} {
+  if (tier === 'lite') {
+    if (from === 'verify' && to === 'done') {
+      return {
+        required: true,
+        lockSpecOnApprove: false,
+        gateTitle: '轻量需求快速验收确认',
+      };
+    }
+    return { required: false, lockSpecOnApprove: false, gateTitle: '' };
+  }
+  if (from === 'clarify' && (to === 'design' || to === 'build')) {
+    return {
+      required: true,
+      lockSpecOnApprove: true,
+      gateTitle: `锁定需求 Spec 并交棒至「${STAGE_LABELS[to]}」`,
+    };
+  }
+  if (from === 'design' && to === 'build') {
+    return {
+      required: true,
+      lockSpecOnApprove: true,
+      gateTitle: '确认技术方案并启动 Worktree 开发',
+    };
+  }
+  if (from === 'verify' && to === 'done') {
+    return {
+      required: true,
+      lockSpecOnApprove: false,
+      gateTitle: '最终人工验收与交付确认',
+    };
+  }
+  return {
+    required: false,
+    lockSpecOnApprove: false,
+    gateTitle: '',
+  };
+}
+
+export function canTransitionStage(from: RequirementStage, to: RequirementStage): boolean {
+  if (from === to) return true;
+  return ALLOWED_TRANSITIONS[from]?.includes(to) ?? false;
+}
+
+export function parseMentionedRole(text: string): RoleKey | null {
+  const lower = text.toLowerCase();
+  if (lower.includes('@clarifier') || lower.includes('@需求')) return 'clarifier';
+  if (lower.includes('@arch') || lower.includes('@架构')) return 'arch';
+  if (lower.includes('@dev') || lower.includes('@开发')) return 'dev';
+  if (lower.includes('@reviewer') || lower.includes('@评审') || lower.includes('@qa')) return 'reviewer';
+  return null;
+}

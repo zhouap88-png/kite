@@ -1,0 +1,158 @@
+import { execFile, spawn } from 'node:child_process';
+import { promisify } from 'node:util';
+import { buildSystemPrompt } from './context-compiler.js';
+import type {
+  AgentRuntime,
+  CompiledRunContext,
+  InternalRuntimeChunk,
+  RuntimeToolCallbacks,
+  RuntimeType,
+} from '../types.js';
+
+const execFileAsync = promisify(execFile);
+
+export interface DetectedRuntimeInfo {
+  type: RuntimeType;
+  label: string;
+  available: boolean;
+  binaryPath?: string;
+}
+
+async function whichBinary(bin: string): Promise<string | null> {
+  try {
+    const { stdout } = await execFileAsync('which', [bin]);
+    const resolved = stdout.trim();
+    return resolved || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> {
+  const [claudePath, codexPath] = await Promise.all([
+    whichBinary('claude'),
+    whichBinary('codex'),
+  ]);
+
+  return [
+    {
+      type: 'native',
+      label: 'Kite 内置原生 Runtime（推荐）',
+      available: true,
+    },
+    {
+      type: 'claude_code',
+      label: 'Claude Code CLI',
+      available: Boolean(claudePath),
+      binaryPath: claudePath ?? undefined,
+    },
+    {
+      type: 'codex',
+      label: 'Codex CLI',
+      available: Boolean(codexPath),
+      binaryPath: codexPath ?? undefined,
+    },
+  ];
+}
+
+/**
+ * Pluggable External CLI Runtime Adapter for Claude Code and Codex CLI.
+ * Runs in the requirement's isolated Git Worktree, streams stdout live,
+ * and respects AbortSignal interruption.
+ */
+export class ExternalCliRuntime implements AgentRuntime {
+  readonly type: 'claude_code' | 'codex';
+
+  constructor(type: 'claude_code' | 'codex') {
+    this.type = type;
+  }
+
+  async *run(
+    ctx: CompiledRunContext,
+    _callbacks: RuntimeToolCallbacks,
+    signal: AbortSignal
+  ): AsyncGenerator<InternalRuntimeChunk> {
+    const bin = this.type === 'claude_code' ? 'claude' : 'codex';
+    const resolved = await whichBinary(bin);
+    if (!resolved) {
+      throw new Error(
+        `本机未检测到 ${bin} CLI。请先安装 ${bin}，或在「自定义角色」中将该角色的运行引擎切回「Kite 内置原生 Runtime」。`
+      );
+    }
+
+    const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
+    const systemContext = buildSystemPrompt(ctx);
+    const lastUserLine =
+      ctx.recentMessages.length > 0
+        ? ctx.recentMessages[ctx.recentMessages.length - 1].content
+        : `请开始处理需求 ${ctx.requirement.id}「${ctx.requirement.title}」`;
+
+    const fullPrompt = `${systemContext}\n\n## 当前指令\n${lastUserLine}`;
+
+    const args =
+      this.type === 'claude_code'
+        ? ['-p', fullPrompt]
+        : ['exec', fullPrompt];
+
+    const child = spawn(resolved, args, {
+      cwd: workingDir,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+    });
+
+    const onAbort = () => {
+      child.kill('SIGTERM');
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    const queue: string[] = [];
+    let ended = false;
+    let exitError: Error | null = null;
+    let notify: (() => void) | null = null;
+
+    const pushChunk = (text: string) => {
+      queue.push(text);
+      notify?.();
+      notify = null;
+    };
+
+    child.stdout.on('data', (buf: Buffer) => pushChunk(buf.toString('utf-8')));
+    child.stderr.on('data', (buf: Buffer) => {
+      const s = buf.toString('utf-8').trim();
+      if (s) pushChunk(`\n[stderr] ${s}\n`);
+    });
+    child.on('error', (err) => {
+      exitError = err;
+      ended = true;
+      notify?.();
+      notify = null;
+    });
+    child.on('close', (code) => {
+      if (code !== 0 && !signal.aborted) {
+        exitError = new Error(`${bin} CLI 退出码 ${code}`);
+      }
+      ended = true;
+      notify?.();
+      notify = null;
+    });
+
+    try {
+      while (!ended || queue.length > 0) {
+        if (queue.length === 0) {
+          await new Promise<void>((resolve) => {
+            notify = resolve;
+          });
+        }
+        while (queue.length > 0) {
+          const text = queue.shift()!;
+          yield { type: 'text_delta', text };
+        }
+      }
+      if (exitError) {
+        throw exitError;
+      }
+    } finally {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
+}

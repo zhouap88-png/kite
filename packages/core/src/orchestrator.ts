@@ -1,0 +1,1451 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { RelayDatabase } from './db/database.js';
+import { compileRunContext } from './runtime/context-compiler.js';
+import {
+  detectInstalledRuntimes,
+  ExternalCliRuntime,
+  type DetectedRuntimeInfo,
+} from './runtime/external-cli-runtime.js';
+import { NativeRuntime } from './runtime/native-runtime.js';
+import {
+  canTransitionStage,
+  classifyRequirementIntent,
+  parseMentionedRole,
+  requiresHumanGate,
+  STAGE_DEFAULT_ROLE,
+  STAGE_LABELS,
+} from './state-machine/relay-rules.js';
+import { loadProjectMemory } from './runtime/skills-memory.js';
+import { WorktreeManager } from './worktree/worktree-manager.js';
+import type {
+  AcItem,
+  AcStatus,
+  Actor,
+  ActorPresence,
+  ActorPresenceInfo,
+  AgentRun,
+  AgentRuntime,
+  AppSettings,
+  ClarificationCardPayload,
+  ClarificationQuestion,
+  DefectSource,
+  DerivedWorkflowState,
+  EvidenceKind,
+  GateCardPayload,
+  GitCheckpoint,
+  HandoffCardPayload,
+  Message,
+  Milestone,
+  Project,
+  Requirement,
+  RequirementPriority,
+  RequirementSpec,
+  RequirementStage,
+  RoleKey,
+  RuntimeEvent,
+  RuntimeToolCallbacks,
+  SourceChannel,
+  SpecDiffPayload,
+  StandupSummary,
+  Subtask,
+  SubtaskStatus,
+  SubtaskType,
+  ToolTracePayload,
+  VerificationEvidence,
+  WorkflowLogEntry,
+  WorkflowTier,
+  WorkItemKind,
+  Workspace,
+} from './types.js';
+import { deriveRequirementWorkflow, SUBTASK_STATUS_LABELS } from './state-machine/brigade-workflow.js';
+
+export class RelayOrchestrator {
+  readonly db: RelayDatabase;
+  readonly worktreeManager: WorktreeManager;
+  private runtimes: Map<string, AgentRuntime> = new Map();
+  private emitter = new EventEmitter();
+  private activeControllers = new Map<string, AbortController>();
+  private humanPresenceOverrides = new Map<string, ActorPresence>();
+
+  constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
+    this.db = db;
+    this.worktreeManager = worktreeManager;
+    const native = new NativeRuntime(worktreeManager);
+    this.runtimes.set(native.type, native);
+    this.runtimes.set('claude_code', new ExternalCliRuntime('claude_code'));
+    this.runtimes.set('codex', new ExternalCliRuntime('codex'));
+  }
+
+  async detectRuntimes(): Promise<DetectedRuntimeInfo[]> {
+    return detectInstalledRuntimes();
+  }
+
+  setActorPresence(actorId: string, presence: ActorPresence): void {
+    this.humanPresenceOverrides.set(actorId, presence);
+  }
+
+  async getActorsPresence(): Promise<ActorPresenceInfo[]> {
+    const [actors, runtimes] = await Promise.all([
+      Promise.resolve(this.db.listActors()),
+      detectInstalledRuntimes(),
+    ]);
+    const runtimeAvail = new Map(runtimes.map((r) => [r.type, r.available]));
+    const busyActorIds = new Set(
+      Array.from(this.activeControllers.keys()).map((k) => k.split(':')[1])
+    );
+
+    return actors.map((actor) => {
+      if (actor.id === 'actor_human_local') {
+        return { actorId: actor.id, presence: 'online', reason: '本机在线' };
+      }
+      if (actor.kind === 'agent') {
+        if (busyActorIds.has(actor.id)) {
+          return { actorId: actor.id, presence: 'busy', reason: '正在执行任务' };
+        }
+        const avail = runtimeAvail.get(actor.runtimeType) ?? true;
+        return {
+          actorId: actor.id,
+          presence: avail ? 'online' : 'offline',
+          reason: avail ? `${actor.runtimeType} 就绪` : `未检测到 ${actor.runtimeType} CLI`,
+        };
+      }
+      // Real human role (e.g. external PM / teammate)
+      const override = this.humanPresenceOverrides.get(actor.id);
+      if (override) {
+        return {
+          actorId: actor.id,
+          presence: override,
+          reason: override === 'online' ? '客户端在线' : '当前离线',
+        };
+      }
+      const settings = this.db.getSettings();
+      const online = Boolean(settings.syncServerUrl);
+      return {
+        actorId: actor.id,
+        presence: online ? 'online' : 'offline',
+        reason: online ? '联机在线' : '未连联机服务（将推送离线提醒）',
+      };
+    });
+  }
+
+  onEvent(listener: (event: RuntimeEvent) => void): () => void {
+    this.emitter.on('event', listener);
+    return () => this.emitter.off('event', listener);
+  }
+
+  private emit(event: RuntimeEvent): void {
+    this.emitter.emit('event', event);
+  }
+
+  // --- Settings & Workspaces ---
+
+  getSettings(): AppSettings {
+    return this.db.getSettings();
+  }
+
+  saveSettings(patch: Partial<AppSettings>): AppSettings {
+    return this.db.saveSettings(patch);
+  }
+
+  listWorkspaces(): Workspace[] {
+    return this.db.listWorkspaces();
+  }
+
+  async createWorkspace(input: { name: string; repoPath: string }): Promise<Workspace> {
+    const defaultBranch = await this.worktreeManager.getDefaultBranch(input.repoPath);
+    return this.db.createWorkspace({
+      name: input.name,
+      repoPath: input.repoPath,
+      defaultBranch,
+    });
+  }
+
+  listActors(): Actor[] {
+    return this.db.listActors();
+  }
+
+  createCustomAgentActor(input: {
+    name: string;
+    kind?: Actor['kind'];
+    avatar: string;
+    systemPrompt: string;
+    allowedTools: string[];
+    runtimeType?: Actor['runtimeType'];
+  }): Actor {
+    return this.db.createCustomAgentActor(input);
+  }
+
+  updateActor(
+    id: string,
+    patch: Partial<{
+      name: string;
+      kind: Actor['kind'];
+      avatar: string;
+      systemPrompt: string;
+      allowedTools: string[];
+      runtimeType: Actor['runtimeType'];
+    }>
+  ): Actor {
+    return this.db.updateActor(id, patch);
+  }
+
+  deleteActor(id: string): boolean {
+    return this.db.deleteActor(id);
+  }
+
+  // --- Projects & Requirements ---
+
+  listProjects(workspaceId?: string): Project[] {
+    return this.db.listProjects(workspaceId);
+  }
+
+  createProject(input: {
+    workspaceId: string;
+    name: string;
+    description?: string;
+    targetDate?: string | null;
+  }): Project {
+    return this.db.createProject(input);
+  }
+
+  listMilestones(projectId?: string): Milestone[] {
+    return this.db.listMilestones(projectId);
+  }
+
+  createMilestone(input: {
+    projectId: string;
+    name: string;
+    targetDate?: string | null;
+  }): Milestone {
+    return this.db.createMilestone(input);
+  }
+
+  generateReleaseNotes(milestoneId: string): string {
+    const ms = this.db.listMilestones().find((m) => m.id === milestoneId);
+    if (!ms) throw new Error(`Milestone not found: ${milestoneId}`);
+    const reqs = this.db.listRequirements().filter((r) => r.milestoneId === milestoneId);
+    const features = reqs.filter((r) => r.kind === 'feature');
+    const bugs = reqs.filter((r) => r.kind === 'bug');
+    const chores = reqs.filter((r) => r.kind === 'chore');
+    const openBugs = bugs.filter((b) => b.stage !== 'done');
+
+    return [
+      `# ${ms.name} 发版说明 (Release Notes)`,
+      ms.targetDate ? `> 目标日期：${ms.targetDate}` : '',
+      openBugs.length > 0 ? `> ⚠️ 当前仍有 ${openBugs.length} 个未闭环缺陷阻断项` : '> ✅ 无未闭环缺陷阻断项',
+      '',
+      '## 新功能 (Features)',
+      ...(features.length > 0
+        ? features.map((f) => `- [${f.stage === 'done' ? 'x' : ' '}] ${f.id} ${f.title}`)
+        : ['- 无']),
+      '',
+      '## 缺陷修复 (Bug Fixes)',
+      ...(bugs.length > 0
+        ? bugs.map(
+            (b) =>
+              `- [${b.stage === 'done' ? 'x' : ' '}] ${b.id}${b.defectCode ? ` (${b.defectCode})` : ''} ${b.title}`
+          )
+        : ['- 无']),
+      '',
+      '## 优化与重构 (Chores)',
+      ...(chores.length > 0
+        ? chores.map((c) => `- [${c.stage === 'done' ? 'x' : ' '}] ${c.id} ${c.title}`)
+        : ['- 无']),
+    ]
+      .filter((l) => l !== '')
+      .join('\n');
+  }
+
+  /**
+   * Production Bug Fix-Forward: creates a linked hotfix bug (D1/D2...) on top of
+   * a delivered requirement without reverting the original requirement.
+   */
+  async createFixForwardBug(input: {
+    parentRequirementId: string;
+    title: string;
+    defectSource: DefectSource;
+    reproSteps?: string;
+  }): Promise<Requirement> {
+    const parent = this.db.getRequirement(input.parentRequirementId);
+    if (!parent) throw new Error(`Parent requirement not found: ${input.parentRequirementId}`);
+
+    const existingBugs = this.db
+      .listRequirements(parent.workspaceId)
+      .filter((r) => r.parentRequirementId === parent.id);
+    const defectCode = `D${existingBugs.length + 1}`;
+
+    let bugReq = this.db.createRequirement({
+      workspaceId: parent.workspaceId,
+      projectId: parent.projectId,
+      milestoneId: parent.milestoneId,
+      kind: 'bug',
+      parentRequirementId: parent.id,
+      defectCode,
+      defectSource: input.defectSource,
+      title: `${defectCode} ${input.title}`,
+      priority: 'p0',
+      workflowTier: 'lite',
+      initialStage: 'build',
+      initialBatonActorId: 'actor_dev',
+    });
+
+    bugReq = await this.ensureRequirementWorktree(bugReq.id);
+    this.db.appendWorkflowLog(
+      parent.id,
+      `[修复前滚:${defectCode}]`,
+      `线上发现缺陷「${input.title}」(${input.defectSource})，已派生热修单 ${bugReq.id}`
+    );
+
+    const intro = this.db.createMessage({
+      requirementId: bugReq.id,
+      actorId: 'actor_human_local',
+      msgType: 'text',
+      content: `线上修复前滚（关联原需求 ${parent.id}「${parent.title}」· 来源：${input.defectSource}）：\n${input.reproSteps?.trim() || input.title}\n\n请 @研发 复现问题、补充回归测试并挂载真实验证证据！`,
+    });
+    this.emit({ type: 'requirement_updated', requirement: bugReq });
+    this.emit({ type: 'message_created', requirementId: bugReq.id, message: intro });
+    void this.triggerBatonRun(bugReq.id);
+    return bugReq;
+  }
+
+  attachEvidence(input: {
+    requirementId: string;
+    acId: string;
+    kind: EvidenceKind;
+    title: string;
+    content: string;
+    createdBy?: string;
+  }): VerificationEvidence {
+    return this.db.createEvidence({
+      ...input,
+      createdBy: input.createdBy ?? '我',
+    });
+  }
+
+  async restoreCheckpoint(
+    requirementId: string,
+    checkpointId: string
+  ): Promise<{ ok: boolean; message: string }> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const cp = this.db.listCheckpoints(requirementId).find((c) => c.id === checkpointId);
+    if (!cp) return { ok: false, message: '未找到指定快照' };
+    const res = await this.worktreeManager.restoreToCommit(
+      req.worktreePath ?? ws.repoPath,
+      cp.commitSha
+    );
+    if (res.ok) {
+      this.db.appendWorkflowLog(requirementId, '[快照回退]', `已回退至 ${cp.commitSha} (${cp.label})`);
+    }
+    return res;
+  }
+
+  generateStandupSummary(workspaceId?: string): StandupSummary {
+    const now = Date.now();
+    const reqs = this.db.listRequirements(workspaceId);
+    const actorsById = new Map(this.db.listActors().map((a) => [a.id, a]));
+    const active = reqs.filter((r) => r.stage !== 'done' && r.stage !== 'archived');
+
+    const waitingHuman = active
+      .filter((r) => r.status === 'waiting_human')
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        waitingHours: Math.max(0, Math.round(((now - r.updatedAt) / 3_600_000) * 10) / 10),
+        batonName: r.batonActorId ? actorsById.get(r.batonActorId)?.name ?? '待定' : '人类',
+      }));
+
+    const openBugs = active
+      .filter((r) => r.kind === 'bug')
+      .map((r) => ({
+        id: r.id,
+        defectCode: r.defectCode,
+        title: r.title,
+        stage: r.stage,
+      }));
+
+    const recentlyCompleted = reqs
+      .filter((r) => r.stage === 'done' && now - r.updatedAt < 48 * 3_600_000)
+      .map((r) => ({ id: r.id, title: r.title }));
+
+    const lines = [
+      `### 今日 AI 站会摘要 (${new Date(now).toLocaleDateString()})`,
+      `- 进行中工作项：**${active.length}** 个（含未闭环缺陷 **${openBugs.length}** 个）`,
+      '',
+      '#### 🟡 等你拍板 / 卡点提醒',
+      ...(waitingHuman.length > 0
+        ? waitingHuman.map(
+            (w) => `- **${w.id}** ${w.title}（球在「${w.batonName}」手里 · 已等待 ${w.waitingHours}h）`
+          )
+        : ['- 当前无积压卡点']),
+      '',
+      '#### 🔴 未闭环线上缺陷',
+      ...(openBugs.length > 0
+        ? openBugs.map((b) => `- **${b.id}** ${b.title}（${STAGE_LABELS[b.stage]}）`)
+        : ['- 无未闭环缺陷']),
+      '',
+      '#### ✅ 近 48h 已交付',
+      ...(recentlyCompleted.length > 0
+        ? recentlyCompleted.map((c) => `- **${c.id}** ${c.title}`)
+        : ['- 暂无']),
+    ];
+
+    return {
+      generatedAt: now,
+      totalActive: active.length,
+      waitingHuman,
+      openBugs,
+      recentlyCompleted,
+      markdown: lines.join('\n'),
+    };
+  }
+
+  async createPullRequestForRequirement(
+    requirementId: string
+  ): Promise<{ ok: boolean; prUrl?: string; message: string }> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const body = await this.buildDeliveryReportMarkdown(requirementId);
+    const res = await this.worktreeManager.createPullRequest(
+      req.worktreePath ?? ws.repoPath,
+      `${req.id}: ${req.title}`,
+      body
+    );
+    if (res.ok && res.prUrl) {
+      const updated = this.db.updateRequirement(requirementId, { prUrl: res.prUrl });
+      this.db.appendWorkflowLog(requirementId, '[PR]', `已创建 PR: ${res.prUrl}`);
+      this.emit({ type: 'requirement_updated', requirement: updated });
+    }
+    return res;
+  }
+
+  async syncPrCommentsToRoom(
+    requirementId: string
+  ): Promise<{ ok: boolean; syncedCount: number; message: string }> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const res = await this.worktreeManager.fetchPrComments(req.worktreePath ?? ws.repoPath);
+    if (!res.ok) return { ok: false, syncedCount: 0, message: res.message };
+
+    const existingContents = new Set(this.db.listMessages(requirementId).map((m) => m.content));
+    let syncedCount = 0;
+    for (const c of res.comments) {
+      const text = `[PR Review · ${c.author}]: ${c.body}`;
+      if (existingContents.has(text)) continue;
+      const msg = this.db.createMessage({
+        requirementId,
+        actorId: 'actor_human_local',
+        msgType: 'text',
+        content: text,
+      });
+      this.emit({ type: 'message_created', requirementId, message: msg });
+      syncedCount++;
+    }
+    if (syncedCount > 0) {
+      this.db.appendWorkflowLog(requirementId, '[PR评论回流]', `同步了 ${syncedCount} 条评审意见`);
+    }
+    return { ok: true, syncedCount, message: `已同步 ${syncedCount} 条新 PR 评论` };
+  }
+
+  listRequirements(workspaceId?: string): Requirement[] {
+    return this.db.listRequirements(workspaceId);
+  }
+
+  getRequirementDetail(requirementId: string): {
+    requirement: Requirement;
+    specs: RequirementSpec[];
+    messages: Message[];
+    runs: AgentRun[];
+    actors: Actor[];
+    subtasks: Subtask[];
+    logs: WorkflowLogEntry[];
+    evidences: VerificationEvidence[];
+    checkpoints: GitCheckpoint[];
+    derived: DerivedWorkflowState;
+  } {
+    const requirement = this.db.getRequirement(requirementId);
+    if (!requirement) {
+      throw new Error(`Requirement not found: ${requirementId}`);
+    }
+    const subtasks = this.db.listSubtasks(requirementId);
+    return {
+      requirement,
+      specs: this.db.listSpecs(requirementId),
+      messages: this.db.listMessages(requirementId),
+      runs: this.db.listAgentRuns(requirementId),
+      actors: this.db.listActors(),
+      subtasks,
+      logs: this.db.listWorkflowLogs(requirementId),
+      evidences: this.db.listEvidences(requirementId),
+      checkpoints: this.db.listCheckpoints(requirementId),
+      derived: deriveRequirementWorkflow(requirement, subtasks),
+    };
+  }
+
+  async createRequirement(input: {
+    workspaceId: string;
+    projectId?: string | null;
+    milestoneId?: string | null;
+    kind?: WorkItemKind;
+    title: string;
+    priority?: RequirementPriority;
+    workflowTier?: WorkflowTier | 'auto';
+    dueDate?: string | null;
+    initialPrompt?: string;
+    autoStartClarify?: boolean;
+  }): Promise<Requirement> {
+    const kind: WorkItemKind = input.kind ?? 'feature';
+    const autoClassified = classifyRequirementIntent(input.title, input.initialPrompt ?? '');
+    const resolvedTier: WorkflowTier =
+      input.workflowTier && input.workflowTier !== 'auto'
+        ? input.workflowTier
+        : kind === 'bug'
+          ? 'lite'
+          : autoClassified.tier;
+
+    let req = this.db.createRequirement({
+      workspaceId: input.workspaceId,
+      projectId: input.projectId ?? null,
+      milestoneId: input.milestoneId ?? null,
+      kind,
+      title: input.title,
+      priority: input.priority ?? (kind === 'bug' ? 'p0' : 'p2'),
+      workflowTier: resolvedTier,
+      dueDate: input.dueDate ?? null,
+      initialStage: resolvedTier === 'lite' ? 'build' : 'clarify',
+      initialBatonActorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
+    });
+
+    if (resolvedTier === 'lite') {
+      req = await this.ensureRequirementWorktree(req.id);
+    }
+
+    this.emit({ type: 'requirement_updated', requirement: req });
+
+    if (input.initialPrompt?.trim()) {
+      const msg = this.db.createMessage({
+        requirementId: req.id,
+        actorId: 'actor_human_local',
+        msgType: 'text',
+        content: input.initialPrompt.trim(),
+        sourceChannel: 'desktop',
+      });
+      this.emit({ type: 'message_created', requirementId: req.id, message: msg });
+    }
+
+    // Intent-tier routing notice
+    const tierMsg = this.db.createMessage({
+      requirementId: req.id,
+      actorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
+      msgType: 'text',
+      content:
+        resolvedTier === 'lite'
+          ? `已识别为「轻量直通」需求（${autoClassified.reason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
+          : `已进入「标准全流程」（${autoClassified.reason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
+      syncToIm: false,
+    });
+    this.emit({ type: 'message_created', requirementId: req.id, message: tierMsg });
+
+    // Cross-Requirement Recall: scan .kite/memory.md & past workspace requirements
+    const ws = this.db.getWorkspace(input.workspaceId);
+    if (ws) {
+      const recalled = this.recallRelatedHistory(ws, req.id, input.title, input.initialPrompt ?? '');
+      if (recalled.length > 0) {
+        const recallMsg = this.db.createMessage({
+          requirementId: req.id,
+          actorId: 'actor_clarifier',
+          msgType: 'text',
+          content: `**关联历史经验召回**：\n${recalled.map((line) => `- ${line}`).join('\n')}`,
+          syncToIm: false,
+        });
+        this.emit({ type: 'message_created', requirementId: req.id, message: recallMsg });
+      }
+    }
+
+    if (input.autoStartClarify !== false) {
+      void this.triggerBatonRun(req.id);
+    }
+
+    return req;
+  }
+
+  recallRelatedHistory(
+    workspace: Workspace,
+    currentReqId: string,
+    title: string,
+    prompt: string
+  ): string[] {
+    const rawText = `${title} ${prompt}`.toLowerCase();
+    const tokenSet = new Set<string>();
+    for (const seg of rawText.split(/[\s,，。、：:；;!?！？()（）/\\-]+/)) {
+      if (seg.length < 2) continue;
+      tokenSet.add(seg);
+      // Extract 2-char CJK bigrams for Chinese keyword recall without external NLP libs
+      if (/[\u4e00-\u9fff]/.test(seg) && seg.length > 2) {
+        for (let i = 0; i < seg.length - 1; i++) {
+          const bi = seg.slice(i, i + 2);
+          if (/^[\u4e00-\u9fff]{2}$/.test(bi)) tokenSet.add(bi);
+        }
+      }
+    }
+    const tokens = Array.from(tokenSet);
+    const hits: string[] = [];
+
+    // 1. Scan past workspace requirements
+    const pastReqs = this.db
+      .listRequirements(workspace.id)
+      .filter((r) => r.id !== currentReqId);
+    for (const r of pastReqs) {
+      const hay = r.title.toLowerCase();
+      if (tokens.some((t) => hay.includes(t))) {
+        hits.push(`相似历史需求 ${r.id}「${r.title}」（当前阶段：${STAGE_LABELS[r.stage]}）`);
+      }
+      if (hits.length >= 3) break;
+    }
+
+    // 2. Scan .kite/memory.md entries
+    const memory = loadProjectMemory(workspace.repoPath);
+    if (memory) {
+      const memHeaders = memory
+        .split('\n')
+        .filter((line) => line.startsWith('## '))
+        .map((line) => line.replace(/^##\s+/, '').trim());
+      for (const h of memHeaders) {
+        if (tokens.length === 0 || tokens.some((t) => h.toLowerCase().includes(t))) {
+          hits.push(`项目经验账本：${h}`);
+        }
+        if (hits.length >= 5) break;
+      }
+    }
+
+    return hits;
+  }
+
+  upgradeToFullWorkflow(requirementId: string): Requirement {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const updated = this.db.updateRequirement(requirementId, {
+      workflowTier: 'full',
+      stage: 'clarify',
+      batonActorId: 'actor_clarifier',
+      status: 'idle',
+    });
+    this.db.appendWorkflowLog(requirementId, '[流程升级]', '由「轻量直通」升级为「标准全流程」');
+    this.emit({ type: 'requirement_updated', requirement: updated });
+    return updated;
+  }
+
+  async rollbackRequirementWorktree(requirementId: string): Promise<{ ok: boolean; message: string }> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const res = await this.worktreeManager.rollbackWorktree(req.worktreePath ?? ws.repoPath);
+    if (res.ok) {
+      this.db.appendWorkflowLog(requirementId, '[快照回滚]', res.message);
+    }
+    return res;
+  }
+
+  async buildDeliveryReportMarkdown(requirementId: string): Promise<string> {
+    const detail = this.getRequirementDetail(requirementId);
+    const { requirement: req, specs, subtasks, logs, runs, actors } = detail;
+    const actorsById = new Map(actors.map((a) => [a.id, a]));
+    const latestSpec = specs[0] ?? null;
+    const diff = await this.getWorktreeDiff(requirementId);
+
+    const totalTokens = runs.reduce((s, r) => s + r.inputTokens + r.outputTokens, 0);
+    const totalCost = runs.reduce((s, r) => s + r.costUsd, 0);
+
+    const lines: string[] = [
+      `# ${req.id} ${req.title} — 交付报告`,
+      '',
+      `- **流程分级**：${req.workflowTier === 'lite' ? '轻量直通 (Lite)' : '标准全流程 (Full)'}`,
+      `- **当前阶段**：${STAGE_LABELS[req.stage]}`,
+      `- **优先级**：${req.priority.toUpperCase()}${req.dueDate ? ` · 目标日期：${req.dueDate}` : ''}`,
+      `- **分支**：\`${req.branchName ?? '—'}\``,
+      `- **AI 效能统计**：执行 ${runs.length} 次 · ${totalTokens} tokens · $${totalCost.toFixed(4)}`,
+      '',
+      '---',
+      '',
+      '## 1. Living Spec',
+      latestSpec ? latestSpec.contentMd : '（暂无需求规格文档）',
+      '',
+      '## 2. 验收标准 (AC Checklist)',
+      ...(latestSpec && latestSpec.acChecklist.length > 0
+        ? latestSpec.acChecklist.map(
+            (ac) =>
+              `- [${ac.status === 'passed' ? 'x' : ' '}] **${ac.id}**: ${ac.text}${ac.evidence ? ` — 证据：${ac.evidence}` : ''}`
+          )
+        : ['- （暂无 AC 项）']),
+      '',
+      '## 3. 拆分任务包 (Subtasks)',
+      ...(subtasks.length > 0
+        ? subtasks.map((s) => {
+            const owner = s.ownerActorId ? actorsById.get(s.ownerActorId)?.name ?? '' : '';
+            return `- **${s.id}** [${SUBTASK_STATUS_LABELS[s.status]}] ${s.title}${owner ? `（${owner}）` : ''}${s.reviewRounds > 0 ? ` · 评审 ${s.reviewRounds} 轮` : ''}`;
+          })
+        : ['- （暂无子任务）']),
+      '',
+      '## 4. 流转轨迹日志',
+      ...(logs.length > 0
+        ? logs.map((l) => `- ${new Date(l.createdAt).toLocaleString()} ${l.tag} ${l.text}`)
+        : ['- （暂无日志）']),
+      '',
+      '## 5. 代码变更摘要 (Git Diff)',
+      '```diff',
+      diff.slice(0, 15000),
+      '```',
+      '',
+    ];
+
+    return lines.join('\n');
+  }
+
+  async updateRequirementMeta(
+    requirementId: string,
+    patch: Partial<{
+      projectId: string | null;
+      milestoneId: string | null;
+      kind: WorkItemKind;
+      title: string;
+      priority: RequirementPriority;
+      dueDate: string | null;
+      stage: RequirementStage;
+    }>
+  ): Promise<Requirement> {
+    let updated = this.db.updateRequirement(requirementId, patch);
+    if (patch.stage) {
+      const defaultRole = STAGE_DEFAULT_ROLE[patch.stage];
+      const nextActor = defaultRole ? this.db.getActorByRole(defaultRole) : null;
+      updated = this.db.updateRequirement(requirementId, {
+        batonActorId: patch.stage === 'done' || patch.stage === 'archived' ? null : nextActor?.id ?? updated.batonActorId,
+      });
+      if (patch.stage === 'build' && !updated.worktreePath) {
+        updated = await this.ensureRequirementWorktree(requirementId);
+      }
+    }
+    this.emit({ type: 'requirement_updated', requirement: updated });
+    return updated;
+  }
+
+  private mirrorSpecToDisk(workspace: Workspace, spec: RequirementSpec): void {
+    try {
+      const specsDir = path.join(workspace.repoPath, '.kite', 'specs');
+      fs.mkdirSync(specsDir, { recursive: true });
+      const acSection =
+        spec.acChecklist.length > 0
+          ? `\n\n## 验收标准 (AC Checklist)\n${spec.acChecklist
+              .map(
+                (ac) =>
+                  `- [${ac.status === 'passed' ? 'x' : ' '}] **${ac.id}**: ${ac.text}${ac.evidence ? ` _(${ac.evidence})_` : ''}`
+              )
+              .join('\n')}\n`
+          : '';
+      const fullContent = `<!-- Kite Living Spec · ${spec.requirementId} · v${spec.version} -->\n\n${spec.contentMd}${acSection}`;
+      fs.writeFileSync(path.join(specsDir, `${spec.requirementId}.md`), fullContent, 'utf-8');
+    } catch {
+      // ignore read-only repo errors
+    }
+  }
+
+  saveHumanSpecEdit(input: {
+    requirementId: string;
+    contentMd: string;
+    acChecklist: AcItem[];
+    changeSummary?: string;
+    authorActorId?: string;
+  }): RequirementSpec {
+    const req = this.db.getRequirement(input.requirementId);
+    if (!req) throw new Error(`Requirement not found: ${input.requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    const authorId = input.authorActorId ?? 'actor_human_local';
+    const latest = this.db.getLatestSpec(input.requirementId);
+
+    const spec = this.db.createSpecVersion({
+      requirementId: input.requirementId,
+      contentMd: input.contentMd,
+      acChecklist: input.acChecklist,
+      authorActorId: authorId,
+      changeSummary: input.changeSummary?.trim() || '人工直接编辑需求文档',
+      isLocked: latest?.isLocked ?? false,
+    });
+    if (ws) this.mirrorSpecToDisk(ws, spec);
+
+    this.emit({ type: 'spec_updated', requirementId: input.requirementId, spec });
+
+    const diffPayload: SpecDiffPayload = {
+      version: spec.version,
+      summary: spec.changeSummary,
+      acCount: spec.acChecklist.length,
+    };
+    const msg = this.db.createMessage({
+      requirementId: input.requirementId,
+      actorId: authorId,
+      msgType: 'spec_diff',
+      content: `更新了 Living Spec v${spec.version}：${spec.changeSummary}`,
+      payload: diffPayload,
+    });
+    this.emit({ type: 'message_created', requirementId: input.requirementId, message: msg });
+    this.db.appendWorkflowLog(input.requirementId, '[文档]', `更新 Living Spec v${spec.version}`);
+    return spec;
+  }
+
+  async getWorktreeDiff(requirementId: string): Promise<string> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    return this.worktreeManager.getDiff(req.worktreePath ?? ws.repoPath);
+  }
+
+  async ensureRequirementWorktree(requirementId: string): Promise<Requirement> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+
+    const info = await this.worktreeManager.ensureWorktree(ws.repoPath, req.id, req.title);
+    const updated = this.db.updateRequirement(req.id, {
+      worktreePath: info.worktreePath,
+      branchName: info.branchName,
+    });
+    this.emit({ type: 'requirement_updated', requirement: updated });
+    return updated;
+  }
+
+  // --- Group Chat & Relay Actions ---
+
+  async sendHumanMessage(input: {
+    requirementId: string;
+    content: string;
+    actorId?: string;
+    sourceChannel?: SourceChannel;
+  }): Promise<Message> {
+    const req = this.db.getRequirement(input.requirementId);
+    if (!req) throw new Error(`Requirement not found: ${input.requirementId}`);
+
+    // Human always has preemption priority: interrupt any running agent
+    this.interruptRun(req.id);
+
+    const msg = this.db.createMessage({
+      requirementId: req.id,
+      actorId: input.actorId ?? 'actor_human_local',
+      msgType: 'text',
+      content: input.content,
+      sourceChannel: input.sourceChannel ?? 'desktop',
+    });
+    this.emit({ type: 'message_created', requirementId: req.id, message: msg });
+
+    // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
+    const allRoleActors = this.db
+      .listActors()
+      .filter((a) => a.id !== 'actor_human_local');
+    const matchedActors = allRoleActors.filter((a) =>
+      input.content.toLowerCase().includes(`@${a.name.replace(/^@/, '').toLowerCase()}`)
+    );
+
+    if (matchedActors.length > 0) {
+      const primary = matchedActors[0];
+      const presenceList = await this.getActorsPresence();
+      const presenceMap = new Map(presenceList.map((p) => [p.actorId, p]));
+
+      const updated = this.db.updateRequirement(req.id, {
+        batonActorId: primary.id,
+        status: primary.kind === 'agent' ? 'idle' : 'waiting_human',
+      });
+      this.emit({ type: 'requirement_updated', requirement: updated });
+
+      for (const target of matchedActors) {
+        if (target.kind !== 'agent') {
+          const info = presenceMap.get(target.id);
+          const isOnline = info?.presence === 'online';
+          this.emit({
+            type: 'human_mentioned',
+            requirementId: req.id,
+            requirementTitle: req.title,
+            targetActor: target,
+            isOnline,
+            previewText: input.content.slice(0, 120),
+          });
+          const noticeText = isOnline
+            ? `已向在线成员「${target.name}」发送桌面提醒通知，球已交到对方手里。`
+            : `成员「${target.name}」当前不在线（${info?.reason ?? '离线'}），已记入待办并推送离线提醒（飞书/下次上线提醒）。`;
+          const noticeMsg = this.db.createMessage({
+            requirementId: req.id,
+            actorId: target.id,
+            msgType: 'text',
+            content: noticeText,
+            syncToIm: true,
+          });
+          this.emit({ type: 'message_created', requirementId: req.id, message: noticeMsg });
+        }
+        void this.triggerBatonRun(req.id, target.id);
+      }
+      return msg;
+    }
+
+    const mentionedRole = parseMentionedRole(input.content);
+    let targetActorId = req.batonActorId;
+    if (mentionedRole) {
+      const targetActor = this.db.getActorByRole(mentionedRole);
+      if (targetActor) {
+        targetActorId = targetActor.id;
+        const updated = this.db.updateRequirement(req.id, {
+          batonActorId: targetActor.id,
+          status: 'idle',
+        });
+        this.emit({ type: 'requirement_updated', requirement: updated });
+      }
+    }
+
+    if (targetActorId) {
+      void this.triggerBatonRun(req.id, targetActorId);
+    }
+
+    return msg;
+  }
+
+  async submitClarificationAnswers(input: {
+    requirementId: string;
+    messageId: string;
+    answers: Record<string, string>;
+  }): Promise<void> {
+    const msg = this.db.getMessage(input.messageId);
+    if (!msg || msg.msgType !== 'clarification_card' || !msg.payload) {
+      throw new Error('Clarification card not found');
+    }
+
+    const payload = msg.payload as ClarificationCardPayload;
+    const updatedQuestions = payload.questions.map((q) => ({
+      ...q,
+      answer: input.answers[q.id] ?? q.answer ?? '',
+    }));
+
+    const updatedPayload: ClarificationCardPayload = {
+      ...payload,
+      questions: updatedQuestions,
+      answered: true,
+    };
+    this.db.updateMessagePayload(msg.id, updatedPayload);
+
+    const summaryLines = updatedQuestions.map(
+      (q, idx) => `${idx + 1}. **${q.question}**\n   → ${q.answer || '（未填写）'}`
+    );
+
+    const reply = this.db.createMessage({
+      requirementId: input.requirementId,
+      actorId: 'actor_human_local',
+      msgType: 'text',
+      content: `已完成需求澄清回答：\n${summaryLines.join('\n')}`,
+      sourceChannel: 'desktop',
+    });
+    this.emit({ type: 'message_created', requirementId: input.requirementId, message: reply });
+
+    const updatedReq = this.db.updateRequirement(input.requirementId, { status: 'idle' });
+    this.emit({ type: 'requirement_updated', requirement: updatedReq });
+
+    void this.triggerBatonRun(input.requirementId);
+  }
+
+  async resolveGate(input: {
+    requirementId: string;
+    messageId: string;
+    decision: 'approved' | 'rejected';
+    feedback?: string;
+  }): Promise<Requirement> {
+    const msg = this.db.getMessage(input.messageId);
+    if (!msg || msg.msgType !== 'gate_card' || !msg.payload) {
+      throw new Error('Gate card not found');
+    }
+
+    const payload = msg.payload as GateCardPayload;
+    const updatedPayload: GateCardPayload = {
+      ...payload,
+      decision: input.decision,
+      decidedBy: 'actor_human_local',
+      decidedAt: Date.now(),
+      feedback: input.feedback,
+    };
+    this.db.updateMessagePayload(msg.id, updatedPayload);
+
+    if (input.decision === 'rejected') {
+      const feedbackMsg = this.db.createMessage({
+        requirementId: input.requirementId,
+        actorId: 'actor_human_local',
+        msgType: 'text',
+        content: input.feedback?.trim()
+          ? `未通过门控，请继续调整：${input.feedback.trim()}`
+          : '暂不交棒，请按当前阶段继续完善。',
+      });
+      this.emit({ type: 'message_created', requirementId: input.requirementId, message: feedbackMsg });
+      const updatedReq = this.db.updateRequirement(input.requirementId, { status: 'idle' });
+      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      if (input.feedback?.trim()) {
+        void this.triggerBatonRun(input.requirementId);
+      }
+      return updatedReq;
+    }
+
+    // Approved!
+    if (payload.lockSpecOnApprove) {
+      const locked = this.db.lockLatestSpec(input.requirementId);
+      if (locked) {
+        this.emit({ type: 'spec_updated', requirementId: input.requirementId, spec: locked });
+      }
+    }
+
+    const nextRole = payload.nextRole ?? STAGE_DEFAULT_ROLE[payload.toStage];
+    const nextActor = nextRole ? this.db.getActorByRole(nextRole) : null;
+
+    let updatedReq = this.db.updateRequirement(input.requirementId, {
+      stage: payload.toStage,
+      batonActorId: payload.toStage === 'done' ? null : nextActor?.id ?? null,
+      status: 'idle',
+    });
+
+    // Entering build stage automatically provisions an isolated Git Worktree
+    if (payload.toStage === 'build' && !updatedReq.worktreePath) {
+      updatedReq = await this.ensureRequirementWorktree(input.requirementId);
+    }
+
+    this.emit({ type: 'requirement_updated', requirement: updatedReq });
+
+    if (payload.toStage !== 'done' && updatedReq.batonActorId) {
+      void this.triggerBatonRun(input.requirementId);
+    }
+
+    return updatedReq;
+  }
+
+  interruptRun(requirementId: string): boolean {
+    let interrupted = false;
+    for (const [key, controller] of this.activeControllers.entries()) {
+      if (key === requirementId || key.startsWith(`${requirementId}:`)) {
+        controller.abort();
+        this.activeControllers.delete(key);
+        interrupted = true;
+      }
+    }
+    if (!interrupted) return false;
+    const req = this.db.getRequirement(requirementId);
+    if (req && req.status === 'running') {
+      const updated = this.db.updateRequirement(requirementId, { status: 'idle' });
+      this.emit({ type: 'requirement_updated', requirement: updated });
+    }
+    return true;
+  }
+
+  // --- Core Baton Execution Engine ---
+
+  async triggerBatonRun(requirementId: string, overrideActorId?: string): Promise<AgentRun | null> {
+    const req = this.db.getRequirement(requirementId);
+    const targetActorId = overrideActorId ?? req?.batonActorId ?? null;
+    if (!req || !targetActorId) return null;
+
+    const actor = this.db.getActor(targetActorId);
+    if (!actor) return null;
+
+    // If the role is bound to a real human (e.g. a real PM), do NOT call LLM — hand the ball to the human!
+    if (actor.kind !== 'agent') {
+      const waitingReq = this.db.updateRequirement(requirementId, {
+        batonActorId: actor.id,
+        status: 'waiting_human',
+      });
+      this.db.appendWorkflowLog(
+        requirementId,
+        '[真人接棒]',
+        `球已交到真人成员「${actor.name}」手里，等待人工处理`
+      );
+      this.emit({ type: 'requirement_updated', requirement: waitingReq });
+      return null;
+    }
+
+    const workspace = this.db.getWorkspace(req.workspaceId);
+    if (!workspace) return null;
+
+    // Enforce per-(requirement, actor) lock to allow multi-role parallel sub-batons
+    const lockKey = `${requirementId}:${actor.id}`;
+    if (this.activeControllers.has(lockKey)) {
+      return null;
+    }
+
+    const runtime = this.runtimes.get(actor.runtimeType) ?? this.runtimes.get('native');
+    if (!runtime) throw new Error(`Runtime not registered: ${actor.runtimeType}`);
+
+    const controller = new AbortController();
+    this.activeControllers.set(lockKey, controller);
+
+    const runningReq = this.db.updateRequirement(requirementId, { status: 'running' });
+    this.emit({ type: 'requirement_updated', requirement: runningReq });
+
+    const run = this.db.createAgentRun({
+      requirementId,
+      actorId: actor.id,
+      stage: runningReq.stage,
+    });
+    this.emit({ type: 'run_started', run });
+
+    // Auto-capture a real Git Checkpoint before @Dev starts editing code
+    if (actor.roleKey === 'dev' || runningReq.stage === 'build') {
+      const sha = await this.worktreeManager.captureCheckpoint(
+        runningReq.worktreePath ?? workspace.repoPath
+      );
+      if (sha) {
+        this.db.createCheckpoint({
+          requirementId,
+          runId: run.id,
+          actorId: actor.id,
+          commitSha: sha,
+          label: `${actor.name} 开跑前快照`,
+        });
+      }
+    }
+
+    const allActors = this.db.listActors();
+    const actorsById = new Map(allActors.map((a) => [a.id, a]));
+    const worktreeStatusSummary = await this.worktreeManager.getStatusSummary(
+      runningReq.worktreePath ?? workspace.repoPath
+    );
+
+    const ctx = compileRunContext({
+      requirement: runningReq,
+      workspace,
+      actor,
+      latestSpec: this.db.getLatestSpec(requirementId),
+      allMessages: this.db.listMessages(requirementId),
+      actorsById,
+      worktreeStatusSummary,
+      settings: this.db.getSettings(),
+    });
+
+    let waitingHuman = false;
+    let autoWakeNextBaton = false;
+
+    const callbacks: RuntimeToolCallbacks = {
+      updateSpec: async (input: {
+        contentMd: string;
+        acChecklist: AcItem[];
+        changeSummary: string;
+      }) => {
+        const spec = this.db.createSpecVersion({
+          requirementId,
+          contentMd: input.contentMd,
+          acChecklist: input.acChecklist,
+          authorActorId: actor.id,
+          changeSummary: input.changeSummary,
+        });
+        this.mirrorSpecToDisk(workspace, spec);
+        this.emit({ type: 'spec_updated', requirementId, spec });
+
+        const diffPayload: SpecDiffPayload = {
+          version: spec.version,
+          summary: spec.changeSummary,
+          acCount: spec.acChecklist.length,
+        };
+        const msg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'spec_diff',
+          content: `更新了 Living Spec v${spec.version}：${spec.changeSummary}`,
+          payload: diffPayload,
+        });
+        this.emit({ type: 'message_created', requirementId, message: msg });
+        return spec;
+      },
+
+      askClarification: async (input: { title: string; questions: ClarificationQuestion[] }) => {
+        waitingHuman = true;
+        const cardPayload: ClarificationCardPayload = {
+          title: input.title,
+          questions: input.questions,
+          answered: false,
+        };
+        const msg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'clarification_card',
+          content: input.title,
+          payload: cardPayload,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: msg });
+        return msg;
+      },
+
+      checkAcItem: async (input: { acId: string; status: AcStatus; evidence: string }) => {
+        const latest = this.db.getLatestSpec(requirementId);
+        if (!latest) return null;
+        const updatedAc = latest.acChecklist.map((item) =>
+          item.id === input.acId
+            ? { ...item, status: input.status, evidence: input.evidence }
+            : item
+        );
+        const spec = this.db.createSpecVersion({
+          requirementId,
+          contentMd: latest.contentMd,
+          acChecklist: updatedAc,
+          authorActorId: actor.id,
+          changeSummary: `更新 ${input.acId} 状态为 ${input.status}`,
+          isLocked: latest.isLocked,
+        });
+        this.emit({ type: 'spec_updated', requirementId, spec });
+        return spec;
+      },
+
+      createSubtask: async (input: {
+        prefix: 'BE' | 'FE' | 'QA' | 'OP';
+        type: SubtaskType;
+        title: string;
+        ownerRole?: RoleKey;
+        acIds?: string[];
+      }) => {
+        const ownerActor = input.ownerRole ? this.db.getActorByRole(input.ownerRole) : actor;
+        return this.db.createSubtask({
+          requirementId,
+          prefix: input.prefix,
+          type: input.type,
+          title: input.title,
+          ownerActorId: ownerActor?.id ?? null,
+          acIds: input.acIds ?? [],
+        });
+      },
+
+      updateSubtask: async (input: {
+        subtaskId: string;
+        status: SubtaskStatus;
+        note?: string;
+      }) => {
+        return this.db.updateSubtask(requirementId, input.subtaskId, {
+          status: input.status,
+          note: input.note,
+        });
+      },
+
+      spawnSubagent: async (input: { roleName: string; task: string; readOnly?: boolean }) => {
+        const nativeRt = this.runtimes.get('native') as NativeRuntime;
+        this.db.appendWorkflowLog(
+          requirementId,
+          `[Subagent:${input.roleName}]`,
+          `派生独立子任务：${input.task.slice(0, 80)}`
+        );
+        const res = await nativeRt.runIsolatedSubagent(ctx, input, callbacks, controller.signal);
+        this.db.appendWorkflowLog(
+          requirementId,
+          `[Subagent:${input.roleName}]`,
+          `完成返回：${res.summary.slice(0, 80)}`
+        );
+        return res;
+      },
+
+      attachEvidence: async (input: {
+        acId: string;
+        kind: EvidenceKind;
+        title: string;
+        content: string;
+      }) => {
+        return this.db.createEvidence({
+          requirementId,
+          acId: input.acId,
+          kind: input.kind,
+          title: input.title,
+          content: input.content,
+          createdBy: actor.name,
+        });
+      },
+
+      handoffBaton: async (input: {
+        toRole: RoleKey;
+        toStage: RequirementStage;
+        summary: string;
+        artifacts: string[];
+        openRisks: string[];
+      }) => {
+        const currentReq = this.db.getRequirement(requirementId)!;
+        const targetStage = canTransitionStage(currentReq.stage, input.toStage)
+          ? input.toStage
+          : currentReq.stage;
+
+        const handoffPayload: HandoffCardPayload = {
+          fromRole: actor.name,
+          toRole: input.toRole,
+          fromStage: currentReq.stage,
+          toStage: targetStage,
+          summary: input.summary,
+          artifacts: input.artifacts,
+          openRisks: input.openRisks,
+        };
+        const handoffMsg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'handoff_card',
+          content: input.summary,
+          payload: handoffPayload,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: handoffMsg });
+
+        const gate = requiresHumanGate(currentReq.stage, targetStage, currentReq.workflowTier);
+        if (gate.required) {
+          waitingHuman = true;
+          const gatePayload: GateCardPayload = {
+            gateTitle: gate.gateTitle,
+            description: input.summary,
+            fromStage: currentReq.stage,
+            toStage: targetStage,
+            nextRole: targetStage === 'done' ? null : input.toRole,
+            lockSpecOnApprove: gate.lockSpecOnApprove,
+            decision: 'pending',
+          };
+          const gateMsg = this.db.createMessage({
+            requirementId,
+            actorId: actor.id,
+            msgType: 'gate_card',
+            content: gate.gateTitle,
+            payload: gatePayload,
+            syncToIm: true,
+          });
+          this.emit({ type: 'message_created', requirementId, message: gateMsg });
+        } else {
+          // Automatic relay (e.g. build -> verify or verify -> build)
+          const nextActor = this.db.getActorByRole(input.toRole);
+          let nextReq = this.db.updateRequirement(requirementId, {
+            stage: targetStage,
+            batonActorId: nextActor?.id ?? null,
+          });
+          if (targetStage === 'build' && !nextReq.worktreePath) {
+            nextReq = await this.ensureRequirementWorktree(requirementId);
+          }
+          this.emit({ type: 'requirement_updated', requirement: nextReq });
+          autoWakeNextBaton = Boolean(nextActor);
+        }
+      },
+    };
+
+    let accumulatedText = '';
+    let inputTokens = 0;
+    let outputTokens = 0;
+
+    try {
+      for await (const chunk of runtime.run(ctx, callbacks, controller.signal)) {
+        if (chunk.type === 'text_delta') {
+          accumulatedText += chunk.text;
+          this.emit({
+            type: 'text_delta',
+            requirementId,
+            runId: run.id,
+            actorId: actor.id,
+            text: chunk.text,
+          });
+        } else if (chunk.type === 'tool_call') {
+          this.emit({
+            type: 'tool_call',
+            requirementId,
+            runId: run.id,
+            actorId: actor.id,
+            callId: chunk.callId,
+            toolName: chunk.toolName,
+            args: chunk.args,
+          });
+        } else if (chunk.type === 'tool_result') {
+          this.emit({
+            type: 'tool_result',
+            requirementId,
+            runId: run.id,
+            actorId: actor.id,
+            callId: chunk.callId,
+            toolName: chunk.toolName,
+            result: chunk.result,
+            isError: chunk.isError,
+          });
+          const tracePayload: ToolTracePayload = {
+            callId: chunk.callId,
+            toolName: chunk.toolName,
+            args: {},
+            result: chunk.result,
+            isError: chunk.isError,
+          };
+          const traceMsg = this.db.createMessage({
+            requirementId,
+            actorId: actor.id,
+            msgType: 'tool_trace',
+            content: `调用工具 ${chunk.toolName}`,
+            payload: tracePayload,
+            syncToIm: false,
+          });
+          this.emit({ type: 'message_created', requirementId, message: traceMsg });
+        } else if (chunk.type === 'usage') {
+          inputTokens += chunk.inputTokens;
+          outputTokens += chunk.outputTokens;
+        }
+      }
+
+      if (accumulatedText.trim()) {
+        const textMsg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'text',
+          content: accumulatedText.trim(),
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: textMsg });
+      }
+
+      const finalStatus = controller.signal.aborted
+        ? 'interrupted'
+        : 'completed';
+      const finishedRun = this.db.finishAgentRun(run.id, {
+        status: finalStatus,
+        inputTokens,
+        outputTokens,
+        costUsd: Number(((inputTokens * 0.000003) + (outputTokens * 0.000015)).toFixed(6)),
+      })!;
+      this.emit({ type: 'run_finished', run: finishedRun });
+
+      const nextReqStatus = waitingHuman ? 'waiting_human' : 'idle';
+      const updatedReq = this.db.updateRequirement(requirementId, { status: nextReqStatus });
+      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+
+      return finishedRun;
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      const failedRun = this.db.finishAgentRun(run.id, {
+        status: controller.signal.aborted ? 'interrupted' : 'failed',
+        inputTokens,
+        outputTokens,
+        errorMessage,
+      })!;
+      this.emit({ type: 'run_finished', run: failedRun });
+
+      if (!controller.signal.aborted) {
+        const errMsg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'text',
+          content: `执行出错：${errorMessage}`,
+          syncToIm: false,
+        });
+        this.emit({ type: 'message_created', requirementId, message: errMsg });
+      }
+
+      const updatedReq = this.db.updateRequirement(requirementId, {
+        status: controller.signal.aborted ? 'idle' : 'blocked',
+      });
+      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      return failedRun;
+    } finally {
+      this.activeControllers.delete(lockKey);
+      if (autoWakeNextBaton && !controller.signal.aborted) {
+        void this.triggerBatonRun(requirementId);
+      }
+    }
+  }
+}

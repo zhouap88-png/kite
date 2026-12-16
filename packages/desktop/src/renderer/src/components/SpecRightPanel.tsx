@@ -1,0 +1,771 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  Circle,
+  Download,
+  GitPullRequest,
+  History,
+  Lock,
+  Maximize2,
+  MessageSquarePlus,
+  Paperclip,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  SUBTASK_STATUS_LABELS,
+  type AcItem,
+  type Actor,
+  type AgentRun,
+  type EvidenceKind,
+  type GitCheckpoint,
+  type Requirement,
+  type RequirementSpec,
+  type Subtask,
+  type VerificationEvidence,
+  type WorkflowLogEntry,
+} from '@relay-space/core/shared';
+import { RoleAvatarBadge, SFBranchIcon, SFDocIcon } from './SFIcons';
+import { MarkdownView } from './MarkdownView';
+
+interface SpecRightPanelProps {
+  requirement: Requirement;
+  specs: RequirementSpec[];
+  runs: AgentRun[];
+  subtasks: Subtask[];
+  logs: WorkflowLogEntry[];
+  evidences: VerificationEvidence[];
+  checkpoints: GitCheckpoint[];
+  actorsById: Map<string, Actor>;
+  onSaveSpec: (input: {
+    contentMd: string;
+    acChecklist: AcItem[];
+    changeSummary?: string;
+  }) => Promise<void>;
+  onAttachEvidence: (input: {
+    acId: string;
+    kind: EvidenceKind;
+    title: string;
+    content: string;
+  }) => Promise<void>;
+  onEnsureWorktree: () => Promise<void>;
+  onRollbackWorktree: () => Promise<{ ok: boolean; message: string }>;
+  onRestoreCheckpoint: (checkpointId: string) => Promise<{ ok: boolean; message: string }>;
+  onCreatePr: () => Promise<{ ok: boolean; prUrl?: string; message: string }>;
+  onSyncPrComments: () => Promise<{ ok: boolean; syncedCount: number; message: string }>;
+  onExportSpec: () => Promise<{ saved: boolean; filePath?: string }>;
+  onExportReport: () => Promise<{ saved: boolean; filePath?: string }>;
+  onFetchDiff: () => Promise<string>;
+}
+
+export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
+  requirement,
+  specs,
+  runs,
+  subtasks,
+  logs,
+  evidences,
+  checkpoints,
+  actorsById,
+  onSaveSpec,
+  onAttachEvidence,
+  onEnsureWorktree,
+  onRollbackWorktree,
+  onRestoreCheckpoint,
+  onCreatePr,
+  onSyncPrComments,
+  onExportSpec,
+  onExportReport,
+  onFetchDiff,
+}) => {
+  const [tab, setTab] = useState<'spec' | 'tasks' | 'diff'>('spec');
+  const [diffText, setDiffText] = useState<string>('');
+  const [loadingDiff, setLoadingDiff] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [addingEvAcId, setAddingEvAcId] = useState<string | null>(null);
+  const [evTitle, setEvTitle] = useState('');
+  const [evContent, setEvContent] = useState('');
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 2600);
+  };
+
+  // Qoder-style Markdown Rendered vs Raw Source vs Split mode
+  const latestSpec = specs[0] ?? null;
+  const [docMode, setDocMode] = useState<'preview' | 'source' | 'split'>('preview');
+  const [fullscreen, setFullscreen] = useState(false);
+  const [draftMd, setDraftMd] = useState('');
+  const [draftAc, setDraftAc] = useState<AcItem[]>([]);
+  const [newAcText, setNewAcText] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const isSourceActive = docMode === 'source' || docMode === 'split';
+
+  useEffect(() => {
+    setDraftMd(
+      latestSpec?.contentMd ??
+        `# ${requirement.id} ${requirement.title}\n\n## 背景与目标\n\n## 功能范围\n`
+    );
+    setDraftAc(latestSpec?.acChecklist ?? []);
+    setDocMode('preview');
+  }, [requirement.id, latestSpec?.id]);
+
+  const refreshDiff = async () => {
+    setLoadingDiff(true);
+    try {
+      const text = await onFetchDiff();
+      setDiffText(text);
+    } finally {
+      setLoadingDiff(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'diff') {
+      void refreshDiff();
+    }
+  }, [tab, requirement.id, requirement.updatedAt]);
+
+  const cycleAcStatus = (idx: number) => {
+    setDraftAc((prev) =>
+      prev.map((item, i) => {
+        if (i !== idx) return item;
+        const next = item.status === 'todo' ? 'passed' : item.status === 'passed' ? 'failed' : 'todo';
+        return { ...item, status: next };
+      })
+    );
+  };
+
+  const addAcItem = () => {
+    if (!newAcText.trim()) return;
+    setDraftAc((prev) => [
+      ...prev,
+      { id: `AC-${prev.length + 1}`, text: newAcText.trim(), status: 'todo' },
+    ]);
+    setNewAcText('');
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await onSaveSpec({
+        contentMd: draftMd,
+        acChecklist: draftAc,
+        changeSummary: '人工编辑需求文档',
+      });
+      if (!fullscreen) setDocMode('preview');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const renderSpecBody = (isFullscreen: boolean) => (
+    <div className={isFullscreen ? 'mx-auto max-w-5xl space-y-5' : 'space-y-4'}>
+      {/* Qoder-style Toolbar: Rendered Markdown | Raw Source | Split (fullscreen) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-zinc-500">
+        <div className="flex items-center gap-2">
+          <span className="font-mono font-medium text-[#1D1D1F]">
+            {latestSpec ? `v${latestSpec.version}` : '草稿'}
+          </span>
+          {latestSpec?.isLocked ? (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+              <Lock className="h-2.5 w-2.5" /> 已锁定
+            </span>
+          ) : (
+            <span className="rounded-full bg-black/[0.05] px-2 py-0.5 font-mono text-[10px] text-zinc-500">
+              .kite/specs/{requirement.id}.md
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {/* Rendered / Source / Split Segmented Toggle */}
+          <div className="inline-flex rounded-[8px] bg-black/[0.05] p-[2px] text-[11px]">
+            <button
+              type="button"
+              onClick={() => setDocMode('preview')}
+              className={`rounded-[6px] px-2 py-0.5 font-medium transition ${
+                docMode === 'preview'
+                  ? 'bg-white text-[#1D1D1F] shadow-2xs'
+                  : 'text-zinc-500 hover:text-zinc-800'
+              }`}
+            >
+              渲染
+            </button>
+            <button
+              type="button"
+              onClick={() => setDocMode('source')}
+              className={`rounded-[6px] px-2 py-0.5 font-medium transition ${
+                docMode === 'source'
+                  ? 'bg-white text-[#1D1D1F] shadow-2xs'
+                  : 'text-zinc-500 hover:text-zinc-800'
+              }`}
+            >
+              源文件
+            </button>
+            {isFullscreen && (
+              <button
+                type="button"
+                onClick={() => setDocMode('split')}
+                className={`rounded-[6px] px-2 py-0.5 font-medium transition ${
+                  docMode === 'split'
+                    ? 'bg-white text-[#1D1D1F] shadow-2xs'
+                    : 'text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                分屏对照
+              </button>
+            )}
+          </div>
+
+          {isSourceActive && (
+            <button
+              disabled={saving}
+              onClick={() => void handleSave()}
+              className="inline-flex items-center gap-1 rounded-full bg-[#1D1D1F] px-3 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 active:scale-95 disabled:opacity-50"
+            >
+              <Check className="h-3 w-3" />
+              <span>{saving ? '保存中...' : '保存'}</span>
+            </button>
+          )}
+
+          {!isFullscreen && (
+            <button
+              onClick={async () => {
+                const res = await onExportSpec();
+                if (res.saved) showToast('已下载 Living Spec (.md)');
+              }}
+              title="下载 Living Spec (.md)"
+              className="rounded-full bg-white p-1.5 text-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.05] transition hover:text-[#1D1D1F] active:scale-95"
+            >
+              <Download className="h-3 w-3" />
+            </button>
+          )}
+
+          {!isFullscreen && (
+            <button
+              onClick={() => {
+                setDocMode('split');
+                setFullscreen(true);
+              }}
+              title="全屏分屏编辑文档"
+              className="rounded-full bg-white p-1.5 text-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.05] transition hover:text-[#1D1D1F] active:scale-95"
+            >
+              <Maximize2 className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* AC Checklist */}
+      <div className="rounded-[18px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-[12px] font-semibold text-[#1D1D1F]">验收标准 (AC)</h3>
+          <span className="text-[11px] text-zinc-400">
+            {draftAc.filter((a) => a.status === 'passed').length} / {draftAc.length}
+          </span>
+        </div>
+
+        <ul className="space-y-2">
+          {draftAc.map((ac, idx) => (
+            <li key={ac.id} className="group flex items-start gap-2.5 text-[12px]">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isSourceActive) setDocMode('source');
+                  cycleAcStatus(idx);
+                }}
+                title="点击切换验收状态"
+                className="mt-0.5 shrink-0 transition active:scale-90"
+              >
+                {ac.status === 'passed' ? (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                ) : ac.status === 'failed' ? (
+                  <XCircle className="h-4 w-4 text-rose-500" />
+                ) : (
+                  <Circle className="h-4 w-4 text-zinc-300 hover:text-zinc-500" />
+                )}
+              </button>
+              <div className="min-w-0 flex-1">
+                {isSourceActive ? (
+                  <input
+                    value={ac.text}
+                    onChange={(e) =>
+                      setDraftAc((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, text: e.target.value } : x))
+                      )
+                    }
+                    className="w-full rounded-md bg-[#F5F5F7] px-2 py-1 text-[12px] text-[#1D1D1F] outline-none focus:bg-white focus:ring-1 focus:ring-black/15"
+                  />
+                ) : (
+                  <span className="text-zinc-800">{ac.text}</span>
+                )}
+                {ac.evidence && (
+                  <div className="mt-0.5 text-[11px] text-zinc-400">{ac.evidence}</div>
+                )}
+
+                {/* First-Class Structured Verification Evidences */}
+                {evidences
+                  .filter((ev) => ev.acId === ac.id)
+                  .map((ev) => (
+                    <details
+                      key={ev.id}
+                      className="mt-1.5 rounded-xl bg-[#F5F5F7] px-2.5 py-1.5 text-[11px] ring-1 ring-black/[0.04]"
+                    >
+                      <summary className="flex cursor-pointer items-center justify-between font-medium text-zinc-700">
+                        <span className="inline-flex items-center gap-1">
+                          <Paperclip className="h-3 w-3 text-emerald-600" />
+                          {ev.title}
+                        </span>
+                        <span className="text-[10px] text-zinc-400">{ev.createdBy}</span>
+                      </summary>
+                      <pre className="mt-1.5 max-h-32 overflow-auto rounded-lg bg-white p-2 font-mono text-[10px] text-zinc-600">
+                        {ev.content}
+                      </pre>
+                    </details>
+                  ))}
+
+                {addingEvAcId === ac.id ? (
+                  <div className="mt-2 space-y-1.5 rounded-xl bg-[#F5F5F7] p-2">
+                    <input
+                      value={evTitle}
+                      onChange={(e) => setEvTitle(e.target.value)}
+                      placeholder="证据标题（如：单测输出 / 接口响应）"
+                      className="w-full rounded-lg bg-white px-2 py-1 text-[11px] outline-none"
+                    />
+                    <textarea
+                      rows={2}
+                      value={evContent}
+                      onChange={(e) => setEvContent(e.target.value)}
+                      placeholder="贴入真实测试日志、响应 JSON 或验证截图路径..."
+                      className="w-full rounded-lg bg-white px-2 py-1 font-mono text-[11px] outline-none"
+                    />
+                    <div className="flex justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setAddingEvAcId(null)}
+                        className="rounded-full px-2 py-0.5 text-[10px] text-zinc-500"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!evTitle.trim() || !evContent.trim()) return;
+                          await onAttachEvidence({
+                            acId: ac.id,
+                            kind: 'test_log',
+                            title: evTitle.trim(),
+                            content: evContent.trim(),
+                          });
+                          setEvTitle('');
+                          setEvContent('');
+                          setAddingEvAcId(null);
+                          showToast(`已为 ${ac.id} 挂载验证证据`);
+                        }}
+                        className="rounded-full bg-[#1D1D1F] px-2.5 py-0.5 text-[10px] text-white"
+                      >
+                        保存证据
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAddingEvAcId(ac.id)}
+                    className="mt-1 inline-flex items-center gap-1 text-[10px] text-zinc-400 hover:text-[#1D1D1F]"
+                  >
+                    <Paperclip className="h-2.5 w-2.5" />
+                    <span>挂载验证证据</span>
+                  </button>
+                )}
+              </div>
+              {isSourceActive && (
+                <button
+                  type="button"
+                  onClick={() => setDraftAc((prev) => prev.filter((_, i) => i !== idx))}
+                  className="rounded p-1 text-zinc-300 hover:bg-rose-50 hover:text-rose-500"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {isSourceActive && (
+          <div className="mt-3 flex items-center gap-1.5">
+            <input
+              value={newAcText}
+              onChange={(e) => setNewAcText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  addAcItem();
+                }
+              }}
+              placeholder="新增一条验收标准，回车添加..."
+              className="flex-1 rounded-xl bg-[#F5F5F7] px-3 py-1.5 text-[12px] text-[#1D1D1F] outline-none focus:bg-white focus:ring-1 focus:ring-black/15"
+            />
+            <button
+              type="button"
+              onClick={addAcItem}
+              className="rounded-full bg-[#F5F5F7] p-1.5 text-zinc-600 hover:bg-zinc-200"
+            >
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Living Spec Body: Rendered Markdown vs Raw Source vs Split */}
+      {docMode === 'split' && isFullscreen ? (
+        <div className="grid grid-cols-2 gap-4">
+          <div className="rounded-[18px] bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+            <div className="mb-2 text-[11px] font-medium text-zinc-400">Markdown 源文件</div>
+            <textarea
+              value={draftMd}
+              onChange={(e) => setDraftMd(e.target.value)}
+              rows={24}
+              className="w-full resize-none bg-transparent font-mono text-[13px] leading-[1.7] text-[#1D1D1F] outline-none"
+            />
+          </div>
+          <div className="rounded-[18px] bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+            <div className="mb-2 text-[11px] font-medium text-zinc-400">实时渲染预览</div>
+            <MarkdownView content={draftMd} />
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-[18px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+          {docMode === 'source' ? (
+            <textarea
+              value={draftMd}
+              onChange={(e) => setDraftMd(e.target.value)}
+              rows={isFullscreen ? 24 : 15}
+              placeholder="使用 Markdown 源文件格式编写需求规格..."
+              className="w-full resize-none bg-transparent font-mono text-[13px] leading-[1.7] text-[#1D1D1F] outline-none"
+            />
+          ) : latestSpec || draftMd.trim() ? (
+            <div
+              onDoubleClick={() => setDocMode('source')}
+              title="双击切换为源文件编辑"
+              className="cursor-text"
+            >
+              <MarkdownView content={latestSpec?.contentMd ?? draftMd} />
+            </div>
+          ) : (
+            <div
+              onClick={() => setDocMode('source')}
+              className="flex h-40 cursor-pointer flex-col items-center justify-center text-center"
+            >
+              <SFDocIcon className="mb-2 h-6 w-6 text-zinc-300" />
+              <p className="text-[13px] font-medium text-zinc-600">点击编写需求文档</p>
+              <p className="mt-1 text-[11px] text-zinc-400">
+                支持 Markdown 渲染预览与源文件格式自由切换
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <>
+      <aside className="flex h-full w-[364px] shrink-0 flex-col border-l border-black/[0.06] bg-[#FAFAFB]">
+        {/* macOS Native Segmented Control */}
+        <div className="px-4 py-3">
+          <div className="grid grid-cols-3 rounded-[10px] bg-black/[0.05] p-[3px] text-[12px]">
+            {[
+              { key: 'spec', label: '需求文档' },
+              { key: 'tasks', label: `子任务 (${subtasks.length})` },
+              { key: 'diff', label: '代码变更' },
+            ].map((item) => (
+              <button
+                key={item.key}
+                onClick={() => setTab(item.key as 'spec' | 'tasks' | 'diff')}
+                className={`rounded-[7px] py-1 font-medium transition-all duration-150 ${
+                  tab === item.key
+                    ? 'bg-white text-[#1D1D1F] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0.5px_1px_rgba(0,0,0,0.06)]'
+                    : 'text-zinc-500 hover:text-zinc-800'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto px-4 pb-4">
+          {toastMsg && (
+            <div className="mb-3 rounded-xl bg-[#1D1D1F] px-3 py-2 text-[11px] text-white shadow-sm">
+              {toastMsg}
+            </div>
+          )}
+          {tab === 'spec' && renderSpecBody(false)}
+
+          {tab === 'diff' && (
+            <div className="space-y-3">
+              <div className="rounded-[18px] bg-white p-3.5 text-[12px] shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+                <div className="mb-1.5 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#1D1D1F]">
+                    <SFBranchIcon className="h-3.5 w-3.5 text-zinc-400" />
+                    独立工作区
+                  </span>
+                  {!requirement.worktreePath && (
+                    <button
+                      onClick={onEnsureWorktree}
+                      className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-200/80 active:scale-95"
+                    >
+                      立即创建
+                    </button>
+                  )}
+                </div>
+                <div className="truncate font-mono text-[11px] text-zinc-500">
+                  {requirement.worktreePath ?? '进入开发阶段后自动隔离创建'}
+                </div>
+                {requirement.branchName && (
+                  <div className="mt-1 font-mono text-[11px] text-[#1D1D1F]">
+                    分支：{requirement.branchName}
+                  </div>
+                )}
+                {requirement.prUrl && (
+                  <div className="mt-1 truncate font-mono text-[11px] text-sky-600">
+                    PR：{requirement.prUrl}
+                  </div>
+                )}
+
+                {/* One-Click GitHub / GitLab PR + Review Comments Sync */}
+                <div className="mt-3 flex items-center gap-1.5">
+                  <button
+                    onClick={async () => {
+                      const res = await onCreatePr();
+                      showToast(res.message);
+                    }}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#1D1D1F] py-1.5 text-[11px] font-medium text-white transition hover:bg-zinc-800 active:scale-95"
+                  >
+                    <GitPullRequest className="h-3 w-3" />
+                    <span>一键提 PR</span>
+                  </button>
+                  <button
+                    onClick={async () => {
+                      const res = await onSyncPrComments();
+                      showToast(res.message);
+                    }}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#F5F5F7] py-1.5 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-200/80 active:scale-95"
+                  >
+                    <MessageSquarePlus className="h-3 w-3" />
+                    <span>拉取 PR 评论</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Auto Git Checkpoints (Time-Travel Snapshots) */}
+              {checkpoints.length > 0 && (
+                <div className="rounded-[18px] bg-white p-3.5 text-[12px] shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+                  <div className="mb-2 flex items-center gap-1.5 font-medium text-[#1D1D1F]">
+                    <History className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>自动快照 (Git Checkpoints)</span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {checkpoints.slice(0, 5).map((cp) => (
+                      <div
+                        key={cp.id}
+                        className="flex items-center justify-between gap-2 rounded-xl bg-[#F5F5F7] px-2.5 py-1.5 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <span className="mr-1.5 font-mono font-semibold text-[#1D1D1F]">
+                            {cp.commitSha}
+                          </span>
+                          <span className="truncate text-zinc-600">{cp.label}</span>
+                        </div>
+                        <button
+                          onClick={async () => {
+                            const res = await onRestoreCheckpoint(cp.id);
+                            showToast(res.message);
+                            await refreshDiff();
+                          }}
+                          className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-rose-600 ring-1 ring-black/[0.05] hover:bg-rose-50"
+                        >
+                          回退
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between px-1">
+                <span className="text-[12px] text-zinc-500">变更预览</span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={async () => {
+                      const res = await onRollbackWorktree();
+                      showToast(res.message);
+                      await refreshDiff();
+                    }}
+                    title="回滚当前工作区未提交改动"
+                    className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] text-rose-600 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04] transition hover:bg-rose-50 active:scale-95"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    <span>回滚改动</span>
+                  </button>
+                  <button
+                    onClick={refreshDiff}
+                    className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] text-zinc-600 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04] transition hover:text-zinc-900 active:scale-95"
+                  >
+                    <RefreshCw className={`h-3 w-3 ${loadingDiff ? 'animate-spin' : ''}`} />
+                    <span>刷新</span>
+                  </button>
+                </div>
+              </div>
+
+              <pre className="max-h-[520px] overflow-auto rounded-[18px] bg-white p-3.5 font-mono text-[11px] leading-relaxed text-zinc-700 ring-1 ring-black/[0.05]">
+                {diffText || '暂无未提交变更'}
+              </pre>
+            </div>
+          )}
+
+          {tab === 'tasks' && (
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <div className="px-1 text-[11px] font-semibold text-zinc-500">
+                  拆分任务包 ({subtasks.filter((s) => s.status === 'done').length}/{subtasks.length})
+                </div>
+                {subtasks.length === 0 ? (
+                  <div className="rounded-[16px] border border-dashed border-black/[0.08] bg-white/60 p-4 text-center text-[11px] text-zinc-400">
+                    架构师在技术方案阶段会自动拆分 BE / FE / QA 子任务
+                  </div>
+                ) : (
+                  subtasks.map((s) => {
+                    const owner = s.ownerActorId ? actorsById.get(s.ownerActorId) : null;
+                    return (
+                      <div
+                        key={s.id}
+                        className="rounded-[15px] bg-white p-3 text-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[11px] font-semibold text-[#1D1D1F]">
+                            {s.id}
+                          </span>
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                              s.status === 'done'
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : s.status === 'rework'
+                                  ? 'bg-rose-50 text-rose-600'
+                                  : s.status === 'waiting_human'
+                                    ? 'bg-amber-50 text-amber-700'
+                                    : 'bg-[#F5F5F7] text-zinc-600'
+                            }`}
+                          >
+                            {SUBTASK_STATUS_LABELS[s.status]}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-zinc-800">{s.title}</div>
+                        <div className="mt-2 flex items-center justify-between text-[11px] text-zinc-400">
+                          <span className="inline-flex items-center gap-1.5">
+                            {owner && (
+                              <>
+                                <RoleAvatarBadge
+                                  avatar={owner.avatar}
+                                  roleKey={owner.roleKey}
+                                  size="xs"
+                                />
+                                <span>{owner.name}</span>
+                              </>
+                            )}
+                          </span>
+                          <span>
+                            {s.reviewRounds > 0 ? `评审第 ${s.reviewRounds} 轮` : s.acIds.join(', ')}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="px-1 text-[11px] font-semibold text-zinc-500">
+                  流转轨迹（扁平日志）
+                </div>
+                <div className="rounded-[16px] bg-white p-3 ring-1 ring-black/[0.05]">
+                  {logs.length === 0 ? (
+                    <p className="text-center text-[11px] text-zinc-400">暂无日志</p>
+                  ) : (
+                    <ul className="space-y-2 text-[11px]">
+                      {logs.slice(0, 15).map((l) => (
+                        <li key={l.id} className="flex items-start gap-2 text-zinc-600">
+                          <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                            {new Date(l.createdAt).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                          <span className="shrink-0 font-mono font-medium text-[#1D1D1F]">
+                            {l.tag}
+                          </span>
+                          <span className="min-w-0 flex-1">{l.text}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              {runs.length > 0 && (
+                <div className="px-1 text-[11px] text-zinc-400">
+                  累计执行 {runs.length} 次 ·{' '}
+                  {runs.reduce((sum, r) => sum + r.inputTokens + r.outputTokens, 0)} tokens
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Export Bar */}
+        <div className="border-t border-black/[0.06] bg-white/80 px-4 py-2.5">
+          <button
+            onClick={async () => {
+              const res = await onExportReport();
+              if (res.saved) showToast('已下载完整交付报告 (.md)');
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#F5F5F7] py-2 text-[12px] font-medium text-[#1D1D1F] ring-1 ring-black/[0.05] transition hover:bg-zinc-200/75 active:scale-[0.98]"
+          >
+            <Download className="h-3.5 w-3.5 text-zinc-500" />
+            <span>下载完整交付报告 (.md)</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Fullscreen Muse Document Canvas Modal */}
+      {fullscreen && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-[#F7F7F8]/98 backdrop-blur-xl">
+          <div className="flex h-13 items-center justify-between border-b border-black/[0.06] bg-white/80 px-6">
+            <div className="flex items-center gap-2.5">
+              <SFDocIcon className="h-4 w-4 text-zinc-500" />
+              <span className="font-mono text-[12px] text-zinc-400">{requirement.id}</span>
+              <span className="text-[14px] font-semibold text-[#1D1D1F]">{requirement.title}</span>
+            </div>
+            <button
+              onClick={() => setFullscreen(false)}
+              className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-200/80"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span>关闭全屏</span>
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto px-8 py-8">{renderSpecBody(true)}</div>
+        </div>
+      )}
+    </>
+  );
+};
