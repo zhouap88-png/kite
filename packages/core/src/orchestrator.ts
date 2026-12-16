@@ -1064,6 +1064,9 @@ export class RelayOrchestrator {
     }
 
     const payload = msg.payload as ClarificationCardPayload;
+    if (payload.answered) {
+      throw new Error('Clarification card already answered');
+    }
     const updatedQuestions = payload.questions.map((q) => ({
       ...q,
       answer: input.answers[q.id] ?? q.answer ?? '',
@@ -1137,6 +1140,9 @@ export class RelayOrchestrator {
     }
 
     const payload = msg.payload as GateCardPayload;
+    if (payload.decision !== 'pending') {
+      throw new Error(`Gate card already resolved: ${payload.decision}`);
+    }
     const updatedPayload: GateCardPayload = {
       ...payload,
       decision: input.decision,

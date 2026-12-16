@@ -257,3 +257,9 @@
 - **深度探查记录**：核对 `Modals.tsx` 各弹窗表单状态生命周期，新登记 `K-13`（`SettingsModal` 仅在首次挂载用 `useState(settings)` 初始化、组件常驻，取消后重开/保存后仍显示旧值，与 B-03 同类）。
 - **改动文件**：`packages/server/src/index.ts`, `packages/server/test/validation.test.mjs`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 98/98 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 11 · [K-12] `[体验修复]` 已决议卡片不可重复决议/提交（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`resolveGate` / `submitClarificationAnswers` 不校验卡片终态；`probe7.mjs` 实测同一 gate card 先 approved 再 rejected 被接受（阶段 design 而卡片 decision=rejected），同一澄清卡重复提交生成 2 条回复并覆盖答案。
+- **TDD**：新增 `packages/core/src/__tests__/card-state.test.ts`（二次决议 / 二次提交均抛 `already` 错误，原决策、答案、回复条数保持不变），首跑按预期失败；实现：`resolveGate` 校验 `payload.decision === 'pending'`，`submitClarificationAnswers` 校验 `!payload.answered`。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/card-state.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 99/99 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。

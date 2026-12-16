@@ -181,7 +181,7 @@
   - **证据**：`packages/server/src/index.ts:119` `decodeURIComponent(encodedId)` 未保护；探针 `/tmp/kite-probe-k/probe6.mjs`：`GET /api/requirements/%E0%A4%A` → `500 {"error":"URI malformed"}`，违背 Q-06 建立的「客户端错误返回 4xx」约定。
   - **预期改动**：解码失败映射为 400（<10 行）+ `validation.test.mjs` 用例。
 
-- [ ] **[K-12] `[体验修复]` 已决议门控卡 / 已提交澄清卡仍可被重复决议与重复提交，产生矛盾审计记录**
+- [x] **[K-12] `[体验修复]` 已决议门控卡 / 已提交澄清卡仍可被重复决议与重复提交，产生矛盾审计记录** — `已完成`
   - **证据**：`resolveGate`（`orchestrator.ts:1121-1129`）不校验 `payload.decision === 'pending'`，`submitClarificationAnswers`（`:1046-1064`）不校验 `payload.answered`。探针 `/tmp/kite-probe-k/probe7.mjs`：同一 `gate_card` 先 `approved` 再 `rejected` 被接受，卡片最终 `decision='rejected'` 而需求阶段已是 `design`；同一澄清卡提交两次生成 2 条「已完成需求澄清回答」回复且答案被覆盖为后者。
   - **预期改动**：非 `pending` 门控卡 / 已 `answered` 澄清卡拒绝再次决议（抛明确错误），<20 行 + 单测。
 
