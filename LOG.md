@@ -75,3 +75,10 @@
 - **TDD**：在 `sandbox-safety.test.ts` 追加 2 个用例（根外 symlink 读/写/目录本身均拒绝；根内 symlink、尚不存在的新文件、`../` 逃逸行为不变），首跑按预期失败（`expected [Function] to throw`）；实现：对根与候选路径各取「最长已存在前缀的 realpath + 剩余段」再比较，返回值保持原候选路径不变。
 - **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/sandbox-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 29/29 + server 1/1）、`pnpm typecheck`、`pnpm build` 全绿；用户路径 5（Worktree 隔离）文件工具在 macOS `/var → /private/var` 临时目录下仍正常解析。
+
+## Q-Round 3 · [Q-03] `[战略演进]` 文件写工具禁止写 `.git/`（2026-12-16）
+- **调研依据**：R-Q01（Codex `:workspace` 权限集把 `.git` 保持只读，防止 Agent 写 git hooks / config 在人类下次 git 操作时执行任意代码）。
+- **问题证据**：`write_file`/`edit_file`（`packages/core/src/runtime/tools.ts:209-240`）对 `.git/hooks/pre-commit`、`.git/config` 无限制；macOS 默认大小写不敏感，`.GIT/hooks/...` 同样落到 `.git`。
+- **TDD**：`sandbox-safety.test.ts` 新增 5 个用例，直接经 `createRuntimeTools` 调真实 `write_file`/`edit_file`：写 `.git/hooks/pre-commit`、`sub/.git/config`、`.GIT/hooks/post-checkout` 与改 `.git/config` 首跑 4 条按预期失败；`src/app.ts`、`.gitignore`、`.github/workflows/ci.yml` 仍可写。实现 `isProtectedWritePath()`（任一路径段小写为 `.git` 即拒绝），两个写工具返回与 `run_command` 一致的 `{ ok:false, blockedByPolicy:true }`。
+- **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/runtime/tools.ts`, `packages/core/src/__tests__/sandbox-safety.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 34/34 + server 1/1）、`pnpm typecheck`、`pnpm build` 全绿。

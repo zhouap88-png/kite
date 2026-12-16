@@ -227,6 +227,14 @@ export function resolveSafePath(rootDir: string, relativeOrAbsPath: string): str
   return candidate;
 }
 
+// `.git` stays read-only for agents: a written hook or config would run code on the human's next git command.
+export function isProtectedWritePath(rootDir: string, absPath: string): boolean {
+  return path
+    .relative(path.resolve(rootDir), absPath)
+    .split(path.sep)
+    .some((segment) => segment.toLowerCase() === '.git');
+}
+
 function isWithin(root: string, candidate: string): boolean {
   return candidate === root || candidate.startsWith(`${root}${path.sep}`);
 }
