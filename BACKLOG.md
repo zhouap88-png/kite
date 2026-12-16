@@ -114,7 +114,7 @@
   - **证据**：`packages/core/src/runtime/native-runtime.ts:134-136` 在 `readOnly: false` 时直接给子智能体 `edit_file/write_file/run_command`，不与父角色 `allowedTools` 求交集；角色编辑器把 `spawn_subagent` 作为可勾选工具（`packages/desktop/src/renderer/src/components/Modals.tsx:24`），因此一个只勾了「读文件 + 派生 Subagent」的自定义评审角色可经子智能体改代码、跑命令，绕过角色白名单（用户路径 4.1 自定义 AI 角色）。
   - **预期改动**：导出 `resolveSubagentTools(parentAllowed, readOnly)`：子智能体工具 = 预设集合 ∩ 父角色白名单（只读工具始终可用）+ 单测（<30 行）。
 
-- [ ] **[Q-17] `[体验修复]` 非 Git 工作区的交付报告 / PR 正文混入 140 行 git 用法报错（用户路径 3.4）**
+- [x] **[Q-17] `[体验修复]` 非 Git 工作区的交付报告 / PR 正文混入 140 行 git 用法报错（用户路径 3.4）** — `已完成`
   - **证据**：`WorktreeManager.getDiff`（`packages/core/src/worktree/worktree-manager.ts:87-97`）不先判断是否 Git 仓库，`buildDeliveryReportMarkdown`（`orchestrator.ts` 约 730/780 行）与 PR 正文（约 481 行）原样嵌入 `Unable to read git diff: … error: unknown option 'cached'` 加约 140 行 git usage（审计脚本 `/tmp/kite_probe2.mjs`）。
   - **预期改动**：非 Git 目录返回简短说明（<10 行）+ 单测。
 

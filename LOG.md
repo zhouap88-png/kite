@@ -159,3 +159,9 @@
 - **发现**：路径 1.5/3.4/6.1 审计子 agent 返回 5 项可复现缺陷，登记 `Q-17`～`Q-21`（脚本 `/tmp/kite_probe1.mjs`、`/tmp/kite_probe2.mjs`）；D 编号按父需求计数、父需求不被修改、无 `undefined` 泄漏等检查通过。
 - **改动文件**：`packages/core/src/runtime/native-runtime.ts`, `packages/core/src/__tests__/runtime-cli.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 78/78 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 16 · [Q-17] `[体验修复]` 非 Git 工作区交付报告混入 git 报错（用户路径 3.4，2026-12-16）
+- **问题证据**：`WorktreeManager.getDiff` 不判断 Git 仓库，交付报告 / PR 正文嵌入 `error: unknown option 'cached'` 与约 140 行 git usage。
+- **TDD**：新增 `packages/core/src/__tests__/worktree-diff.test.ts`，首跑失败（`expected 'Unable to read git diff: Command fail…' to match /不是 Git 仓库/`）；实现：`getDiff` 先 `isGitRepo`，非 Git 返回一句说明。
+- **改动文件**：`packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/worktree-diff.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 79/79 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；审计脚本 `/tmp/kite_probe2.mjs` 第 5 节变为单行说明。

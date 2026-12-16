@@ -85,6 +85,9 @@ export class WorktreeManager {
   }
 
   async getDiff(workingDir: string): Promise<string> {
+    if (!(await this.isGitRepo(workingDir))) {
+      return '当前工作区不是 Git 仓库，无法生成代码变更 Diff。';
+    }
     try {
       const [{ stdout: unstaged }, { stdout: staged }] = await Promise.all([
         execFileAsync('git', ['diff'], { cwd: workingDir, maxBuffer: 5 * 1024 * 1024 }),
