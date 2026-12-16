@@ -15,28 +15,28 @@
 
 ### P0 · 核心链路断路（模块/界面已存在，但主流程未打通）
 
-| 编号 | 缺口分类 | 所属模块 | 现象与源码证据 | 修复方向 |
-| :--- | :--- | :--- | :--- | :--- |
-| **GAP-01** | ② 未接入调用 + ① 代码占位 (`// v0.2`) | `M-08` 外部 IM 渠道投影桥接 | `packages/core/src/channels/channel-adapter.ts:23,45` 中 `FeishuChannelBridge.projectMessage()` 仅有 `// v0.2: dispatch Feishu interactive card...` 占位注释；且 `RelayOrchestrator` 从未实例化或调用 `FeishuChannelBridge`，设置页填写的飞书 `App ID / Secret` 尚未生效。 | 接入 `@larksuiteoapi/node-sdk` 长连接，并在 `RelayOrchestrator.emit` 消息事件中挂载渠道桥。 |
-| **GAP-02** | ② 未接入调用 | `M-09` 多端实时同步服务端 ↔ `M-10` 桌面宿主 | `packages/server` 已完整实现 HTTP + SSE 同步服务，桌面端设置弹窗也已持久化 `syncServerUrl`，但 `packages/core/src/orchestrator.ts:150` 仅用 `Boolean(settings.syncServerUrl)` 将本地状态标为在线，**桌面端并未建立 SSE 订阅或向远端 Server 推送/拉取消息与 Spec**。 | 在桌面端或 Core 层实现 `SyncClient`，打通本地 SQLite 与 `kite-server` 的双向增量同步与在线心跳。 |
-| **GAP-03** | ② 未接入调用 | `M-04` 上下文、记忆与 MCP 探测 ↔ `M-05` 原生运行时 | `loadWorkspaceMcpServers()`（`skills-memory.ts:112`）已能解析 `.kite/mcp.json` / `.mcp.json`，但仅将服务名拼入 System Prompt 文本，**尚未建立真实 `stdio/HTTP` MCP Client 将外部工具注册进 `NativeRuntime` 的可执行 `tools` 集合**。 | 新增 JSON-RPC MCP Client，通过 Vercel AI SDK `jsonSchema()` 动态挂载外部可调用工具。 |
+| 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
+| :--- | :--- | :--- | :--- |
+| **GAP-01** | ② 未接入调用 + ① 代码占位 (`// v0.2`) | `M-08` 外部 IM 渠道投影桥接 | `packages/core/src/channels/channel-adapter.ts:23,45` 中 `FeishuChannelBridge.projectMessage()` 仅有 `// v0.2: dispatch Feishu interactive card...` 占位注释；且 `RelayOrchestrator` 未实例化或调用 `FeishuChannelBridge`，设置页填写的飞书 `App ID / Secret` 尚未接入实际收发。 |
+| **GAP-02** | ② 未接入调用 | `M-09` 多端实时同步服务端 ↔ `M-10` 桌面宿主 | `packages/server` 已实现 HTTP + SSE 同步服务，桌面端设置页已持久化 `syncServerUrl`，但 `packages/core/src/orchestrator.ts:150` 仅用 `Boolean(settings.syncServerUrl)` 标记在线状态，桌面端尚未建立 SSE 订阅或向 `syncServerUrl` 读写同步数据。 |
+| **GAP-03** | ② 未接入调用 | `M-04` 上下文、记忆与 MCP 探测 ↔ `M-05` 原生运行时 | `loadWorkspaceMcpServers()`（`skills-memory.ts:112`）已解析 `.kite/mcp.json` / `.mcp.json`，但当前仅将服务清单拼入 System Prompt 文本，尚未连接外部 MCP 服务或将其注册进可执行 `tools` 集合。 |
 
 ### P1 · 能力半成品或缺少自动化测试防线
 
-| 编号 | 缺口分类 | 所属模块 | 现象与源码证据 | 修复方向 |
-| :--- | :--- | :--- | :--- | :--- |
-| **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:213` `POST /api/runners/register` 仅将分布式 Runner 存入内存 `Map` 并在 `/api/health` 展示，无心跳超时淘汰，也未与 `RelayOrchestrator` 接通远程任务派发。 | 增加 Runner 心跳 TTL 清理与远程执行路由协议，或明确标为企业版预留注册接口。 |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（84 项）与 `packages/server`（10 项）均有自动化测试，但 `packages/desktop` 无 `test` 脚本，Electron Main IPC 转发层与 7 个核心 React 视图组件**零自动化测试覆盖**。 | 为 `packages/desktop` 引入组件/IPC 冒烟测试（Vitest + happy-dom 或 Playwright Electron）。 |
-| **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅测试了纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身的 `connect / disconnect / projectMessage` 分支无单测覆盖。 | 在接入真实飞书适配器时补齐 Mock 通道契约单测。 |
+| 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
+| :--- | :--- | :--- | :--- |
+| **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:223` `POST /api/runners/register` 仅将节点信息存入内存 `Map` 并在 `/api/health` 返回，无心跳超时清理，也未与 `RelayOrchestrator` 接通任务派发。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（84 项）与 `packages/server`（10 项）均有自动化测试，但 `packages/desktop` 无 `test` 脚本，Electron Main IPC 层与 7 个核心 React 视图组件暂无自动化测试覆盖。 |
+| **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
 
-| 编号 | 缺口分类 | 所属模块 | 现象与源码证据 | 修复方向 |
-| :--- | :--- | :--- | :--- | :--- |
-| **GAP-07** | ③ 反向检查（声明依赖在代码中不存在） | `M-11` / `M-12` 桌面渲染层 | `packages/desktop/package.json:18` 声明了 `"zustand": "^5.0.5"`，但全仓源码零 `import`（Renderer 完全基于 React Hooks + IPC 事件驱动）。 | 后续引入复杂前端流式/终端状态时启用 Zustand Store，或清理悬空依赖。 |
-| **GAP-08** | ② 缺使用文档 | `M-09` 多端实时同步服务端 | `packages/server/src/index.ts` 已支持 `KITE_HOST`、`KITE_SERVER_TOKEN`、`KITE_ALLOWED_ORIGINS`、`KITE_ALLOWED_HOSTS`、`KITE_DB_PATH`、`PORT`，但 `README*.md` 未提供服务端配置与鉴权文档。 | 新增 `packages/server/README.md` 或在主文档补充多端联机与环境变量表。 |
-| **GAP-09** | ③ 反向检查（README 提及资源不存在） | 全局工程文档 | `README.zh-CN.md:39-41` 设有「演示视频（30 秒完整闭环）」章节，但 `docs/assets/` 下仅有 `kite-logo.png` 与 `hero-banner.svg`，尚无 `.mp4` / `.gif` 视频资源。 | 录制真实 macOS 桌面端 30s 演示动图放入 `docs/assets/` 并嵌入三语 README。 |
-| **GAP-10** | ① 代码内 `TODO/FIXME` 扫描基线 | 全仓 | 全仓源码检索 `TODO\|FIXME\|XXX\|HACK` 当前为 **0 条**；仅有 2 处 `// v0.2` 占位注释位于 `channel-adapter.ts:23,45`（已归入 **GAP-01**）。 | 保持：新增临时妥协必须写明 `TODO(<owner>)` 并同步登记至本表。 |
+| 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
+| :--- | :--- | :--- | :--- |
+| **GAP-07** | ③ 反向检查（声明依赖在代码中不存在） | `M-11` / `M-12` 桌面渲染层 | `packages/desktop/package.json:18` 声明了 `"zustand": "^5.0.5"`，但全仓源码零引用。 |
+| **GAP-08** | ② 缺使用文档 | `M-09` 多端实时同步服务端 | `packages/server/src/index.ts` 已实现 `KITE_HOST`、`KITE_SERVER_TOKEN`、`KITE_ALLOWED_ORIGINS`、`KITE_ALLOWED_HOSTS`、`KITE_DB_PATH`、`PORT`，但 `README*.md` 尚未记录服务端启动与环境变量说明。 |
+| **GAP-09** | ③ 反向检查（README 提及资源不存在） | 全局工程文档 | `README.zh-CN.md:39-41` 设有「演示视频（30 秒完整闭环）」区块，但 `docs/assets/` 下仅有 `kite-logo.png` 与 `hero-banner.svg`，无视频/动图文件。 |
+| **GAP-10** | ① 代码内 `TODO/FIXME` 扫描基线 | 全仓 | 全仓源码检索 `TODO\|FIXME\|XXX\|HACK` 当前为 **0 条**；仅有 2 处 `// v0.2` 占位注释位于 `channel-adapter.ts:23,45`（见 **GAP-01**）。 |
 
 ---
 
