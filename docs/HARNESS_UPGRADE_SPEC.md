@@ -103,17 +103,17 @@
 
 | 任务 | 步骤 | 验收 | 状态 |
 | :--- | :--- | :--- | :---: |
-| H1-1 | ① `skills-memory.ts` 增加 `loadWorkspaceMcpConfigs`（带 env/headers 原始值，prompt 仍只用脱敏数据） | 单测：env 值可读到且 `buildSystemPrompt` 不泄露 env 值 | [ ] |
-| H1-1 | ② 新增 `mcp-client.ts`：JSON-RPC + stdio/http 客户端 + `buildMcpRuntimeTools` + 白名单过滤 | 单测：本地假 stdio MCP server（node 脚本）initialize/list/call；本地 HTTP（含 SSE 响应/`mcp-session-id`）list/call；未授权工具不注册；连接失败被隔离 | [ ] |
-| H1-1 | ③ 接入 `NativeRuntime.run` / `runIsolatedSubagent`，`finally` 关闭连接；`resolveSubagentTools` 透传 mcp 授权 | 单测：resolveSubagentTools 不放大权限；现有 Provider 测试不回归 | [ ] |
-| H1-1 | ④ 预设角色与 UI 选项增加 `mcp` | typecheck / build 通过 | [ ] |
-| H1-2 | ① `skills-memory.ts` 支持 SKILL.md 目录/frontmatter/资源清单/三目录/`readSkillFile` | 单测：目录技能解析、frontmatter 覆盖、资源列出与越界拒绝、`.agents/skills` 兼容、扁平 `.md` 旧行为保持 | [ ] |
-| H1-2 | ② `buildSystemPrompt` 技能段落改为索引（含 description/path/resources） | 单测：prompt 含索引与 `read_skill` 指引、不含技能正文 | [ ] |
-| H1-2 | ③ 新增恒暴露只读工具 `read_skill`（正文/资源读取） | 单测：读取正文与资源、拒绝越界资源、缺名报错；现有工具白名单测试不回归 | [ ] |
-| H1-3 | ① 新增 `agent-profiles.ts` 加载器 | 单测：`.kite/agents/*.md` 与 `.claude/agents` 解析、tools 两种分隔符、frontmatter 覆盖 | [ ] |
-| H1-3 | ② `resolveSubagentTools` 第三参 profileTools 交集 + `runIsolatedSubagent` 使用专家提示词/工具 | 单测：专家工具不超父角色；父只读不可借专家写文件；`buildSystemPrompt` 含专家目录 | [ ] |
-| 文档 | 更新 `docs/FEATURE_MAP.md`（M-04/M-05 接口与状态）、`BACKLOG.md`（H1 条目）、`LOG.md`（实施记录） | 三文件同步 | [ ] |
-| 验证 | `pnpm test`、`pnpm typecheck`、`pnpm build` 全绿 | 记录命令与数量 | [ ] |
+| H1-1 | ① `skills-memory.ts` 增加 `loadWorkspaceMcpConfigs`（带 env/headers 原始值，prompt 仍只用脱敏数据） | 单测：env 值可读到且 `buildSystemPrompt` 不泄露 env 值 | [x] |
+| H1-1 | ② 新增 `mcp-client.ts`：JSON-RPC + stdio/http 客户端 + `buildMcpRuntimeTools` + 白名单过滤 | 单测：本地假 stdio MCP server（node 脚本）initialize/list/call；本地 HTTP（含 SSE 响应/`mcp-session-id`）list/call；未授权工具不注册；连接失败被隔离 | [x] |
+| H1-1 | ③ 接入 `NativeRuntime.run` / `runIsolatedSubagent`，`finally` 关闭连接；`resolveSubagentTools` 透传 mcp 授权 | 单测：resolveSubagentTools 不放大权限；现有 Provider 测试不回归 | [x] |
+| H1-1 | ④ 预设角色与 UI 选项增加 `mcp` | typecheck / build 通过 | [x] |
+| H1-2 | ① `skills-memory.ts` 支持 SKILL.md 目录/frontmatter/资源清单/三目录/`readSkillFile` | 单测：目录技能解析、frontmatter 覆盖、资源列出与越界拒绝、`.agents/skills` 兼容、扁平 `.md` 旧行为保持 | [x] |
+| H1-2 | ② `buildSystemPrompt` 技能段落改为索引（含 description/path/resources） | 单测：prompt 含索引与 `read_skill` 指引、不含技能正文 | [x] |
+| H1-2 | ③ 新增恒暴露只读工具 `read_skill`（正文/资源读取） | 单测：读取正文与资源、拒绝越界资源、缺名报错；现有工具白名单测试不回归 | [x] |
+| H1-3 | ① 新增 `agent-profiles.ts` 加载器 | 单测：`.kite/agents/*.md` 与 `.claude/agents` 解析、tools 两种分隔符、frontmatter 覆盖 | [x] |
+| H1-3 | ② `resolveSubagentTools` 第三参 profileTools 交集 + `runIsolatedSubagent` 使用专家提示词/工具 | 单测：专家工具不超父角色；父只读不可借专家写文件；`buildSystemPrompt` 含专家目录 | [x] |
+| 文档 | 更新 `docs/FEATURE_MAP.md`（M-04/M-05 接口与状态）、`BACKLOG.md`（H1 条目）、`LOG.md`（实施记录） | 三文件同步 | [x] |
+| 验证 | `pnpm test`、`pnpm typecheck`、`pnpm build` 全绿 | 记录命令与数量 | [x] |
 
 ---
 
@@ -135,3 +135,18 @@
 2. **稳定性**：MCP 服务不可用/超时不能让整轮运行失败；单 server 失败不影响其他 server；`close()` 必须清理子进程，避免孤儿进程与测试挂起。
 3. **兼容性**：`loadWorkspaceSkills` 旧字段与扁平 `.md` 行为保持；`loadWorkspaceMcpServers` 返回形状保持（不含密钥值）；`resolveSubagentTools` 双参调用行为不回归。
 4. **零新依赖**：不修改 `package.json` 依赖版本，不引入 MCP SDK 或 YAML 解析库。
+
+## 六、实施结果（2026-12-16）
+
+- 分支：`iter/harness-phase1`（基于 `iter/agent-kite-20261216@4921a4c`）
+- 新增/改动源码：
+  - 新增 `packages/core/src/runtime/mcp-client.ts`（MCP stdio/HTTP 客户端、`buildMcpRuntimeTools`、`isMcpToolAllowed`、`formatMcpToolResult`）
+  - 新增 `packages/core/src/runtime/agent-profiles.ts`（`.kite/agents` / `.claude/agents` 加载与解析）
+  - 扩展 `packages/core/src/runtime/skills-memory.ts`（`parseFrontmatter`、`SKILL.md` 目录/资源、三目录、`findWorkspaceSkill`、`readSkillFile`、`loadWorkspaceMcpConfigs`）
+  - 扩展 `packages/core/src/runtime/context-compiler.ts`（技能索引 + 自定义专家目录）
+  - 扩展 `packages/core/src/runtime/tools.ts`（恒暴露只读 `read_skill`）
+  - 扩展 `packages/core/src/runtime/native-runtime.ts`（真实 Provider 合并 MCP 工具、`finally` 关闭、`buildSubagentActorContext`、`resolveSubagentTools` 第三参与 mcp 透传）
+  - 扩展 `packages/core/src/presets/roles.ts`（默认角色允许 `mcp`）与 `packages/desktop/src/renderer/src/components/Modals.tsx`（角色工具选项增加「外部 MCP 工具」）
+- 新增测试：`mcp-client.test.ts`（5）、`skills-progressive.test.ts`（3）、`custom-agents.test.ts`（5）
+- 验证：`pnpm test`（core 117/117 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿
+- 已知限制：Demo 模式不连接 MCP；未做 Electron 界面肉眼走查（仅工具选项数组改动 + typecheck/build 覆盖）；Hooks/Plugins/OS 沙箱/细粒度 ask 审批不在本期。

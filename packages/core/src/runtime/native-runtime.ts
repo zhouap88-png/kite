@@ -3,6 +3,8 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, streamText, type CoreMessage, type LanguageModel } from 'ai';
 import { buildSystemPrompt } from './context-compiler.js';
 import { createRuntimeTools } from './tools.js';
+import { buildMcpRuntimeTools } from './mcp-client.js';
+import { resolveCustomAgent } from './agent-profiles.js';
 import { WorktreeManager } from '../worktree/worktree-manager.js';
 import type {
   AgentRuntime,
@@ -25,9 +27,53 @@ function normalizeStreamError(error: unknown): Error {
 }
 
 // A subagent may only inherit write/shell tools its parent role was already granted.
-export function resolveSubagentTools(parentAllowed: string[], readOnly: boolean): string[] {
-  if (readOnly) return [...SUBAGENT_READ_TOOLS];
-  return [...SUBAGENT_READ_TOOLS, ...SUBAGENT_WRITE_TOOLS.filter((t) => parentAllowed.includes(t))];
+// An optional custom-agent profile can narrow that set further, never widen it.
+export function resolveSubagentTools(
+  parentAllowed: string[],
+  readOnly: boolean,
+  profileTools?: string[] | null
+): string[] {
+  const base = readOnly
+    ? [...SUBAGENT_READ_TOOLS]
+    : [
+        ...SUBAGENT_READ_TOOLS,
+        ...SUBAGENT_WRITE_TOOLS.filter((t) => parentAllowed.includes(t)),
+        ...mcpGrantsFor(parentAllowed),
+      ];
+  if (!profileTools || profileTools.length === 0) return base;
+  const allowed = new Set(profileTools);
+  const allowAllMcp = profileTools.includes('mcp') || profileTools.includes('mcp:*');
+  return base.filter(
+    (t) =>
+      allowed.has(t) ||
+      (allowAllMcp && (t === 'mcp' || t.startsWith('mcp:') || t.startsWith('mcp__')))
+  );
+}
+
+function mcpGrantsFor(allowed: string[]): string[] {
+  return allowed.filter((t) => t === 'mcp' || t.startsWith('mcp:') || t.startsWith('mcp__'));
+}
+
+export function buildSubagentActorContext(
+  parentCtx: CompiledRunContext,
+  input: { roleName: string; task: string; readOnly?: boolean }
+): CompiledRunContext {
+  const profile = resolveCustomAgent(parentCtx.workspace.repoPath, input.roleName);
+  const roleName = profile?.name ?? input.roleName;
+  const taskInstruction = '请专注完成分配的子任务，完成后直接输出精炼、结构化的结论，不要寒暄。';
+  const subActor = {
+    ...parentCtx.actor,
+    name: roleName,
+    systemPrompt: profile?.systemPrompt
+      ? `${profile.systemPrompt}\n\n${taskInstruction}`
+      : `你是独立派生的子智能体「${roleName}」。${taskInstruction}`,
+    allowedTools: resolveSubagentTools(
+      parentCtx.actor.allowedTools,
+      input.readOnly !== false,
+      profile?.tools ?? null
+    ),
+  };
+  return { ...parentCtx, actor: subActor, recentMessages: [] };
 }
 
 export class NativeRuntime implements AgentRuntime {
@@ -52,57 +98,62 @@ export class NativeRuntime implements AgentRuntime {
 
     const model = this.resolveModel(ctx);
     const system = buildSystemPrompt(ctx);
-    const tools = createRuntimeTools(ctx, callbacks, this.worktreeManager);
+    const localTools = createRuntimeTools(ctx, callbacks, this.worktreeManager);
     const messages = this.buildCoreMessages(ctx);
+    const mcp = await buildMcpRuntimeTools(ctx);
 
-    const result = streamText({
-      model,
-      system,
-      messages,
-      tools,
-      maxSteps: 12,
-      abortSignal: signal,
-    });
+    try {
+      const result = streamText({
+        model,
+        system,
+        messages,
+        tools: { ...localTools, ...mcp.tools },
+        maxSteps: 12,
+        abortSignal: signal,
+      });
 
-    for await (const rawPart of result.fullStream) {
-      if (signal.aborted) break;
-      const part = rawPart as {
-        type: string;
-        textDelta?: string;
-        toolCallId?: string;
-        toolName?: string;
-        args?: unknown;
-        result?: unknown;
-        error?: unknown;
-        usage?: { promptTokens?: number; completionTokens?: number };
-      };
+      for await (const rawPart of result.fullStream) {
+        if (signal.aborted) break;
+        const part = rawPart as {
+          type: string;
+          textDelta?: string;
+          toolCallId?: string;
+          toolName?: string;
+          args?: unknown;
+          result?: unknown;
+          error?: unknown;
+          usage?: { promptTokens?: number; completionTokens?: number };
+        };
 
-      if (part.type === 'text-delta' && part.textDelta) {
-        yield { type: 'text_delta', text: part.textDelta };
-      } else if (part.type === 'error') {
-        // fullStream reports provider/network failures as an `error` part instead of throwing.
-        throw normalizeStreamError(part.error);
-      } else if (part.type === 'tool-call' && part.toolCallId && part.toolName) {
-        yield {
-          type: 'tool_call',
-          callId: part.toolCallId,
-          toolName: part.toolName,
-          args: part.args,
-        };
-      } else if (part.type === 'tool-result' && part.toolCallId && part.toolName) {
-        yield {
-          type: 'tool_result',
-          callId: part.toolCallId,
-          toolName: part.toolName,
-          result: part.result,
-        };
-      } else if (part.type === 'finish' && part.usage) {
-        yield {
-          type: 'usage',
-          inputTokens: part.usage.promptTokens || 0,
-          outputTokens: part.usage.completionTokens || 0,
-        };
+        if (part.type === 'text-delta' && part.textDelta) {
+          yield { type: 'text_delta', text: part.textDelta };
+        } else if (part.type === 'error') {
+          // fullStream reports provider/network failures as an `error` part instead of throwing.
+          throw normalizeStreamError(part.error);
+        } else if (part.type === 'tool-call' && part.toolCallId && part.toolName) {
+          yield {
+            type: 'tool_call',
+            callId: part.toolCallId,
+            toolName: part.toolName,
+            args: part.args,
+          };
+        } else if (part.type === 'tool-result' && part.toolCallId && part.toolName) {
+          yield {
+            type: 'tool_result',
+            callId: part.toolCallId,
+            toolName: part.toolName,
+            result: part.result,
+          };
+        } else if (part.type === 'finish' && part.usage) {
+          yield {
+            type: 'usage',
+            inputTokens: part.usage.promptTokens || 0,
+            outputTokens: part.usage.completionTokens || 0,
+          };
+        }
       }
+    } finally {
+      await mcp.close();
     }
   }
 
@@ -150,30 +201,24 @@ export class NativeRuntime implements AgentRuntime {
       };
     }
 
-    const subActor = {
-      ...parentCtx.actor,
-      name: input.roleName,
-      systemPrompt: `你是独立派生的子智能体「${input.roleName}」。请专注完成分配的子任务，完成后直接输出精炼、结构化的结论，不要寒暄。`,
-      allowedTools: resolveSubagentTools(parentCtx.actor.allowedTools, input.readOnly !== false),
-    };
-    const subCtx: CompiledRunContext = {
-      ...parentCtx,
-      actor: subActor,
-      recentMessages: [],
-    };
+    const subCtx = buildSubagentActorContext(parentCtx, input);
     const model = this.resolveModel(subCtx);
-    const tools = createRuntimeTools(subCtx, callbacks, this.worktreeManager);
+    const localTools = createRuntimeTools(subCtx, callbacks, this.worktreeManager);
+    const mcp = await buildMcpRuntimeTools(subCtx);
+    try {
+      const { text } = await generateText({
+        model,
+        system: buildSystemPrompt(subCtx),
+        prompt: input.task,
+        tools: { ...localTools, ...mcp.tools },
+        maxSteps: 6,
+        abortSignal: signal,
+      });
 
-    const { text } = await generateText({
-      model,
-      system: buildSystemPrompt(subCtx),
-      prompt: input.task,
-      tools,
-      maxSteps: 6,
-      abortSignal: signal,
-    });
-
-    return { roleName: input.roleName, summary: text.trim() || '（子智能体执行完成）' };
+      return { roleName: input.roleName, summary: text.trim() || '（子智能体执行完成）' };
+    } finally {
+      await mcp.close();
+    }
   }
 
   private buildCoreMessages(ctx: CompiledRunContext): CoreMessage[] {

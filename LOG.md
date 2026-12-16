@@ -295,3 +295,12 @@
 - **台账修正**：K-13 的 BACKLOG 状态补记为 `已完成`；K-15 的 LOG 记录补齐（其代码/测试随 `2f622f2` 入库）。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/stage-override.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 104/104 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；`probe10.mjs` 输出 `archived idle baton null ... evidences= 0`。
+
+## Harness 升级一期 · MCP 真实接入 + Skills 渐进披露 + Custom Agents（分支 `iter/harness-phase1`，2026-12-16）
+- **Spec**：`docs/HARNESS_UPGRADE_SPEC.md`（完成计划清单已全部置为 [x]，附实施结果）。
+- **H1-1 MCP**：`skills-memory.ts` 区分 `loadWorkspaceMcpConfigs`（含 env/headers）与脱敏 `loadWorkspaceMcpServers`；新增 `runtime/mcp-client.ts`（JSON-RPC 2.0：stdio 换行报文 + HTTP POST JSON/SSE + `mcp-session-id`，15s 超时，`close()` 清理子进程）；`buildMcpRuntimeTools` 按 `mcp` / `mcp:<server>` / `mcp__server__tool` 白名单生成 `mcp__<server>__<tool>`，单 server 失败隔离；`NativeRuntime.run` 与 `runIsolatedSubagent` 真实 Provider 分支合并且 `finally` 关闭；`resolveSubagentTools` 透传父级 mcp 授权（readOnly 子智能体不获得）；默认角色与角色编辑 UI 增加 `mcp`。
+- **H1-2 Skills**：`skills-memory.ts` 支持 `.kite/skills` / `.claude/skills` / `.agents/skills`、`<dir>/SKILL.md` 目录 + 资源清单（深度 ≤2/最多 20）、frontmatter name/description、`parseFrontmatter`、`findWorkspaceSkill`、`readSkillFile`；`context-compiler` 技能段落改为索引；`tools.ts` 增加恒暴露只读 `read_skill`（资源读取走 `resolveSafePath`）。
+- **H1-3 Custom Agents**：新增 `runtime/agent-profiles.ts`；`buildSystemPrompt` 注入专家目录；`resolveSubagentTools(parent, readOnly, profileTools?)` 交集收窄；`buildSubagentActorContext` 供 `runIsolatedSubagent` 使用自定义提示词/工具。
+- **测试**：新增 `mcp-client.test.ts`(5)、`skills-progressive.test.ts`(3)、`custom-agents.test.ts`(5)；
+- **验证**：`pnpm test`（core 117/117 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。
+- **未做**：Electron 界面肉眼走查（仅角色工具选项数组改动）；Demo 模式不连接 MCP（保持零 Key 与现有测试）；Hooks/Plugins/OS 沙箱/细粒度 ask 审批属后续波次。

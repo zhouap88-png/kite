@@ -6,7 +6,7 @@ import { tool, type CoreTool } from 'ai';
 import { z } from 'zod';
 import { isProtectedWritePath, resolveSafePath, WorktreeManager } from '../worktree/worktree-manager.js';
 import { evaluateCommandPolicy } from './tool-policy.js';
-import { appendProjectMemory } from './skills-memory.js';
+import { appendProjectMemory, findWorkspaceSkill, readSkillFile } from './skills-memory.js';
 import type { CompiledRunContext, RuntimeToolCallbacks } from '../types.js';
 
 const execAsync = promisify(exec);
@@ -286,6 +286,35 @@ export function createRuntimeTools(
       },
     }),
 
+    read_skill: tool({
+      description:
+        '读取工作区技能的完整说明（SKILL.md 正文）或技能目录下的资源文件（scripts / references 等）。技能名称见系统提示词的「可用技能目录」。',
+      parameters: z.object({
+        name: z.string().describe('技能名称，来自系统提示词中的技能目录'),
+        resource: z
+          .string()
+          .optional()
+          .describe('可选：技能目录下的相对资源路径，例如 scripts/check.sh'),
+      }),
+      execute: async ({ name, resource }) => {
+        const skill = findWorkspaceSkill(ctx.workspace.repoPath, name);
+        if (!skill) return { ok: false, error: `Skill not found: ${name}` };
+        try {
+          const content = readSkillFile(skill, resource);
+          return {
+            ok: true,
+            name: skill.name,
+            description: skill.description,
+            resource: resource ?? null,
+            content,
+            resources: skill.resources,
+          };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      },
+    }),
+
     save_memory: tool({
       description: '将团队确认的架构约定或踩坑经验沉淀到项目经验账本（.kite/memory.md），供后续需求自动继承。',
       parameters: z.object({
@@ -341,10 +370,10 @@ export function createRuntimeTools(
     }),
   };
 
-  // Filter strictly by actor's allowedTools whitelist
+  // Filter strictly by actor's allowedTools whitelist; read_skill is always-on read-only.
   const filtered: Record<string, CoreTool> = {};
   for (const [name, definition] of Object.entries(allTools)) {
-    if (allowed.has(name)) {
+    if (allowed.has(name) || name === 'read_skill') {
       filtered[name] = definition;
     }
   }

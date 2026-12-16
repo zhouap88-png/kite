@@ -200,3 +200,17 @@
 - [x] **[K-16] `[体验修复]` 看板拖拽改阶段/归档运行中的需求不中断旧 run：归档后仍为 `running` 且旧 run 继续挂证据** — `已完成`
   - **证据**：`updateRequirementMeta`（`orchestrator.ts:798-823`）只更新 stage/baton，不调用 `interruptRun`。探针 `/tmp/kite-probe-k/probe10.mjs`：lite 需求 `@研发` 运行 20ms 后 `updateRequirementMeta({stage:'archived'})` 返回 `stage=archived, status=running, baton=null`；450ms 后旧 run 仍完成了 `attach_evidence`（`evidences=1`），最终才被写成 `idle`。
   - **预期改动**：手动改阶段前中断该需求在途 run（`interruptRun`），使状态复位 idle 且旧 run 回调被中止守卫拦截（<5 行）+ 单测。
+
+## Harness 升级一期条目（分支 `iter/harness-phase1`，详见 `docs/HARNESS_UPGRADE_SPEC.md`）
+
+- [x] **[H1-1] `[战略演进]` 工作区 MCP 真实客户端（stdio + HTTP/SSE + 角色白名单）** — `已完成`
+  - 证据/实现：`runtime/mcp-client.ts`、`runtime/skills-memory.ts`（`loadWorkspaceMcpConfigs` 与脱敏 `loadWorkspaceMcpServers` 分离）；NativeRuntime 真实 Provider 合并工具并在 `finally` 关闭；`resolveSubagentTools` 透传父角色 mcp 授权。
+  - 验证：`mcp-client.test.ts` 5 例（假 stdio server、本地 HTTP JSON/SSE + session header、权限过滤、坏 server 隔离、prompt 不泄露 env 值）。
+
+- [x] **[H1-2] `[战略演进]` Skills 规范化（SKILL.md 目录/frontmatter/资源）与渐进披露 `read_skill`** — `已完成`
+  - 证据/实现：`skills-memory.ts` 支持 `.kite/skills` / `.claude/skills` / `.agents/skills`、目录/扁平兼容、资源清单、`parseFrontmatter`、`readSkillFile`（`resolveSafePath` 防越界）；`context-compiler` 只注入技能索引；`tools.ts` 恒暴露只读 `read_skill`。
+  - 验证：`skills-progressive.test.ts` 3 例（加载/frontmatter/资源、prompt 只含索引、read_skill 正文/资源/越界/缺失）。
+
+- [x] **[H1-3] `[战略演进]` 自定义子智能体（`.kite/agents/*.md` / `.claude/agents/*.md`）** — `已完成`
+  - 证据/实现：`runtime/agent-profiles.ts`（name/description/tools/systemPrompt）；`buildSystemPrompt` 注入专家目录；`resolveSubagentTools(parent, readOnly, profileTools?)` 只收窄不放大；`buildSubagentActorContext` 在 `runIsolatedSubagent` 生效。
+  - 验证：`custom-agents.test.ts` 5 例（加载、prompt 目录、工具收窄不越权、readOnly 优先、mcp 透传、子上下文构建）。
