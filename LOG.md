@@ -183,3 +183,10 @@
 - **TDD**：`release-notes.test.ts` 新增用例（需求与子任务标题含换行，三类导出均检查），首跑失败（标题原样保存）；实现：在写入层（`createRequirement` / `updateRequirement` / `createSubtask`）用 `singleLine()` 折叠换行——根因处一次修复，覆盖所有导出与界面，而不是在 7 处拼接点逐一转义。
 - **改动文件**：`packages/core/src/db/database.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 82/82 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## Q-Round 20 · [Q-21] `[体验修复]` 缺陷编号重复且无法区分父需求（用户路径 6.1，2026-12-16）
+- **问题证据**：发版说明输出 `BUG-106 (D2) D2 bug two`（存储标题已含 `D2 ` 前缀，渲染又加一次）；站会列出多个 `D1` 不显示父需求，而 D 编号按父需求独立计数。
+- **TDD**：`release-notes.test.ts` 新增用例（两个父需求、三张热修单），首跑失败；实现 `defectHeadline()`：编号显示为 `父需求/Dn`、去掉标题里的重复前缀，发版说明与站会共用；`StandupSummary.openBugs` 结构不变。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 83/83 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；审计脚本输出变为 `BUG-108 (BUG-105/D1) regression of fix`。
+- **停止**：达到任务书 20 轮上限，停止迭代。

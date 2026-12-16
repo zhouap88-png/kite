@@ -62,6 +62,15 @@ import type {
 } from './types.js';
 import { deriveRequirementWorkflow, SUBTASK_STATUS_LABELS } from './state-machine/brigade-workflow.js';
 
+// Defect codes restart per parent (D1, D2…), so they are only meaningful as PARENT/Dn; the stored title already starts with the code.
+function defectHeadline(r: Requirement, boldId = false): string {
+  const id = boldId ? `**${r.id}**` : r.id;
+  if (!r.defectCode) return `${id} ${r.title}`;
+  const title = r.title.startsWith(`${r.defectCode} `) ? r.title.slice(r.defectCode.length + 1) : r.title;
+  const code = r.parentRequirementId ? `${r.parentRequirementId}/${r.defectCode}` : r.defectCode;
+  return `${id} (${code}) ${title}`;
+}
+
 export class RelayOrchestrator {
   readonly db: RelayDatabase;
   readonly worktreeManager: WorktreeManager;
@@ -264,7 +273,7 @@ export class RelayOrchestrator {
       ...(bugs.length > 0
         ? bugs.map(
             (b) =>
-              `- [${b.stage === 'done' ? 'x' : ' '}] ${b.id}${b.defectCode ? ` (${b.defectCode})` : ''} ${b.title}`
+              `- [${b.stage === 'done' ? 'x' : ' '}] ${defectHeadline(b)}`
           )
         : ['- 无']),
       '',
@@ -428,14 +437,13 @@ export class RelayOrchestrator {
         batonName: r.batonActorId ? actorsById.get(r.batonActorId)?.name ?? '待定' : '人类',
       }));
 
-    const openBugs = active
-      .filter((r) => r.kind === 'bug')
-      .map((r) => ({
-        id: r.id,
-        defectCode: r.defectCode,
-        title: r.title,
-        stage: r.stage,
-      }));
+    const openBugReqs = active.filter((r) => r.kind === 'bug');
+    const openBugs = openBugReqs.map((r) => ({
+      id: r.id,
+      defectCode: r.defectCode,
+      title: r.title,
+      stage: r.stage,
+    }));
 
     const recentlyCompleted = reqs
       .filter((r) => r.stage === 'done' && now - r.updatedAt < 48 * 3_600_000)
@@ -454,7 +462,7 @@ export class RelayOrchestrator {
       '',
       '#### 🔴 未闭环线上缺陷',
       ...(openBugs.length > 0
-        ? openBugs.map((b) => `- **${b.id}** ${b.title}（${STAGE_LABELS[b.stage]}）`)
+        ? openBugReqs.map((b) => `- ${defectHeadline(b, true)}（${STAGE_LABELS[b.stage]}）`)
         : ['- 无未闭环缺陷']),
       '',
       '#### ✅ 近 48h 已交付',
