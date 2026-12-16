@@ -60,6 +60,25 @@
 - **对 Kite 的差异化取舍**：Kite 天生具备「多角色接力（`@Dev` 与 `@Reviewer` 角色隔离且可绑不同模型）+ 一等公民 Evidence」架构优势；只需将上述 4 项反盲区核对清单直接内化进 `@Reviewer` 预设角色规范，并提供程序化的 **AC 证据完整度校验器（`auditAcEvidenceReadiness`）**，在最终人工 Gate 验收前明确标出「哪些 AC 仍缺真实证据」，就能以极小代码量获得一线 AI Review 产品的核心保障。
 - **拆解提案**：`[B-10]` 程序化 AC 证据完整度校验器（`auditAcEvidenceReadiness`）+ 最终验收门控自动附带缺失证据告警与 `@Reviewer` 反盲区评审规范强化。
 
+## R-W01 · 「丢弃未提交工作」类 git 命令：为什么工作区沙箱挡不住 (2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
+
+- **对象与事实**：
+  - Claude Code 官方权限模式文档明确把 **`git reset --hard`、`git checkout -- .`、`git restore .`、`git clean -fd`、`git stash drop`、`git stash clear`** 归为同一类——"分类器会假定这些命令会丢弃未提交的更改"并予以阻止。来源：[code.claude.com 权限模式](https://code.claude.com/docs/zh-CN/permission-modes)。
+  - CC Safety Net 指出关键结构性事实：**"没有一款主流编码 CLI 会在你交给它的工作区内确定性地阻止破坏性 git 命令……这些命令操作的都是智能体本来就能写入的文件，因此把写入限制在项目内的沙箱看不出任何问题"**；OpenAI Codex 安全文档同样承认 `workspace-write` 下的命令 "can still mutate state and perform destructive operations"。来源：[ccsafetynet.com](https://ccsafetynet.com/docs/zh-Hans/introduction)。
+  - Anthropic 公布 auto-mode 分类器在真实过激操作上**漏报率 17%**，并自述 "not a drop-in replacement for careful human review"——即概率式判断不能替代确定性规则。来源同上。
+  - `git branch -D` 与 `-d` 的差别是硬性的：`-d` 拒绝删除未合并分支，`-D` 强删并**同时删除该分支的 reflog**（`logs/refs/heads/<name>`），此后 `git reflog show <branch>` 失效，只能靠其他 worktree 的 HEAD reflog 或 `git fsck --lost-found` 找悬空提交，而不可达对象默认 30 天后被 GC 回收（`gc.reflogExpireUnreachable`）。来源：[gitrc.com 误删分支恢复](https://gitrc.com/zh-hant/troubleshooting/recover-deleted-branch)、[Pro Git 10.7](https://git-scm.com/book/en/v2/Git-Internals-Maintenance-and-Data-Recovery)、[joxo.ai](https://joxo.ai/blog/recover-branch-coding-agent-deleted)。
+  - **stash 是全仓库共享的**："Stashes are shared between worktrees, so `git stash clear` in one still empties the list for all of them."（[excellent.so](https://www.excellent.so/guides/stop-ai-agent-git-reset-hard)）。
+  - 粒度取舍的行业共识：整树丢弃必须拦，但**单文件回滚是 Agent 的日常操作，应当放行**——"Undoing one file with `git restore src/app.ts` or `git checkout -- src/app.ts`. Agents do this constantly, so the rule lets it through."（同上）。Claude Code 自带的 ask 规则也只列 `Bash(git reset --hard *)`、`Bash(git clean *)`、`Bash(git stash clear *)`、`Bash(git stash drop *)`。
+  - 文本前缀规则的已知漏洞："Claude Code's built-in check matches the text, so `git -C . reset --hard` gets past it."（同上）。
+- **核心亮点 / 解决的真实痛点**：Kite 给每个需求配独立 worktree，看似隔离，但被丢弃的**正是 worktree 里那点未提交改动**——这恰好落在沙箱允许写的范围内，因此 worktree 隔离对这一类破坏完全无效。Kite 自己的 `WorktreeManager.rollbackWorktree()` 用的就是 `git checkout -- .` + `git clean -fd`，即产品把这两个命令定位为「人类发起的回滚」；但 `evaluateCommandPolicy` 只拦了 `clean -f` 与 `reset --hard`，把回滚的另一半 `git checkout -- .` 放行给了 Agent。更糟的是 `git branch` 是 `SAFE_PREFIXES` 成员，导致 `git branch -D <别的需求分支>` 被判为 **`safe`**。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：把「整树丢弃未提交改动」与「强删/强移分支」「丢弃 stash 条目」统一纳入 `dangerous`；粒度严格按行业共识——只拦整树 pathspec（`.` / `:` / `:/` / `*` / `:(top)`），单文件与子目录回滚、`git restore --staged .`（只动 index）、`git branch -d`（安全删除）、`git stash list/pop/apply`、`git checkout -b`、普通 `git checkout <branch>` 全部保持放行。
+  - **刻意不照搬**：不引入 Claude Code 那种"逐条 Bash 前缀规则"，因为 Kite 已有更严格的 `evaluateSegment`（`git -C`/`-c` 前缀跳过、包装器剥离、`sh -c` 递归、旗标归一化），已覆盖前缀规则的已知漏洞；照搬只会增加重复实现。
+  - **刻意不做**：不拦 `git worktree remove --force`（会删掉别的需求的未提交工作）——属于同一危害类但改动面与回归面更大，单列为后续条目；不在本轮扩大。
+- **可落地的拆解提案**：`[W-01]` 命令策略补齐「丢弃未提交工作」类 git 操作（已落地）；`[W-05]` `git worktree remove --force` 跨需求破坏。
+
+---
+
 ## R-Q01 · Claude Code / Codex 本地命令安全边界：文本规则 vs 沙箱 (2026-12-16 · 协作分支 `iter/autonomous-qoder`)
 - **对象与事实**：
   - Claude Code 的 Bash deny/ask 规则会先把复合命令按 `&&`、`||`、`;`、`|`、换行拆段逐段匹配，`$(...)` 子 shell 也算；匹配前剥掉 `timeout`/`nice`/`nohup`/`command`/`xargs` 等包装器和行首 `FOO=bar` 变量赋值。官方同时声明「规则不是安全边界」，`/bin/rm`、`bash -c 'rm ...'`、`find -delete` 需配合 OS 沙箱或 PreToolUse hook。来源：[blog.csdn.net/forest_09/170805003](https://blog.csdn.net/forest_09/article/details/170805003)、[docs.qcode.cc 权限配置](https://docs.qcode.cc/docs/usage/permissions)、[xiexianbin.cn Claude Code 权限模式](https://xiexianbin.cn/ai/claude-code/permission-system/)。

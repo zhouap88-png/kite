@@ -133,3 +133,29 @@
 - [x] **[Q-21] `[体验修复]` 发版说明缺陷编号重复显示且无法区分父需求（用户路径 6.1）** — `已完成`
   - **证据**：发版说明输出 `BUG-106 (D2) D2 bug two`；站会列出 `BUG-108 D1…`、`BUG-107 D1…`、`BUG-105 D1…` 不显示父需求（D 编号按父需求独立计数）（`orchestrator.ts` 约 265/305/455 行）。
   - **预期改动**：统一显示为 `父需求/Dn` 且只出现一次（<10 行）+ 单测。
+
+## 协作分支 `iter/autonomous-workbuddy` 条目（W 系列，避免与 B / Q / K 系列编号冲突）
+
+- [x] **[W-01] `[体验修复]` 命令安全策略漏拦「丢弃未提交工作」类 git 操作，且 `git branch -D` 被误判为 `safe`** — `已完成`
+  - **证据**（探针 `/tmp/wb-probe/p1.mjs`，基于 `packages/core/dist`）：`git checkout -- .`、`git checkout .`、`git restore .`、`git restore --staged --worktree .`、`git stash drop`、`git stash clear` 均判 `caution` 放行；`git branch -D feature-x` 判 **`safe`**（`tool-policy.ts:20-42` 的 `SAFE_PREFIXES` 含 `git branch`）。仅 `git reset --hard` 被拦。
+  - **危害**：`WorktreeManager.rollbackWorktree()`（`worktree-manager.ts:140-141`）正是用 `git checkout -- .` + `git clean -fd` 实现「人类发起回滚」，而策略只拦了后一半，等于把回滚能力放给 Agent；`git branch -D` 实测可在 worktree 内删掉**另一个需求**的分支（`/tmp/wb-git` 复现：`Deleted branch req/other-work`）。调研依据 R-W01。
+  - **实现**：`tool-policy.ts` 的 `git` 分支补 `checkout` / `restore` / `switch` / `stash` / `branch` 判定；只拦整树 pathspec（`.` `:` `:/` `*` `./*` `./` `:(top)`），单文件与子目录回滚、`--staged` 只动 index、`branch -d`、`stash list/pop/apply`、`checkout -b` 保持放行。
+  - **验证**：`pnpm test`（core 102/102 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针 7 条全部转为 `dangerous`。
+
+- [ ] **[W-02] `[体验修复]` 上下文健康度指示器在 0% 占用时即报「建议压缩」，且完全不统计固定注入段落** — `待处理`
+  - **证据**（探针 `/tmp/wb-probe/p1.mjs`）：25 条内容为 `ok` 的极短消息 → `estimateContextBudget` 返回 `{totalChars:56, usageRatio:0, level:'compact_recommended'}`（`relay-rules.ts:252-257` 中 `droppedMessages > 0` 直接短路为最差档，与 `usageRatio` 无关）；而 `buildSystemPrompt` 实际注入的 skills（最多 8×3000 字符）、`.kite/memory.md`（4000 字符）、MCP 清单在 `totalChars` 中**零计入**。
+  - **影响**：群聊底部健康度胶囊（B-09）在健康长会话上长期显示红色，同时对真正撑爆上下文的最大段落毫无感知。
+
+- [ ] **[W-03] `[体验修复]` `.kite/memory.md` 经验账本静默截断，最旧经验对提示词与跨需求召回同时失效** — `待处理`
+  - **证据**（探针 `/tmp/wb-probe/p2.mjs`）：12 条经验 / 4181 字符时，`loadProjectMemory`（`skills-memory.ts:69` `content.slice(-maxChars)`）只返回末尾 4000 字符 → 11 条可见，`LESSON-01` 对提示词注入与 `recallRelatedHistory`（`orchestrator.ts:692`）**同时不可见**；且注入文本首行是行中间的 `xxxx...` 残片。
+  - **影响**：账本随使用增长后，最早沉淀的教训最先静默消失且无任何提示，直接抵消「经验复利」的核心价值。
+
+- [ ] **[W-04] `[体验修复]` Sync Server 对畸形 percent-encoding 的需求 ID 返回 500 并外泄 Node 内部错误** — `待处理`
+  - **证据**（探针 `/tmp/wb-probe/p3.mjs`）：`GET /api/requirements/%`、`/%E0%A4%A`、`/REQ-1%zz` 均返回 `500 {"error":"URI malformed"}`——`requireRequirement`（`packages/server/src/index.ts:119`）的 `decodeURIComponent` 抛 `URIError`，落到兜底 catch 的 500。
+
+- [ ] **[W-05] `[体验修复]` 外部 CLI 运行在「开跑前已中断」时无法被暂停** — `待处理`
+  - **证据**：`external-cli-runtime.ts:148-151` 仅注册 `signal.addEventListener('abort', onAbort)`；实测 `AbortSignal` 在**已 aborted** 状态下新增的监听器**不会触发**（`node -e` 复现 `listener added AFTER abort fired? -> false`）。`executeBatonRun` 在注册 controller 后还要 `await captureCheckpoint`（git 子进程），此窗口内点「暂停」后信号已 aborted，随后 `run()` 内的监听器永不触发，子进程跑到底且 `while (!ended || queue.length > 0)` 循环不检查 `signal.aborted`。
+
+- [ ] **[W-06] `[体验修复]` `git worktree remove --force` 可跨需求删除他人未提交工作** — `待处理`
+  - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令"deletes a worktree with its uncommitted changes"，与 W-01 同属「丢弃未提交工作」危害类，但 Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 可删掉别的需求的工作区。本轮未纳入 W-01 以控制改动面。
+

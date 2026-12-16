@@ -190,3 +190,18 @@
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/release-notes.test.ts`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 83/83 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；审计脚本输出变为 `BUG-108 (BUG-105/D1) regression of fix`。
 - **停止**：达到任务书 20 轮上限，停止迭代。
+
+---
+
+## W-Round 1 · [W-01] `[体验修复]` + 调研飞轮 R-W01：命令策略补齐「丢弃未提交工作」类 git 操作（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **分支隔离**：开工时发现主工作树已被另一 Agent 占用（`iter/agent-kite-20261216`，22:53 创建并 checkout），按任务书改用 `git worktree add /Users/gavin/Documents/Fosun-AI/kite-iter-wb -b iter/autonomous-workbuddy main` 独立目录作业；条目编号用 `W-` / `R-W`，避开 `B-` / `Q-` / `K-`。
+- **基线**：worktree 内 `pnpm build` → `pnpm test`（core 84/84 + server 10/10）、`pnpm typecheck` 全绿。
+- **调研飞轮**：R-W01（Claude Code 官方把 `reset --hard` / `checkout -- .` / `restore .` / `clean -fd` / `stash drop` / `stash clear` 归为同一「丢弃未提交改动」类；工作区沙箱对这一类结构性无效；auto-mode 分类器漏报率 17%；`branch -D` 会连带删除分支 reflog；stash 全仓库共享）。沉淀至 `docs/RESEARCH.md`，拆出 `W-01` 与 `W-06`。
+- **问题证据**：探针 `/tmp/wb-probe/p1.mjs` 实测 6 条丢弃类命令判 `caution` 放行，`git branch -D feature-x` 判 **`safe`**；`/tmp/wb-git` 实测可在 worktree 内 `Deleted branch req/other-work`（删掉另一个需求的分支）。产品自身 `rollbackWorktree()` 用的就是 `git checkout -- .` + `git clean -fd`，策略只拦了后一半。
+- **TDD**：先在 `sandbox-safety.test.ts` 新增 3 组用例（16 条必拦 + 8 条必须保持放行 + safe 分级），首跑 **16 条按预期失败**、2 条「保持放行」用例已通过（证明不会误伤）；再改 `tool-policy.ts`。
+- **实现**：`git` 分支新增 `checkout` / `restore` / `switch` / `stash` / `branch` 判定，新增 `hasLongFlag()` 与 `WHOLE_TREE_PATHSPECS`（`.` `:` `:/` `*` `./*` `./` `:(top)`）。粒度按行业共识：只拦整树丢弃；单文件/子目录回滚、`git restore --staged .`（只动 index）、`git branch -d`（git 拒绝删未合并分支）、`git stash list/pop/apply`、`git checkout -b`、普通 `git checkout <branch>` 全部保持放行。刻意不照搬 Claude Code 的逐条 Bash 前缀规则——Kite 的 `evaluateSegment` 已覆盖 `git -C` 前缀、包装器剥离与 `sh -c` 递归。
+- **改动文件**：`packages/core/src/runtime/tool-policy.ts`（+38）、`packages/core/src/__tests__/sandbox-safety.test.ts`（+49）、`docs/RESEARCH.md`、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **102/102** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 7 条全部转为 `dangerous`。未改动任何既有测试。
+- **未做**：`git worktree remove --force` 跨需求破坏（`W-06`）与外部 CLI 暂停失效（`W-05`）已附证据登记，留作后续轮次以控制单轮改动面。
+
