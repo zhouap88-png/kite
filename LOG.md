@@ -235,6 +235,15 @@
 - **验证**：`pnpm test`（core **114/114** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；两条新用例修复后 832ms 通过，并断言孙进程已死。
 - **已知代价（如实记录）**：`detached: true` 下若 Kite 异常崩溃且未走 abort 路径，CLI 进程组会存活到自然结束。取舍理由与影响已写入 R-W02。
 
+## W-Round 5 · [W-04] `[体验修复]` Sync Server 畸形 percent-encoding 返回 500（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **问题证据**：探针 `/tmp/wb-probe/p3.mjs` 实测 `GET /api/requirements/%`、`/%E0%A4%A`、`/REQ-1%zz` 全部 `500 {"error":"URI malformed"}`——`requireRequirement` 的 `decodeURIComponent` 抛 `URIError`，被兜底 catch 当成服务端故障，并把 Node 内部错误文案直接回给客户端。
+- **TDD**：新增 `packages/server/test/encoding.test.mjs`（4 种畸形转义 × detail/messages/spec 三条路由，外加「合法但未知仍为 404」的反向断言），登记进 `packages/server/package.json` 的 `test` 脚本；首跑 `expected 400 / actual 500`。
+- **实现**：`requireRequirement` 用 try/catch 包住 `decodeURIComponent`，返回 `400 Malformed percent-encoding in requirement id`，不外泄内部文案。三条路由共用该函数，一处修复全覆盖。
+- **改动文件**：`packages/server/src/index.ts`（+8/-1）、`packages/server/package.json`（test 脚本登记新文件）、`packages/server/test/encoding.test.mjs`（新增）、`BACKLOG.md`、`LOG.md`。HTTP 路由契约未变，`docs/FEATURE_MAP.md` 按规则无需更新。
+- **验证**：`pnpm test`（core 114/114 + server **11/11**）、`pnpm typecheck`、`pnpm build` 全绿。
+
+
 
 
 

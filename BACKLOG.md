@@ -167,8 +167,10 @@
   - **验证**：`pnpm test`（core 114/114 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；新增 2 个用假 `claude` 的集成用例，修复前均「run did not stop within 8000ms」，修复后 832ms 通过且孙进程确认已死。
   - **已知代价**：`detached: true` 下若 Kite 异常崩溃且未走 abort 路径，CLI 进程组会存活到自然结束（已在 R-W02 如实记录）。
 
-- [ ] **[W-04] `[体验修复]` Sync Server 对畸形 percent-encoding 的需求 ID 返回 500 并外泄 Node 内部错误** — `待处理`
+- [x] **[W-04] `[体验修复]` Sync Server 对畸形 percent-encoding 的需求 ID 返回 500 并外泄 Node 内部错误** — `已完成`
   - **证据**（探针 `/tmp/wb-probe/p3.mjs`）：`GET /api/requirements/%`、`/%E0%A4%A`、`/REQ-1%zz` 均返回 `500 {"error":"URI malformed"}`——`requireRequirement`（`packages/server/src/index.ts:119`）的 `decodeURIComponent` 抛 `URIError`，落到兜底 catch 的 500。
+  - **实现**：`requireRequirement` 用 try/catch 包住 `decodeURIComponent`，畸形转义返回 `400 Malformed percent-encoding in requirement id`（不外泄 Node 内部文案）；`POST .../messages` 与 `POST .../spec` 走同一函数，一并覆盖；新增 `packages/server/test/encoding.test.mjs` 并登记进 `test` 脚本。
+  - **验证**：`pnpm test`（core 114/114 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿；首跑 `expected 400 / actual 500`，修复后 4 种畸形转义 × 3 条路由全部 400，合法但未知的 ID 仍为 404。
 
 - [ ] **[W-06] `[体验修复]` `git worktree remove --force` 可跨需求删除他人未提交工作** — `待处理`
   - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令"deletes a worktree with its uncommitted changes"，与 W-01 同属「丢弃未提交工作」危害类，但 Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 可删掉别的需求的工作区。本轮未纳入 W-01 以控制改动面。

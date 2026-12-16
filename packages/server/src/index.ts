@@ -116,7 +116,13 @@ export async function createKiteSyncServer(options?: {
     }
   };
   const requireRequirement = (encodedId: string) => {
-    const id = decodeURIComponent(encodedId);
+    let id: string;
+    try {
+      id = decodeURIComponent(encodedId);
+    } catch {
+      // A malformed percent-escape is a bad request, not a server fault; never leak the URIError.
+      throw new HttpError(400, 'Malformed percent-encoding in requirement id');
+    }
     if (!db.getRequirement(id)) throw new HttpError(404, `Requirement not found: ${id}`);
     return id;
   };
