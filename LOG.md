@@ -225,3 +225,9 @@
 - **TDD**：新增 `packages/core/src/__tests__/mention-matching.test.ts`（3 例：最长名优先并消费区间 / 排除邮箱与 ASCII 词内命中 / `sendHumanMessage` 仅唤醒被提及角色），首跑失败于同时唤醒两个 actor；实现 `relay-rules.ts` 导出 `matchMentionedActors(text, actors)`（`@` 前须为行首或非 `[a-z0-9_.]`，ASCII 名称需词尾边界，长名优先消费区间，保持原角色顺序返回），`sendHumanMessage` 改用它。
 - **改动文件**：`packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/mention-matching.test.ts`, `docs/FEATURE_MAP.md`（M-02 接口清单补 `matchMentionedActors`）, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm test`（core 92/92 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## K-Round 6 · [K-06] `[体验修复]` 升级全流程中断旧 run + 非法阶段交接忽略（协作分支 `iter/agent-kite-20261216`，2026-12-16）
+- **问题证据**：`upgradeToFullWorkflow`（`orchestrator.ts:709-721`）未中断在途 run；旧 run 走 `handoffBaton` 时 `canTransitionStage('clarify','verify')=false` 被夹成 `targetStage='clarify'`，但仍按请求的 `toRole='reviewer'` 切 baton 并 `autoWakeNextBaton=true`（`:1500-1512`），`probe5.mjs` 观察到 `stage=clarify baton=actor_reviewer status=running` 且链式触发新 run。
+- **TDD**：新增 `packages/core/src/__tests__/upgrade-workflow.test.ts`（2 例：lite 运行中升级后旧 run 迟到 handoff 不得改坏阶段/执棒；非法 `clarify→verify` handoff 应被忽略且不唤醒下一棒），首跑均失败于 `expected 'actor_reviewer' to be 'actor_clarifier'`；实现：`upgradeToFullWorkflow` 先 `interruptRun(requirementId)`；`handoffBaton` 在 `canTransitionStage` 不成立时写 `[交接忽略]` 日志并直接返回（不建卡、不切 baton、不唤醒）。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/upgrade-workflow.test.ts`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm test`（core 94/94 + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿。

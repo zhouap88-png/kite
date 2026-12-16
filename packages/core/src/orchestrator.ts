@@ -710,6 +710,7 @@ export class RelayOrchestrator {
   upgradeToFullWorkflow(requirementId: string): Requirement {
     const req = this.db.getRequirement(requirementId);
     if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    this.interruptRun(requirementId);
     const updated = this.db.updateRequirement(requirementId, {
       workflowTier: 'full',
       stage: 'clarify',
@@ -1463,9 +1464,15 @@ export class RelayOrchestrator {
         openRisks: string[];
       }) => {
         const currentReq = this.db.getRequirement(requirementId)!;
-        const targetStage = canTransitionStage(currentReq.stage, input.toStage)
-          ? input.toStage
-          : currentReq.stage;
+        if (!canTransitionStage(currentReq.stage, input.toStage)) {
+          this.db.appendWorkflowLog(
+            requirementId,
+            '[交接忽略]',
+            `${actor.name} 请求交棒至 ${STAGE_LABELS[input.toStage]}（${input.toRole}），当前阶段「${STAGE_LABELS[currentReq.stage]}」不允许该流转`
+          );
+          return;
+        }
+        const targetStage = input.toStage;
 
         const handoffPayload: HandoffCardPayload = {
           fromRole: actor.name,

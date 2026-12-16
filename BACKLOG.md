@@ -157,7 +157,7 @@
   - **证据**：`sendHumanMessage`（`orchestrator.ts:972-977`）用 `content.toLowerCase().includes('@' + name.toLowerCase())`。探针 `/tmp/kite-probe-k/probe5.mjs`：自定义角色「前端」+「前端助手」时，消息 `@前端助手 请检查样式` 同时启动了 `actor_custom_tLM4NqUk`（前端）和 `actor_custom_UeV2g5QT`（前端助手）两个 run；文本 `邮件是 zhou@前端.example.com 发来的` 也错误触发「前端」agent 运行。
   - **预期改动**：提取提及匹配函数（`@` 前不能是字母数字/点，ASCII 名称词尾边界，长名优先并消费已匹配区间），供 `sendHumanMessage` 使用 + 单测（<60 行）。
 
-- [ ] **[K-06] `[体验修复]` lite 需求运行中点「升级全流程」不中断旧 run，旧 run 收尾把阶段/执棒改坏并可能链式唤醒（用户路径 2.2）**
+- [x] **[K-06] `[体验修复]` lite 需求运行中点「升级全流程」不中断旧 run，旧 run 收尾把阶段/执棒改坏并可能链式唤醒（用户路径 2.2）** — `已完成`
   - **证据**：`upgradeToFullWorkflow`（`orchestrator.ts:709-721`）只改 `workflowTier/stage/baton`，未 `interruptRun`。探针 `/tmp/kite-probe-k/probe5.mjs`：lite 需求 `@研发` 运行中升级为 full（stage=clarify），旧 run 完成后 `handoffBaton(to reviewer, verify)` 因 `canTransitionStage('clarify','verify')=false` 落到 `targetStage=clarify`，但 `nextActor` 仍按 reviewer 写入并 `autoWakeNextBaton=true`（`orchestrator.ts:1500-1512`），最终 `stage=clarify, baton=actor_reviewer, status=running` 且不断触发新 run（探针观察到 calls 持续增长）。
   - **预期改动**：升级前 `interruptRun(requirementId)`（并保留原状态复位），同时 `handoffBaton` 在 `canTransitionStage` 不成立时不要沿用被拒的目标角色唤醒下一棒（<20 行）+ 单测。
 
