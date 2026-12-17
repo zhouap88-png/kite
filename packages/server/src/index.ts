@@ -784,6 +784,39 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      const runnerResMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/runner-result$/);
+      if (req.method === 'POST' && runnerResMatch) {
+        const requirementId = requireRequirement(runnerResMatch[1]);
+        const body = await readJsonBody<{
+          content: string;
+          twinPayload: {
+            isTwin: true;
+            twinOwnerName: string;
+            twinMode: 'off' | 'copilot' | 'autopilot';
+            twinIntent: 'quick_reply' | 'task_delegate' | 'human_decision';
+            suggestedWorkflow: 'chat_reply' | 'spec_draft' | 'code_build' | 'human_gate';
+            intentReason: string;
+            executedOnHost?: string;
+          };
+          updatedSpecMd?: string;
+          updatedAcChecklist?: Array<{
+            id: string;
+            text: string;
+            status: 'todo' | 'passed' | 'failed';
+            evidence?: string;
+          }>;
+          changeSummary?: string;
+        }>(req, ['content', 'twinPayload']);
+        const actorId = auth.actor?.id;
+        if (!actorId) throw new HttpError(401, '需要企业员工登录态才可回传本机执行结果');
+        const msg = orchestrator.recordRemoteRunnerResult(requirementId, {
+          actorId,
+          ...body,
+        });
+        sendJson(res, 201, msg);
+        return;
+      }
+
       sendJson(res, 404, { error: `Route not found: ${req.method} ${pathname}` });
     } catch (err) {
       sendJson(res, err instanceof HttpError ? err.status : 500, {

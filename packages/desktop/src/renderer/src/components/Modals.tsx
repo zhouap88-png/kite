@@ -259,7 +259,7 @@ export const FixForwardBugModal: React.FC<{
           disabled={submitting || !title.trim()}
           className="btn-danger rounded-full px-5 py-2 text-[12px] font-medium"
         >
-          {submitting ? '创建热修中...' : '拉起热修作战群'}
+          {submitting ? '创建修复单中...' : '创建修复单'}
         </button>
       </div>
     </ModalShell>

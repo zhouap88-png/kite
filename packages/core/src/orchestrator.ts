@@ -64,6 +64,7 @@ import type {
   Subtask,
   SubtaskStatus,
   SubtaskType,
+  TaskDispatchEnvelope,
   ToolApprovalCardPayload,
   ToolTracePayload,
   TwinMessagePayload,
@@ -1152,8 +1153,8 @@ export class RelayOrchestrator {
             previewText: input.content.slice(0, 120),
           });
           const noticeText = isOnline
-            ? `已向在线成员「${target.name}」发送桌面提醒通知，球已交到对方手里。`
-            : `成员「${target.name}」当前不在线（${info?.reason ?? '离线'}），已记入待办并推送离线提醒（飞书/下次上线提醒）。`;
+            ? `已通知在线成员「${target.name}」并移交当前任务。`
+            : `成员「${target.name}」当前离线（${info?.reason ?? '离线'}），已记入待办并推送提醒。`;
           const noticeMsg = this.db.createMessage({
             requirementId: req.id,
             actorId: target.id,
@@ -1163,10 +1164,72 @@ export class RelayOrchestrator {
           });
           this.emit({ type: 'message_created', requirementId: req.id, message: noticeMsg });
 
-          // If this enterprise employee has an active AI Digital Twin, let the Twin classify intent & route workflow!
+          // If this enterprise employee has an active AI Digital Twin, classify intent & route workflow!
           const hubUser = this.db.getHubUserByActorId(target.id);
           if (hubUser && hubUser.twinMode !== 'off') {
-            void this.triggerEmployeeTwin(req.id, target, hubUser, input.content, isOnline);
+            const senderActor = this.db.getActor(input.actorId ?? 'actor_human_local');
+            const classification = classifyTwinIntent(input.content, hubUser.roleTitle);
+            if (classification.intent === 'task_delegate' && isOnline) {
+              // Package full context envelope and dispatch to target employee's own local Kite Runner!
+              const latestSpec = this.db.getLatestSpec(req.id);
+              const actorsMap = new Map(this.db.listActors().map((a) => [a.id, a]));
+              const recentDialogue = this.db
+                .listMessages(req.id)
+                .filter((m) => m.msgType === 'text')
+                .slice(-12)
+                .map((m) => ({
+                  actorName: actorsMap.get(m.actorId)?.name ?? m.actorId,
+                  content: m.content.slice(0, 600),
+                }));
+              const envelope: TaskDispatchEnvelope = {
+                dispatchId: `disp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                requirementId: req.id,
+                requirementTitle: req.title,
+                stage: req.stage,
+                fromActorName: senderActor?.name ?? '同事',
+                targetActorId: target.id,
+                targetActorName: target.name,
+                targetRoleTitle: hubUser.roleTitle,
+                twinMode: hubUser.twinMode,
+                twinPrompt: hubUser.twinPrompt,
+                intent: classification.intent,
+                suggestedWorkflow: classification.suggestedWorkflow,
+                intentReason: classification.reason,
+                triggerText: input.content,
+                specMd: latestSpec?.contentMd ?? null,
+                acChecklist: latestSpec?.acChecklist ?? [],
+                recentDialogue,
+                createdAt: Date.now(),
+              };
+              this.emit({ type: 'task_dispatch', envelope });
+              const dispatchMsg = this.db.createMessage({
+                requirementId: req.id,
+                actorId: target.id,
+                msgType: 'text',
+                content: `已打包需求上下文（${latestSpec ? `Living Spec v${latestSpec.version} · ${latestSpec.acChecklist.length} 条 AC` : '当前对话上下文'}）派发至 **${target.name}**（${hubUser.roleTitle}）本机环境，${
+                  hubUser.twinMode === 'autopilot'
+                    ? '本机分身已自动接单执行中…'
+                    : '等待本机确认启动分身执行。'
+                }`,
+                payload: {
+                  isTwin: true,
+                  twinOwnerName: target.name,
+                  twinMode: hubUser.twinMode,
+                  twinIntent: classification.intent,
+                  suggestedWorkflow: classification.suggestedWorkflow,
+                  intentReason: classification.reason,
+                } satisfies TwinMessagePayload,
+                syncToIm: true,
+              });
+              this.emit({ type: 'message_created', requirementId: req.id, message: dispatchMsg });
+              this.db.appendWorkflowLog(
+                req.id,
+                '[本机任务派发]',
+                `已向 ${target.name} 本机派发 ${classification.suggestedWorkflow} 任务（${envelope.dispatchId}）`
+              );
+            } else {
+              void this.triggerEmployeeTwin(req.id, target, hubUser, input.content, isOnline);
+            }
           }
           continue;
         }
@@ -1189,6 +1252,54 @@ export class RelayOrchestrator {
       void this.triggerBatonRun(req.id, targetActorId);
     }
 
+    return msg;
+  }
+
+  /**
+   * Accepts an execution result pushed back from an employee's local Kite Runner
+   * after processing a `task_dispatch` envelope on their own machine.
+   */
+  recordRemoteRunnerResult(
+    requirementId: string,
+    input: {
+      actorId: string;
+      content: string;
+      twinPayload: TwinMessagePayload;
+      updatedSpecMd?: string;
+      updatedAcChecklist?: AcItem[];
+      changeSummary?: string;
+    }
+  ): Message {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+
+    if (input.updatedSpecMd && input.updatedSpecMd.trim()) {
+      const savedSpec = this.db.createSpecVersion({
+        requirementId,
+        contentMd: input.updatedSpecMd,
+        acChecklist: input.updatedAcChecklist ?? this.db.getLatestSpec(requirementId)?.acChecklist ?? [],
+        authorActorId: input.actorId,
+        changeSummary: input.changeSummary || `[${input.twinPayload.twinOwnerName} · 本机分身] 更新需求规格`,
+      });
+      this.emit({ type: 'spec_updated', requirementId, spec: savedSpec });
+    }
+
+    const msg = this.db.createMessage({
+      requirementId,
+      actorId: input.actorId,
+      msgType: 'text',
+      content: input.content,
+      payload: input.twinPayload,
+      syncToIm: true,
+    });
+    this.emit({ type: 'message_created', requirementId, message: msg });
+    const updatedReq = this.db.updateRequirement(requirementId, { status: 'idle' });
+    this.emit({ type: 'requirement_updated', requirement: updatedReq });
+    this.db.appendWorkflowLog(
+      requirementId,
+      '[本机分身回传]',
+      `${input.twinPayload.twinOwnerName} 本机执行完成并已回传结果${input.twinPayload.executedOnHost ? ` (${input.twinPayload.executedOnHost})` : ''}`
+    );
     return msg;
   }
 

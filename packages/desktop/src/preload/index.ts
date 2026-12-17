@@ -21,11 +21,32 @@ import type {
   RuntimeEvent,
   StandupSummary,
   Subtask,
+  TaskDispatchEnvelope,
   VerificationEvidence,
   WorkflowLogEntry,
   WorkItemKind,
   Workspace,
 } from '@relay-space/core';
+
+export interface UpdateState {
+  status:
+    | 'idle'
+    | 'checking'
+    | 'available'
+    | 'up_to_date'
+    | 'downloading'
+    | 'installing'
+    | 'error';
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseNotes: string;
+  releaseUrl: string | null;
+  downloadUrl: string | null;
+  assetName: string | null;
+  progress: number;
+  error: string | null;
+  checkedAt: number | null;
+}
 
 export interface RelayDesktopApi {
   getSettings: () => Promise<AppSettings>;
@@ -276,8 +297,16 @@ export interface RelayDesktopApi {
     twinMode?: 'off' | 'copilot' | 'autopilot';
     twinPrompt?: string;
   }) => Promise<HubConnectionStatus>;
+  executeDispatchedTask: (
+    envelope: TaskDispatchEnvelope
+  ) => Promise<{ ok: boolean; message?: string; error?: string }>;
   hubLogout: () => Promise<HubConnectionStatus>;
   onHubStatusChanged: (listener: (status: HubConnectionStatus) => void) => () => void;
+  getUpdateState: () => Promise<UpdateState>;
+  checkForUpdates: () => Promise<UpdateState>;
+  downloadAndInstallUpdate: () => Promise<UpdateState>;
+  openReleasesPage: () => Promise<void>;
+  onUpdateStateChanged: (listener: (state: UpdateState) => void) => () => void;
 }
 
 const api: RelayDesktopApi = {
@@ -359,12 +388,22 @@ const api: RelayDesktopApi = {
   hubRegister: (input) => ipcRenderer.invoke('relay:hubRegister', input),
   hubLogin: (input) => ipcRenderer.invoke('relay:hubLogin', input),
   hubUpdateTwin: (input) => ipcRenderer.invoke('relay:hubUpdateTwin', input),
+  executeDispatchedTask: (envelope) => ipcRenderer.invoke('relay:executeDispatchedTask', envelope),
   hubLogout: () => ipcRenderer.invoke('relay:hubLogout'),
   onHubStatusChanged: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, status: HubConnectionStatus) =>
       listener(status);
     ipcRenderer.on('relay:hubStatus', wrapped);
     return () => ipcRenderer.removeListener('relay:hubStatus', wrapped);
+  },
+  getUpdateState: () => ipcRenderer.invoke('relay:getUpdateState'),
+  checkForUpdates: () => ipcRenderer.invoke('relay:checkForUpdates'),
+  downloadAndInstallUpdate: () => ipcRenderer.invoke('relay:downloadAndInstallUpdate'),
+  openReleasesPage: () => ipcRenderer.invoke('relay:openReleasesPage'),
+  onUpdateStateChanged: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, state: UpdateState) => listener(state);
+    ipcRenderer.on('relay:updateState', wrapped);
+    return () => ipcRenderer.removeListener('relay:updateState', wrapped);
   },
 };
 

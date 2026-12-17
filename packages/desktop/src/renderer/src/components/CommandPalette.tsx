@@ -80,7 +80,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const sections = useMemo(() => {
     const quick: PaletteItem[] = [
-      { key: 'new-req', icon: Plus, label: '新建需求作战群', run: onNewRequirement },
+      { key: 'new-req', icon: Plus, label: '新建需求', run: onNewRequirement },
       { key: 'new-proj', icon: FolderKanban, label: '新建项目', run: onNewProject },
       ...(activeReqId
         ? [
@@ -110,7 +110,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     }));
     return [
       { title: '快捷操作', items: quick },
-      ...(reqItems.length > 0 ? [{ title: '需求作战群', items: reqItems }] : []),
+      ...(reqItems.length > 0 ? [{ title: '需求列表', items: reqItems }] : []),
       ...(projItems.length > 0 ? [{ title: '项目', items: projItems }] : []),
     ];
   }, [

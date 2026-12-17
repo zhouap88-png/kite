@@ -391,6 +391,28 @@ export interface TwinMessagePayload {
   twinIntent: TwinIntent;
   suggestedWorkflow: 'chat_reply' | 'spec_draft' | 'code_build' | 'human_gate';
   intentReason: string;
+  executedOnHost?: string;
+}
+
+export interface TaskDispatchEnvelope {
+  dispatchId: string;
+  requirementId: string;
+  requirementTitle: string;
+  stage: RequirementStage;
+  fromActorName: string;
+  targetActorId: string;
+  targetActorName: string;
+  targetRoleTitle: string;
+  twinMode: TwinMode;
+  twinPrompt: string;
+  intent: TwinIntent;
+  suggestedWorkflow: 'chat_reply' | 'spec_draft' | 'code_build' | 'human_gate';
+  intentReason: string;
+  triggerText: string;
+  specMd: string | null;
+  acChecklist: AcItem[];
+  recentDialogue: Array<{ actorName: string; content: string }>;
+  createdAt: number;
 }
 
 export interface HubUser {
@@ -440,6 +462,7 @@ export type RuntimeEvent =
   | { type: 'run_finished'; run: AgentRun }
   | { type: 'actor_joined'; actor: Actor; user?: HubUser }
   | { type: 'presence_changed'; actorId: string; presence: ActorPresence }
+  | { type: 'task_dispatch'; envelope: TaskDispatchEnvelope }
   | {
       type: 'human_mentioned';
       requirementId: string;
