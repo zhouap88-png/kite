@@ -185,6 +185,7 @@ See the full bilingual Q&A in [docs/FAQ.md](./docs/FAQ.md) and the machine-reada
 We warmly welcome contributors! `main` is protected — please fork, branch from `main`, verify with `pnpm typecheck && pnpm test && pnpm build`, and open a Pull Request.
 
 - Read [docs/FEATURE_MAP.md](./docs/FEATURE_MAP.md) for the live 13-module architecture map and explicit gap tracker.
+- Read [docs/ROADMAP.md](./docs/ROADMAP.md) for the `v0.2 → v1.0` product and architecture evolution roadmap.
 - Read [CONTRIBUTING.md](./CONTRIBUTING.md) for contributor guidelines.
 
 ---
