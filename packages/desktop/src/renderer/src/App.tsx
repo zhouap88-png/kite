@@ -9,6 +9,8 @@ import {
   ChevronRight,
   Folder,
   FolderOpen,
+  GitMerge,
+  GitPullRequest,
   Home,
   LayoutGrid,
   Loader2,
@@ -105,6 +107,9 @@ export default function App() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [hoveredTurnId, setHoveredTurnId] = useState<string | null>(null);
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [deliveryActionMsg, setDeliveryActionMsg] = useState<string | null>(null);
+  const [deliveryBusy, setDeliveryBusy] = useState(false);
 
   const COMPOSER_PLACEHOLDERS = [
     '输入消息，或点下方成员直接呼唤接力（支持同时 @多位成员并行）...',
@@ -1192,6 +1197,106 @@ export default function App() {
                               );
                             })()
                           )}
+
+                          {/* In-Chat Delivery & One-Click PR/MR Card when in verify / done */}
+                          {(activeReq.stage === 'verify' || activeReq.stage === 'done') &&
+                            activeReq.status !== 'running' &&
+                            !streamingText &&
+                            activeReq.branchName && (
+                              <div className="my-4 animate-msg-in rounded-[20px] bg-white p-4 shadow-card ring-1 ring-black/[0.07]">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <div className="text-[13.5px] font-semibold text-ink">
+                                      {activeReq.stage === 'done'
+                                        ? '需求已交付 · 可直接提 PR / 合并代码'
+                                        : '进入验收阶段 · 随时一键提 PR 或确认交付'}
+                                    </div>
+                                    <div className="mt-0.5 font-mono text-[11px] text-zinc-400">
+                                      分支：{activeReq.branchName}
+                                      {activeReq.prUrl && (
+                                        <>
+                                          {' · '}
+                                          <a
+                                            href={activeReq.prUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="text-info underline decoration-info/40 hover:decoration-info"
+                                          >
+                                            查看 PR/MR
+                                          </a>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      disabled={deliveryBusy}
+                                      onClick={async () => {
+                                        setDeliveryBusy(true);
+                                        setDeliveryActionMsg(null);
+                                        try {
+                                          const res = await window.relayApi.createPullRequest(
+                                            activeReq.id
+                                          );
+                                          setDeliveryActionMsg(res.message);
+                                          await reloadDetail(activeReq.id);
+                                        } finally {
+                                          setDeliveryBusy(false);
+                                        }
+                                      }}
+                                      className="btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                                    >
+                                      <GitPullRequest className="h-3.5 w-3.5" />
+                                      <span>{deliveryBusy ? '处理中...' : '一键提 PR / MR'}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={deliveryBusy}
+                                      onClick={async () => {
+                                        setDeliveryBusy(true);
+                                        setDeliveryActionMsg(null);
+                                        try {
+                                          const res = await window.relayApi.mergeToMain(
+                                            activeReq.id
+                                          );
+                                          setDeliveryActionMsg(res.message);
+                                          await reloadDetail(activeReq.id);
+                                        } finally {
+                                          setDeliveryBusy(false);
+                                        }
+                                      }}
+                                      className="btn-soft inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                                    >
+                                      <GitMerge className="h-3.5 w-3.5" />
+                                      <span>合并主分支</span>
+                                    </button>
+                                    {activeReq.stage !== 'done' && (
+                                      <button
+                                        type="button"
+                                        disabled={deliveryBusy}
+                                        onClick={async () => {
+                                          await handleUpdateRequirementMeta(activeReq.id, {
+                                            stage: 'done',
+                                          });
+                                          await reloadDetail(activeReq.id);
+                                        }}
+                                        className="btn-soft inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-medium text-success"
+                                      >
+                                        <Check className="h-3.5 w-3.5" />
+                                        <span>确认交付</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                {deliveryActionMsg && (
+                                  <div className="mt-2.5 rounded-xl bg-inset px-3 py-2 text-[11.5px] text-zinc-600 ring-1 ring-inset ring-black/[0.04]">
+                                    {deliveryActionMsg}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
                           <div ref={chatBottomRef} />
                         </div>
                       </div>
@@ -1369,7 +1474,23 @@ export default function App() {
                             <div className="flex items-center gap-2">
                               {(() => {
                                 const budget = estimateContextBudget(specs[0] ?? null, messages);
-                                const pct = Math.round(budget.usageRatio * 100);
+                                const pct = Math.min(100, Math.round(budget.usageRatio * 100));
+                                const specPct =
+                                  budget.maxBudgetChars > 0
+                                    ? Math.min(
+                                        100,
+                                        Math.round((budget.specChars / budget.maxBudgetChars) * 100)
+                                      )
+                                    : 0;
+                                const histPct =
+                                  budget.maxBudgetChars > 0
+                                    ? Math.min(
+                                        100 - specPct,
+                                        Math.round(
+                                          (budget.historyChars / budget.maxBudgetChars) * 100
+                                        )
+                                      )
+                                    : 0;
                                 const tone =
                                   budget.level === 'compact_recommended'
                                     ? 'blocked'
@@ -1377,13 +1498,84 @@ export default function App() {
                                       ? 'waiting'
                                       : 'done';
                                 return (
-                                  <span
-                                    title={`Living Spec ${budget.specChars} 字符 · 群聊 ${budget.historyChars} 字符（超出阈值时 ContextCompiler 会自动折叠旧消息）`}
-                                    className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-2 py-0.5 text-[11px] tabular-nums text-zinc-500 ring-1 ring-inset ring-black/[0.05]"
-                                  >
-                                    <StatusDot tone={tone} size="sm" />
-                                    <span>{pct}%</span>
-                                  </span>
+                                  <div className="relative">
+                                    <button
+                                      type="button"
+                                      onClick={() => setContextPopoverOpen((v) => !v)}
+                                      title="查看上下文窗口占用明细"
+                                      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-2.5 py-1 text-[11px] tabular-nums text-zinc-500 ring-1 ring-inset ring-black/[0.06] transition hover:text-ink active:scale-95"
+                                    >
+                                      <StatusDot tone={tone} size="sm" />
+                                      <span>{pct}%</span>
+                                    </button>
+
+                                    {contextPopoverOpen && (
+                                      <div className="glass-pop absolute bottom-full right-0 z-40 mb-2 w-[300px] animate-pop-in rounded-[20px] p-4">
+                                        <div className="flex items-center justify-between">
+                                          <span className="text-[14px] font-semibold text-ink">
+                                            上下文窗口
+                                          </span>
+                                          <span className="font-mono text-[13px] font-medium tabular-nums text-zinc-600">
+                                            {pct}%
+                                          </span>
+                                        </div>
+                                        <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-500">
+                                          展示当前需求群的上下文占用；超阈值时 ContextCompiler
+                                          会自动折叠早期消息，始终锚定 Living Spec。
+                                        </p>
+
+                                        {/* Segmented usage bar */}
+                                        <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-black/[0.06]">
+                                          <div
+                                            className="h-full bg-[#b8532a]"
+                                            style={{ width: `${Math.max(specPct, 2)}%` }}
+                                          />
+                                          <div
+                                            className="h-full bg-[#e6a488]"
+                                            style={{ width: `${histPct}%` }}
+                                          />
+                                        </div>
+
+                                        <div className="mt-3 space-y-1.5 text-[12px]">
+                                          <div className="flex items-center justify-between">
+                                            <span className="inline-flex items-center gap-2 text-zinc-700">
+                                              <span className="h-2 w-2 rounded-full bg-[#b8532a]" />
+                                              Living Spec 活文档
+                                            </span>
+                                            <span className="font-mono text-[11.5px] tabular-nums text-zinc-500">
+                                              {specPct}% ({budget.specChars} 字)
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center justify-between">
+                                            <span className="inline-flex items-center gap-2 text-zinc-700">
+                                              <span className="h-2 w-2 rounded-full bg-[#e6a488]" />
+                                              群聊对话历史
+                                            </span>
+                                            <span className="font-mono text-[11.5px] tabular-nums text-zinc-500">
+                                              {histPct}% ({budget.historyChars} 字)
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center justify-between">
+                                            <span className="inline-flex items-center gap-2 text-zinc-500">
+                                              <span className="h-2 w-2 rounded-full bg-zinc-300" />
+                                              已自动折叠消息
+                                            </span>
+                                            <span className="font-mono text-[11.5px] tabular-nums text-zinc-400">
+                                              {budget.droppedMessages} 条
+                                            </span>
+                                          </div>
+                                        </div>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => setContextPopoverOpen(false)}
+                                          className="btn-soft mt-3.5 w-full rounded-xl py-2 text-[12px] font-medium"
+                                        >
+                                          知道了
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
                                 );
                               })()}
                               {(activeReq.status === 'running' ||
