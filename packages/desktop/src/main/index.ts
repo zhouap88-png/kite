@@ -334,6 +334,43 @@ function createWindow(): void {
   }
 }
 
+async function syncLocalModelToHubIfNeeded(): Promise<void> {
+  if (!hubClient.isActive()) return;
+  try {
+    const orch = await initOrchestrator();
+    const local = orch.getSettings();
+    const hasLocalRealModel =
+      (local.provider !== 'demo' && Boolean(local.apiKey)) ||
+      Boolean(
+        local.modelProfiles?.some(
+          (p) => p.id === local.activeModelProfileId && p.provider !== 'demo' && p.apiKey
+        )
+      );
+    if (!hasLocalRealModel) return;
+    const hubSettings = await hubClient.request<AppSettings>('GET', '/api/settings');
+    const hubHasRealModel =
+      (hubSettings.provider !== 'demo' && Boolean(hubSettings.apiKey)) ||
+      Boolean(
+        hubSettings.modelProfiles?.some(
+          (p) => p.id === hubSettings.activeModelProfileId && p.provider !== 'demo' && p.apiKey
+        )
+      );
+    if (!hubHasRealModel) {
+      await hubClient.request('PATCH', '/api/settings', {
+        provider: local.provider,
+        apiKey: local.apiKey,
+        baseUrl: local.baseUrl,
+        defaultModel: local.defaultModel,
+        modelProfiles: local.modelProfiles,
+        activeModelProfileId: local.activeModelProfileId,
+        permissionMode: local.permissionMode,
+      });
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
 function registerIpcHandlers(): void {
   ipcMain.handle('relay:getSettings', async () => {
     const orch = await initOrchestrator();
@@ -342,7 +379,21 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('relay:saveSettings', async (_e, patch: Partial<AppSettings>) => {
     const orch = await initOrchestrator();
-    return orch.saveSettings(patch);
+    const saved = orch.saveSettings(patch);
+    if (hubClient.isActive()) {
+      void hubClient
+        .request('PATCH', '/api/settings', {
+          provider: saved.provider,
+          apiKey: saved.apiKey,
+          baseUrl: saved.baseUrl,
+          defaultModel: saved.defaultModel,
+          modelProfiles: saved.modelProfiles,
+          activeModelProfileId: saved.activeModelProfileId,
+          permissionMode: saved.permissionMode,
+        })
+        .catch(() => {});
+    }
+    return saved;
   });
 
   ipcMain.handle('relay:listWorkspaces', async () => {
@@ -832,9 +883,9 @@ function registerIpcHandlers(): void {
   // ── Skills & MCP Workspace Management IPCs ──
   const resolveWorkspaceRepo = async (workspaceId: string): Promise<string> => {
     const orch = await initOrchestrator();
-    const ws = orch.listWorkspaces().find((w) => w.id === workspaceId);
-    if (!ws) throw new Error(`Workspace not found: ${workspaceId}`);
-    return ws.repoPath;
+    const all = orch.listWorkspaces();
+    const ws = all.find((w) => w.id === workspaceId) ?? all[0];
+    return ws?.repoPath ?? process.cwd();
   };
 
   ipcMain.handle('relay:listWorkspaceSkills', async (_e, workspaceId: string) => {
@@ -1023,12 +1074,19 @@ function registerIpcHandlers(): void {
         roleTitle?: string;
         password: string;
       }
-    ) => hubClient.register(input)
+    ) => {
+      const status = await hubClient.register(input);
+      void syncLocalModelToHubIfNeeded();
+      return status;
+    }
   );
   ipcMain.handle(
     'relay:hubLogin',
-    async (_e, input: { serverUrl: string; email: string; password: string }) =>
-      hubClient.login(input)
+    async (_e, input: { serverUrl: string; email: string; password: string }) => {
+      const status = await hubClient.login(input);
+      void syncLocalModelToHubIfNeeded();
+      return status;
+    }
   );
   ipcMain.handle(
     'relay:hubUpdateTwin',
@@ -1053,6 +1111,7 @@ app.setName('Kite');
 app.whenReady().then(async () => {
   await initOrchestrator();
   await hubClient.restoreFromDisk();
+  void syncLocalModelToHubIfNeeded();
   registerIpcHandlers();
   createWindow();
 
