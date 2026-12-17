@@ -315,3 +315,127 @@
   6. 记录已知限制：每次 `run()` 冷启动连接/关闭 MCP，未做跨 run 连接池复用。
 - **测试**：`mcp-client.test.ts` 扩至 10 例（新增默认角色权限、挂起超时 + 子进程清理、无授权不连接、`.mcp.json` 不执行、0 工具关闭），新增 `mcp-notice.test.ts`（1）；
 - **验证**：`pnpm test`（core 123/123 + server 11/11）、`pnpm typecheck`、`pnpm build` 全绿。
+
+---
+
+## W-Round 1 · [W-01] `[体验修复]` + 调研飞轮 R-W01：命令策略补齐「丢弃未提交工作」类 git 操作（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **分支隔离**：开工时发现主工作树已被另一 Agent 占用（`iter/agent-kite-20261216`，22:53 创建并 checkout），按任务书改用 `git worktree add /Users/gavin/Documents/Fosun-AI/kite-iter-wb -b iter/autonomous-workbuddy main` 独立目录作业；条目编号用 `W-` / `R-W`，避开 `B-` / `Q-` / `K-`。
+- **基线**：worktree 内 `pnpm build` → `pnpm test`（core 84/84 + server 10/10）、`pnpm typecheck` 全绿。
+- **调研飞轮**：R-W01（Claude Code 官方把 `reset --hard` / `checkout -- .` / `restore .` / `clean -fd` / `stash drop` / `stash clear` 归为同一「丢弃未提交改动」类；工作区沙箱对这一类结构性无效；auto-mode 分类器漏报率 17%；`branch -D` 会连带删除分支 reflog；stash 全仓库共享）。沉淀至 `docs/RESEARCH.md`，拆出 `W-01` 与 `W-06`。
+- **问题证据**：探针 `/tmp/wb-probe/p1.mjs` 实测 6 条丢弃类命令判 `caution` 放行，`git branch -D feature-x` 判 **`safe`**；`/tmp/wb-git` 实测可在 worktree 内 `Deleted branch req/other-work`（删掉另一个需求的分支）。产品自身 `rollbackWorktree()` 用的就是 `git checkout -- .` + `git clean -fd`，策略只拦了后一半。
+- **TDD**：先在 `sandbox-safety.test.ts` 新增 3 组用例（16 条必拦 + 8 条必须保持放行 + safe 分级），首跑 **16 条按预期失败**、2 条「保持放行」用例已通过（证明不会误伤）；再改 `tool-policy.ts`。
+- **实现**：`git` 分支新增 `checkout` / `restore` / `switch` / `stash` / `branch` 判定，新增 `hasLongFlag()` 与 `WHOLE_TREE_PATHSPECS`（`.` `:` `:/` `*` `./*` `./` `:(top)`）。粒度按行业共识：只拦整树丢弃；单文件/子目录回滚、`git restore --staged .`（只动 index）、`git branch -d`（git 拒绝删未合并分支）、`git stash list/pop/apply`、`git checkout -b`、普通 `git checkout <branch>` 全部保持放行。刻意不照搬 Claude Code 的逐条 Bash 前缀规则——Kite 的 `evaluateSegment` 已覆盖 `git -C` 前缀、包装器剥离与 `sh -c` 递归。
+- **改动文件**：`packages/core/src/runtime/tool-policy.ts`（+38）、`packages/core/src/__tests__/sandbox-safety.test.ts`（+49）、`docs/RESEARCH.md`、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **102/102** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 7 条全部转为 `dangerous`。未改动任何既有测试。
+- **未做**：`git worktree remove --force` 跨需求破坏（`W-06`）与外部 CLI 暂停失效（`W-05`）已附证据登记，留作后续轮次以控制单轮改动面。
+
+## W-Round 2 · [W-02] `[体验修复]` 上下文预算口径与实际送入模型的上下文不符（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **问题证据**：探针 `/tmp/wb-probe/p5.mjs` 双向复现。**多算**：100 条 × 500 字符会话，旧口径 `historyChars=50000 / usageRatio=1`（界面胶囊显示 100%），而 `ContextCompiler` 实际只送 newest 24 条、对话封顶 14000 字符（真实 12000）。**漏算**：8 技能 × 3000 + 账本 4000 = 28203 字符的每次必注入内容在 `totalChars` 中零计入，空会话也报 `healthy`。
+- **先核实再动手**：`droppedMessages > 0 → compact_recommended` 虽会让 25 条极短消息的会话报红，但 `runtime.test.ts` 的 B-09 既有断言依赖该语义，属既有设计而非缺陷，**未改动**；本轮只修测量口径。
+- **TDD**：先在 `routing-rules.test.ts` 新增 4 个用例（不统计永不发送的历史 / 单条超长消息封顶 / 固定注入段落计入 / 保留折叠信号），首跑 2 条按预期失败（`expected 50000 to be <= 14000`、`expected undefined to be 28000`）。
+- **实现**：`estimateContextBudget` 镜像 `ContextCompiler`（newest `maxRecentMessages` 条、每条 2000 字符、对话总量封顶 `maxDialogueChars`），新增可选 `pinnedChars` / `maxRecentMessages` 形参；`context-compiler.ts` 抽出 `collectPinnedSections()` 供 `buildSystemPrompt` 与预算统计**共用**（消除口径漂移风险），新增导出 `measurePinnedContextChars(ctx)`；`ContextBudgetEstimate` 增加 `pinnedChars` 字段。
+- **改动文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/types.ts`、`packages/core/src/__tests__/routing-rules.test.ts`、`packages/desktop/src/renderer/src/App.tsx`（胶囊 tooltip 如实标注未计入项）、`docs/FEATURE_MAP.md`（对外接口变更，M-02 / M-04）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **106/106** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 100 条会话由 100% → 60%，空会话 + 满技能库由 `healthy` → `compact_recommended`。
+- **未做**：渲染层拿不到技能库/账本/MCP 体积（Node 侧 fs），`pinnedChars` 在界面恒为 0，已在 tooltip 如实标注并登记为 `W-07`（需扩 IPC 契约，单独一轮）。
+
+## W-Round 3 · [W-03] `[体验修复]` 经验账本静默截断与跨需求召回失效（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **问题证据**：探针 `/tmp/wb-probe/p2.mjs` 复现 12 条经验 / 4181 字符时，`loadProjectMemory` 的 `slice(-4000)` 只留 11 条，`LESSON-01` 对提示词注入与 `recallRelatedHistory` **同时不可见**（后者复用同一个被截断的返回值扫描 `## ` 标题），且注入文本首行是行中间残片 `xxxx...`。
+- **TDD**：新建 `packages/core/src/__tests__/memory-ledger.test.ts`（小账本不变 / 不注入行中残片 / 明确告知省略 / 全量 header 扫描 / 最旧经验可召回 / 通用词下最新优先），首跑 4 条按预期失败（`expected 'xxxx…' not to match /^x+$/`、`listProjectMemoryHeaders is not a function`、`expected false to be true`）。
+- **实现**：`loadProjectMemory` 截断对齐到条目边界（`\n## `，无边界则退到行首）并前置「共 N 字符，已省略较早的 M 字符」说明；新增导出 `listProjectMemoryHeaders(repoRoot)` 从完整文件读全部标题，`recallRelatedHistory` 改用它。
+- **自查发现并修掉的自身回归**：改为全量扫描后，若仍按文件顺序取前 5，长账本会被**旧条目挤占**，最新的相关经验反而召不回来（探针 `p6.mjs` 暴露）。已改为最新优先遍历并补单测锁定。
+- **改动文件**：`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/orchestrator.ts`、`packages/core/src/__tests__/memory-ledger.test.ts`（新增）、`docs/FEATURE_MAP.md`（M-04 新增导出）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **112/112** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；探针复跑 header 扫描 12/12（注入窗口仍 11 条），单测验证最旧经验可被召回、通用词场景最新条目优先。
+- **未做**：召回仍无相关性排序（命中 token 数不参与排序），精确匹配可能被通用词条目挤出，已登记为 `W-08`。
+
+## W-Round 4 · [W-05] `[体验修复]` + 调研飞轮 R-W02：暂停外部 CLI 运行真正停止进程树（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **调研飞轮**（每 3 轮触发）：R-W02（Node 官方：`child.kill()` 只作用于直接子进程、信号不保证终止、`spawn` 的 `signal` 选项；进程组方案 `detached` + `process.kill(-pid)`）。本机探针 `p7.mjs` 额外确认 `spawn({signal})` 对**已 aborted** 的信号依然生效，`p8.mjs` 确认 `child.kill()` 会留下存活的孙进程而进程组信号不会。
+- **问题证据**：① `AbortSignal` 对已 aborted 状态新增的监听器不会触发，而 `executeBatonRun` 在注册 controller 后还要 `await captureCheckpoint`，此窗口内点暂停即落入不可中断状态；② 绑定外部 CLI 的角色会派生 shell 工具 / 子智能体，`child.kill('SIGTERM')` 只杀 CLI 本体，**工具子进程继续在 worktree 里写文件**，「暂停」在事实层面失效。
+- **TDD**：新建 `packages/core/src/__tests__/external-cli-abort.test.ts`，用假 `claude`（`PATH` 注入）跑两个真实进程场景；首跑两条均失败于 `run did not stop within 8000ms`（不是超时噪声，是「运行压根没停」）。
+- **实现**：`spawn` 传 `{ signal }` + `detached: true`；新增 `killGroup()` 用 `process.kill(-pid, sig)` 杀整棵进程树；SIGTERM 后 3 秒升级 SIGKILL（`unref` 定时器，不占事件循环）；`AbortError` 不再被当成运行失败；中断后停止转发输出但**仍等进程树真正退出**——`interruptAllRunsAndWait()` 依赖该保证才能安全关库。
+- **改动文件**：`packages/core/src/runtime/external-cli-runtime.ts`（+32/-4）、`packages/core/src/__tests__/external-cli-abort.test.ts`（新增）、`docs/RESEARCH.md`、`BACKLOG.md`、`LOG.md`。对外接口未变，`docs/FEATURE_MAP.md` 按规则无需更新。
+- **验证**：`pnpm test`（core **114/114** + server 10/10）、`pnpm typecheck`、`pnpm build` 全绿；两条新用例修复后 832ms 通过，并断言孙进程已死。
+- **已知代价（如实记录）**：`detached: true` 下若 Kite 异常崩溃且未走 abort 路径，CLI 进程组会存活到自然结束。取舍理由与影响已写入 R-W02。
+
+## W-Round 5 · [W-04] `[体验修复]` Sync Server 畸形 percent-encoding 返回 500（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **问题证据**：探针 `/tmp/wb-probe/p3.mjs` 实测 `GET /api/requirements/%`、`/%E0%A4%A`、`/REQ-1%zz` 全部 `500 {"error":"URI malformed"}`——`requireRequirement` 的 `decodeURIComponent` 抛 `URIError`，被兜底 catch 当成服务端故障，并把 Node 内部错误文案直接回给客户端。
+- **TDD**：新增 `packages/server/test/encoding.test.mjs`（4 种畸形转义 × detail/messages/spec 三条路由，外加「合法但未知仍为 404」的反向断言），登记进 `packages/server/package.json` 的 `test` 脚本；首跑 `expected 400 / actual 500`。
+- **实现**：`requireRequirement` 用 try/catch 包住 `decodeURIComponent`，返回 `400 Malformed percent-encoding in requirement id`，不外泄内部文案。三条路由共用该函数，一处修复全覆盖。
+- **改动文件**：`packages/server/src/index.ts`（+8/-1）、`packages/server/package.json`（test 脚本登记新文件）、`packages/server/test/encoding.test.mjs`（新增）、`BACKLOG.md`、`LOG.md`。HTTP 路由契约未变，`docs/FEATURE_MAP.md` 按规则无需更新。
+- **验证**：`pnpm test`（core 114/114 + server **11/11**）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## W-Round 6 · [W-10] `[体验修复]` + 调研飞轮 R-W03：SSE 扇出背压与慢客户端丢弃（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **调研飞轮**：R-W03（`res.write()` 返回 false 即背压信号、忽略会 OOM；openclaw `#127368` 同类真实缺陷报告及其「关闭落后连接 + EventSource 重连拉有界快照」的修复建议；`await drain` 路线要求上游可暂停）。
+- **先证伪再动手**：原本怀疑「SSE 客户端断开后继续运行会崩溃」与「close() 时写已结束的响应会抛错」，两个假设经探针 `p9.mjs` / `p10.mjs` 实测**均不成立**（`req.on('close')` 已清理断连客户端），因此没有据此改动。真正的缺陷是背压。
+- **问题证据**：扇出在 `orchestrator.onEvent()` 同步监听器里完全忽略 `client.write()` 返回值。探针 `p12.mjs` 把**服务端放进独立进程**（第一版把客户端缓冲算进了服务端，已修正）实测：20k token delta + 一个从不读取的订阅者 → 服务端 RSS **108.5 → 207.7 MB（+99 MB）**；`p13.mjs` 无订阅者基线 +58.5 MB，即 SSE 扇出贡献约 +40 MB。
+- **TDD**：新增 `packages/server/test/sse-backpressure.test.mjs`（注入 20k delta 的假 runtime；一个从不读取的订阅者 + 一个正常读取的订阅者），登记进 `test` 脚本；首跑 `expected true / actual false`（服务端从不放弃慢客户端）。
+- **实现**：新增 `MAX_CLIENT_BUFFER_BYTES = 4MB`，按单连接 `writableLength` 判定——超限先跳过 `text_delta`（高频非持久状态，完整文本仍由 `message_created` 送达），仍跟不上则关闭连接（可经 REST 重新同步）；顺带清理 `writableEnded`/`destroyed` 连接。**刻意不采用 `await drain`**：扇出是同步监听器，等 drain 会把背压反向传导到 Agent 运行主循环，让一个卡住的订阅者拖慢真实运行。
+- **改动文件**：`packages/server/src/index.ts`（+17）、`packages/server/package.json`（登记新测试）、`packages/server/test/sse-backpressure.test.mjs`（新增）、`docs/RESEARCH.md`、`docs/FEATURE_MAP.md`（M-09 记录 SSE 投递语义变更）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core 114/114 + server **12/12**）、`pnpm typecheck`、`pnpm build` 全绿；断言「跟得上的订阅者仍能收到 text_delta」，证明能力未被移除。
+- **如实记录**：修复后同场景 SSE 归因增长由约 +40 MB 降至约 +17 MB，残余为内核 socket 缓冲（`writableLength` 观测不到），不宣称内存完全有界；基线 +58.5 MB 的主要来源（`accumulatedText` 无上限累积）已登记为 `W-09`。
+
+## W-Round 7 · [W-06] `[体验修复]` 拦截 `git worktree remove --force` 跨需求破坏（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **选题依据**：W-01 轮刻意留下的同危害类条目（worktree 是每需求共享的仓库级资源，Agent 可删掉别的需求正在进行的工作）。
+- **问题证据**：探针 `p1.mjs` 实测 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行——`tool-policy.ts` 的 `git` 分支只覆盖 push / clean / reset / checkout / restore / switch / stash / branch，没有 `worktree`。
+- **TDD**：先加 2 个用例（3 条必拦 + 4 条必须保持放行），首跑 `expected 'caution' to be 'dangerous'`。**自查修正**：初版断言 `git worktree list` 应为 `safe`，这是本轮不该做的「扩大 safe 白名单」，已改为只断言 `allowed`，把口径收回到「拦截破坏性操作」这一件事。
+- **实现**：`git worktree remove` 仅在带 `-f` / `--force` 时判 `dangerous`；普通 `remove`（git 会拒绝删除脏工作区）、`prune`、`add` 保持放行。
+- **改动文件**：`packages/core/src/runtime/tool-policy.ts`（+5）、`packages/core/src/__tests__/sandbox-safety.test.ts`（+24）、`BACKLOG.md`、`LOG.md`。对外接口未变，`docs/FEATURE_MAP.md` 按规则无需更新。
+- **验证**：`pnpm test`（core **116/116** + server 12/12）、`pnpm typecheck`、`pnpm build` 全绿。
+
+## W-Round 8 · [W-09] `[体验修复]` 单次运行落库的群消息体积设上限（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **选题依据**：W-Round 6 的「无订阅者基线仍 +58.5 MB」把根因指向 `executeBatonRun` 的无上限字符串累加，已登记为 `W-09`。
+- **问题证据**：探针 `p14.mjs`（向真实 `executeBatonRun` 注入假 runtime，20k × 180 字节 delta）实测落库 `text` 消息 `chars=3600000 / syncToIm=true`，单条群消息 3.6 MB；渲染侧 `MessageCards.tsx` 把 `content` 原样放进 `whitespace-pre-wrap` 容器，无上限。
+- **刻意拒绝的方案（附实测）**：BACKLOG 原写「或按段落拆成多条消息」。探针 `p15.mjs` 证明拆分更糟：同一份文本单条时 `historyChars=3400 / ratio=0.170`，拆成 20 条后 `historyChars=14000 / ratio=0.700`，且 `ContextCompiler` 的 `.slice(-24)` 窗口只剩 4 个槽位给历史（10 条历史被挤掉 6 条）。拆分会把一次运行的输出吃满整个对话预算并驱逐真实对话，故只保留「单条 + 截断注明」方案。
+- **TDD**：新增 `packages/core/src/__tests__/run-text-buffer.test.ts`（7 个纯函数用例 + 1 个走真实 `executeBatonRun` 的集成用例），首跑因 `../runtime/run-text-buffer.js` 不存在而失败。
+- **实现**：新增 `packages/core/src/runtime/run-text-buffer.ts` —— `createBoundedRunText(maxChars = MAX_PERSISTED_RUN_TEXT_CHARS = 20000)`，内存中只保留开头 `ceil(max/2)` 与结尾 `floor(max/2)` 字符（运行期内存同样有界），溢出计入 `elidedChars`；`toString()` 未溢出时原样返回，溢出时插入一行「共输出 N 字符，已省略中间 M 字符，仅保留开头与结尾」。`orchestrator.ts` 由 `accumulatedText += chunk.text` 改为 `runText.append(chunk.text)`，落库用 `runText.toString().trim()`。**SSE `text_delta` 仍按原始分片全量广播**，实时流与落库体积解耦。`maxChars < 200` 或非有限数抛 `RangeError`。
+- **改动文件**：`packages/core/src/runtime/run-text-buffer.ts`（新增 79 行）、`packages/core/src/orchestrator.ts`（+5/-4）、`packages/core/src/__tests__/run-text-buffer.test.ts`（新增）、`docs/FEATURE_MAP.md`（M-03 记录运行输出落库语义）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **124/124** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；探针 `p14.mjs` 复跑：单条落库消息 `3600000 → 20053` 字符，进程 `heapUsed` 22.5 → 16.6 MB。
+- **本轮新登记**：`W-11` —— 探针 `p16.mjs` 实测 `read_file` 显式传 `startLine/endLine` 时单次返回 29 MB，该 `chunk.result` 被原样写进一条 `tool_trace` 的 `payload_json` 并作为单个 SSE 事件广播。留待后续轮次。
+- **调研飞轮排期说明**：外部调研已在 W-Round 1 / 4 / 6 完成（R-W01 / R-W02 / R-W03），本轮不触发；下一次排在 W-Round 9，把 6 → 9 → 12 的三节奏接回来。
+
+## W-Round 9 · [W-11] `[体验修复]` + 调研飞轮 R-W04：`read_file` 返回体积设三重上限（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **调研飞轮 R-W04**（`docs/RESEARCH.md`）：Claude Code 官方 tools-reference 的输出上限（成功 inline ~30,000 字符 / 失败 ~10,000 且为 head-and-tail 摘录 / 超 5 GB 直接 kill；`BASH_MAX_OUTPUT_LENGTH` 只调回读窗口、`bashOutputMaxChars` 才调 inline）、第三方插件 tokenbrake 的「前 40 行 + 后 40 行 + 中间 20 行含 error/warning」与「Read 无 offset/limit 且 > 60 KB 时改写为 `limit: 300`」、agent-blueprint 把「存储」与「给模型看」分成两层并用 `max_tool_result_chars` 做 head+tail+omitted marker、LangGraph 官方的 trim / delete / summarize 三分法。
+- **选题依据**：W-Round 8 顺带发现的 `read_file` 显式行区间无上限（探针 `p16.mjs` 单次 28.1 MB）。R-W04 确认这同时打穿「模型上下文（每轮重发）/ DB 行 / 单个 SSE 事件」三层，且 Kite 的 `tool_trace` 不进模型历史——因此修复点选在**工具返回值本身**而不是落库侧。
+- **TDD**：新增 `packages/core/src/__tests__/read-file-bounds.test.ts`（7 用例），首跑 6/6 失败（`truncated` 为 `undefined`、单行返回 1,000,000 字符）。
+- **实现**：`read_file` 三重上限并导出常量 —— `MAX_READ_FILE_LINES = 2000`（对齐 Claude Code Read）、`MAX_READ_FILE_LINE_CHARS = 2000`（超长单行截断并标注）、`MAX_READ_FILE_CHARS = 100000`（总预算）。返回体新增 `startLine / endLine / truncated / nextStartLine / note?`，超限给出可续读行号让模型分页。
+- **自查修正（两处）**：① 首版把总预算设成 20,000，探针复跑发现**默认 300 行调用被字符预算咬掉**（`20889 → 20259`），等于悄悄改变了默认路径；放宽到 100,000 后默认调用恢复 `chars=20889` 不变，并补了一条「整读 2000 行源码不被截断」的回归用例。② 测试初版断言 `endLine: 20` 返回 10 行，实测 11 行——`endLine` 历史上就是「不含」的切片语义，本轮只限制可达范围、不重新定义参数，已把断言改为 11 并在测试里写明原因。
+- **刻意不做**：不做 LLM 摘要（agent-blueprint 明确 not implemented；LangGraph 官方也指出摘要会多一次模型调用且可能丢事实，而 Kite 的工具结果是给人看的证据）；不引入「存文件 + 返回路径」（会改变 `tool_trace` 的取证语义与清理责任，属跨模块改动）；不采用 `keep_recent_tool_results` 的 sha256 stub（Kite 的 `tool_trace` 不进模型上下文，做「给模型看的压缩」无收益）。
+- **改动文件**：`packages/core/src/runtime/tools.ts`（+40/-6）、`packages/core/src/__tests__/read-file-bounds.test.ts`（新增）、`docs/RESEARCH.md`（R-W04）、`docs/FEATURE_MAP.md`（M-06 记录工具返回体积契约与已知缺口）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **131/131** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；探针 `p16.mjs` 复跑：显式大区间 `29088889 → 101413` 字符（约 287 倍）。
+- **本轮新登记**：`W-12` —— 探针 `p17.mjs`（假 runtime yield 28 MB `tool_result`）实测仍可落库 `payload_json=28.0 MB`、`heapUsed` 94.3 MB，即 orchestrator 侧没有通用兜底、体积上限只靠逐个工具自律。
+
+## W-Round 10 · [W-12] `[体验修复]` `tool_result` 落库与广播的通用体积兜底（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **选题依据**：W-Round 9 修的是 `read_file` 一个工具，但 `p17.mjs` 证明 orchestrator 侧对任何 `chunk.result` 都不设防——上限只靠逐个工具自律，新增工具或第三方 runtime 即可绕过。
+- **TDD**：新增 `packages/core/src/__tests__/tool-result-bound.test.ts`（4 个纯函数用例 + 1 个走真实 `executeBatonRun` 的集成用例），首跑因 `../runtime/tool-result-bound.js` 不存在而失败。
+- **实现**：新增 `packages/core/src/runtime/tool-result-bound.ts` —— `boundToolResult(result, maxChars = MAX_TOOL_RESULT_CHARS = 200000)`。先 `JSON.stringify` 测长（上限刻意高于最大的合法工具输出 `read_file` 的 10 万字符）；超限替换为 `{ __truncated, originalChars, note, preview }`，`preview` 保留序列化文本的开头与结尾并注明省略字数。三条刻意约束：① **stub 序列化后不比原文小则原样返回**（标记比被标记的东西还大毫无意义）；② **不可序列化的结果（循环引用）不再抛出**，改为 `__unserializable` stub——旧实现里这类结果会让 `createMessage` 抛错并把整场运行判为失败；③ tool-call / tool-result 配对不变，只改内容。`executeBatonRun` 对 **SSE 事件与 `tool_trace` 落库**同时使用该有界值。
+- **改动文件**：`packages/core/src/runtime/tool-result-bound.ts`（新增 45 行）、`packages/core/src/orchestrator.ts`（+5/-2）、`packages/core/src/__tests__/tool-result-bound.test.ts`（新增）、`docs/FEATURE_MAP.md`（M-03 记录工具结果落库语义、M-06 已知缺口改写）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **136/136** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿；探针 `p17.mjs` 复跑：`payload_json` **28.0 MB → 0.2 MB**；`p16.mjs` 复跑确认 W-11 未回归（默认调用仍 `chars=20889`、显式大区间仍 `101413`）。
+- **如实记录**：`heapUsed` 仅由 94.3 MB 降到 69.1 MB —— 兜底只能约束落库与广播，运行时自己已构造出的 28 MB 字符串仍在堆里，**不宣称运行期内存有界**。
+
+## W-Round 11 · [W-08] `[体验修复]` 经验召回按命中数排序（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **选题依据**：W-Round 3 修好「旧经验被静默截断」后留下的同源缺陷——召回窗口里看到的都是经验，但**看到哪几条**仍由「是否命中任一 token」决定，命中数不参与排序。
+- **TDD**：在 `memory-ledger.test.ts` 新增 `W-08 experience recall ranks by relevance` 三条用例，首跑 `expected '项目经验账本：[2026-12-16] LESSON-12 经验标题 (by probe)' to contain 'LESSON-01'`（精确匹配的最旧条目被 5 条上限挤出）。另两条守护用例首跑即通过，用于锁定「并列仍取最新」与「无 token 仍全量返回」不被排序改坏。
+- **实现**：抽出 `scoreHay(hay)` 统计命中 token 数。经验账本标题改为「命中数降序 → 并列取最新 → 截到 `5 - hits.length` 条」；历史需求扫描同样改为按命中数排序后取前 3（原先按 DB 顺序撞满 3 条就 `break`，属同一缺陷）。**两处口径差异刻意保留**：账本在无任何 token 时仍返回全部，历史需求在无 token 时仍不返回（原 `tokens.some` 对空数组为 `false`）——本轮只加排序，不改既有筛选语义。
+- **改动文件**：`packages/core/src/orchestrator.ts`（+17/-14）、`packages/core/src/__tests__/memory-ledger.test.ts`（+68）、`BACKLOG.md`、`LOG.md`。对外接口与返回格式未变，`docs/FEATURE_MAP.md` 按规则无需更新。
+- **验证**：`pnpm test`（core **139/139** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿。
+
+## W-Round 12 · [W-07] `[体验修复]` + 调研飞轮 R-W05：桌面端胶囊计入固定注入段落（协作分支 `iter/autonomous-workbuddy`，2026-12-16）
+
+- **调研飞轮 R-W05**（`docs/RESEARCH.md`）：Claude Code `/context` 按类别拆解（system prompt / system tools 含 deferred / MCP tools / custom agents / skills / memory files / messages / free space / autocompact buffer），官方定位是「先确认固定注入到底有没有加载」；真实输出显示空会话就有 `Skills 9.7k (1.0%)`，即「装了的技能在第一条消息之前就占掉约 1 万 token」；结构性观察是**固定开销静态、只有 Messages 在长**。同一来源还提到「the file-read tool stops at 25,000 tokens per read」——按 4 字符/token 约 10 万字符，与 W-11 独立选定的 `MAX_READ_FILE_CHARS = 100000` 同量级（**事后印证**，定值时未参考该文档）。
+- **选题依据**：BACKLOG 中最后一条可执行项。根因是渲染进程没有 fs 权限、读不到 `.kite/*`，所以只能在 Node 侧编译时测量。
+- **TDD**：新增 `packages/core/src/__tests__/context-budget.test.ts`（2 用例），首跑 `orch.getLastContextBudget is not a function`。
+- **实现**：① `orchestrator.ts` 新增 `lastContextBudgets` Map，在 `compileRunContext` 后写入 `ctx.budget`，暴露 `getLastContextBudget(requirementId)`——**内存态、不持久化**，重启后回到「未运行过」的诚实状态；② `main/index.ts` 新增 `relay:getContextBudget`；③ `preload/index.ts` 的 `RelayDesktopApi` 增加 `getContextBudget` 并导入 `ContextBudgetEstimate`；④ `App.tsx` 新增 `pinnedChars` / `pinnedKnown`，在切换需求与 `run_started` 时拉取（预算在运行开始时编译），胶囊改为 `estimateContextBudget(specs[0], messages, undefined, undefined, pinnedChars)`。
+- **如实呈现**：tooltip 分两种状态——运行过写「固定注入段落（技能库 / 经验账本 / MCP 清单）N 字符，取自最近一次 Agent 运行」；未运行过写「该需求尚未运行过……暂按 0 计」，不显示看似健康的百分比。
+- **刻意不做**：不做 `/context` 式的按类别 / per-item 拆分（需 per-item 明细与独立入口，超出本轮切口）；不做 deferred tools（Kite 的 MCP 只注入服务清单、不含工具描述，本就没有这块开销）。
+- **改动文件**：`packages/core/src/orchestrator.ts`（+12）、`packages/core/src/__tests__/context-budget.test.ts`（新增）、`packages/desktop/src/main/index.ts`（+5）、`packages/desktop/src/preload/index.ts`（+3）、`packages/desktop/src/renderer/src/App.tsx`（+30/-6）、`docs/RESEARCH.md`（R-W05）、`docs/FEATURE_MAP.md`（M-03 / M-10 / M-11）、`BACKLOG.md`、`LOG.md`。
+- **验证**：`pnpm test`（core **141/141** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿。

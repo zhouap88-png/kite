@@ -20,7 +20,9 @@ import {
   STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
-import { appendProjectMemory, loadProjectMemory } from './runtime/skills-memory.js';
+import { appendProjectMemory, listProjectMemoryHeaders } from './runtime/skills-memory.js';
+import { createBoundedRunText } from './runtime/run-text-buffer.js';
+import { boundToolResult } from './runtime/tool-result-bound.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
 import type {
   AcItem,
@@ -32,6 +34,7 @@ import type {
   AgentRuntime,
   AppSettings,
   ClarificationCardPayload,
+  ContextBudgetEstimate,
   ClarificationQuestion,
   DefectSource,
   DerivedWorkflowState,
@@ -81,6 +84,9 @@ export class RelayOrchestrator {
   private activeControllers = new Map<string, AbortController>();
   private inflightRuns = new Set<Promise<AgentRun | null>>();
   private humanPresenceOverrides = new Map<string, ActorPresence>();
+  // Per-requirement budget of the most recent compiled run. The renderer cannot read `.kite/*`
+  // itself, so this is how the context capsule learns the size of the pinned sections.
+  private lastContextBudgets = new Map<string, ContextBudgetEstimate>();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -661,6 +667,14 @@ export class RelayOrchestrator {
     return req;
   }
 
+  /**
+   * Budget of the most recent compiled run for a requirement, or `null` when it has not run yet.
+   * In-memory only: it is live telemetry, not a record worth persisting.
+   */
+  getLastContextBudget(requirementId: string): ContextBudgetEstimate | null {
+    return this.lastContextBudgets.get(requirementId) ?? null;
+  }
+
   recallRelatedHistory(
     workspace: Workspace,
     currentReqId: string,
@@ -682,32 +696,32 @@ export class RelayOrchestrator {
     }
     const tokens = Array.from(tokenSet);
     const hits: string[] = [];
+    // Relevance, not just "does it match at all": an entry that hits more query tokens is a
+    // better recall than one that only shares a generic word. Ties keep the scan order.
+    const scoreHay = (hay: string) =>
+      tokens.reduce((n, t) => (hay.includes(t) ? n + 1 : n), 0);
 
     // 1. Scan past workspace requirements
     const pastReqs = this.db
       .listRequirements(workspace.id)
-      .filter((r) => r.id !== currentReqId);
-    for (const r of pastReqs) {
-      const hay = r.title.toLowerCase();
-      if (tokens.some((t) => hay.includes(t))) {
-        hits.push(`相似历史需求 ${r.id}「${r.title}」（当前阶段：${STAGE_LABELS[r.stage]}）`);
-      }
-      if (hits.length >= 3) break;
+      .filter((r) => r.id !== currentReqId)
+      .map((r) => ({ r, score: scoreHay(r.title.toLowerCase()) }))
+      .filter((e) => e.score > 0)
+      .sort((a, b) => b.score - a.score);
+    for (const { r } of pastReqs.slice(0, 3)) {
+      hits.push(`相似历史需求 ${r.id}「${r.title}」（当前阶段：${STAGE_LABELS[r.stage]}）`);
     }
 
-    // 2. Scan .kite/memory.md entries
-    const memory = loadProjectMemory(workspace.repoPath);
-    if (memory) {
-      const memHeaders = memory
-        .split('\n')
-        .filter((line) => line.startsWith('## '))
-        .map((line) => line.replace(/^##\s+/, '').trim());
-      for (const h of memHeaders) {
-        if (tokens.length === 0 || tokens.some((t) => h.toLowerCase().includes(t))) {
-          hits.push(`项目经验账本：${h}`);
-        }
-        if (hits.length >= 5) break;
-      }
+    // 2. Scan .kite/memory.md entries. Headers come from the whole file, not from the
+    // prompt-injection window, so an old lesson stays recallable after it stops fitting.
+    // Ranked by matched-token count, then newest first, so a precise match is never squeezed out
+    // by newer entries that only share generic keywords.
+    const memScored = listProjectMemoryHeaders(workspace.repoPath)
+      .map((h, idx) => ({ h, idx, score: scoreHay(h.toLowerCase()) }))
+      .filter((e) => tokens.length === 0 || e.score > 0)
+      .sort((a, b) => b.score - a.score || b.idx - a.idx);
+    for (const { h } of memScored.slice(0, Math.max(0, 5 - hits.length))) {
+      hits.push(`项目经验账本：${h}`);
     }
 
     return hits;
@@ -1342,6 +1356,8 @@ export class RelayOrchestrator {
       settings: this.db.getSettings(),
     });
 
+    if (ctx.budget) this.lastContextBudgets.set(requirementId, ctx.budget);
+
     let waitingHuman = false;
     let autoWakeNextBaton = false;
 
@@ -1575,14 +1591,14 @@ export class RelayOrchestrator {
       },
     };
 
-    let accumulatedText = '';
+    const runText = createBoundedRunText();
     let inputTokens = 0;
     let outputTokens = 0;
 
     try {
       for await (const chunk of runtime.run(ctx, callbacks, controller.signal)) {
         if (chunk.type === 'text_delta') {
-          accumulatedText += chunk.text;
+          runText.append(chunk.text);
           this.emit({
             type: 'text_delta',
             requirementId,
@@ -1601,6 +1617,9 @@ export class RelayOrchestrator {
             args: chunk.args,
           });
         } else if (chunk.type === 'tool_result') {
+          // Individual tools cap their own output; this is the generic guard so a new tool or a
+          // third-party runtime cannot write a multi-megabyte row or broadcast one huge event.
+          const boundedResult = boundToolResult(chunk.result);
           this.emit({
             type: 'tool_result',
             requirementId,
@@ -1608,14 +1627,14 @@ export class RelayOrchestrator {
             actorId: actor.id,
             callId: chunk.callId,
             toolName: chunk.toolName,
-            result: chunk.result,
+            result: boundedResult,
             isError: chunk.isError,
           });
           const tracePayload: ToolTracePayload = {
             callId: chunk.callId,
             toolName: chunk.toolName,
             args: {},
-            result: chunk.result,
+            result: boundedResult,
             isError: chunk.isError,
           };
           const traceMsg = this.db.createMessage({
@@ -1633,12 +1652,13 @@ export class RelayOrchestrator {
         }
       }
 
-      if (accumulatedText.trim()) {
+      const finalText = runText.toString().trim();
+      if (finalText) {
         const textMsg = this.db.createMessage({
           requirementId,
           actorId: actor.id,
           msgType: 'text',
-          content: accumulatedText.trim(),
+          content: finalText,
           syncToIm: true,
         });
         this.emit({ type: 'message_created', requirementId, message: textMsg });

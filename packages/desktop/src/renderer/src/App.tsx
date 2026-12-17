@@ -68,6 +68,10 @@ export default function App() {
   const [logs, setLogs] = useState<WorkflowLogEntry[]>([]);
   const [evidences, setEvidences] = useState<VerificationEvidence[]>([]);
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
+  // Size of the sections every run injects regardless of the dialogue budget (skills / memory /
+  // MCP). Only the Node side can read `.kite/*`, so it comes from the last compiled run.
+  const [pinnedChars, setPinnedChars] = useState(0);
+  const [pinnedKnown, setPinnedKnown] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
 
   const [streamingText, setStreamingText] = useState<{ actorId: string; text: string } | null>(null);
@@ -165,6 +169,12 @@ export default function App() {
     setCheckpoints(detail.checkpoints);
   };
 
+  const reloadContextBudget = async (reqId: string) => {
+    const budget = await window.relayApi.getContextBudget(reqId);
+    setPinnedChars(budget?.pinnedChars ?? 0);
+    setPinnedKnown(budget !== null);
+  };
+
   useEffect(() => {
     if (!activeReqId) {
       setSpecs([]);
@@ -174,10 +184,13 @@ export default function App() {
       setLogs([]);
       setEvidences([]);
       setCheckpoints([]);
+      setPinnedChars(0);
+      setPinnedKnown(false);
       return;
     }
     setStreamingText(null);
     void reloadDetail(activeReqId);
+    void reloadContextBudget(activeReqId);
   }, [activeReqId]);
 
   useEffect(() => {
@@ -206,6 +219,8 @@ export default function App() {
         setSpecs((prev) => [event.spec, ...prev.filter((s) => s.id !== event.spec.id)]);
       } else if (event.type === 'run_started' && event.run.requirementId === activeReqId) {
         setRuns((prev) => [event.run, ...prev]);
+        // The budget is compiled at run start, so this is when the pinned size can change.
+        void reloadContextBudget(activeReqId);
       } else if (event.type === 'run_finished' && event.run.requirementId === activeReqId) {
         setStreamingText(null);
         setRuns((prev) => prev.map((r) => (r.id === event.run.id ? event.run : r)));
@@ -761,7 +776,13 @@ export default function App() {
 
                           <div className="flex items-center gap-2 pb-0.5 pr-0.5">
                             {(() => {
-                              const budget = estimateContextBudget(specs[0] ?? null, messages);
+                              const budget = estimateContextBudget(
+                                specs[0] ?? null,
+                                messages,
+                                undefined,
+                                undefined,
+                                pinnedChars
+                              );
                               const pct = Math.round(budget.usageRatio * 100);
                               const dotClass =
                                 budget.level === 'compact_recommended'
@@ -769,9 +790,12 @@ export default function App() {
                                   : budget.level === 'caution'
                                     ? 'bg-amber-500'
                                     : 'bg-emerald-500';
+                              const pinnedNote = pinnedKnown
+                                ? `固定注入段落（技能库 / 经验账本 / MCP 清单）${budget.pinnedChars} 字符，取自最近一次 Agent 运行。`
+                                : '该需求尚未运行过，固定注入段落（技能库 / 经验账本 / MCP 清单）暂无数据，暂按 0 计。';
                               return (
                                 <span
-                                  title={`Living Spec ${budget.specChars} 字符 · 群聊 ${budget.historyChars} 字符（超出阈值时 ContextCompiler 会自动折叠旧消息）`}
+                                  title={`Living Spec ${budget.specChars} 字符 · 实际送入模型的群聊 ${budget.historyChars} 字符 · 预算 ${budget.maxBudgetChars} 字符（超出阈值时 ContextCompiler 会自动折叠旧消息）。${pinnedNote}`}
                                   className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[11px] text-zinc-400"
                                 >
                                   <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
