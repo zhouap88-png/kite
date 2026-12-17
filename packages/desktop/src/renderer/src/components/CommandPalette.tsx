@@ -86,7 +86,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') onClose();
+              // 输入法组合态按 ESC 是取消候选词，不视为关闭命令面板
+              if (e.key !== 'Escape' || e.nativeEvent.isComposing) return;
+              // 阻止冒泡到 window：避免命令面板与下层弹层（如设置弹窗）的 ESC 监听同时触发
+              e.stopPropagation();
+              onClose();
             }}
             placeholder="搜索需求、项目或输入操作命令..."
             className="flex-1 bg-transparent text-[14px] text-[#1D1D1F] outline-none placeholder:text-zinc-400"

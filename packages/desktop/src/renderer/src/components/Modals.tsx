@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
 import type {
   Actor,
@@ -863,6 +863,21 @@ export const SettingsModal: React.FC<{
   useEffect(() => {
     if (open) setForm(settings);
   }, [open, settings]);
+
+  // 按 ESC 关闭设置弹窗（仅弹窗打开时挂载全局监听；用 ref 保存 onClose 避免父级重渲染导致反复解绑）
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      // isComposing：中文/日文输入法组合态按 ESC 是取消候选词，不应关闭弹窗
+      // defaultPrevented：上层弹层（如 CommandPalette）已处理该 ESC，不再重复响应
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      onCloseRef.current();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open]);
 
   if (!open) return null;
 
