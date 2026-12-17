@@ -9,6 +9,8 @@ import type {
   DerivedWorkflowState,
   EvidenceKind,
   GitCheckpoint,
+  HubAuthInfo,
+  HubConnectionStatus,
   Message,
   Milestone,
   Project,
@@ -255,6 +257,23 @@ export interface RelayDesktopApi {
   }>;
   onEvent: (listener: (event: RuntimeEvent) => void) => () => void;
   onFocusRequirement: (listener: (requirementId: string) => void) => () => void;
+  getHubStatus: () => Promise<HubConnectionStatus>;
+  hubProbe: (serverUrl: string) => Promise<HubAuthInfo & { serverUrl: string }>;
+  hubRegister: (input: {
+    serverUrl: string;
+    inviteCode?: string;
+    email: string;
+    name: string;
+    roleTitle?: string;
+    password: string;
+  }) => Promise<HubConnectionStatus>;
+  hubLogin: (input: {
+    serverUrl: string;
+    email: string;
+    password: string;
+  }) => Promise<HubConnectionStatus>;
+  hubLogout: () => Promise<HubConnectionStatus>;
+  onHubStatusChanged: (listener: (status: HubConnectionStatus) => void) => () => void;
 }
 
 const api: RelayDesktopApi = {
@@ -330,6 +349,17 @@ const api: RelayDesktopApi = {
     const wrapped = (_event: Electron.IpcRendererEvent, reqId: string) => listener(reqId);
     ipcRenderer.on('relay:focusRequirement', wrapped);
     return () => ipcRenderer.removeListener('relay:focusRequirement', wrapped);
+  },
+  getHubStatus: () => ipcRenderer.invoke('relay:getHubStatus'),
+  hubProbe: (serverUrl) => ipcRenderer.invoke('relay:hubProbe', serverUrl),
+  hubRegister: (input) => ipcRenderer.invoke('relay:hubRegister', input),
+  hubLogin: (input) => ipcRenderer.invoke('relay:hubLogin', input),
+  hubLogout: () => ipcRenderer.invoke('relay:hubLogout'),
+  onHubStatusChanged: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, status: HubConnectionStatus) =>
+      listener(status);
+    ipcRenderer.on('relay:hubStatus', wrapped);
+    return () => ipcRenderer.removeListener('relay:hubStatus', wrapped);
   },
 };
 

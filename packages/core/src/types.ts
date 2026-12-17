@@ -380,6 +380,40 @@ export interface ActorPresenceInfo {
   reason?: string;
 }
 
+export interface HubUser {
+  id: string;
+  email: string;
+  name: string;
+  roleTitle: string;
+  actorId: string;
+  authProvider: 'local' | 'feishu' | 'oidc';
+  createdAt: number;
+}
+
+export interface HubSessionRecord {
+  tokenHash: string;
+  userId: string;
+  deviceName: string;
+  expiresAt: number;
+  createdAt: number;
+}
+
+export interface HubAuthInfo {
+  companyName: string;
+  inviteRequired: boolean;
+  allowedEmailDomains: string[];
+}
+
+export interface HubConnectionStatus {
+  mode: 'local' | 'hub';
+  connected: boolean;
+  serverUrl: string | null;
+  companyName: string | null;
+  user: HubUser | null;
+  actor: Actor | null;
+  error?: string | null;
+}
+
 export type RuntimeEvent =
   | { type: 'text_delta'; requirementId: string; runId: string; actorId: string; text: string }
   | { type: 'tool_call'; requirementId: string; runId: string; actorId: string; callId: string; toolName: string; args: unknown }
@@ -389,6 +423,8 @@ export type RuntimeEvent =
   | { type: 'requirement_updated'; requirement: Requirement }
   | { type: 'run_started'; run: AgentRun }
   | { type: 'run_finished'; run: AgentRun }
+  | { type: 'actor_joined'; actor: Actor; user?: HubUser }
+  | { type: 'presence_changed'; actorId: string; presence: ActorPresence }
   | {
       type: 'human_mentioned';
       requirementId: string;
