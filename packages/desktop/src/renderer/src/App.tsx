@@ -54,6 +54,13 @@ import {
 } from '@relay-space/core/shared';
 import { MessageItem } from './components/MessageCards';
 import { AgentTraceCard } from './components/AgentTraceCard';
+import {
+  applyComposerSuggestion,
+  buildComposerSuggestions,
+  ComposerAutocomplete,
+  detectComposerTrigger,
+  type ComposerSuggestion,
+} from './components/ComposerAutocomplete';
 import { ComposerControls } from './components/ComposerControls';
 import { MarkdownView } from './components/MarkdownView';
 import { SettingsView } from './components/SettingsView';
@@ -99,7 +106,14 @@ export default function App() {
 
   const [streamingText, setStreamingText] = useState<{ actorId: string; text: string } | null>(null);
   const [composerText, setComposerText] = useState('');
+  const [composerCaret, setComposerCaret] = useState(0);
   const [composerFocused, setComposerFocused] = useState(false);
+  const [acActiveIdx, setAcActiveIdx] = useState(0);
+  const [acDismissedKey, setAcDismissedKey] = useState<string | null>(null);
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
+  const [workspaceSkills, setWorkspaceSkills] = useState<
+    Array<{ name: string; description: string }>
+  >([]);
   const [placeholderIdx, setPlaceholderIdx] = useState(0);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -141,10 +155,10 @@ export default function App() {
   const [deliveryBusy, setDeliveryBusy] = useState(false);
 
   const COMPOSER_PLACEHOLDERS = [
-    '输入消息，或点下方成员直接呼唤接力（支持同时 @多位成员并行）...',
-    '试试输入：@产品经理 帮我把这条需求拆解成可验收的 AC 清单...',
-    '试试输入：@研发 基于当前 Spec 实现并附上测试证据...',
-    '按 ⌘K 随时搜索需求、项目或切换工作区...',
+    '输入 @ 检索代码文件或成员，输入 / 调用技能，直接描述你要改什么...',
+    '试试输入：@src/ 定位目标文件，或粘贴报错截图（⌘V）直接修复...',
+    '试试输入：@研发 基于当前上下文直接编码并跑通测试门禁...',
+    '按 ⌘K 随时搜索需求，或输入一句话回车极速直出新任务...',
   ];
 
   useEffect(() => {
@@ -172,6 +186,70 @@ export default function App() {
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId]
   );
+
+  useEffect(() => {
+    if (!activeWorkspaceId || mainMode !== 'room') return;
+    let cancelled = false;
+    void Promise.all([
+      window.relayApi.listWorkspaceFiles({
+        workspaceId: activeWorkspaceId,
+        requirementId: activeReqId,
+      }),
+      window.relayApi.listWorkspaceSkills(activeWorkspaceId),
+    ])
+      .then(([files, skills]) => {
+        if (cancelled) return;
+        setWorkspaceFiles(files);
+        setWorkspaceSkills(skills.map((s) => ({ name: s.name, description: s.description })));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspaceId, activeReqId, mainMode]);
+
+  const rawComposerTrigger = useMemo(
+    () => (composerFocused ? detectComposerTrigger(composerText, composerCaret) : null),
+    [composerFocused, composerText, composerCaret]
+  );
+  const triggerKey = rawComposerTrigger
+    ? `${rawComposerTrigger.kind}:${rawComposerTrigger.tokenStart}:${rawComposerTrigger.query}`
+    : null;
+  const activeComposerTrigger =
+    rawComposerTrigger && triggerKey !== acDismissedKey ? rawComposerTrigger : null;
+  const composerSuggestions = useMemo(
+    () =>
+      buildComposerSuggestions(
+        activeComposerTrigger,
+        agentActors,
+        workspaceFiles,
+        workspaceSkills
+      ),
+    [activeComposerTrigger, agentActors, workspaceFiles, workspaceSkills]
+  );
+
+  useEffect(() => {
+    setAcActiveIdx(0);
+  }, [triggerKey]);
+
+  const handleSelectAutocomplete = (suggestion: ComposerSuggestion) => {
+    if (!activeComposerTrigger) return;
+    const { nextText, nextCaret } = applyComposerSuggestion(
+      composerText,
+      activeComposerTrigger,
+      suggestion
+    );
+    setComposerText(nextText);
+    setComposerCaret(nextCaret);
+    setAcDismissedKey(null);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
 
   const reloadBootData = async () => {
     const [wsList, actorList, appSettings, presence, hub] = await Promise.all([
@@ -1786,7 +1864,13 @@ export default function App() {
                           </button>
                         </div>
 
-                        <div className="ai-composer-shell rounded-[24px]">
+                        <div className="ai-composer-shell relative rounded-[24px]">
+                          <ComposerAutocomplete
+                            suggestions={composerSuggestions}
+                            activeIndex={acActiveIdx}
+                            onHoverIndex={setAcActiveIdx}
+                            onSelect={handleSelectAutocomplete}
+                          />
                           {/* Top Tier: Input area with animated cycling placeholder */}
                           <div className="relative px-4 pb-2 pt-3.5">
                             {!composerText && (
@@ -1802,10 +1886,50 @@ export default function App() {
                               ref={textareaRef}
                               rows={2}
                               value={composerText}
-                              onFocus={() => setComposerFocused(true)}
+                              onFocus={(e) => {
+                                setComposerFocused(true);
+                                setComposerCaret(e.currentTarget.selectionStart ?? composerText.length);
+                              }}
                               onBlur={() => setComposerFocused(false)}
-                              onChange={(e) => setComposerText(e.target.value)}
+                              onClick={(e) =>
+                                setComposerCaret(e.currentTarget.selectionStart ?? composerText.length)
+                              }
+                              onKeyUp={(e) => {
+                                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+                                  setComposerCaret(e.currentTarget.selectionStart ?? composerText.length);
+                                }
+                              }}
+                              onChange={(e) => {
+                                setComposerText(e.target.value);
+                                setComposerCaret(e.target.selectionStart ?? e.target.value.length);
+                                setAcDismissedKey(null);
+                              }}
                               onKeyDown={(e) => {
+                                if (composerSuggestions.length > 0 && !e.nativeEvent.isComposing) {
+                                  if (e.key === 'ArrowDown') {
+                                    e.preventDefault();
+                                    setAcActiveIdx((i) => (i + 1) % composerSuggestions.length);
+                                    return;
+                                  }
+                                  if (e.key === 'ArrowUp') {
+                                    e.preventDefault();
+                                    setAcActiveIdx(
+                                      (i) => (i - 1 + composerSuggestions.length) % composerSuggestions.length
+                                    );
+                                    return;
+                                  }
+                                  if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+                                    e.preventDefault();
+                                    const chosen = composerSuggestions[acActiveIdx] ?? composerSuggestions[0];
+                                    if (chosen) handleSelectAutocomplete(chosen);
+                                    return;
+                                  }
+                                  if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    if (triggerKey) setAcDismissedKey(triggerKey);
+                                    return;
+                                  }
+                                }
                                 const useCmdEnter = settings?.sendKey === 'cmd_enter';
                                 const shouldSend = useCmdEnter
                                   ? e.key === 'Enter' && (e.metaKey || e.ctrlKey)

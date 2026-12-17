@@ -9,6 +9,7 @@ import {
   createRemoteDispatchBridge,
   DEFAULT_AGENT_ACTORS,
   FORWARDED_RUN_EXCLUDED_TOOLS,
+  listWorkspaceFiles,
   loadWorkspaceMcpConfigs,
   loadWorkspaceSkills,
   MODE_LABELS,
@@ -1116,6 +1117,25 @@ function registerIpcHandlers(): void {
     const repoPath = await resolveWorkspaceRepo(workspaceId);
     return loadWorkspaceSkills(repoPath);
   });
+
+  ipcMain.handle(
+    'relay:listWorkspaceFiles',
+    async (_e, input: { workspaceId: string; requirementId?: string | null }) => {
+      const orch = await initOrchestrator();
+      if (!hubClient.isActive() && input.requirementId) {
+        try {
+          const { requirement } = orch.getRequirementDetail(input.requirementId);
+          if (requirement.worktreePath && fs.existsSync(requirement.worktreePath)) {
+            return listWorkspaceFiles(requirement.worktreePath);
+          }
+        } catch {
+          // fall back to workspace root
+        }
+      }
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      return listWorkspaceFiles(repoPath);
+    }
+  );
 
   ipcMain.handle(
     'relay:saveWorkspaceSkill',

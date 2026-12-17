@@ -190,6 +190,10 @@ export interface RelayDesktopApi {
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
   getContextBudget: (requirementId: string) => Promise<ContextBudgetEstimate | null>;
+  listWorkspaceFiles: (input: {
+    workspaceId: string;
+    requirementId?: string | null;
+  }) => Promise<string[]>;
   listWorkspaceSkills: (workspaceId: string) => Promise<
     Array<{
       name: string;
@@ -368,6 +372,7 @@ const api: RelayDesktopApi = {
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),
+  listWorkspaceFiles: (input) => ipcRenderer.invoke('relay:listWorkspaceFiles', input),
   listWorkspaceSkills: (workspaceId) =>
     ipcRenderer.invoke('relay:listWorkspaceSkills', workspaceId),
   saveWorkspaceSkill: (input) => ipcRenderer.invoke('relay:saveWorkspaceSkill', input),

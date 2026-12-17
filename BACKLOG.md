@@ -298,9 +298,9 @@
   - **证据**：`packages/desktop/src/renderer/src/components/Modals.tsx:292` 默认 `workflowTier = 'auto'`，常规开发标题经常进入 4 角色全流程（澄清 → G1 → 方案 → G2 → 开发 → 验收 → G3），首分钟无法直接改代码；且留空描述提交时未生成初始人类消息。调研依据 R-U01。
   - **改动与验收**：将 `NewRequirementModal` 默认档位改为 `'lite'`（极速直出，直达 `@研发`），重塑三档卡片（`极速直出 / 规格接力 / 自动分级`）并在描述留空时自动回填标题作为首条人类消息；在 `CommandPalette`（`⌘K`）支持输入任意一句话回车一键创建隔离 Worktree 极速直出任务；新增 `DirectModeCreation.test.tsx` 3 项 jsdom 单测通过。
 
-- [ ] **[U-03] `[可用性跃迁]` 输入框 `@文件` 模糊搜索自动补全与 `/技能` 斜杠菜单** — `待处理`
+- [x] **[U-03] `[可用性跃迁]` 输入框 `@文件` 模糊搜索自动补全与 `/技能` 斜杠菜单** — `已完成`
   - **证据**：`context-compiler.ts` 已支持解析 `@path/to/file.ts#L10-50` 代码切片且工作区已加载 `Skill`，但 `App.tsx:1774-1820` 输入框仅能点按钮 `@角色`，无法输入 `@` 搜索仓库文件或输入 `/` 唤起已装技能，用户必须手敲完整相对路径。调研依据 R-U01。
-  - **预期改动**：`packages/core` 新增有界安全文件索引 `listWorkspaceFiles(rootDir, limit)`，经 `relay:listWorkspaceFiles` IPC 暴露给桌面端；新增 `ComposerAutocomplete.tsx` 支持键盘上下选择 `@文件` / `@角色` 与 `/技能` 补全 + `core` & `desktop` 单测（<260 行）。
+  - **改动与验收**：新增 `packages/core/src/runtime/workspace-files.ts`（`listWorkspaceFiles` 跳过符号链接与构建/依赖/traces 目录）、`relay:listWorkspaceFiles` IPC 与 `ComposerAutocomplete.tsx`（支持键盘 `↑↓ / Tab / Enter / Esc` 选择 `@角色`、`@文件` 与 `/技能`）；新增 `workspace-files.test.ts`（2 项）与 `ComposerAutocomplete.test.tsx`（3 项）通过。
 
 - [ ] **[U-04] `[可用性跃迁]` 输入框 `⌘V` 剪贴板截图直粘与多模态图片消息透传** — `待处理`
   - **证据**：前端报错/UI 走查最自然的交互是直接截图 `⌘V` 粘进输入框，但 `App.tsx` 的 `textarea` 未处理剪贴板图片，`Message` 与 `NativeRuntime.buildCoreMessages` 也仅发送纯文本，无法将图片传给多模态模型。调研依据 R-U01。

@@ -456,3 +456,10 @@
 - **TDD 实现**：先写 `packages/desktop/src/renderer/src/components/__tests__/DirectModeCreation.test.tsx`（3 用例），首跑 3/3 按预期失败；修改 `NewRequirementModal` 默认选中 `'lite'`（极速直出）、留空描述自动以标题作为 `initialPrompt`，并在 `CommandPalette`（`⌘K`）加入 `onQuickCreateRequirement` 输入一句话回车即建隔离 Worktree 编码任务。
 - **改动文件**：`packages/desktop/src/renderer/src/components/Modals.tsx`, `packages/desktop/src/renderer/src/components/CommandPalette.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `packages/desktop/src/renderer/src/components/__tests__/DirectModeCreation.test.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm typecheck`、`pnpm test`（core 217/217 + server 18/18 + eval 1/1 + desktop 16/16）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 3 · [U-03] `[可用性跃迁]` 输入框 `@文件` 模糊搜索补全与 `/技能` 斜杠菜单（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U01（编码输入原语标配 `@文件` 模糊补全与 `/技能` 斜杠唤起，直接对接底层 `resolveFileSlices` 与 `read_skill`）。
+- **问题证据**：底层 `context-compiler.ts` 虽已支持 `@path#L` 切片注入与技能目录，但前端输入框无任何文件索引与斜杠菜单，用户只能手敲完整相对路径。
+- **TDD 实现**：先写 `packages/core/src/__tests__/workspace-files.test.ts`（2 用例）与 `packages/desktop/src/renderer/src/components/__tests__/ComposerAutocomplete.test.tsx`（3 用例），首跑均按预期失败；实现 `listWorkspaceFiles`（过滤符号链接、`node_modules/.git/dist/.relay-worktrees/.kite/traces` 且限制数量）、`relay:listWorkspaceFiles` IPC 及 `<ComposerAutocomplete />` 弹出补全组件并接入 `App.tsx`。
+- **改动文件**：`packages/core/src/runtime/workspace-files.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/workspace-files.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/ComposerAutocomplete.tsx`, `packages/desktop/src/renderer/src/components/__tests__/ComposerAutocomplete.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 219/219 + server 18/18 + eval 1/1 + desktop 19/19）、`pnpm eval`（5/5）、`pnpm build` 全绿。
