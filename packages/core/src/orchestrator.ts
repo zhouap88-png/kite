@@ -7,7 +7,11 @@ import { compileRunContext } from './runtime/context-compiler.js';
 import { runHarnessVerificationGate } from './runtime/harness-gate.js';
 import { calculateModelCostUsd } from './runtime/model-pricing.js';
 import { appendRunTraceEvent, buildResumeContextFromTrace } from './runtime/run-trace.js';
-import { backgroundSessionManager } from './runtime/background-sessions.js';
+import {
+  backgroundSessionManager,
+  detectDefaultDevCommand,
+} from './runtime/background-sessions.js';
+import { evaluateCommandPolicy } from './runtime/tool-policy.js';
 import {
   detectInstalledRuntimes,
   ExternalCliRuntime,
@@ -48,6 +52,7 @@ import type {
   AgentRun,
   AgentRuntime,
   AppSettings,
+  BackgroundSessionInfo,
   BranchReport,
   ClarificationCardPayload,
   ContextBudgetEstimate,
@@ -618,6 +623,45 @@ export class RelayOrchestrator {
       this.emit({ type: 'requirement_updated', requirement: updated });
     }
     return res;
+  }
+
+  getDefaultDevCommand(requirementId: string): string {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) return 'npm run dev';
+    const ws = this.db.getWorkspace(req.workspaceId);
+    return detectDefaultDevCommand(req.worktreePath ?? ws?.repoPath ?? '');
+  }
+
+  listRequirementBgSessions(requirementId: string): BackgroundSessionInfo[] {
+    return backgroundSessionManager.list(requirementId);
+  }
+
+  startRequirementBgSession(requirementId: string, command?: string): BackgroundSessionInfo {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const cwd = req.worktreePath ?? ws.repoPath;
+    const cmd = (command?.trim() || detectDefaultDevCommand(cwd)).trim();
+    const policy = evaluateCommandPolicy(cmd);
+    if (!policy.allowed) {
+      throw new Error(`命令被安全策略拦截：${policy.reason ?? cmd}`);
+    }
+    const info = backgroundSessionManager.start({
+      requirementId,
+      cwd,
+      command: cmd,
+    });
+    this.db.appendWorkflowLog(requirementId, '[后台预览]', `已启动后台会话 (${info.sessionId}): ${cmd}`);
+    return info;
+  }
+
+  readRequirementBgSession(sessionId: string, maxChars = 6000) {
+    return backgroundSessionManager.read(sessionId, maxChars);
+  }
+
+  stopRequirementBgSession(sessionId: string) {
+    return backgroundSessionManager.stop(sessionId);
   }
 
   async checkRequirementMergeClean(requirementId: string): Promise<MergePreflightResult> {

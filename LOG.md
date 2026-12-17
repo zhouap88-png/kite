@@ -515,3 +515,9 @@
 - **TDD 实现**：先写 `packages/core/src/__tests__/unified-review-fixes.test.ts`（2 用例），首跑 2/2 复现失败；修复上述 4 处缺陷并在 `packages/server/test/validation.test.mjs` 补充 Hub 纯图粘贴 `201` 测试。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/unified-review-fixes.test.ts`, `packages/server/src/index.ts`, `packages/server/src/pg-store.ts`, `packages/server/test/validation.test.mjs`, `packages/desktop/src/renderer/src/App.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm typecheck`、`pnpm test`（core 233/233 + server 18/18 + eval 1/1 + desktop 26/26）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 12 · [U-12] `[可用性跃迁]` + 调研飞轮 R-U06：后台预览服务一键启停与端口探测面板（分支 `iter/v4-next-wave`，2026-12-17）
+- **调研飞轮 R-U06**：沉淀前端 CLI ANSI 转义序列清洗端口提取、双层离线/在线真实模型跑分器及零安装 Web 协同端架构取舍至 `docs/RESEARCH.md`。
+- **TDD 实现**：先写 `packages/core/src/__tests__/background-preview.test.ts`（3 用例）与 `packages/desktop/src/renderer/src/components/__tests__/BackgroundSessionPanel.test.tsx`（1 用例），首跑 4/4 失败；实现 `extractPreviewUrls`、`detectDefaultDevCommand`、`orchestrator` 后台会话管理、桌面 IPC（含严格校验 `http/https` 协议的 `openExternalUrl`）及 `SpecRightPanel` 后台预览卡片。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/runtime/background-sessions.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/background-preview.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`, `packages/desktop/src/renderer/src/components/__tests__/BackgroundSessionPanel.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/RESEARCH.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`core`（236 项）与 `desktop`（27 项）新增测试全绿。

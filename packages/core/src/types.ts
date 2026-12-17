@@ -315,6 +315,19 @@ export interface MergePreflightResult {
   message?: string;
 }
 
+export interface BackgroundSessionInfo {
+  sessionId: string;
+  requirementId: string;
+  command: string;
+  cwd: string;
+  pid: number | null;
+  status: 'running' | 'exited' | 'stopped';
+  exitCode: number | null;
+  startedAt: number;
+  endedAt: number | null;
+  previewUrls?: string[];
+}
+
 export interface Message {
   id: string;
   requirementId: string;

@@ -39,6 +39,7 @@ import {
   type ActorPresenceInfo,
   type AgentRun,
   type AppSettings,
+  type BackgroundSessionInfo,
   type BranchReport,
   type ExternalAppOption,
   type GitCheckpoint,
@@ -107,6 +108,8 @@ export default function App() {
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [branchReport, setBranchReport] = useState<BranchReport | null>(null);
   const [mergePreflight, setMergePreflight] = useState<MergePreflightResult | null>(null);
+  const [bgSessions, setBgSessions] = useState<BackgroundSessionInfo[]>([]);
+  const [defaultDevCommand, setDefaultDevCommand] = useState('npm run dev');
   const [planModeActive, setPlanModeActive] = useState(false);
   // Size of the sections every run injects regardless of the dialogue budget (skills / memory /
   // MCP). Only the Node side can read `.kite/*`, so it comes from the last compiled run.
@@ -355,8 +358,16 @@ export default function App() {
         .checkMergeClean(reqId)
         .then(setMergePreflight)
         .catch(() => setMergePreflight(null));
+      void window.relayApi
+        .getBgSessionState(reqId)
+        .then((res) => {
+          setDefaultDevCommand(res.defaultCommand);
+          setBgSessions(res.sessions);
+        })
+        .catch(() => {});
     } else {
       setMergePreflight(null);
+      setBgSessions([]);
     }
   };
 
@@ -377,6 +388,7 @@ export default function App() {
       setCheckpoints([]);
       setBranchReport(null);
       setMergePreflight(null);
+      setBgSessions([]);
       setPlanModeActive(false);
       setPinnedChars(0);
       setPinnedKnown(false);
@@ -2329,6 +2341,28 @@ export default function App() {
                   checkpoints={checkpoints}
                   branchReport={branchReport}
                   mergePreflight={mergePreflight}
+                  bgSessions={bgSessions}
+                  defaultDevCommand={defaultDevCommand}
+                  onStartBgSession={async (cmd) => {
+                    await window.relayApi.startBgSession({
+                      requirementId: activeReq.id,
+                      command: cmd,
+                    });
+                    const next = await window.relayApi.getBgSessionState(activeReq.id);
+                    setBgSessions(next.sessions);
+                  }}
+                  onStopBgSession={async (sessionId) => {
+                    await window.relayApi.stopBgSession(sessionId);
+                    const next = await window.relayApi.getBgSessionState(activeReq.id);
+                    setBgSessions(next.sessions);
+                  }}
+                  onReadBgSession={async (sessionId) => {
+                    const res = await window.relayApi.readBgSession(sessionId);
+                    const next = await window.relayApi.getBgSessionState(activeReq.id);
+                    setBgSessions(next.sessions);
+                    return { output: res.output };
+                  }}
+                  onOpenPreviewUrl={(url) => window.relayApi.openExternalUrl(url).then(() => {})}
                   myActorId={hubStatus?.mode === 'hub' ? (hubStatus.actor?.id ?? null) : null}
                   actorsById={actorsById}
                   externalTab={requestedRightTab}

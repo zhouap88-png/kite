@@ -1154,6 +1154,45 @@ function registerIpcHandlers(): void {
     return orch.checkRequirementMergeClean(requirementId);
   });
 
+  ipcMain.handle('relay:getBgSessionState', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      return { defaultCommand: 'npm run dev', sessions: [] };
+    }
+    const orch = await initOrchestrator();
+    return {
+      defaultCommand: orch.getDefaultDevCommand(requirementId),
+      sessions: orch.listRequirementBgSessions(requirementId),
+    };
+  });
+
+  ipcMain.handle(
+    'relay:startBgSession',
+    async (_e, input: { requirementId: string; command?: string }) => {
+      if (hubClient.isActive()) throw new Error(HUB_LOCAL_ONLY);
+      const orch = await initOrchestrator();
+      return orch.startRequirementBgSession(input.requirementId, input.command);
+    }
+  );
+
+  ipcMain.handle('relay:readBgSession', async (_e, sessionId: string) => {
+    const orch = await initOrchestrator();
+    return orch.readRequirementBgSession(sessionId);
+  });
+
+  ipcMain.handle('relay:stopBgSession', async (_e, sessionId: string) => {
+    const orch = await initOrchestrator();
+    return orch.stopRequirementBgSession(sessionId);
+  });
+
+  ipcMain.handle('relay:openExternalUrl', async (_e, rawUrl: string) => {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+    }
+    await shell.openExternal(parsed.toString());
+    return { ok: true };
+  });
+
   ipcMain.handle('relay:listExternalApps', async () => {
     return detectAvailableExternalApps();
   });

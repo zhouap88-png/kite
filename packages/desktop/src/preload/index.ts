@@ -210,6 +210,41 @@ export interface RelayDesktopApi {
     conflictingFiles: string[];
     message?: string;
   }>;
+  getBgSessionState: (requirementId: string) => Promise<{
+    defaultCommand: string;
+    sessions: Array<{
+      sessionId: string;
+      requirementId: string;
+      command: string;
+      cwd: string;
+      pid: number | null;
+      status: 'running' | 'exited' | 'stopped';
+      exitCode: number | null;
+      startedAt: number;
+      endedAt: number | null;
+      previewUrls?: string[];
+    }>;
+  }>;
+  startBgSession: (input: { requirementId: string; command?: string }) => Promise<{
+    sessionId: string;
+    requirementId: string;
+    command: string;
+    cwd: string;
+    pid: number | null;
+    status: 'running' | 'exited' | 'stopped';
+    exitCode: number | null;
+    startedAt: number;
+    endedAt: number | null;
+    previewUrls?: string[];
+  }>;
+  readBgSession: (sessionId: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    output?: string;
+    previewUrls?: string[];
+  }>;
+  stopBgSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
   listExternalApps: () => Promise<
     Array<{
       id: 'cursor' | 'vscode' | 'qoder' | 'trae' | 'iterm' | 'warp' | 'terminal' | 'finder';
@@ -407,6 +442,12 @@ const api: RelayDesktopApi = {
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
   checkMergeClean: (requirementId) => ipcRenderer.invoke('relay:checkMergeClean', requirementId),
+  getBgSessionState: (requirementId) =>
+    ipcRenderer.invoke('relay:getBgSessionState', requirementId),
+  startBgSession: (input) => ipcRenderer.invoke('relay:startBgSession', input),
+  readBgSession: (sessionId) => ipcRenderer.invoke('relay:readBgSession', sessionId),
+  stopBgSession: (sessionId) => ipcRenderer.invoke('relay:stopBgSession', sessionId),
+  openExternalUrl: (url) => ipcRenderer.invoke('relay:openExternalUrl', url),
   listExternalApps: () => ipcRenderer.invoke('relay:listExternalApps'),
   openInExternalApp: (input) => ipcRenderer.invoke('relay:openInExternalApp', input),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),

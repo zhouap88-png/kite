@@ -334,3 +334,8 @@
 - [x] **[U-11] `[审查修复]` 统一代码审查修复：权限审批恢复 `running` 态、未提交改动自动落提交再合并/提 PR、Hub 纯截图粘贴 400 拦截及 PG 派发排序** — `已完成`
   - **证据**：① `orchestrator.ts:2729` 在审批通过后误查 `activeControllers.get(requirementId)`（实际键为 `requirementId:actorId`），导致审批放行后需求状态卡在 `waiting_human`、暂停按钮消失；② `checkMergeClean` 与 `mergeBranchToDefault` / `createPullRequest` 未处理 Agent 在隔离 Worktree 内未 `git commit` 的脏文件，导致点「合并主分支」提示 `Already up to date` 却未合并改动；③ Hub `POST /api/requirements/:id/messages` 拒绝纯图片粘贴（`content === ''` 返回 400）且 2MB 请求体限制无法容纳多张截图；④ `pg-store.ts` 对 `remote_dispatches` 缺少 `ORDER BY created_at ASC` 与联合索引。
   - **改动与验收**：修复为 `ownsController()` 校验；在 `checkMergeClean / mergeBranchToDefault / createPullRequest` 感知并自动提交 `req/*` 隔离分支未提交改动；Hub 支持纯图粘贴并放宽请求体上限至 8MB；补齐 PG 索引与排序；新增 `unified-review-fixes.test.ts`（2 项）与 `validation.test.mjs` 断言通过。
+
+
+- [x] **[U-12] `[可用性跃迁]` 右侧面板打通后台预览进程一键启停、ANSI 清洗端口探测与实时日志查看** — `已完成`
+  - **证据**：`background-sessions.ts` 仅向 Agent 暴露后台进程工具，桌面端用户无法查看 Agent 拉起的开发服务，也无法一键启动 `pnpm dev` 并点击预览链接。调研依据 R-U06。
+  - **改动与验收**：实现 `stripAnsiCodes`、`extractPreviewUrls`（自动将 `0.0.0.0` 归一化为 `localhost`）与 `detectDefaultDevCommand`；在 `orchestrator.ts` 增加带 `evaluateCommandPolicy` 安全校验的后台会话管理接口并透出 IPC；在 `SpecRightPanel.tsx` 增加后台预览进程卡片（命令启动、预览 URL 一键打开浏览器、实时日志展开与停止）；新增 `background-preview.test.ts`（3 项）与 `BackgroundSessionPanel.test.tsx`（1 项）通过。
