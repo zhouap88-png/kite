@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Circle,
   Download,
+  ExternalLink,
   FileCode2,
   FileText,
   GitMerge,
@@ -34,6 +35,8 @@ import {
   type BranchReport,
   type BranchState,
   type EvidenceKind,
+  type ExternalAppId,
+  type ExternalAppOption,
   type GitCheckpoint,
   type Requirement,
   type RequirementSpec,
@@ -77,6 +80,8 @@ interface SpecRightPanelProps {
   onExportSpec: () => Promise<{ saved: boolean; filePath?: string }>;
   onExportReport: () => Promise<{ saved: boolean; filePath?: string }>;
   onFetchDiff: () => Promise<string>;
+  availableApps?: ExternalAppOption[];
+  onOpenInApp?: (appId: ExternalAppId) => Promise<{ ok: boolean; message: string }>;
   /** Hub mode: the code lives on the baton holder's machine, so local git actions do not apply here. */
   codeIsRemote?: boolean;
   externalTab?: 'overview' | 'spec' | 'tasks' | 'diff' | null;
@@ -177,6 +182,8 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onExportSpec,
   onExportReport,
   onFetchDiff,
+  availableApps = [],
+  onOpenInApp,
   codeIsRemote = false,
   externalTab,
   onExternalTabHandled,
@@ -773,6 +780,30 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                     >
                       {requirement.prUrl}
                     </a>
+                  </div>
+                )}
+
+                {!codeIsRemote && onOpenInApp && availableApps.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-black/[0.05] pt-2.5">
+                    <span className="text-[10.5px] text-zinc-400">本地打开：</span>
+                    {availableApps.map((appItem) => (
+                      <button
+                        key={appItem.id}
+                        type="button"
+                        onClick={async () => {
+                          const res = await onOpenInApp(appItem.id);
+                          showToast(res.message);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-zinc-100/90 px-2 py-1 text-[11px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.05] transition hover:bg-zinc-900 hover:text-white active:scale-95"
+                      >
+                        {appItem.kind === 'terminal' ? (
+                          <Terminal className="h-3 w-3" />
+                        ) : (
+                          <ExternalLink className="h-3 w-3" />
+                        )}
+                        <span>{appItem.label}</span>
+                      </button>
+                    ))}
                   </div>
                 )}
 

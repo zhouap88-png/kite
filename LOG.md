@@ -497,3 +497,9 @@
 - **TDD 实现**：先写 `packages/core/src/__tests__/write-diagnostics.test.ts`（3 用例），首跑失败；实现 `packages/core/src/runtime/diagnostics.ts`（`checkWrittenFileDiagnostics` 支持 JSON 精确行号报错、动态探测 `typescript` `transpileModule` AST 语法报错、以及无 TS 时的零依赖词法括号/引号闭合兜底），接入 `tools.ts` 的 `write_file` 与 `edit_file`。
 - **改动文件**：`packages/core/src/runtime/diagnostics.ts`, `packages/core/src/runtime/tools.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/write-diagnostics.test.ts`, `docs/RESEARCH.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm typecheck`、`pnpm test`（core 227/227 + server 18/18 + eval 1/1 + desktop 24/24）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 9 · [U-09] `[可用性跃迁]` 一键在本地已装 IDE（Qoder / Trae / Cursor / VS Code）或终端打开隔离 Worktree（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U01（本机 `/Applications` 实测安装了 `Qoder CN IDE.app`、`Trae CN.app` 但无 CLI `PATH`，必须用 `open -a` 应用包探测驱动跳转）。
+- **TDD 实现**：先写 `packages/core/src/__tests__/external-editors.test.ts`（2 用例）与 `packages/desktop/src/renderer/src/components/__tests__/WorktreeQuickOpen.test.tsx`（1 用例），首跑失败；实现 `detectAvailableExternalApps` 与防命令注入的 `buildOpenInAppArgs`，新增 `relay:listExternalApps` / `relay:openInExternalApp` IPC，并在 `SpecRightPanel.tsx` 独立工作区卡片中加入「本地打开」快捷栏。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/runtime/external-editors.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/external-editors.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`, `packages/desktop/src/renderer/src/components/__tests__/WorktreeQuickOpen.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 229/229 + server 18/18 + eval 1/1 + desktop 25/25）、`pnpm eval`（5/5）、`pnpm build` 全绿。

@@ -39,6 +39,7 @@ import {
   type AgentRun,
   type AppSettings,
   type BranchReport,
+  type ExternalAppOption,
   type GitCheckpoint,
   type HubConnectionStatus,
   type ImageAttachment,
@@ -122,6 +123,7 @@ export default function App() {
   const [workspaceSkills, setWorkspaceSkills] = useState<
     Array<{ name: string; description: string }>
   >([]);
+  const [externalApps, setExternalApps] = useState<ExternalAppOption[]>([]);
   const [placeholderIdx, setPlaceholderIdx] = useState(0);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -281,6 +283,7 @@ export default function App() {
   useEffect(() => {
     void reloadBootData();
     void window.relayApi.getUpdateState().then(setUpdateState);
+    void window.relayApi.listExternalApps().then(setExternalApps).catch(() => {});
 
     const offHub = window.relayApi.onHubStatusChanged((nextStatus) => {
       setHubStatus(nextStatus);
@@ -2299,6 +2302,14 @@ export default function App() {
                   onEnsureWorktree={async () => {
                     await window.relayApi.ensureWorktree(activeReq.id);
                   }}
+                  availableApps={externalApps}
+                  onOpenInApp={(appId) =>
+                    window.relayApi.openInExternalApp({
+                      workspaceId: activeWorkspaceId,
+                      requirementId: activeReq.id,
+                      appId,
+                    })
+                  }
                   onRollbackWorktree={() => window.relayApi.rollbackWorktree(activeReq.id)}
                   onRestoreCheckpoint={async (cpId) => {
                     const res = await window.relayApi.restoreCheckpoint(activeReq.id, cpId);

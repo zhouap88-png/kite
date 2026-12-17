@@ -5,9 +5,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron';
 import {
+  buildOpenInAppArgs,
   createMcpClient,
   createRemoteDispatchBridge,
   DEFAULT_AGENT_ACTORS,
+  detectAvailableExternalApps,
   FORWARDED_RUN_EXCLUDED_TOOLS,
   listWorkspaceFiles,
   loadWorkspaceMcpConfigs,
@@ -25,6 +27,7 @@ import {
   type AppSettings,
   type CompiledRunContext,
   type ExecutedBy,
+  type ExternalAppId,
   type HubConnectionStatus,
   type ImageAttachment,
   type RuntimeEvent,
@@ -1142,6 +1145,42 @@ function registerIpcHandlers(): void {
     const orch = await initOrchestrator();
     return orch.getWorktreeDiff(requirementId);
   });
+
+  ipcMain.handle('relay:listExternalApps', async () => {
+    return detectAvailableExternalApps();
+  });
+
+  ipcMain.handle(
+    'relay:openInExternalApp',
+    async (
+      _e,
+      input: { workspaceId: string; requirementId?: string | null; appId: ExternalAppId }
+    ): Promise<{ ok: boolean; message: string }> => {
+      if (hubClient.isActive()) {
+        return { ok: false, message: HUB_LOCAL_ONLY };
+      }
+      try {
+        const orch = await initOrchestrator();
+        let targetDir = await resolveWorkspaceRepo(input.workspaceId);
+        if (input.requirementId) {
+          const { requirement } = orch.getRequirementDetail(input.requirementId);
+          if (requirement.worktreePath && fs.existsSync(requirement.worktreePath)) {
+            targetDir = requirement.worktreePath;
+          }
+        }
+        const { command, args } = buildOpenInAppArgs(input.appId, targetDir);
+        await execFileAsync(command, args);
+        const appLabel =
+          detectAvailableExternalApps().find((a) => a.id === input.appId)?.label ?? input.appId;
+        return { ok: true, message: `已在 ${appLabel} 中打开工作目录` };
+      } catch (err) {
+        return {
+          ok: false,
+          message: `打开失败：${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+  );
 
   // ── Skills & MCP Workspace Management IPCs ──
   const resolveWorkspaceRepo = async (workspaceId: string): Promise<string> => {

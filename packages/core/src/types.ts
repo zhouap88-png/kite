@@ -291,6 +291,22 @@ export interface ImageAttachment {
   dataUrl: string;
 }
 
+export type ExternalAppId =
+  | 'cursor'
+  | 'vscode'
+  | 'qoder'
+  | 'trae'
+  | 'iterm'
+  | 'warp'
+  | 'terminal'
+  | 'finder';
+
+export interface ExternalAppOption {
+  id: ExternalAppId;
+  label: string;
+  kind: 'ide' | 'terminal' | 'file_manager';
+}
+
 export interface Message {
   id: string;
   requirementId: string;

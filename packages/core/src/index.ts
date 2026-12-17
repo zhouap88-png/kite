@@ -21,6 +21,7 @@ export * from './runtime/skills-memory.js';
 export * from './runtime/mcp-client.js';
 export * from './runtime/agent-profiles.js';
 export * from './runtime/external-cli-runtime.js';
+export * from './runtime/external-editors.js';
 export * from './runtime/native-runtime.js';
 export * from './runtime/remote-dispatch-bridge.js';
 export * from './channels/channel-adapter.js';

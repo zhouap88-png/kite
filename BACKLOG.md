@@ -322,9 +322,9 @@
   - **证据**：`packages/core/src/runtime/tools.ts` 中 `write_file` 与 `edit_file` 写入 TS/JS/JSON 文件后不检查语法错误，Agent 改漏括号或写坏 JSON 需等到后续跑命令才暴露；且 `typescript` 属于 `devDependencies`，静态引用会导致生产 `.dmg` 缺包崩溃。调研依据 R-U02 / R-U05。
   - **改动与验收**：新增 `packages/core/src/runtime/diagnostics.ts`（动态安全加载工作区/宿主 `typescript` 执行 `transpileModule` 语法检查，缺失时降级为零依赖词法括号/字符串平衡检查 + `JSON.parse`），在 `write_file` / `edit_file` 出现语法错误时附带 `diagnostics` 与 `diagnosticNotice`；新增 `write-diagnostics.test.ts` 3 项单测通过。
 
-- [ ] **[U-09] `[可用性跃迁]` 右侧面板支持一键在本地 IDE（Qoder / Trae / Cursor / VS Code）或终端打开隔离 Worktree** — `待处理`
-  - **证据**：本机 `/Applications` 实测装有 `Qoder`、`Trae CN`、`Xcode` 等应用但未配置 CLI `PATH`；`SpecRightPanel.tsx:738-785` 仅显示分支名与回滚按钮，用户想在熟悉编辑器或终端查看当前需求独立 `.relay-worktrees/<req>` 目录时无处可点。调研依据 R-U01。
-  - **预期改动**：在 `main/index.ts` 新增 `detectInstalledEditors` 与 `openInExternalApp`（基于 `open -a` 安全打开目标 Worktree 目录，校验目录存在），在 `SpecRightPanel.tsx` 增加一键「在 IDE / 终端打开」控件 + 单测（<200 行）。
+- [x] **[U-09] `[可用性跃迁]` 右侧面板支持一键在本地 IDE（Qoder / Trae / Cursor / VS Code）或终端打开隔离 Worktree** — `已完成`
+  - **证据**：本机 `/Applications` 实测装有 `Qoder CN IDE`、`Trae CN` 等应用但未配置 CLI `PATH`；`SpecRightPanel.tsx:738-785` 仅显示分支名与回滚按钮，用户想在熟悉编辑器或终端查看当前需求独立 `.relay-worktrees/<req>` 目录时无处可点。调研依据 R-U01。
+  - **改动与验收**：新增 `packages/core/src/runtime/external-editors.ts`（`detectAvailableExternalApps` 自动识别 macOS `/Applications` 中含国内版名称的 `Qoder / Trae / Cursor / VS Code / iTerm / Warp / 终端 / 访达`，`buildOpenInAppArgs` 构造零 Shell 注入的 `open -a` 参数），新增 `relay:listExternalApps`、`relay:openInExternalApp` IPC 与 `SpecRightPanel`「本地打开」快捷栏；新增 `external-editors.test.ts`（2 项）与 `WorktreeQuickOpen.test.tsx`（1 项）通过。
 
 - [ ] **[U-10] `[战略演进]` 多 Worktree 并行调度状态微徽章与 `git merge-tree` 零破坏合并冲突预检** — `待处理`
   - **证据**：① 侧边栏需求列表仅有一个纯色小圆点，并行跑多个需求时看不出哪个需求卡在「待批命令」或「待过门控」；② `mergeBranchToDefault` 直接在主工作区执行 `git merge`，用户在点「合并主分支」前无法预知是否存在冲突文件。调研依据 R-U03。

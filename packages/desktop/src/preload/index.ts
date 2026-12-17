@@ -203,6 +203,18 @@ export interface RelayDesktopApi {
   resumeLastRun: (requirementId: string) => Promise<{ ok: boolean }>;
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
+  listExternalApps: () => Promise<
+    Array<{
+      id: 'cursor' | 'vscode' | 'qoder' | 'trae' | 'iterm' | 'warp' | 'terminal' | 'finder';
+      label: string;
+      kind: 'ide' | 'terminal' | 'file_manager';
+    }>
+  >;
+  openInExternalApp: (input: {
+    workspaceId: string;
+    requirementId?: string | null;
+    appId: 'cursor' | 'vscode' | 'qoder' | 'trae' | 'iterm' | 'warp' | 'terminal' | 'finder';
+  }) => Promise<{ ok: boolean; message: string }>;
   getContextBudget: (requirementId: string) => Promise<ContextBudgetEstimate | null>;
   listWorkspaceFiles: (input: {
     workspaceId: string;
@@ -387,6 +399,8 @@ const api: RelayDesktopApi = {
   resumeLastRun: (requirementId) => ipcRenderer.invoke('relay:resumeLastRun', requirementId),
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
+  listExternalApps: () => ipcRenderer.invoke('relay:listExternalApps'),
+  openInExternalApp: (input) => ipcRenderer.invoke('relay:openInExternalApp', input),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),
   listWorkspaceFiles: (input) => ipcRenderer.invoke('relay:listWorkspaceFiles', input),
   listWorkspaceSkills: (workspaceId) =>
