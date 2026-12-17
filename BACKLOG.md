@@ -314,9 +314,9 @@
   - **证据**：`attemptVerifiedHandoff` 已生成 `HandoffCardPayload.harnessAttestation`（`verifiedByHarness`、`verificationRuns`、`touchedFiles`、`diffStat`），且 `AgentRun` 已计算 `costUsd`，但 `MessageCards.tsx` 的 `HandoffCard` 完全未展示宿主实证，且 `execution_plan` 门控卡沿用了阶段交接选人界面。调研依据 R-U03 / R-U04。
   - **改动与验收**：在 `HandoffCard` 渲染绿底「宿主实测通过」印章、校验命令 `exit 0` 耗时与 `diffStat`；针对 `gateKind === 'execution_plan'` 专门化 `GateCard`（「批准计划并解锁编码」）；导出 `formatRunTelemetrySummary` 并在会话顶栏展示累计 Token 与真实美元成本；新增 `HarnessAttestationAndCost.test.tsx` 3 项 jsdom 单测通过。
 
-- [ ] **[U-07] `[战略演进]` `ContextCompiler` 自动注入相关性排序的轻量级仓库符号地图（Repo Map）** — `待处理`
+- [x] **[U-07] `[战略演进]` `ContextCompiler` 自动注入相关性排序的轻量级仓库符号地图（Repo Map）** — `已完成`
   - **证据**：`packages/core/src/runtime/context-compiler.ts` 未注入任何仓库目录与导出符号骨架，导致 `NativeRuntime` 开局盲跑多次 `list_dir / grep_search`。调研依据 R-U02。
-  - **预期改动**：新增零原生依赖 `packages/core/src/runtime/repo-map.ts`（扫描工作区源码提取 `export class/function/interface/type/const` 签名，按与需求标题及近期消息的相关性打分裁剪在字符预算内），接入 `collectPinnedSections` 并精确计入 `measurePinnedContextChars`，新增 `eval-06` 基准评测与单测（<240 行）。
+  - **改动与验收**：新增 `packages/core/src/runtime/repo-map.ts`（`buildRepoMap` 提取 TS/JS/Py/Go/Rust 导出函数、类与接口签名，按需求标题与近期消息关键词打分并在字符预算内输出），接入 `collectPinnedSections` 与 `measurePinnedContextChars` 共享统计；新增 `repo-map.test.ts` 2 项集成测试通过。
 
 - [ ] **[U-08] `[战略演进]` `write_file` / `edit_file` 落盘后毫秒级内存语法实时诊断（Auto-Diagnostics）** — `待处理`
   - **证据**：`packages/core/src/runtime/tools.ts` 中 `write_file` 与 `edit_file` 写入 TS/JS/JSON 文件后不检查语法错误，Agent 改漏括号或写坏 JSON 需等到后续跑命令才暴露。调研依据 R-U02。

@@ -6,6 +6,7 @@ export * from './state-machine/relay-rules.js';
 export * from './state-machine/brigade-workflow.js';
 export * from './worktree/worktree-manager.js';
 export * from './runtime/workspace-files.js';
+export * from './runtime/repo-map.js';
 export * from './runtime/context-compiler.js';
 export * from './runtime/tool-policy.js';
 export * from './runtime/seatbelt-sandbox.js';

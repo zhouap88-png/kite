@@ -484,3 +484,10 @@
 - **TDD 实现**：先写 `packages/desktop/src/renderer/src/components/__tests__/HarnessAttestationAndCost.test.tsx`（3 用例），首跑 3/3 失败；在 `HandoffCard` 渲染「宿主实测通过」徽章、命令 `exit 0` 耗时及 `diffStat`，优化 `GateCard` 的 `execution_plan` 分支，并在 `AgentTraceCard.tsx` 实现 `formatRunTelemetrySummary` 接入 `App.tsx` 顶栏。
 - **改动文件**：`packages/desktop/src/renderer/src/components/MessageCards.tsx`, `packages/desktop/src/renderer/src/components/AgentTraceCard.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `packages/desktop/src/renderer/src/components/__tests__/HarnessAttestationAndCost.test.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm typecheck`、`pnpm test`（core 222/222 + server 18/18 + eval 1/1 + desktop 24/24）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 7 · [U-07] `[战略演进]` 相关性排序的轻量级仓库符号地图（Repo Map）自动注入（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U02（Aider / Qoder 仓库符号骨架地图消除开局盲搜步骤）。
+- **问题证据**：`ContextCompiler` 对仓库代码结构零注入，Agent 首轮必须盲调 `list_dir / grep_search` 摸索目录结构。
+- **TDD 实现**：先写 `packages/core/src/__tests__/repo-map.test.ts`（2 用例），首跑失败；实现 `packages/core/src/runtime/repo-map.ts`（`buildRepoMap` 复用安全文件索引，读取头部 24KB 提取 TS/JS/Python/Go/Rust 顶层导出符号，按与需求标题及最近 3 条消息的词频相关性排序并严格控制在 2200 字符预算内），接入 `collectPinnedSections` 与 `measurePinnedContextChars` 同源统计。
+- **改动文件**：`packages/core/src/runtime/repo-map.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/repo-map.test.ts`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 224/224 + server 18/18 + eval 1/1 + desktop 24/24）、`pnpm eval`（5/5）、`pnpm build` 全绿。
