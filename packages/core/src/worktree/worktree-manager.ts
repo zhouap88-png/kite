@@ -213,9 +213,19 @@ export class WorktreeManager {
         const prUrl = stdout.trim().split('\n').pop()?.trim();
         return { ok: true, prUrl, message: prUrl ? `已创建 GitHub PR：${prUrl}` : 'PR 创建成功' };
       } catch (err) {
+        const stderr = (err as { stderr?: string } | null)?.stderr?.trim();
+        const raw = stderr || (err instanceof Error ? err.message : String(err));
+        const urlInErr = raw.match(/https?:\/\/github\.com\/[^\s]+/);
+        if (/already exists/i.test(raw) && urlInErr) {
+          return {
+            ok: true,
+            prUrl: urlInErr[0],
+            message: `该分支已存在 PR：${urlInErr[0]}`,
+          };
+        }
         return {
           ok: false,
-          message: `创建 GitHub PR 失败：${err instanceof Error ? err.message : String(err)}`,
+          message: `创建 GitHub PR 失败：${raw.slice(0, 260)}`,
         };
       }
     }

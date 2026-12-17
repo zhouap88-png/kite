@@ -1229,27 +1229,39 @@ export default function App() {
                                     </div>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5">
-                                    <button
-                                      type="button"
-                                      disabled={deliveryBusy}
-                                      onClick={async () => {
-                                        setDeliveryBusy(true);
-                                        setDeliveryActionMsg(null);
-                                        try {
-                                          const res = await window.relayApi.createPullRequest(
-                                            activeReq.id
-                                          );
-                                          setDeliveryActionMsg(res.message);
-                                          await reloadDetail(activeReq.id);
-                                        } finally {
-                                          setDeliveryBusy(false);
-                                        }
-                                      }}
-                                      className="btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
-                                    >
-                                      <GitPullRequest className="h-3.5 w-3.5" />
-                                      <span>{deliveryBusy ? '处理中...' : '一键提 PR / MR'}</span>
-                                    </button>
+                                    {activeReq.prUrl ? (
+                                      <a
+                                        href={activeReq.prUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                                      >
+                                        <GitPullRequest className="h-3.5 w-3.5" />
+                                        <span>打开已创建的 PR / MR</span>
+                                      </a>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={deliveryBusy}
+                                        onClick={async () => {
+                                          setDeliveryBusy(true);
+                                          setDeliveryActionMsg(null);
+                                          try {
+                                            const res = await window.relayApi.createPullRequest(
+                                              activeReq.id
+                                            );
+                                            setDeliveryActionMsg(res.message);
+                                            await reloadDetail(activeReq.id);
+                                          } finally {
+                                            setDeliveryBusy(false);
+                                          }
+                                        }}
+                                        className="btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                                      >
+                                        <GitPullRequest className="h-3.5 w-3.5" />
+                                        <span>{deliveryBusy ? '处理中...' : '一键提 PR / MR'}</span>
+                                      </button>
+                                    )}
                                     <button
                                       type="button"
                                       disabled={deliveryBusy}
