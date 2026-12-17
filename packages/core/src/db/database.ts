@@ -37,6 +37,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   baseUrl: '',
   defaultModel: 'claude-sonnet-4-20250514',
+  permissionMode: 'auto_approve',
   feishuAppId: '',
   feishuAppSecret: '',
   feishuEnabled: false,

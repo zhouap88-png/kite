@@ -44,6 +44,7 @@ import {
 } from '@relay-space/core/shared';
 import { MessageItem } from './components/MessageCards';
 import { AgentTraceCard } from './components/AgentTraceCard';
+import { ComposerControls } from './components/ComposerControls';
 import { MarkdownView } from './components/MarkdownView';
 import { SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
@@ -960,10 +961,58 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Bottom 2-Tier Animated AI Chat Composer (21st.dev ai-chat-input) */}
+                    {/* Bottom 2-Tier Animated AI Chat Composer (Model + Permission + Quick @Mentions) */}
                     <div className="px-8 pb-5 pt-2">
                       <div className="mx-auto max-w-2xl">
-                        <div className="ai-composer-shell overflow-hidden rounded-[24px]">
+                        {/* Airy Quick-Mention Row above the composer */}
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
+                          {agentActors.map((a) => {
+                            const pres = presenceById.get(a.id);
+                            const dotColor =
+                              pres?.presence === 'online'
+                                ? 'bg-success'
+                                : pres?.presence === 'busy'
+                                  ? 'bg-amber-500 animate-pulse'
+                                  : 'bg-zinc-300';
+                            return (
+                              <button
+                                key={a.id}
+                                type="button"
+                                title={pres?.reason ?? '在线'}
+                                onClick={() => insertMention(a.name)}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-inset/90 py-1 pl-1.5 pr-2.5 text-[11.5px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.05] transition-all duration-200 ease-spring hover:-translate-y-px hover:bg-white hover:text-ink hover:shadow-[0_2px_8px_rgba(0,0,0,0.07)] active:scale-[0.96]"
+                              >
+                                <span className="relative inline-flex">
+                                  <RoleAvatarBadge
+                                    avatar={a.avatar}
+                                    roleKey={a.roleKey}
+                                    size="xs"
+                                  />
+                                  <span
+                                    className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-[1.5px] ring-white ${dotColor}`}
+                                  />
+                                </span>
+                                <span>@{a.name}</span>
+                                {a.kind !== 'agent' && (
+                                  <span className="rounded-full bg-white px-1.5 text-[9px] text-zinc-500">
+                                    {pres?.presence === 'online' ? '在线' : '离线'}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => setRolesOpen(true)}
+                            title="自定义成员角色"
+                            className="inline-flex items-center gap-1 rounded-full border border-dashed border-black/15 px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition-all duration-150 hover:border-accent/50 hover:bg-white hover:text-accent active:scale-95"
+                          >
+                            <Plus className="h-3 w-3" strokeWidth={1.75} />
+                            <span>角色</span>
+                          </button>
+                        </div>
+
+                        <div className="ai-composer-shell rounded-[24px]">
                           {/* Top Tier: Input area with animated cycling placeholder */}
                           <div className="relative px-4 pb-2 pt-3.5">
                             {!composerText && (
@@ -992,54 +1041,16 @@ export default function App() {
                             />
                           </div>
 
-                          {/* Bottom Tier: Integrated Quick-Mention Dock + Context Meter + Send */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2">
-                            <div className="flex flex-wrap items-center gap-1">
-                              {agentActors.map((a) => {
-                                const pres = presenceById.get(a.id);
-                                const dotColor =
-                                  pres?.presence === 'online'
-                                    ? 'bg-success'
-                                    : pres?.presence === 'busy'
-                                      ? 'bg-amber-500 animate-pulse'
-                                      : 'bg-zinc-300';
-                                return (
-                                  <button
-                                    key={a.id}
-                                    type="button"
-                                    title={pres?.reason ?? '在线'}
-                                    onClick={() => insertMention(a.name)}
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-white py-1 pl-1.5 pr-2.5 text-[11.5px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.06] transition-all duration-200 ease-spring hover:-translate-y-px hover:text-ink hover:shadow-[0_2px_8px_rgba(0,0,0,0.07)] active:scale-[0.96]"
-                                  >
-                                    <span className="relative inline-flex">
-                                      <RoleAvatarBadge
-                                        avatar={a.avatar}
-                                        roleKey={a.roleKey}
-                                        size="xs"
-                                      />
-                                      <span
-                                        className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-[1.5px] ring-white ${dotColor}`}
-                                      />
-                                    </span>
-                                    <span>@{a.name}</span>
-                                    {a.kind !== 'agent' && (
-                                      <span className="rounded-full bg-inset px-1.5 text-[9px] text-zinc-500">
-                                        {pres?.presence === 'online' ? '在线' : '离线'}
-                                      </span>
-                                    )}
-                                  </button>
-                                );
-                              })}
-                              <button
-                                type="button"
-                                onClick={() => setRolesOpen(true)}
-                                title="自定义成员角色"
-                                className="inline-flex items-center gap-1 rounded-full border border-dashed border-black/15 px-2 py-1 text-[11px] font-medium text-zinc-500 transition-all duration-150 hover:border-accent/50 hover:bg-white hover:text-accent active:scale-95"
-                              >
-                                <Plus className="h-3 w-3" strokeWidth={1.75} />
-                                <span>角色</span>
-                              </button>
-                            </div>
+                          {/* Bottom Tier: Model Selector + Permission Mode + Context Meter + Send */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[24px] border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2">
+                            <ComposerControls
+                              settings={settings}
+                              onUpdateSettings={async (partial) => {
+                                const saved = await window.relayApi.saveSettings(partial);
+                                setSettings(saved);
+                              }}
+                              onOpenFullSettings={() => setSettingsOpen(true)}
+                            />
 
                             <div className="flex items-center gap-2">
                               {(() => {

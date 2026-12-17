@@ -24,6 +24,14 @@ export function createRuntimeTools(
 ): Record<string, CoreTool> {
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
   const allowed = new Set(ctx.actor.allowedTools);
+  const permissionMode = ctx.settings?.permissionMode ?? 'auto_approve';
+
+  const askModeBlocked = (actionDesc: string) => ({
+    ok: false,
+    blockedByPolicy: true,
+    requiresApproval: true,
+    error: `当前权限模式为「每次询问」，已暂停自动执行（${actionDesc}）。请先在群聊中向用户说明计划并征得确认，或提示用户切换为「自动审批 / 完全访问」。`,
+  });
 
   const allTools: Record<string, CoreTool> = {
     update_spec: tool({
@@ -249,6 +257,9 @@ export function createRuntimeTools(
         try {
           const target = resolveSafePath(workingDir, filePath);
           if (isProtectedWritePath(workingDir, target)) return protectedPathBlocked(filePath);
+          if (permissionMode === 'ask_every_time') {
+            return askModeBlocked(`写入文件 ${filePath}`);
+          }
           fs.mkdirSync(path.dirname(target), { recursive: true });
           fs.writeFileSync(target, content, 'utf-8');
           return { ok: true, filePath, bytes: Buffer.byteLength(content, 'utf-8') };
@@ -272,6 +283,9 @@ export function createRuntimeTools(
         try {
           const full = resolveSafePath(workingDir, filePath);
           if (isProtectedWritePath(workingDir, full)) return protectedPathBlocked(filePath);
+          if (permissionMode === 'ask_every_time') {
+            return askModeBlocked(`编辑文件 ${filePath}`);
+          }
           const content = fs.readFileSync(full, 'utf-8');
           if (!content.includes(target)) {
             return { ok: false, error: 'Target snippet not found in file' };
@@ -301,6 +315,18 @@ export function createRuntimeTools(
             blockedByPolicy: true,
             riskLevel: policy.level,
             error: policy.reason,
+          };
+        }
+        if (permissionMode === 'ask_every_time') {
+          return askModeBlocked(`执行命令 \`${command}\``);
+        }
+        if (permissionMode === 'auto_approve' && policy.level === 'caution') {
+          return {
+            ok: false,
+            blockedByPolicy: true,
+            requiresApproval: true,
+            riskLevel: policy.level,
+            error: `当前权限模式为「自动审批」，检测到含潜在变更/外网风险的命令 \`${command}\`。请先向用户说明并确认，或提示切换为「完全访问」。`,
           };
         }
         try {
