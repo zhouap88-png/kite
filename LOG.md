@@ -527,3 +527,9 @@
 - **TDD 实现**：先在 `packages/eval/test/eval.test.mjs` 新增 `--all` 8 任务与 `runLiveModelEval` 测试（保留原 5 任务测试不改），首跑失败；在 `tasks.ts` 新增 `eval-06-repo-map-ranking`、`eval-07-write-time-diagnostics`、`eval-08-merge-conflict-preflight`，新增 `live-bench.ts` 实现 `LIVE_BENCH_TASKS` 与 `runLiveModelEval`，升级 `cli.ts` 支持 `--all / --live / --provider / --model / --filter`，并将 `.github/workflows/ci.yml` 切换为 `ubuntu-latest` + `pnpm eval -- --all`。
 - **改动文件**：`packages/eval/src/types.ts`, `packages/eval/src/tasks.ts`, `packages/eval/src/runner.ts`, `packages/eval/src/live-bench.ts`, `packages/eval/src/cli.ts`, `packages/eval/src/index.ts`, `packages/eval/test/eval.test.mjs`, `.github/workflows/ci.yml`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm --filter @relay-space/eval typecheck && pnpm --filter @relay-space/eval test`（3/3 全绿）、`node dist/cli.js --all`（8/8 100% PASS）。
+
+## U-Round 14 · [U-14] `[战略演进]` 零安装浏览器 Web 协同工作台与 Runner 超时驱逐（关闭 GAP-04，分支 `iter/v4-next-wave`，2026-12-17）
+- **调研依据**：R-U06（内网离线友好的零外部 CDN 单页 Web 轻量端 + 同源 CSRF 防护 + Runner TTL 清理）。
+- **TDD 实现**：先写 `packages/server/test/web-and-runners.test.mjs`（2 用例）并接入 `packages/server/package.json`，首跑 2/2 失败；新增 `packages/server/src/web-ui.ts`（`renderWebWorkbenchHtml`，内置 CSP 头与全量 HTML 转义），在 `packages/server/src/index.ts` 支持 `GET /`、`GET /app`、`GET /api/runners`、同源 `isSameOriginAsHost` 校验与 `runnerTtlMs` 自动过期清理（关闭 `GAP-04`）。
+- **改动文件**：`packages/server/src/web-ui.ts`, `packages/server/src/index.ts`, `packages/server/package.json`, `packages/server/test/web-and-runners.test.mjs`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm --filter @relay-space/server typecheck && pnpm --filter @relay-space/server test`（20/20 全绿）。

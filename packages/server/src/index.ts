@@ -16,7 +16,9 @@ import {
   type RoleKey,
 } from '@relay-space/core';
 import { PgHubStore } from './pg-store.js';
+import { renderWebWorkbenchHtml } from './web-ui.js';
 export { PgHubStore, translateSqliteToPg } from './pg-store.js';
+export { renderWebWorkbenchHtml } from './web-ui.js';
 
 const ROLE_KEYS: readonly RoleKey[] = ['clarifier', 'arch', 'dev', 'reviewer'];
 function isRoleKey(value: unknown): value is RoleKey {
@@ -157,6 +159,19 @@ function hostnameOf(hostHeader: string | undefined): string {
   }
 }
 
+function isSameOriginAsHost(originHeader: string, hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  try {
+    const parsed = new URL(originHeader);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.host.toLowerCase() === hostHeader.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function createKiteSyncServer(options?: {
   dbPath?: string | null;
   databaseUrl?: string;
@@ -173,6 +188,8 @@ export async function createKiteSyncServer(options?: {
   autoSeedWorkspace?: boolean;
   /** Where read-only clones of pushed requirement branches live; `null` turns mirroring off. */
   mirrorsDir?: string | null;
+  /** Heartbeat TTL for `/api/runners/register` nodes before automatic eviction (default 90s). */
+  runnerTtlMs?: number;
 }) {
   const authToken = options?.authToken ?? process.env.KITE_SERVER_TOKEN ?? '';
   const inviteCode = options?.inviteCode ?? process.env.KITE_INVITE_CODE ?? '';
@@ -239,6 +256,16 @@ export async function createKiteSyncServer(options?: {
   }
 
   const runners = new Map<string, RegisteredRunner>();
+  const runnerTtlMs =
+    options?.runnerTtlMs ?? (Number(process.env.KITE_RUNNER_TTL_MS) || 90_000);
+  const pruneStaleRunners = () => {
+    const cutoff = Date.now() - runnerTtlMs;
+    for (const [id, runner] of runners.entries()) {
+      if (runner.lastHeartbeatAt < cutoff) {
+        runners.delete(id);
+      }
+    }
+  };
   const sseClients = new Set<ServerResponse>();
   const onlineActors = new Map<string, Set<ServerResponse>>();
   const activeActorHeartbeats = new Map<string, number>();
@@ -254,6 +281,7 @@ export async function createKiteSyncServer(options?: {
 
   // Sweep stale HTTP-only heartbeats after 2.5 minutes if the actor has no open SSE stream
   const presenceSweep = setInterval(() => {
+    pruneStaleRunners();
     const cutoff = Date.now() - 150_000;
     for (const [actorId, lastSeen] of activeActorHeartbeats.entries()) {
       if (lastSeen < cutoff && !onlineActors.has(actorId)) {
@@ -405,6 +433,8 @@ export async function createKiteSyncServer(options?: {
   };
 
   const PUBLIC_AUTH_ROUTES = new Set([
+    '/',
+    '/app',
     '/api/health',
     '/api/auth/info',
     '/api/auth/register',
@@ -412,20 +442,24 @@ export async function createKiteSyncServer(options?: {
   ]);
 
   const server = http.createServer(async (req, res) => {
-    const origin = req.headers.origin;
-    if (origin) {
-      if (!allowedOrigins.has(origin)) {
-        sendJson(res, 403, { error: `Origin not allowed: ${origin}` });
-        return;
-      }
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    }
     if (enforceHost && !allowedHosts.has(hostnameOf(req.headers.host))) {
       sendJson(res, 403, { error: `Host not allowed: ${req.headers.host ?? ''}` });
       return;
+    }
+    const origin = req.headers.origin;
+    if (origin) {
+      const explicitAllow = allowedOrigins.has(origin);
+      const sameOrigin = isSameOriginAsHost(origin, req.headers.host);
+      if (!explicitAllow && !sameOrigin) {
+        sendJson(res, 403, { error: `Origin not allowed: ${origin}` });
+        return;
+      }
+      if (explicitAllow) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      }
     }
     if (req.method === 'OPTIONS') {
       res.writeHead(204).end();
@@ -455,6 +489,18 @@ export async function createKiteSyncServer(options?: {
     }
 
     try {
+      // --- Zero-Install Browser Web Workbench ---
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/app')) {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'X-Frame-Options': 'DENY',
+          'Content-Security-Policy':
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+        });
+        res.end(renderWebWorkbenchHtml(companyName));
+        return;
+      }
+
       // --- Auth & Enterprise Member Directory ---
 
       if (req.method === 'GET' && pathname === '/api/auth/info') {
@@ -657,6 +703,7 @@ export async function createKiteSyncServer(options?: {
       }
 
       if (req.method === 'GET' && pathname === '/api/health') {
+        pruneStaleRunners();
         sendJson(
           res,
           200,
@@ -674,8 +721,15 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/runners') {
+        pruneStaleRunners();
+        sendJson(res, 200, Array.from(runners.values()));
+        return;
+      }
+
       // Distributed Runner Node registration (Mac / Linux build machines)
       if (req.method === 'POST' && pathname === '/api/runners/register') {
+        pruneStaleRunners();
         const body = await readJsonBody<{
           runnerId: string;
           hostname: string;

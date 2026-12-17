@@ -23,12 +23,13 @@
 > 注：**GAP-02（桌面端未接入多端 SSE 同步）已关闭**——`packages/server` 新增企业轻中台账号与 Session 鉴权（`hub_users`/`hub_sessions` + `scrypt` 密码哈希 + 公司邀请口令注册/登录 + 员工自动注册为企业成员并实时广播 `actor_joined`/`presence_changed`），桌面端新增 `DesktopHubClient`（`safeStorage` 钥匙串加密保存登录态 + HTTP/SSE 实时代理 + 原生 `@` 通知）与 `HubAuthModal` 登录弹窗，支持在本地单机与企业中台间无缝切换。
 > 注：**GAP-03（MCP 仅探测不接入）已关闭**——`iter/harness-phase1` 新增 stdio / HTTP MCP 客户端（`runtime/mcp-client.ts`）及 `buildMcpRuntimeTools()`，工作区 `.kite/mcp.json` / `.mcp.json` 配置的 MCP Server 会在 NativeRuntime 真实模型运行时连接并按角色白名单注册为 `mcp__<server>__<tool>` 工具；Demo 模式不连接，脱敏边界仍由 `loadWorkspaceMcpServers()` 保持。
 
+> 注：**GAP-04（Runner 注册无心跳超时清理）已关闭**——`packages/server/src/index.ts` 新增 `runnerTtlMs`（默认 `90_000`ms，支持 `KITE_RUNNER_TTL_MS`）与 `pruneStaleRunners()`，在周期巡检、`/api/health` 与 `/api/runners` 读取时自动驱逐失联超时节点，由 `web-and-runners.test.mjs` 验证。
+
 ### P1 · 能力半成品或缺少自动化测试防线
 
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
-| **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:631` `POST /api/runners/register` 仅将节点信息存入内存 `Map` 并在 `/api/health` 返回，无心跳超时清理。写代码任务已改走 SSE `task_dispatch` 派发到员工本机（`M-03`），不经过 Runner 注册表。 |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（46 个文件 / 236 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 10 个组件测试文件（27 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（46 个文件 / 236 项）、`packages/server`（10 个文件 / 20 项）与 `packages/eval`（3 项）均有自动化测试；`packages/desktop` 的 `vitest` 现有 10 个组件测试文件（27 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 | **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
@@ -168,20 +169,19 @@
 
 ---
 
-### M-09 · 多端实时同步与 Runner 注册服务端 (`Server · Multi-Client Sync Hub`)
-- **职责**：提供独立可容器化部署的轻量 HTTP REST + SSE 协同中心（`@relay-space/server`，即企业 Hub），支持多客户端共享需求/项目/消息/Living Spec、公司邀请口令注册与 Session 鉴权、基于 SSE 连接生命周期维护真人实时在线状态（`/api/presence`）、接收分布式算力节点注册（`/api/runners/register`），可选 PostgreSQL 写穿持久化（`pg-store.ts`），并内置默认 `127.0.0.1` 绑定、`Origin/Host` 白名单防跨站与 DNS Rebinding、`application/json` 强校验、`8MB` 请求体上限（适配最多 4 张多模态截图粘贴）及可选 `KITE_SERVER_TOKEN` Bearer 鉴权。Hub 启动时调用 `setExecutionLocation('hub')`，只执行不写代码的角色，写代码的角色派发到员工本机（见 `M-03`）。
+### M-09 · 多端实时同步、零安装网页协同台与 Runner 注册服务端 (`Server · Multi-Client Sync Hub & Web Workbench`)
+- **职责**：提供独立可容器化部署的轻量 HTTP REST + SSE 协同中心（`@relay-space/server`，即企业 Hub）与零安装浏览器端协同工作台（`GET /` 与 `GET /app`，产品/架构/评审人员打开浏览器即可完成企业口令注册登录、新建需求、审阅/编辑 Living Spec & AC、拍板门控、回答澄清卡、查看持棒人分支 Diff 与 `@` 同事），支持多客户端实时同步、基于 SSE 连接生命周期维护真人在线状态（`/api/presence`）、带心跳 TTL 自动清理（`runnerTtlMs`）的算力节点注册表（`/api/runners/register` / `GET /api/runners`），可选 PostgreSQL 写穿持久化（`pg-store.ts`），并内置默认 `127.0.0.1` 绑定、同源感知 `Origin/Host` 白名单防跨站与 DNS Rebinding、`application/json` 强校验、`8MB` 请求体上限及可选 `KITE_SERVER_TOKEN` Bearer 鉴权。Hub 启动时调用 `setExecutionLocation('hub')`，只执行不写代码的角色，写代码的角色派发到员工本机（见 `M-03`）。
 - **入口文件**：`packages/server/src/index.ts`
-- **关键文件**：`packages/server/src/index.ts`、`packages/server/src/pg-store.ts`、`packages/server/Dockerfile`
+- **关键文件**：`packages/server/src/index.ts`、`packages/server/src/web-ui.ts`、`packages/server/src/pg-store.ts`、`packages/server/Dockerfile`
 - **对外接口**：
-  - 函数导出：`createKiteSyncServer(options)`（含 `adminEmails`，默认读 `KITE_ADMIN_EMAILS`）；
-  - HTTP 路由：`GET /api/health`、`GET /api/events` (SSE)、`GET /api/presence`、`POST /api/runners/register`；`GET /api/auth/info`、`POST /api/auth/register|login|logout`、`GET /api/auth/me`、`PATCH /api/auth/twin`；`GET /api/actors`；`GET|PATCH /api/settings`；`GET|POST /api/workspaces`（`POST` 接收 `remoteUrl`）、`GET|POST /api/projects`、`GET|POST /api/milestones`、`GET /api/standup`；`GET|POST /api/requirements`、`GET|PATCH /api/requirements/:id`，以及 `POST /api/requirements/:id/` 下的 `messages`（接收 `baseline: { branch, commit }`、`attachments`）、`spec`、`gate`、`clarification`、`tool-approval`、`interrupt`、`trigger`、`plan-mode`、`resume`、`promote-ac`、`promote-memory`、`promote-chat`、`upgrade-workflow`、`runner-result`（接收 `dispatchId`、`failed`）、`remote-tool`、`remote-events`，以及 `PUT /api/requirements/:id/branch-report`；`GET /api/requirements/:id` 返回 `branchReport` 与 `planModeActive`。
+  - 函数导出：`createKiteSyncServer(options)`（含 `adminEmails`、`runnerTtlMs`）、`renderWebWorkbenchHtml(companyName)`；
+  - HTTP 路由：`GET /`、`GET /app`（Web 轻量工作台）；`GET /api/health`、`GET /api/events` (SSE)、`GET /api/presence`、`GET /api/runners`、`POST /api/runners/register`；`GET /api/auth/info`、`POST /api/auth/register|login|logout`、`GET /api/auth/me`、`PATCH /api/auth/twin`；`GET /api/actors`；`GET|PATCH /api/settings`；`GET|POST /api/workspaces`（`POST` 接收 `remoteUrl`）、`GET|POST /api/projects`、`GET|POST /api/milestones`、`GET /api/standup`；`GET|POST /api/requirements`、`GET|PATCH /api/requirements/:id`，以及 `POST /api/requirements/:id/` 下的 `messages`（接收 `baseline: { branch, commit }`、`attachments`）、`spec`、`gate`、`clarification`、`tool-approval`、`interrupt`、`trigger`、`plan-mode`、`resume`、`promote-ac`、`promote-memory`、`promote-chat`、`upgrade-workflow`、`runner-result`（接收 `dispatchId`、`failed`）、`remote-tool`、`remote-events`，以及 `PUT /api/requirements/:id/branch-report`；`GET /api/requirements/:id` 返回 `branchReport` 与 `planModeActive`。
 - **配置**：`createKiteSyncServer({ mirrorsDir })`，默认读 `KITE_MIRRORS_DIR`，未设置时为数据库目录下的 `mirrors`，传 `null` 不建只读镜像。
 - **权限语义**：Hub 的模型设置只由管理员维护（服务令牌、零配置本地，或 `adminEmails` 中的员工）；其他员工 `PATCH /api/settings` 返回 403，`GET` 时 `apiKey` / `feishuAppSecret` / `modelProfiles[].apiKey` 打码为 `********`。`runner-result` 的 `executedBy.ownerActorId / ownerName` 由服务端改写为当前登录员工，`location` 必须以 `host:` 开头，防止冒充。`remote-tool` / `remote-events` 只接受该派发的持棒人（否则 403），`remote-tool` 只允许 `check_ac_item` / `attach_evidence` / `handoff_baton`（否则 400），`remote-events` 丢弃未知事件类型；`branch-report` 只接受最近一次在本机执行该需求的人（否则 403），`ownerName` 由服务端按登录员工填写；派发已在 Hub 上停止或已交结果时，`remote-tool` / `remote-events` / `runner-result` 返回 409。员工 SSE 连接建立时自动开始其排队中的派发。
 - **依赖**：`@relay-space/core` (`M-01`, `M-03`)、Node `node:http` / `node:crypto`、可选 `pg`。
-- **状态**：`进行中`（由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs`、`hub-auth.test.mjs`、`pg-store.test.mjs`、`collab-execution.test.mjs` 共 18 项集成测试覆盖）。
+- **状态**：`进行中`（由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs`、`hub-auth.test.mjs`、`pg-store.test.mjs`、`collab-execution.test.mjs`、`web-and-runners.test.mjs` 共 20 项集成测试覆盖）。
 - **已知缺口**：
-  - **GAP-04**（② 未接入调度）：`/api/runners/register` 登记的 Runner 无心跳超时清理；
-  - **GAP-08**（② 缺配置文档）：环境变量与多端部署启动方式未写入 `README`。
+  - **GAP-08**（② 缺配置文档）：环境变量与多端部署启动方式待写入 `README`。
 - **SSE 投递语义（对外行为约定）**：`GET /api/events` 按单连接 `writableLength` 施加 4 MB 背压上限——超限时先跳过 `text_delta`（非持久状态，完整文本由 `message_created` 送达），仍跟不上则服务端主动关闭该连接，客户端经 REST 重新同步。
 
 ---

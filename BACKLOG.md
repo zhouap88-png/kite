@@ -343,3 +343,7 @@
 - [x] **[U-13] `[战略演进]` 扩展 `@relay-space/eval` 至 8 项回归基准 + `--live` 真实模型微仓库修复跑分器，并修复 CI `macos-latest` 排队超时饥饿** — `已完成`
   - **证据**：① `@relay-space/eval` 原仅有 5 项离线基准，尚未覆盖 Repo Map 预算排序、写时语法诊断与 `git merge-tree` 冲突预检，且缺乏针对真实 LLM（Claude / DeepSeek / Qwen / GPT）的端到端微仓库修复跑分入口；② GitHub Actions `.github/workflows/ci.yml` 使用 `macos-latest`，触发 15 分钟队列超时被取消（`steps: []`, `runner_name: ""`）。调研依据 R-U06。
   - **改动与验收**：在保持默认 `runEvalSuite()` 5 项兼容原测试不变的前提下，新增 `EXTENDED_EVAL_TASKS`（`eval-06..08`，`--all` 共 8/8 通过）与 `live-bench.ts`（`runLiveModelEval` + `LIVE_BENCH_TASKS`，强制以宿主 `.kite/verify.json` 独立核验防模型虚报完成）；将 `ci.yml` 切换至秒级启动的 `ubuntu-latest` 并纳入 `pnpm eval -- --all`；新增 `eval.test.mjs` 3 组断言通过。
+
+- [x] **[U-14] `[战略演进]` `kite-server` 内置零安装浏览器 Web 协同工作台（`GET /`）并补齐 Runner 心跳超时清理（关闭 `GAP-04`）** — `已完成`
+  - **证据**：① 产品经理、架构师、评审人员及 Windows/移动端同事在未装 macOS 桌面端时无法访问 `http://<hub>:7878` 参与规格共编与门控拍板；② `FEATURE_MAP.md` `GAP-04` 指出 `/api/runners/register` 无心跳超时驱逐。调研依据 R-U06。
+  - **改动与验收**：新增零外部依赖单页工作台 `packages/server/src/web-ui.ts`（支持口令注册/登录、SSE 实时消息流、Living Spec 编辑、澄清卡作答、门控审批、宿主实测印章与持棒人分支 Diff 查看），在 `enforceHost` 校验后放行同源 `Origin` 请求并严格拦截跨站 `Origin`（403）；新增 `runnerTtlMs` 与 `pruneStaleRunners()` 关闭 `GAP-04`；新增 `web-and-runners.test.mjs` 2 项集成测试通过（server 20/20 全绿）。
