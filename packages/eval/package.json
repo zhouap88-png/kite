@@ -1,0 +1,20 @@
+{
+  "name": "@relay-space/eval",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Kite Internal Harness Eval Suite — reproducible micro-repo benchmarks & regression scorecard",
+  "main": "./dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "eval": "tsc -p tsconfig.json && node dist/cli.js",
+    "test": "tsc -p tsconfig.json && node --test test/eval.test.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@relay-space/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

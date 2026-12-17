@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type {
   Actor,
   AppSettings,
@@ -9,6 +10,7 @@ import type {
   Workspace,
 } from '../types.js';
 import { estimateContextBudget, STAGE_LABELS } from '../state-machine/relay-rules.js';
+import { resolveSafePath } from '../worktree/worktree-manager.js';
 import {
   loadCustomAgents,
 } from './agent-profiles.js';
@@ -245,6 +247,102 @@ export function measurePinnedContextChars(ctx: CompiledRunContext): number {
   return chars;
 }
 
+export interface FileSliceRef {
+  filePath: string;
+  startLine?: number;
+  endLine?: number;
+}
+
+const FILE_SLICE_REGEX =
+  /(?:^|[\s(（[【,;，；])@([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)(?:#L(\d+)(?:-L?(\d+))?)?/g;
+
+/**
+ * Extracts `@path/to/file.ts#L10-50` or `@path/to/file.ts` references from message text.
+ * Requires either a path slash or an explicit `#L` line anchor so email-like strings are skipped.
+ */
+export function extractFileSliceRefs(text: string): FileSliceRef[] {
+  const refs: FileSliceRef[] = [];
+  const seen = new Set<string>();
+  FILE_SLICE_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = FILE_SLICE_REGEX.exec(text)) !== null) {
+    const filePath = match[1];
+    const startLine = match[2] ? Number(match[2]) : undefined;
+    const endLine = match[3] ? Number(match[3]) : startLine;
+    if (!filePath.includes('/') && startLine === undefined) continue;
+    const key = `${filePath}#${startLine ?? ''}-${endLine ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push({ filePath, startLine, endLine });
+  }
+  return refs;
+}
+
+/**
+ * Resolves `@file#L10-50` references from recent messages into a bounded Markdown block
+ * so the model receives exact code slices without spending extra `read_file` turns.
+ */
+export function resolveFileSlices(
+  workingDir: string,
+  messages: Array<{ content: string }>,
+  options?: { maxSlices?: number; maxLinesPerSlice?: number; maxTotalChars?: number }
+): string {
+  const maxSlices = options?.maxSlices ?? 6;
+  const maxLinesPerSlice = options?.maxLinesPerSlice ?? 120;
+  const maxTotalChars = options?.maxTotalChars ?? 12_000;
+
+  const refs: FileSliceRef[] = [];
+  const seen = new Set<string>();
+  for (let i = messages.length - 1; i >= 0 && refs.length < maxSlices; i--) {
+    for (const ref of extractFileSliceRefs(messages[i].content)) {
+      const key = `${ref.filePath}#${ref.startLine ?? ''}-${ref.endLine ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      refs.push(ref);
+      if (refs.length >= maxSlices) break;
+    }
+  }
+  if (refs.length === 0) return '';
+
+  const blocks: string[] = [];
+  let totalChars = 0;
+
+  for (const ref of refs) {
+    try {
+      const fullPath = resolveSafePath(workingDir, ref.filePath);
+      if (!fs.existsSync(fullPath)) continue;
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile() || stat.size > 512 * 1024) continue;
+      const allLines = fs.readFileSync(fullPath, 'utf-8').split('\n');
+      const start = Math.max(1, ref.startLine ?? 1);
+      const rawEnd = ref.endLine ?? Math.min(allLines.length, start + maxLinesPerSlice - 1);
+      const end = Math.min(allLines.length, Math.max(start, Math.min(rawEnd, start + maxLinesPerSlice - 1)));
+      if (start > allLines.length) continue;
+
+      const numbered = allLines
+        .slice(start - 1, end)
+        .map((line, idx) => `${start + idx}: ${line}`)
+        .join('\n');
+      const header = `### @${ref.filePath}#L${start}-${end}`;
+      const block = `${header}\n\`\`\`\n${numbered}\n\`\`\``;
+      if (totalChars + block.length > maxTotalChars) {
+        const remaining = maxTotalChars - totalChars;
+        if (remaining > 200) {
+          blocks.push(block.slice(0, remaining) + '\n…（片段已截断）');
+        }
+        break;
+      }
+      blocks.push(block);
+      totalChars += block.length;
+    } catch {
+      // Ignore path escape or unreadable files safely
+    }
+  }
+
+  if (blocks.length === 0) return '';
+  return ['## 精准文件引用片段 (@file#L)', ...blocks].join('\n\n');
+}
+
 export function buildSystemPrompt(ctx: CompiledRunContext): string {
   const sections: string[] = [];
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
@@ -331,6 +429,16 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
   // Inject Workspace Skills index, Custom Agents, Project Memory and auto-detected Workspace MCP servers.
   // Sourced from the same helper the budget estimate uses, so the two cannot drift apart.
   sections.push(...collectPinnedSections(ctx));
+
+  // Auto-inject `@path/to/file.ts#L10-50` code slices referenced in recent group messages
+  const fileSlicesSection = resolveFileSlices(workingDir, ctx.recentMessages);
+  if (fileSlicesSection) {
+    sections.push(fileSlicesSection);
+  }
+
+  if (ctx.resumeContext) {
+    sections.push(ctx.resumeContext);
+  }
 
   return sections.join('\n\n---\n\n');
 }
