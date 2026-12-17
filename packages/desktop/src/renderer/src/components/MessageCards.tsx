@@ -10,6 +10,7 @@ import type {
   ToolTracePayload,
 } from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
+import { MarkdownView } from './MarkdownView';
 
 interface MessageCardProps {
   message: Message;
@@ -148,9 +149,7 @@ export const MessageItem: React.FC<MessageCardProps> = ({
 
         {message.msgType === 'text' && (
           <>
-            <div className="whitespace-pre-wrap text-[14px] leading-[1.65] text-zinc-700">
-              {message.content}
-            </div>
+            <MarkdownView content={message.content} />
             <QuickActions
               promotedLabel={promotedLabel}
               onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}

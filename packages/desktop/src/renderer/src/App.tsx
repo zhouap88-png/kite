@@ -44,6 +44,7 @@ import {
 } from '@relay-space/core/shared';
 import { MessageItem } from './components/MessageCards';
 import { AgentTraceCard } from './components/AgentTraceCard';
+import { MarkdownView } from './components/MarkdownView';
 import { SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
 import { CommandPalette } from './components/CommandPalette';
@@ -951,9 +952,7 @@ export default function App() {
                                   ))}
                                 </span>
                               </div>
-                              <div className="whitespace-pre-wrap text-[14px] leading-[1.65] text-zinc-700">
-                                {streamingText.text}
-                              </div>
+                              <MarkdownView content={streamingText.text} />
                             </div>
                           </div>
                         )}
