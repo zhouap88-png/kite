@@ -8,12 +8,15 @@ import type {
   Actor,
   AgentRun,
   AppSettings,
+  BranchReport,
   DefectSource,
   EvidenceKind,
   GitCheckpoint,
   HubSessionRecord,
   HubUser,
   Message,
+  RemoteDispatch,
+  RemoteDispatchStatus,
   TwinMode,
   MessageType,
   Milestone,
@@ -227,6 +230,36 @@ CREATE TABLE IF NOT EXISTS hub_sessions (
   device_name TEXT NOT NULL DEFAULT '',
   expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS remote_dispatches (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL,
+  owner_actor_id TEXT NOT NULL,
+  mode_actor_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  run_id TEXT,
+  baseline_branch TEXT,
+  baseline_commit TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS branch_reports (
+  requirement_id TEXT PRIMARY KEY,
+  owner_actor_id TEXT NOT NULL,
+  owner_name TEXT NOT NULL,
+  host TEXT NOT NULL,
+  branch_name TEXT NOT NULL,
+  base_commit TEXT,
+  local_head TEXT,
+  remote_head TEXT,
+  unpushed_count INTEGER NOT NULL DEFAULT 0,
+  dirty_count INTEGER NOT NULL DEFAULT 0,
+  merged INTEGER NOT NULL DEFAULT 0,
+  diff_stat TEXT NOT NULL DEFAULT '',
+  diff TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_requirements_workspace ON requirements(workspace_id);
@@ -1491,6 +1524,154 @@ export class RelayDatabase {
 
   deleteHubSessionsForUser(userId: string): void {
     this.exec('DELETE FROM hub_sessions WHERE user_id = ?', [userId]);
+  }
+
+  // --- Remote dispatches (work handed to an employee's own machine) ---
+
+  createRemoteDispatch(input: {
+    requirementId: string;
+    ownerActorId: string;
+    modeActorId: string;
+    status: RemoteDispatchStatus;
+    runId?: string | null;
+    baselineBranch?: string | null;
+    baselineCommit?: string | null;
+  }): RemoteDispatch {
+    const now = Date.now();
+    const row: RemoteDispatch = {
+      id: `disp_${nanoid(10)}`,
+      requirementId: input.requirementId,
+      ownerActorId: input.ownerActorId,
+      modeActorId: input.modeActorId,
+      status: input.status,
+      runId: input.runId ?? null,
+      baselineBranch: input.baselineBranch ?? null,
+      baselineCommit: input.baselineCommit ?? null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.exec(
+      `INSERT INTO remote_dispatches
+       (id, requirement_id, owner_actor_id, mode_actor_id, status, run_id, baseline_branch, baseline_commit, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        row.id,
+        row.requirementId,
+        row.ownerActorId,
+        row.modeActorId,
+        row.status,
+        row.runId,
+        row.baselineBranch,
+        row.baselineCommit,
+        row.createdAt,
+        row.updatedAt,
+      ]
+    );
+    return row;
+  }
+
+  updateRemoteDispatch(id: string, patch: { status?: RemoteDispatchStatus; runId?: string | null }): RemoteDispatch | null {
+    const current = this.getRemoteDispatch(id);
+    if (!current) return null;
+    const next: RemoteDispatch = { ...current, ...patch, updatedAt: Date.now() };
+    this.exec('UPDATE remote_dispatches SET status = ?, run_id = ?, updated_at = ? WHERE id = ?', [
+      next.status,
+      next.runId,
+      next.updatedAt,
+      id,
+    ]);
+    return next;
+  }
+
+  getRemoteDispatch(id: string): RemoteDispatch | null {
+    const r = this.queryOne('SELECT * FROM remote_dispatches WHERE id = ?', [id]);
+    return r ? this.mapRemoteDispatch(r) : null;
+  }
+
+  listRemoteDispatches(filter: {
+    requirementId?: string;
+    ownerActorId?: string;
+    status?: RemoteDispatchStatus;
+  }): RemoteDispatch[] {
+    const where: string[] = [];
+    const params: SqlValue[] = [];
+    if (filter.requirementId) {
+      where.push('requirement_id = ?');
+      params.push(filter.requirementId);
+    }
+    if (filter.ownerActorId) {
+      where.push('owner_actor_id = ?');
+      params.push(filter.ownerActorId);
+    }
+    if (filter.status) {
+      where.push('status = ?');
+      params.push(filter.status);
+    }
+    const clause = where.length ? ` WHERE ${where.join(' AND ')}` : '';
+    return this.queryAll(`SELECT * FROM remote_dispatches${clause} ORDER BY created_at ASC, rowid ASC`, params).map(
+      (r) => this.mapRemoteDispatch(r)
+    );
+  }
+
+  private mapRemoteDispatch(r: Record<string, SqlValue>): RemoteDispatch {
+    return {
+      id: String(r.id),
+      requirementId: String(r.requirement_id),
+      ownerActorId: String(r.owner_actor_id),
+      modeActorId: String(r.mode_actor_id),
+      status: String(r.status) as RemoteDispatchStatus,
+      runId: r.run_id ? String(r.run_id) : null,
+      baselineBranch: r.baseline_branch ? String(r.baseline_branch) : null,
+      baselineCommit: r.baseline_commit ? String(r.baseline_commit) : null,
+      createdAt: Number(r.created_at),
+      updatedAt: Number(r.updated_at),
+    };
+  }
+
+  // --- Branch reports (requirement branch status from the baton holder's machine) ---
+
+  upsertBranchReport(report: BranchReport): BranchReport {
+    this.exec(
+      `INSERT OR REPLACE INTO branch_reports (requirement_id, owner_actor_id, owner_name, host, branch_name, base_commit, local_head, remote_head, unpushed_count, dirty_count, merged, diff_stat, diff, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        report.requirementId,
+        report.ownerActorId,
+        report.ownerName,
+        report.host,
+        report.branchName,
+        report.baseCommit,
+        report.localHead,
+        report.remoteHead,
+        report.unpushedCount,
+        report.dirtyCount,
+        report.merged ? 1 : 0,
+        report.diffStat,
+        report.diff,
+        report.updatedAt,
+      ]
+    );
+    return report;
+  }
+
+  getBranchReport(requirementId: string): BranchReport | null {
+    const r = this.queryOne('SELECT * FROM branch_reports WHERE requirement_id = ?', [requirementId]);
+    if (!r) return null;
+    return {
+      requirementId: String(r.requirement_id),
+      ownerActorId: String(r.owner_actor_id),
+      ownerName: String(r.owner_name),
+      host: String(r.host),
+      branchName: String(r.branch_name),
+      baseCommit: r.base_commit ? String(r.base_commit) : null,
+      localHead: r.local_head ? String(r.local_head) : null,
+      remoteHead: r.remote_head ? String(r.remote_head) : null,
+      unpushedCount: Number(r.unpushed_count) || 0,
+      dirtyCount: Number(r.dirty_count) || 0,
+      merged: Number(r.merged) === 1,
+      diffStat: String(r.diff_stat ?? ''),
+      diff: String(r.diff ?? ''),
+      updatedAt: Number(r.updated_at),
+    };
   }
 
   private mapHubUser(r: Record<string, SqlValue>): HubUser {

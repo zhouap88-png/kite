@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
+  BranchReport,
   Actor,
   ActorPresenceInfo,
   AgentRun,
@@ -156,6 +157,7 @@ export interface RelayDesktopApi {
     logs: WorkflowLogEntry[];
     evidences: VerificationEvidence[];
     checkpoints: GitCheckpoint[];
+    branchReport?: BranchReport | null;
     derived: DerivedWorkflowState;
   }>;
   promoteMessageToAc: (requirementId: string, messageId: string) => Promise<RequirementSpec>;
@@ -301,6 +303,7 @@ export interface RelayDesktopApi {
   executeDispatchedTask: (
     envelope: TaskDispatchEnvelope
   ) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  declineDispatchedTask: (envelope: TaskDispatchEnvelope) => Promise<void>;
   hubLogout: () => Promise<HubConnectionStatus>;
   onHubStatusChanged: (listener: (status: HubConnectionStatus) => void) => () => void;
   getUpdateState: () => Promise<UpdateState>;
@@ -390,6 +393,7 @@ const api: RelayDesktopApi = {
   hubLogin: (input) => ipcRenderer.invoke('relay:hubLogin', input),
   hubUpdateTwin: (input) => ipcRenderer.invoke('relay:hubUpdateTwin', input),
   executeDispatchedTask: (envelope) => ipcRenderer.invoke('relay:executeDispatchedTask', envelope),
+  declineDispatchedTask: (envelope) => ipcRenderer.invoke('relay:declineDispatchedTask', envelope),
   hubLogout: () => ipcRenderer.invoke('relay:hubLogout'),
   onHubStatusChanged: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, status: HubConnectionStatus) =>

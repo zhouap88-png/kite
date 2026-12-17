@@ -96,8 +96,9 @@ export class WorktreeManager {
   }
 
   /**
-   * Builds the worktree a dispatched task runs in, starting from the sender's pushed baseline so the
-   * receiver never writes on top of stale code. Throws with a human-readable reason on failure.
+   * Builds the worktree a dispatched task runs in. The requirement branch on the remote wins, so a second
+   * person continues the first person's work; otherwise it starts from the sender's pushed baseline.
+   * Throws with a human-readable reason on failure.
    */
   async prepareDispatchWorktree(input: {
     repoPath: string;
@@ -105,8 +106,9 @@ export class WorktreeManager {
     title: string;
     baseBranch: string;
     baseCommit?: string | null;
-  }): Promise<WorktreeInfo & { headCommit: string }> {
-    const { repoPath, requirementId, title, baseBranch, baseCommit } = input;
+    requirementBranch?: string | null;
+  }): Promise<WorktreeInfo & { headCommit: string; continuedFromRemote: boolean }> {
+    const { repoPath, requirementId, title, baseBranch, baseCommit, requirementBranch } = input;
     if (!(await this.isGitRepo(repoPath))) throw new Error(`${repoPath} 不是 Git 仓库`);
     const hasOrigin = (await this.getRemoteUrl(repoPath)) !== null;
     if (hasOrigin) {
@@ -117,17 +119,18 @@ export class WorktreeManager {
       }
     }
 
-    const branchName = baseBranch.startsWith('req/')
-      ? baseBranch
-      : this.requirementBranchName(requirementId, title);
+    const branchName =
+      requirementBranch ??
+      (baseBranch.startsWith('req/') ? baseBranch : this.requirementBranchName(requirementId, title));
+    const remoteReqBranch = hasOrigin && (await this.refExists(repoPath, `refs/remotes/origin/${branchName}`));
     let startPoint: string;
-    if (baseCommit) {
+    if (remoteReqBranch) {
+      startPoint = `origin/${branchName}`;
+    } else if (baseCommit) {
       if (!(await this.refExists(repoPath, `${baseCommit}^{commit}`))) {
         throw new Error(`拉取后仍找不到基线提交 ${baseCommit}，请确认发起方已推送 ${baseBranch}`);
       }
       startPoint = baseCommit;
-    } else if (hasOrigin && (await this.refExists(repoPath, `refs/remotes/origin/${branchName}`))) {
-      startPoint = `origin/${branchName}`;
     } else if (hasOrigin && (await this.refExists(repoPath, `refs/remotes/origin/${baseBranch}`))) {
       startPoint = `origin/${baseBranch}`;
     } else {
@@ -135,8 +138,167 @@ export class WorktreeManager {
     }
 
     const info = await this.ensureWorktree(repoPath, requirementId, title, { branchName, startPoint });
+    if (remoteReqBranch) {
+      await execFileAsync('git', ['branch', '--set-upstream-to', `origin/${branchName}`], {
+        cwd: info.worktreePath,
+      }).catch(() => {});
+    }
     const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: info.worktreePath });
-    return { ...info, headCommit: stdout.trim() };
+    return { ...info, headCommit: stdout.trim(), continuedFromRemote: remoteReqBranch };
+  }
+
+  /** Commits everything in the requirement worktree and pushes it; the remote branch must end up equal to local HEAD. */
+  async commitAndPush(
+    worktreePath: string,
+    branchName: string,
+    message: string
+  ): Promise<{ ok: true; headCommit: string; committed: boolean } | { ok: false; reason: string }> {
+    if ((await this.getRemoteUrl(worktreePath)) === null) {
+      return { ok: false, reason: '仓库没有配置 origin 远程，无法推送需求分支' };
+    }
+    let committed = false;
+    try {
+      const { stdout: status } = await execFileAsync('git', ['status', '--porcelain'], { cwd: worktreePath });
+      if (status.trim()) {
+        await execFileAsync('git', ['add', '-A'], { cwd: worktreePath });
+        await execFileAsync('git', ['commit', '--quiet', '-m', message], { cwd: worktreePath });
+        committed = true;
+      }
+    } catch (err) {
+      return { ok: false, reason: `提交本机改动失败：${gitErrorText(err)}` };
+    }
+    try {
+      await execFileAsync('git', ['push', '--quiet', '-u', 'origin', `HEAD:refs/heads/${branchName}`], {
+        cwd: worktreePath,
+        timeout: 5 * 60_000,
+      });
+    } catch (err) {
+      return { ok: false, reason: `推送 ${branchName} 失败：${gitErrorText(err)}` };
+    }
+    const { stdout: head } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: worktreePath });
+    const remoteHead = await this.lsRemoteHead(worktreePath, branchName);
+    if (remoteHead !== head.trim()) {
+      return { ok: false, reason: `推送后远程 ${branchName} 是 ${remoteHead ?? '（不存在）'}，与本机 ${head.trim()} 不一致` };
+    }
+    return { ok: true, headCommit: head.trim(), committed };
+  }
+
+  /** Summarises the requirement branch on this machine; the diff is against where the branch forked from the default branch. */
+  async collectBranchReport(
+    worktreePath: string,
+    branchName: string,
+    defaultBranch: string,
+    maxDiffBytes = 200_000
+  ): Promise<{
+    baseCommit: string | null;
+    localHead: string | null;
+    remoteHead: string | null;
+    unpushedCount: number;
+    dirtyCount: number;
+    merged: boolean;
+    diffStat: string;
+    diff: string;
+  }> {
+    const git = async (args: string[]): Promise<string | null> => {
+      try {
+        const { stdout } = await execFileAsync('git', args, { cwd: worktreePath, maxBuffer: 20 * 1024 * 1024 });
+        return stdout;
+      } catch {
+        return null;
+      }
+    };
+    await git(['fetch', '--quiet', 'origin']);
+    const localHead = (await git(['rev-parse', 'HEAD']))?.trim() || null;
+    const remoteHead = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${branchName}`]))?.trim() || null;
+    const defaultRef = (await git(['rev-parse', '--verify', '--quiet', `refs/remotes/origin/${defaultBranch}`]))
+      ? `origin/${defaultBranch}`
+      : defaultBranch;
+    const baseCommit = (await git(['merge-base', 'HEAD', defaultRef]))?.trim() || null;
+    const porcelain = (await git(['status', '--porcelain'])) ?? '';
+    const untracked = porcelain
+      .split('\n')
+      .filter((l) => l.startsWith('??'))
+      .map((l) => l.slice(3));
+    const dirtyCount = porcelain.split('\n').filter((l) => l.trim()).length;
+    const unpushedCount = remoteHead
+      ? Number((await git(['rev-list', '--count', `${remoteHead}..HEAD`]))?.trim() ?? 0) || 0
+      : Number((await git(['rev-list', '--count', baseCommit ? `${baseCommit}..HEAD` : 'HEAD']))?.trim() ?? 0) || 0;
+    const merged =
+      remoteHead !== null &&
+      defaultRef.startsWith('origin/') &&
+      (await git(['merge-base', '--is-ancestor', remoteHead, defaultRef])) !== null &&
+      remoteHead !== baseCommit;
+    let diffStat = baseCommit ? ((await git(['diff', '--stat', baseCommit])) ?? '').trim() : '';
+    let diff = baseCommit ? ((await git(['diff', baseCommit])) ?? '') : '';
+    if (untracked.length > 0) {
+      const note = `未跟踪的新文件（未计入 diff）：\n${untracked.map((f) => `  ${f}`).join('\n')}`;
+      diffStat = [diffStat, note].filter(Boolean).join('\n');
+    }
+    if (Buffer.byteLength(diff) > maxDiffBytes) {
+      diff = `${Buffer.from(diff).subarray(0, maxDiffBytes).toString('utf-8')}\n… diff 超过 ${Math.round(maxDiffBytes / 1000)}KB，已截断`;
+    }
+    return { baseCommit, localHead, remoteHead, unpushedCount, dirtyCount, merged, diffStat, diff };
+  }
+
+  /**
+   * Hub-side read-only copy of a remote repo: one bare clone per remote, one detached worktree per requirement.
+   * Nothing here is ever committed or pushed.
+   */
+  async ensureReadOnlyMirror(input: {
+    mirrorsRoot: string;
+    remoteUrl: string;
+    mirrorKey: string;
+    checkoutKey: string;
+    refs: string[];
+  }): Promise<{ path: string; ref: string; commit: string }> {
+    const safe = (s: string) => s.replace(/[^a-zA-Z0-9._-]+/g, '_');
+    const gitDir = path.join(input.mirrorsRoot, `${safe(input.mirrorKey)}.git`);
+    const wtPath = path.join(input.mirrorsRoot, `${safe(input.mirrorKey)}.trees`, safe(input.checkoutKey));
+    fs.mkdirSync(input.mirrorsRoot, { recursive: true });
+    try {
+      if (!fs.existsSync(gitDir)) {
+        await execFileAsync('git', ['clone', '--quiet', '--bare', input.remoteUrl, gitDir], { timeout: 10 * 60_000 });
+      }
+      await execFileAsync(
+        'git',
+        ['--git-dir', gitDir, 'fetch', '--quiet', '--prune', 'origin', '+refs/heads/*:refs/heads/*'],
+        { timeout: 5 * 60_000 }
+      );
+    } catch (err) {
+      throw new Error(`Hub 拉取只读镜像失败：${gitErrorText(err)}`);
+    }
+    let ref: string | null = null;
+    for (const candidate of input.refs) {
+      try {
+        await execFileAsync('git', ['--git-dir', gitDir, 'rev-parse', '--verify', '--quiet', `refs/heads/${candidate}^{commit}`]);
+        ref = candidate;
+        break;
+      } catch {
+        // try next
+      }
+    }
+    if (!ref) throw new Error(`远程仓库没有这些分支：${input.refs.join(', ')}`);
+    const { stdout } = await execFileAsync('git', ['--git-dir', gitDir, 'rev-parse', `refs/heads/${ref}`]);
+    const commit = stdout.trim();
+    if (!fs.existsSync(wtPath)) {
+      await execFileAsync('git', ['--git-dir', gitDir, 'worktree', 'prune']).catch(() => {});
+      await execFileAsync('git', ['--git-dir', gitDir, 'worktree', 'add', '--quiet', '--detach', wtPath, commit]);
+    } else {
+      await execFileAsync('git', ['checkout', '--quiet', '--detach', '--force', commit], { cwd: wtPath });
+      await execFileAsync('git', ['clean', '-fdq'], { cwd: wtPath });
+    }
+    return { path: wtPath, ref, commit };
+  }
+
+  private async lsRemoteHead(repoPath: string, branchName: string): Promise<string | null> {
+    try {
+      const { stdout } = await execFileAsync('git', ['ls-remote', 'origin', `refs/heads/${branchName}`], {
+        cwd: repoPath,
+      });
+      return stdout.split(/\s+/)[0]?.trim() || null;
+    } catch {
+      return null;
+    }
   }
 
   async checkBranchPushed(

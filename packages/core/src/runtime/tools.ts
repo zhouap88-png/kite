@@ -918,7 +918,9 @@ export function createRuntimeTools(
       description: '查看当前需求 Worktree 中的代码变更 Diff。',
       parameters: z.object({}),
       execute: async () => {
-        const diff = await worktreeManager.getDiff(workingDir);
+        const diff = callbacks.readCodeDiff
+          ? await callbacks.readCodeDiff()
+          : await worktreeManager.getDiff(workingDir);
         return { diff: diff.slice(0, 12000) };
       },
     }),

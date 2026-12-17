@@ -30,7 +30,14 @@ import { appendProjectMemory, listProjectMemoryHeaders } from './runtime/skills-
 import { createBoundedRunText } from './runtime/run-text-buffer.js';
 import { boundToolResult } from './runtime/tool-result-bound.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
-import { isCodeWritingActor, MODE_LABELS } from './execution-owner.js';
+import {
+  deriveBranchState,
+  formatBranchState,
+  MODE_LABELS,
+  mustRunOnOwnerMachine,
+  normalizeRemoteUrl,
+  restrictToHubReadOnly,
+} from './execution-owner.js';
 import type {
   AcItem,
   AcStatus,
@@ -40,6 +47,7 @@ import type {
   AgentRun,
   AgentRuntime,
   AppSettings,
+  BranchReport,
   ClarificationCardPayload,
   ContextBudgetEstimate,
   ClarificationQuestion,
@@ -55,6 +63,9 @@ import type {
   Message,
   Milestone,
   Project,
+  RemoteDispatch,
+  RemoteRunEvent,
+  RemoteToolName,
   Requirement,
   RequirementPriority,
   RequirementSpec,
@@ -89,6 +100,16 @@ function defectHeadline(r: Requirement, boldId = false): string {
   return `${id} (${code}) ${title}`;
 }
 
+// These tools render their own cards, so they get no extra tool_trace message.
+const UI_CARD_TOOLS = new Set(['update_spec', 'ask_clarification', 'handoff_baton']);
+
+/** The dispatch was cancelled or already finished; the owner's machine should stop its run. */
+export class RemoteDispatchClosedError extends Error {
+  constructor(readonly dispatchStatus: string) {
+    super(`这次派发已${dispatchStatus === 'cancelled' ? '被取消' : '结束'}，本机请停止执行`);
+  }
+}
+
 export class RelayOrchestrator {
   readonly db: RelayDatabase;
   readonly worktreeManager: WorktreeManager;
@@ -111,6 +132,10 @@ export class RelayOrchestrator {
   // Hub mode: the person whose message started the current run owns its AI output.
   private runInitiators = new Map<string, string>();
   private requirementBaselines = new Map<string, DispatchBaseline>();
+  private readOnlyMirrorsRoot: string | null = null;
+  // Outcome of tools forwarded from an owner's machine, applied when that dispatch reports its result.
+  private remoteRunFlags = new Map<string, { waitingHuman: boolean; autoWake: boolean }>();
+  private remoteToolArgs = new Map<string, unknown>();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -131,6 +156,9 @@ export class RelayOrchestrator {
         if (run.status === 'running') {
           this.db.finishAgentRun(run.id, { status: 'interrupted', errorMessage: '应用退出时运行被中断' });
         }
+      }
+      for (const d of this.db.listRemoteDispatches({ requirementId: req.id, status: 'running' })) {
+        this.db.updateRemoteDispatch(d.id, { status: 'cancelled' });
       }
       this.db.updateRequirement(req.id, { status: 'blocked' });
       this.db.appendWorkflowLog(req.id, '[运行中断]', '上次运行在应用退出时被中断，请人工确认后重新执棒');
@@ -155,6 +183,11 @@ export class RelayOrchestrator {
   /** On the Hub, code-writing modes are dispatched to the owner's machine instead of running here. */
   setExecutionLocation(location: 'hub' | 'local'): void {
     this.executionLocation = location;
+  }
+
+  /** Where the Hub keeps bare clones it reads code from; without it Hub modes read the workspace folder if present. */
+  setReadOnlyMirrorsRoot(dir: string | null): void {
+    this.readOnlyMirrorsRoot = dir;
   }
 
   setActorPresence(actorId: string, presence: ActorPresence): void {
@@ -652,6 +685,7 @@ export class RelayOrchestrator {
     evidences: VerificationEvidence[];
     checkpoints: GitCheckpoint[];
     derived: DerivedWorkflowState;
+    branchReport: BranchReport | null;
   } {
     const requirement = this.db.getRequirement(requirementId);
     if (!requirement) {
@@ -669,6 +703,7 @@ export class RelayOrchestrator {
       evidences: this.db.listEvidences(requirementId),
       checkpoints: this.db.listCheckpoints(requirementId),
       derived: deriveRequirementWorkflow(requirement, subtasks),
+      branchReport: this.db.getBranchReport(requirementId),
     };
   }
 
@@ -1088,6 +1123,16 @@ export class RelayOrchestrator {
     const ws = this.db.getWorkspace(req.workspaceId);
     if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
 
+    if (this.executionLocation === 'hub') {
+      // The Hub only names the branch; the baton holder's machine creates and pushes it.
+      if (req.branchName?.startsWith('req/')) return req;
+      const updated = this.db.updateRequirement(req.id, {
+        branchName: this.worktreeManager.requirementBranchName(req.id, req.title),
+      });
+      this.emit({ type: 'requirement_updated', requirement: updated });
+      return updated;
+    }
+
     const info = await this.worktreeManager.ensureWorktree(ws.repoPath, req.id, req.title);
     const updated = this.db.updateRequirement(req.id, {
       worktreePath: info.worktreePath,
@@ -1191,7 +1236,16 @@ export class RelayOrchestrator {
           if (hubUser && hubUser.twinMode !== 'off') {
             const senderActor = this.db.getActor(input.actorId ?? 'actor_human_local');
             const classification = classifyTwinIntent(input.content, hubUser.roleTitle);
-            if (classification.intent === 'task_delegate' && isOnline) {
+            const devMode = this.db.listActors().find((a) => a.kind === 'agent' && a.roleKey === 'dev');
+            if (classification.intent === 'task_delegate' && classification.suggestedWorkflow === 'code_build' && devMode) {
+              await this.dispatchToColleague(req, devMode, target, {
+                fromActorName: senderActor?.name ?? '同事',
+                triggerText: input.content,
+                autoStart: hubUser.twinMode === 'autopilot',
+                isOnline,
+              });
+            } else if (classification.intent === 'task_delegate' && isOnline) {
+              const workspace = this.db.getWorkspace(req.workspaceId);
               // Package full context envelope and dispatch to target employee's own local Kite Runner!
               const latestSpec = this.db.getLatestSpec(req.id);
               const actorsMap = new Map(this.db.listActors().map((a) => [a.id, a]));
@@ -1222,7 +1276,10 @@ export class RelayOrchestrator {
                 acChecklist: latestSpec?.acChecklist ?? [],
                 recentDialogue,
                 createdAt: Date.now(),
-                ...(await this.repoContextFor(req)),
+                workspaceName: workspace?.name,
+                repoRemoteUrl: await this.remoteUrlFor(workspace),
+                baseBranch: workspace?.defaultBranch ?? 'main',
+                requirementBranch: req.branchName?.startsWith('req/') ? req.branchName : null,
               };
               this.emit({ type: 'task_dispatch', envelope });
               const dispatchMsg = this.db.createMessage({
@@ -1293,17 +1350,25 @@ export class RelayOrchestrator {
       changeSummary?: string;
       executedBy?: ExecutedBy;
       branchName?: string;
+      dispatchId?: string;
+      failed?: boolean;
     }
   ): Message {
     const req = this.db.getRequirement(requirementId);
     if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const dispatch = input.dispatchId ? this.db.getRemoteDispatch(input.dispatchId) : null;
+    if (dispatch && dispatch.requirementId !== requirementId) throw new Error('派发记录不属于这个需求');
+    if (dispatch && (dispatch.status === 'cancelled' || dispatch.status === 'done')) {
+      throw new RemoteDispatchClosedError(dispatch.status);
+    }
+    const authorId = dispatch?.modeActorId ?? input.actorId;
 
     if (input.updatedSpecMd && input.updatedSpecMd.trim()) {
       const savedSpec = this.db.createSpecVersion({
         requirementId,
         contentMd: input.updatedSpecMd,
         acChecklist: input.updatedAcChecklist ?? this.db.getLatestSpec(requirementId)?.acChecklist ?? [],
-        authorActorId: input.actorId,
+        authorActorId: authorId,
         changeSummary: input.changeSummary || `[${input.twinPayload.twinOwnerName} · 本机分身] 更新需求规格`,
       });
       this.emit({ type: 'spec_updated', requirementId, spec: savedSpec });
@@ -1311,24 +1376,245 @@ export class RelayOrchestrator {
 
     const msg = this.db.createMessage({
       requirementId,
-      actorId: input.actorId,
+      actorId: authorId,
       msgType: 'text',
       content: input.content,
       payload: input.executedBy ? { ...input.twinPayload, executedBy: input.executedBy } : input.twinPayload,
       syncToIm: true,
     });
     this.emit({ type: 'message_created', requirementId, message: msg });
-    const updatedReq = this.db.updateRequirement(requirementId, {
-      status: 'idle',
-      ...(input.branchName ? { branchName: input.branchName } : {}),
-    });
-    this.emit({ type: 'requirement_updated', requirement: updatedReq });
+
+    let flags = { waitingHuman: false, autoWake: false };
+    if (dispatch) {
+      flags = this.remoteRunFlags.get(dispatch.id) ?? flags;
+      this.remoteRunFlags.delete(dispatch.id);
+      if (dispatch.runId) {
+        const finished = this.db.finishAgentRun(dispatch.runId, {
+          status: input.failed ? 'failed' : 'completed',
+          ...(input.failed ? { errorMessage: input.content.slice(0, 500) } : {}),
+        });
+        if (finished) this.emit({ type: 'run_finished', run: finished });
+      }
+      this.db.updateRemoteDispatch(dispatch.id, { status: 'done' });
+    }
+
+    const branchName = input.branchName ?? null;
+    if (!this.hasActiveRun(requirementId)) {
+      const updatedReq = this.db.updateRequirement(requirementId, {
+        status: flags.waitingHuman ? 'waiting_human' : input.failed ? 'blocked' : 'idle',
+        ...(branchName && !req.branchName?.startsWith('req/') ? { branchName } : {}),
+      });
+      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+    }
     this.db.appendWorkflowLog(
       requirementId,
       '[本机分身回传]',
       `${input.twinPayload.twinOwnerName} 本机执行完成并已回传结果${input.twinPayload.executedOnHost ? ` (${input.twinPayload.executedOnHost})` : ''}`
     );
+    if (flags.autoWake && !flags.waitingHuman) void this.triggerBatonRun(requirementId);
     return msg;
+  }
+
+  getRemoteDispatch(dispatchId: string): RemoteDispatch | null {
+    return this.db.getRemoteDispatch(dispatchId);
+  }
+
+  /** Starts every dispatch that waited for this person to come online. */
+  async flushQueuedDispatches(ownerActorId: string): Promise<number> {
+    const queued = this.db.listRemoteDispatches({ ownerActorId, status: 'queued' });
+    for (const d of queued) await this.startRemoteDispatch(d.id);
+    return queued.length;
+  }
+
+  /** Streams what the owner's machine is doing into the Hub run so everyone watches the same trace. */
+  recordRemoteRunEvents(dispatchId: string, events: RemoteRunEvent[]): void {
+    const d = this.requireRunningDispatch(dispatchId);
+    const runId = d.runId!;
+    const requirementId = d.requirementId;
+    const actorId = d.modeActorId;
+    for (const event of events) {
+      if (event.type === 'text_delta') {
+        this.emit({ type: 'text_delta', requirementId, runId, actorId, text: event.text });
+      } else if (event.type === 'tool_call') {
+        this.remoteToolArgs.set(`${dispatchId}:${event.callId}`, event.args);
+        this.emit({ type: 'tool_call', requirementId, runId, actorId, callId: event.callId, toolName: event.toolName, args: event.args });
+      } else if (event.type === 'tool_result') {
+        const key = `${dispatchId}:${event.callId}`;
+        const args = this.remoteToolArgs.get(key) ?? {};
+        this.remoteToolArgs.delete(key);
+        const result = boundToolResult(event.result);
+        this.emit({ type: 'tool_result', requirementId, runId, actorId, callId: event.callId, toolName: event.toolName, result, isError: event.isError });
+        if (UI_CARD_TOOLS.has(event.toolName)) continue;
+        const tracePayload: ToolTracePayload = { callId: event.callId, toolName: event.toolName, args, result, isError: event.isError };
+        const traceMsg = this.db.createMessage({
+          requirementId,
+          actorId,
+          msgType: 'tool_trace',
+          content: `调用工具 ${event.toolName}`,
+          payload: tracePayload,
+          syncToIm: false,
+        });
+        this.emit({ type: 'message_created', requirementId, message: traceMsg });
+      }
+    }
+  }
+
+  /** Applies a Hub-record tool (spec, AC, evidence, clarification, handoff) that a run on the owner's machine called. */
+  async applyRemoteTool(dispatchId: string, toolName: RemoteToolName, args: Record<string, unknown>): Promise<unknown> {
+    const d = this.requireRunningDispatch(dispatchId);
+    const requirementId = d.requirementId;
+    const req = this.db.getRequirement(requirementId);
+    const workspace = req ? this.db.getWorkspace(req.workspaceId) : null;
+    const actor = this.db.getActor(d.modeActorId);
+    if (!req || !workspace || !actor) throw new Error('派发对应的需求或模式已不存在');
+    const flags = this.remoteRunFlags.get(dispatchId) ?? { waitingHuman: false, autoWake: false };
+    this.remoteRunFlags.set(dispatchId, flags);
+
+    switch (toolName) {
+      case 'update_spec':
+        return this.applySpecUpdate(requirementId, actor.id, workspace, {
+          contentMd: String(args.contentMd ?? ''),
+          acChecklist: Array.isArray(args.acChecklist) ? (args.acChecklist as AcItem[]) : [],
+          changeSummary: String(args.changeSummary ?? ''),
+        });
+      case 'check_ac_item':
+        return this.applyAcCheck(requirementId, actor.id, workspace, {
+          acId: String(args.acId ?? ''),
+          status: (args.status as AcStatus) ?? 'todo',
+          evidence: String(args.evidence ?? ''),
+        });
+      case 'attach_evidence':
+        return this.db.createEvidence({
+          requirementId,
+          acId: String(args.acId ?? ''),
+          kind: (args.kind as EvidenceKind) ?? 'command_output',
+          title: String(args.title ?? ''),
+          content: String(args.content ?? ''),
+          createdBy: `${actor.name} · ${this.db.getActor(d.ownerActorId)?.name ?? '持棒人'}本机`,
+        });
+      case 'ask_clarification':
+        flags.waitingHuman = true;
+        return this.applyClarificationCard(requirementId, actor.id, {
+          title: String(args.title ?? ''),
+          questions: Array.isArray(args.questions) ? (args.questions as ClarificationQuestion[]) : [],
+        });
+      case 'handoff_baton': {
+        const res = await this.attemptVerifiedHandoff(
+          requirementId,
+          actor.id,
+          {
+            toRole: args.toRole as RoleKey,
+            toStage: args.toStage as RequirementStage,
+            summary: String(args.summary ?? ''),
+            artifacts: Array.isArray(args.artifacts) ? (args.artifacts as string[]) : [],
+            openRisks: Array.isArray(args.openRisks) ? (args.openRisks as string[]) : [],
+          },
+          { remoteAttestation: (args.harnessAttestation as HandoffCardPayload['harnessAttestation']) ?? undefined }
+        );
+        if (res.waitingHuman) flags.waitingHuman = true;
+        if (res.autoWakeNextBaton) flags.autoWake = true;
+        return res;
+      }
+      default:
+        throw new Error(`本机不能转交这个工具给 Hub：${String(toolName)}`);
+    }
+  }
+
+  /** Stores what the owner's machine reports about the requirement branch; this is all the Hub knows about unpushed work. */
+  recordBranchReport(report: Omit<BranchReport, 'updatedAt'>): BranchReport {
+    const req = this.db.getRequirement(report.requirementId);
+    if (!req) throw new Error(`Requirement not found: ${report.requirementId}`);
+    const saved = this.db.upsertBranchReport({ ...report, updatedAt: Date.now() });
+    if (report.branchName.startsWith('req/') && req.branchName !== report.branchName) {
+      const updated = this.db.updateRequirement(req.id, { branchName: report.branchName });
+      this.emit({ type: 'requirement_updated', requirement: updated });
+    }
+    this.emit({ type: 'branch_report_updated', requirementId: req.id, report: saved });
+    return saved;
+  }
+
+  private requireRunningDispatch(dispatchId: string): RemoteDispatch {
+    const d = this.db.getRemoteDispatch(dispatchId);
+    if (!d) throw new Error(`派发记录不存在：${dispatchId}`);
+    if (d.status !== 'running' || !d.runId) throw new RemoteDispatchClosedError(d.status);
+    return d;
+  }
+
+  private applySpecUpdate(
+    requirementId: string,
+    actorId: string,
+    workspace: Workspace,
+    input: { contentMd: string; acChecklist: AcItem[]; changeSummary: string }
+  ): RequirementSpec {
+    const spec = this.db.createSpecVersion({
+      requirementId,
+      contentMd: input.contentMd,
+      acChecklist: input.acChecklist,
+      authorActorId: actorId,
+      changeSummary: input.changeSummary,
+    });
+    this.mirrorSpecToDisk(workspace, spec);
+    this.emit({ type: 'spec_updated', requirementId, spec });
+    const diffPayload: SpecDiffPayload = {
+      version: spec.version,
+      summary: spec.changeSummary,
+      acCount: spec.acChecklist.length,
+    };
+    const msg = this.db.createMessage({
+      requirementId,
+      actorId,
+      msgType: 'spec_diff',
+      content: `更新了 Living Spec v${spec.version}：${spec.changeSummary}`,
+      payload: diffPayload,
+    });
+    this.emit({ type: 'message_created', requirementId, message: msg });
+    return spec;
+  }
+
+  private applyClarificationCard(
+    requirementId: string,
+    actorId: string,
+    input: { title: string; questions: ClarificationQuestion[] }
+  ): Message {
+    const cardPayload: ClarificationCardPayload = {
+      title: input.title,
+      questions: input.questions,
+      answered: false,
+    };
+    const msg = this.db.createMessage({
+      requirementId,
+      actorId,
+      msgType: 'clarification_card',
+      content: input.title,
+      payload: cardPayload,
+      syncToIm: true,
+    });
+    this.emit({ type: 'message_created', requirementId, message: msg });
+    return msg;
+  }
+
+  private applyAcCheck(
+    requirementId: string,
+    actorId: string,
+    workspace: Workspace,
+    input: { acId: string; status: AcStatus; evidence: string }
+  ): RequirementSpec | null {
+    const latest = this.db.getLatestSpec(requirementId);
+    if (!latest) return null;
+    const updatedAc = latest.acChecklist.map((item) =>
+      item.id === input.acId ? { ...item, status: input.status, evidence: input.evidence } : item
+    );
+    const spec = this.db.createSpecVersion({
+      requirementId,
+      contentMd: latest.contentMd,
+      acChecklist: updatedAc,
+      authorActorId: actorId,
+      changeSummary: `更新 ${input.acId} 状态为 ${input.status}`,
+      isLocked: latest.isLocked,
+    });
+    this.mirrorSpecToDisk(workspace, spec);
+    this.emit({ type: 'spec_updated', requirementId, spec });
+    return spec;
   }
 
   /**
@@ -1857,7 +2143,8 @@ export class RelayOrchestrator {
       summary: string;
       artifacts: string[];
       openRisks: string[];
-    }
+    },
+    opts: { remoteAttestation?: HandoffCardPayload['harnessAttestation'] } = {}
   ): Promise<{
     ok: boolean;
     gateBlocked?: boolean;
@@ -1889,7 +2176,42 @@ export class RelayOrchestrator {
       currentReq.stage === 'build' && (targetStage === 'verify' || targetStage === 'done');
 
     let attestation: HandoffCardPayload['harnessAttestation'];
-    if (shouldRunVerification) {
+    if (shouldRunVerification && this.executionLocation === 'hub') {
+      // The Hub has no checkout to verify; the gate is "the owner's machine pushed exactly what it built".
+      const report = this.db.getBranchReport(requirementId);
+      const problem = !report
+        ? '持棒人本机还没有上传需求分支状态'
+        : !report.remoteHead
+          ? `远程还没有分支 ${report.branchName}`
+          : report.localHead !== report.remoteHead || report.unpushedCount > 0
+            ? `${report.unpushedCount} 个提交还没推送到 ${report.branchName}`
+            : report.dirtyCount > 0
+              ? `${report.dirtyCount} 个文件改动还没提交`
+              : null;
+      if (problem) {
+        this.db.appendWorkflowLog(requirementId, '[宿主门禁拦截]', `交棒被拦截：${problem}`);
+        return {
+          ok: false,
+          gateBlocked: true,
+          output: `交棒前必须把需求分支推送到远程（${problem}）。评审只读远程分支和本机上传的 diff。`,
+        };
+      }
+      attestation = opts.remoteAttestation;
+      const runs = attestation?.verificationRuns ?? [];
+      if (runs.length > 0) {
+        const firstAcId = this.db.getLatestSpec(requirementId)?.acChecklist[0]?.id ?? 'HARNESS-GATE';
+        this.db.createEvidence({
+          requirementId,
+          acId: firstAcId,
+          kind: 'test_log',
+          title: `[${report!.ownerName} 本机实测通过] ${runs.map((r) => r.command).join(' && ')}`,
+          content: runs
+            .map((r) => `$ ${r.command} (exit=${r.exitCode}, ${r.durationMs}ms)\n${r.outputSnippet}`)
+            .join('\n\n'),
+          createdBy: `Kite Harness · ${report!.host}`,
+        });
+      }
+    } else if (shouldRunVerification) {
       const gateRes = await runHarnessVerificationGate(
         workspace.repoPath,
         workingDir,
@@ -2022,6 +2344,17 @@ export class RelayOrchestrator {
         interrupted = true;
       }
     }
+    for (const d of this.db.listRemoteDispatches({ requirementId })) {
+      if (d.status !== 'queued' && d.status !== 'running') continue;
+      this.db.updateRemoteDispatch(d.id, { status: 'cancelled' });
+      this.remoteRunFlags.delete(d.id);
+      if (d.runId) {
+        const finished = this.db.finishAgentRun(d.runId, { status: 'interrupted', errorMessage: '在 Hub 上被停止' });
+        if (finished) this.emit({ type: 'run_finished', run: finished });
+      }
+      this.db.appendWorkflowLog(requirementId, '[本机执行派发]', `已取消派发 ${d.id}，持棒人本机会停止执行`);
+      interrupted = true;
+    }
     if (!interrupted) return false;
     const req = this.db.getRequirement(requirementId);
     if (req && req.status === 'running') {
@@ -2091,10 +2424,12 @@ export class RelayOrchestrator {
     const workspace = this.db.getWorkspace(req.workspaceId);
     if (!workspace) return null;
 
-    if (this.executionLocation === 'hub' && isCodeWritingActor(actor)) {
+    const onHub = this.executionLocation === 'hub';
+    if (onHub && mustRunOnOwnerMachine(actor)) {
       await this.dispatchCodeModeToOwner(req, actor);
       return null;
     }
+    const runActor = onHub ? restrictToHubReadOnly(actor) : actor;
 
     // Enforce per-(requirement, actor) lock to allow multi-role parallel sub-batons
     const lockKey = `${requirementId}:${actor.id}`;
@@ -2129,7 +2464,7 @@ export class RelayOrchestrator {
     this.emit({ type: 'run_started', run });
 
     // Auto-capture a real Git Checkpoint before @Dev starts editing code
-    if (actor.roleKey === 'dev' || runningReq.stage === 'build') {
+    if (!onHub && (actor.roleKey === 'dev' || runningReq.stage === 'build')) {
       const sha = await this.worktreeManager.captureCheckpoint(
         runningReq.worktreePath ?? workspace.repoPath
       );
@@ -2146,9 +2481,10 @@ export class RelayOrchestrator {
 
     const allActors = this.db.listActors();
     const actorsById = new Map(allActors.map((a) => [a.id, a]));
-    const worktreeStatusSummary = await this.worktreeManager.getStatusSummary(
-      runningReq.worktreePath ?? workspace.repoPath
-    );
+    const hubCodeView = onHub ? await this.prepareHubCodeView(runningReq, workspace) : null;
+    const worktreeStatusSummary = hubCodeView
+      ? hubCodeView.summary
+      : await this.worktreeManager.getStatusSummary(runningReq.worktreePath ?? workspace.repoPath);
 
     const resumeContext = this.resumeContexts.get(requirementId);
     if (resumeContext) {
@@ -2157,9 +2493,9 @@ export class RelayOrchestrator {
     const settings = this.db.getSettings();
     const ctx = {
       ...compileRunContext({
-        requirement: runningReq,
+        requirement: hubCodeView ? { ...runningReq, worktreePath: hubCodeView.dir } : runningReq,
         workspace,
-        actor,
+        actor: runActor,
         latestSpec: this.db.getLatestSpec(requirementId),
         allMessages: this.db.listMessages(requirementId),
         actorsById,
@@ -2201,73 +2537,21 @@ export class RelayOrchestrator {
         changeSummary: string;
       }) => {
         assertRunActive();
-        const spec = this.db.createSpecVersion({
-          requirementId,
-          contentMd: input.contentMd,
-          acChecklist: input.acChecklist,
-          authorActorId: actor.id,
-          changeSummary: input.changeSummary,
-        });
-        this.mirrorSpecToDisk(workspace, spec);
-        this.emit({ type: 'spec_updated', requirementId, spec });
-
-        const diffPayload: SpecDiffPayload = {
-          version: spec.version,
-          summary: spec.changeSummary,
-          acCount: spec.acChecklist.length,
-        };
-        const msg = this.db.createMessage({
-          requirementId,
-          actorId: actor.id,
-          msgType: 'spec_diff',
-          content: `更新了 Living Spec v${spec.version}：${spec.changeSummary}`,
-          payload: diffPayload,
-        });
-        this.emit({ type: 'message_created', requirementId, message: msg });
-        return spec;
+        return this.applySpecUpdate(requirementId, actor.id, workspace, input);
       },
 
       askClarification: async (input: { title: string; questions: ClarificationQuestion[] }) => {
         assertRunActive();
         waitingHuman = true;
-        const cardPayload: ClarificationCardPayload = {
-          title: input.title,
-          questions: input.questions,
-          answered: false,
-        };
-        const msg = this.db.createMessage({
-          requirementId,
-          actorId: actor.id,
-          msgType: 'clarification_card',
-          content: input.title,
-          payload: cardPayload,
-          syncToIm: true,
-        });
-        this.emit({ type: 'message_created', requirementId, message: msg });
-        return msg;
+        return this.applyClarificationCard(requirementId, actor.id, input);
       },
 
       checkAcItem: async (input: { acId: string; status: AcStatus; evidence: string }) => {
         assertRunActive();
-        const latest = this.db.getLatestSpec(requirementId);
-        if (!latest) return null;
-        const updatedAc = latest.acChecklist.map((item) =>
-          item.id === input.acId
-            ? { ...item, status: input.status, evidence: input.evidence }
-            : item
-        );
-        const spec = this.db.createSpecVersion({
-          requirementId,
-          contentMd: latest.contentMd,
-          acChecklist: updatedAc,
-          authorActorId: actor.id,
-          changeSummary: `更新 ${input.acId} 状态为 ${input.status}`,
-          isLocked: latest.isLocked,
-        });
-        this.mirrorSpecToDisk(workspace, spec);
-        this.emit({ type: 'spec_updated', requirementId, spec });
-        return spec;
+        return this.applyAcCheck(requirementId, actor.id, workspace, input);
       },
+
+      ...(onHub ? { readCodeDiff: async () => this.readUploadedDiff(requirementId) } : {}),
 
       createSubtask: async (input: {
         prefix: 'BE' | 'FE' | 'QA' | 'OP';
@@ -2447,8 +2731,6 @@ export class RelayOrchestrator {
     let outputTokens = 0;
     let toolResultCount = 0;
     const pendingToolArgs = new Map<string, Record<string, unknown>>();
-
-    const UI_CARD_TOOLS = new Set(['update_spec', 'ask_clarification', 'handoff_baton']);
 
     try {
       for await (const chunk of runtime.run(ctx, callbacks, controller.signal)) {
@@ -2688,85 +2970,161 @@ export class RelayOrchestrator {
     return null;
   }
 
-  private async repoContextFor(req: Requirement): Promise<{
-    workspaceName?: string;
-    repoRemoteUrl: string | null;
-    baseBranch: string;
-    baseCommit: string | null;
-  }> {
-    const workspace = this.db.getWorkspace(req.workspaceId);
+  private async remoteUrlFor(workspace: Workspace | null): Promise<string | null> {
     let remoteUrl = workspace?.remoteUrl ?? null;
     if (workspace && !remoteUrl && fs.existsSync(workspace.repoPath)) {
       remoteUrl = await this.worktreeManager.getRemoteUrl(workspace.repoPath);
       if (remoteUrl) this.db.setWorkspaceRemoteUrl(workspace.id, remoteUrl);
     }
-    const baseline = this.requirementBaselines.get(req.id);
-    this.requirementBaselines.delete(req.id);
-    return {
-      workspaceName: workspace?.name,
-      repoRemoteUrl: remoteUrl,
-      baseBranch: baseline?.branch ?? req.branchName ?? workspace?.defaultBranch ?? 'main',
-      baseCommit: baseline?.commit ?? null,
-    };
+    return remoteUrl;
   }
 
-  /** Hub never writes code: the run goes to the owner's own machine, or waits for them. */
+  /** Hub never writes code: the run goes to the owner's own machine, or is queued until they come online. */
   private async dispatchCodeModeToOwner(req: Requirement, agent: Actor): Promise<void> {
-    const mode: RoleKey = agent.roleKey ?? 'dev';
-    const modeLabel = MODE_LABELS[mode];
-    const notify = (content: string, status: Requirement['status']) => {
-      const msg = this.db.createMessage({
-        requirementId: req.id,
-        actorId: agent.id,
-        msgType: 'text',
-        content,
-        syncToIm: true,
-      });
-      this.emit({ type: 'message_created', requirementId: req.id, message: msg });
-      const updated = this.db.updateRequirement(req.id, { status });
-      this.emit({ type: 'requirement_updated', requirement: updated });
-      this.db.appendWorkflowLog(req.id, '[本机执行派发]', content);
-    };
-
+    const modeLabel = MODE_LABELS[agent.roleKey ?? 'dev'];
     const owner = this.resolveRunOwner(req.id);
     if (!owner) {
-      notify(
+      this.notifyDispatch(
+        req.id,
+        agent.id,
         `${modeLabel}只在开发负责人自己的电脑上执行，Hub 不代写代码。请开发负责人在桌面端登录企业中台后再 @${agent.name}。`,
         'waiting_human'
       );
       return;
     }
-    const presence = (await this.getActorsPresence()).find((p) => p.actorId === owner.id);
-    if (presence?.presence !== 'online') {
-      notify(
-        `开发负责人「${owner.name}」当前离线，${modeLabel}不会在 Hub 上执行。等 ${owner.name} 上线后再 @${agent.name}。`,
-        'waiting_human'
+
+    const pending = this.db
+      .listRemoteDispatches({ requirementId: req.id, ownerActorId: owner.id })
+      .find((d) => d.modeActorId === agent.id && (d.status === 'queued' || d.status === 'running'));
+    if (pending) {
+      this.requirementBaselines.delete(req.id);
+      this.notifyDispatch(
+        req.id,
+        agent.id,
+        pending.status === 'running'
+          ? `${modeLabel}正在「${owner.name}」本机执行，等这一轮结束再继续。`
+          : `${modeLabel}已在排队，「${owner.name}」上线后会自动在其本机开始。`,
+        pending.status === 'running' ? 'running' : 'waiting_human'
       );
       return;
     }
 
+    const workspace = this.db.getWorkspace(req.workspaceId);
+    const baseline = this.requirementBaselines.get(req.id);
+    this.requirementBaselines.delete(req.id);
+    const dispatch = this.db.createRemoteDispatch({
+      requirementId: req.id,
+      ownerActorId: owner.id,
+      modeActorId: agent.id,
+      status: 'queued',
+      baselineBranch: baseline?.branch ?? workspace?.defaultBranch ?? 'main',
+      baselineCommit: baseline?.commit ?? null,
+    });
+
+    const presence = (await this.getActorsPresence()).find((p) => p.actorId === owner.id);
+    if (presence?.presence !== 'online') {
+      this.notifyDispatch(
+        req.id,
+        agent.id,
+        `开发负责人「${owner.name}」当前离线，${modeLabel}不会在 Hub 上执行。已排队，${owner.name} 上线后自动在其本机开始。`,
+        'waiting_human'
+      );
+      return;
+    }
+    await this.startRemoteDispatch(dispatch.id);
+  }
+
+  /** @同事 with a code task: the colleague becomes the owner and the dev mode runs on their machine. */
+  private async dispatchToColleague(
+    req: Requirement,
+    devMode: Actor,
+    colleague: Actor,
+    opts: { fromActorName: string; triggerText: string; autoStart: boolean; isOnline: boolean }
+  ): Promise<void> {
+    const modeLabel = MODE_LABELS.dev;
+    const active = this.db
+      .listRemoteDispatches({ requirementId: req.id })
+      .find((d) => d.modeActorId === devMode.id && (d.status === 'queued' || d.status === 'running'));
+    if (active) {
+      const holder = this.db.getActor(active.ownerActorId)?.name ?? '持棒人';
+      this.notifyDispatch(
+        req.id,
+        devMode.id,
+        `${modeLabel}已经派给「${holder}」（${active.status === 'running' ? '执行中' : '排队中'}），等这一轮结束再派给「${colleague.name}」。`,
+        active.status === 'running' ? 'running' : 'waiting_human'
+      );
+      return;
+    }
+    const workspace = this.db.getWorkspace(req.workspaceId);
+    const baseline = this.requirementBaselines.get(req.id);
+    this.requirementBaselines.delete(req.id);
+    const dispatch = this.db.createRemoteDispatch({
+      requirementId: req.id,
+      ownerActorId: colleague.id,
+      modeActorId: devMode.id,
+      status: 'queued',
+      baselineBranch: baseline?.branch ?? workspace?.defaultBranch ?? 'main',
+      baselineCommit: baseline?.commit ?? null,
+    });
+    this.db.appendWorkflowLog(req.id, '[本机任务派发]', `已向 ${colleague.name} 本机派发${modeLabel}任务（${dispatch.id}）`);
+    if (!opts.isOnline) {
+      this.notifyDispatch(
+        req.id,
+        devMode.id,
+        `「${colleague.name}」当前离线，${modeLabel}不会在 Hub 上执行。已排队，${colleague.name} 上线后自动在其本机开始。`,
+        'waiting_human'
+      );
+      return;
+    }
+    await this.startRemoteDispatch(dispatch.id, opts);
+  }
+
+  private async startRemoteDispatch(
+    dispatchId: string,
+    opts: { fromActorName?: string; triggerText?: string; autoStart?: boolean } = {}
+  ): Promise<void> {
+    const d = this.db.getRemoteDispatch(dispatchId);
+    if (!d || d.status !== 'queued') return;
+    const req = this.db.getRequirement(d.requirementId);
+    const agent = this.db.getActor(d.modeActorId);
+    const owner = this.db.getActor(d.ownerActorId);
+    if (!req || !agent || !owner) {
+      this.db.updateRemoteDispatch(d.id, { status: 'cancelled' });
+      return;
+    }
+    const mode: RoleKey = agent.roleKey ?? 'dev';
+    const modeLabel = MODE_LABELS[mode];
+    const workspace = this.db.getWorkspace(req.workspaceId);
+    const repoRemoteUrl = await this.remoteUrlFor(workspace);
+    const requirementBranch = req.branchName?.startsWith('req/') ? req.branchName : null;
+    const baseBranch = d.baselineBranch ?? workspace?.defaultBranch ?? 'main';
+
     const hubUser = this.db.getHubUserByActorId(owner.id);
     const latestSpec = this.db.getLatestSpec(req.id);
     const actorsMap = new Map(this.db.listActors().map((a) => [a.id, a]));
-    const messages = this.db.listMessages(req.id);
-    const textMessages = messages.filter((m) => m.msgType === 'text');
+    const textMessages = this.db.listMessages(req.id).filter((m) => m.msgType === 'text');
     const lastHumanText = [...textMessages].reverse().find((m) => actorsMap.get(m.actorId)?.kind !== 'agent');
-    const repo = await this.repoContextFor(req);
+
+    const run = this.db.createAgentRun({ requirementId: req.id, actorId: agent.id, stage: req.stage });
+    this.db.updateRemoteDispatch(d.id, { status: 'running', runId: run.id });
+    this.emit({ type: 'run_started', run });
+
+    const autoStart = opts.autoStart ?? true;
     const envelope: TaskDispatchEnvelope = {
-      dispatchId: `disp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      dispatchId: d.id,
       requirementId: req.id,
       requirementTitle: req.title,
       stage: req.stage,
-      fromActorName: owner.name,
+      fromActorName: opts.fromActorName ?? owner.name,
       targetActorId: owner.id,
       targetActorName: owner.name,
       targetRoleTitle: hubUser?.roleTitle ?? '开发负责人',
-      twinMode: 'autopilot',
+      twinMode: autoStart ? 'autopilot' : (hubUser?.twinMode ?? 'copilot'),
       twinPrompt: hubUser?.twinPrompt ?? '',
       intent: 'task_delegate',
       suggestedWorkflow: 'code_build',
       intentReason: `${modeLabel}只在开发负责人本机执行`,
-      triggerText: lastHumanText?.content ?? `请按当前需求规格以${modeLabel}推进`,
+      triggerText: opts.triggerText ?? lastHumanText?.content ?? `请按当前需求规格以${modeLabel}推进`,
       specMd: latestSpec?.contentMd ?? null,
       acChecklist: latestSpec?.acChecklist ?? [],
       recentDialogue: textMessages.slice(-12).map((m) => ({
@@ -2775,11 +3133,78 @@ export class RelayOrchestrator {
       })),
       createdAt: Date.now(),
       mode,
-      autoStart: true,
-      ...repo,
+      autoStart,
+      workspaceName: workspace?.name,
+      repoRemoteUrl,
+      baseBranch,
+      baseCommit: d.baselineCommit,
+      requirementBranch,
+      modeActorId: agent.id,
+      hubRunId: run.id,
     };
     this.emit({ type: 'task_dispatch', envelope });
-    const base = repo.baseCommit ? `${repo.baseBranch}@${repo.baseCommit.slice(0, 8)}` : repo.baseBranch;
-    notify(`${modeLabel}不在 Hub 上执行，已派发到「${owner.name}」本机，基于 ${base} 建独立工作区。`, 'running');
+    const base = requirementBranch
+      ? `需求分支 ${requirementBranch}（远程已有则接着写，否则从 ${d.baselineCommit ? `${baseBranch}@${d.baselineCommit.slice(0, 8)}` : baseBranch} 新建）`
+      : d.baselineCommit
+        ? `${baseBranch}@${d.baselineCommit.slice(0, 8)}`
+        : baseBranch;
+    this.notifyDispatch(
+      req.id,
+      agent.id,
+      `${modeLabel}不在 Hub 上执行，已派发到「${owner.name}」本机，基于 ${base} 建独立工作区${autoStart ? '' : '，等待本人确认开始'}。`,
+      'running'
+    );
+  }
+
+  private notifyDispatch(requirementId: string, actorId: string, content: string, status: Requirement['status']): void {
+    const msg = this.db.createMessage({ requirementId, actorId, msgType: 'text', content, syncToIm: true });
+    this.emit({ type: 'message_created', requirementId, message: msg });
+    const updated = this.db.updateRequirement(requirementId, { status });
+    this.emit({ type: 'requirement_updated', requirement: updated });
+    this.db.appendWorkflowLog(requirementId, '[本机执行派发]', content);
+  }
+
+  /** What a read-only Hub mode reads code from: a mirror of the pushed branch, else the workspace folder if the Hub has one. */
+  private async prepareHubCodeView(req: Requirement, workspace: Workspace): Promise<{ dir: string | null; summary: string }> {
+    const report = this.db.getBranchReport(req.id);
+    const branchLine = `需求分支：${req.branchName ?? '未建'} · ${formatBranchState(deriveBranchState(req, report), report)}`;
+    const diffHint = '持棒人本机的改动（含未推送部分）用 git_diff 查看。';
+    const remoteUrl = await this.remoteUrlFor(workspace);
+    if (this.readOnlyMirrorsRoot && remoteUrl) {
+      try {
+        const mirror = await this.worktreeManager.ensureReadOnlyMirror({
+          mirrorsRoot: this.readOnlyMirrorsRoot,
+          remoteUrl,
+          mirrorKey: normalizeRemoteUrl(remoteUrl) ?? workspace.id,
+          checkoutKey: req.id,
+          refs: [req.branchName?.startsWith('req/') ? req.branchName : null, workspace.defaultBranch, 'main'].filter(
+            (r): r is string => Boolean(r)
+          ),
+        });
+        return {
+          dir: mirror.path,
+          summary: `Hub 只读镜像：远程 ${mirror.ref}@${mirror.commit.slice(0, 8)}，只能读不能改。\n${branchLine}\n${diffHint}`,
+        };
+      } catch (err) {
+        this.db.appendWorkflowLog(req.id, '[Hub 只读镜像]', err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (fs.existsSync(workspace.repoPath)) {
+      return { dir: workspace.repoPath, summary: `Hub 上的工作区目录（只读）：${workspace.repoPath}\n${branchLine}\n${diffHint}` };
+    }
+    return { dir: null, summary: `Hub 上没有这个仓库的代码副本。\n${branchLine}\n${diffHint}` };
+  }
+
+  private readUploadedDiff(requirementId: string): string {
+    const report = this.db.getBranchReport(requirementId);
+    if (!report) return '持棒人本机还没有上传需求分支的改动（Hub 不保存代码，也不在 Hub 上写代码）。';
+    const header = [
+      `需求分支 ${report.branchName}，由 ${report.ownerName} 本机（${report.host}）于 ${new Date(report.updatedAt).toISOString()} 上传`,
+      `本机 HEAD ${report.localHead?.slice(0, 8) ?? '无'} · 远程 ${report.remoteHead?.slice(0, 8) ?? '未推送'} · ${report.unpushedCount} 个提交未推送 · ${report.dirtyCount} 个文件未提交`,
+      report.diffStat,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    return `${header}\n\n${report.diff || '（相对分叉点没有改动）'}`;
   }
 }

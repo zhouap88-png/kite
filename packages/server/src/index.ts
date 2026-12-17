@@ -5,9 +5,13 @@ import path from 'node:path';
 import {
   RelayDatabase,
   RelayOrchestrator,
+  RemoteDispatchClosedError,
   type Actor,
   type HubAuthInfo,
   type HubUser,
+  type RemoteDispatch,
+  type RemoteRunEvent,
+  type RemoteToolName,
   type RuntimeEvent,
   type RoleKey,
 } from '@relay-space/core';
@@ -17,6 +21,25 @@ export { PgHubStore, translateSqliteToPg } from './pg-store.js';
 const ROLE_KEYS: readonly RoleKey[] = ['clarifier', 'arch', 'dev', 'reviewer'];
 function isRoleKey(value: unknown): value is RoleKey {
   return typeof value === 'string' && (ROLE_KEYS as readonly string[]).includes(value);
+}
+
+const REMOTE_TOOL_NAMES: readonly RemoteToolName[] = [
+  'update_spec',
+  'check_ac_item',
+  'attach_evidence',
+  'ask_clarification',
+  'handoff_baton',
+];
+function isRemoteToolName(value: unknown): value is RemoteToolName {
+  return typeof value === 'string' && (REMOTE_TOOL_NAMES as readonly string[]).includes(value);
+}
+
+function toCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+function toOptionalString(value: unknown): string | null {
+  return typeof value === 'string' && value ? value : null;
 }
 
 export interface RegisteredRunner {
@@ -40,6 +63,7 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 // A subscriber that stops reading must not be able to grow the hub without bound.
 const MAX_CLIENT_BUFFER_BYTES = 4 * 1024 * 1024;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const MAX_UPLOADED_DIFF_CHARS = 400_000;
 
 function hashToken(rawToken: string): string {
   return createHash('sha256').update(rawToken).digest('hex');
@@ -147,6 +171,8 @@ export async function createKiteSyncServer(options?: {
   /** Employees allowed to change Hub-wide settings such as the company model key. */
   adminEmails?: string[];
   autoSeedWorkspace?: boolean;
+  /** Where read-only clones of pushed requirement branches live; `null` turns mirroring off. */
+  mirrorsDir?: string | null;
 }) {
   const authToken = options?.authToken ?? process.env.KITE_SERVER_TOKEN ?? '';
   const inviteCode = options?.inviteCode ?? process.env.KITE_INVITE_CODE ?? '';
@@ -198,6 +224,11 @@ export async function createKiteSyncServer(options?: {
   const storageEngine: 'postgresql' | 'sqlite' = pgStore ? 'postgresql' : 'sqlite';
   const orchestrator = new RelayOrchestrator(db);
   orchestrator.setExecutionLocation('hub');
+  const mirrorsDir =
+    options?.mirrorsDir !== undefined
+      ? options.mirrorsDir
+      : process.env.KITE_MIRRORS_DIR || path.join(path.dirname(defaultSqlitePath), 'mirrors');
+  if (mirrorsDir) orchestrator.setReadOnlyMirrorsRoot(mirrorsDir);
 
   if (options?.autoSeedWorkspace && orchestrator.listWorkspaces().length === 0) {
     await orchestrator.createWorkspace({
@@ -345,6 +376,15 @@ export async function createKiteSyncServer(options?: {
     return id;
   };
 
+  /** Only the person whose machine runs the dispatch may report into it. */
+  const requireDispatchOwnedBy = (requirementId: string, dispatchId: string, actorId: string | undefined): RemoteDispatch => {
+    if (!actorId) throw new HttpError(401, '需要企业员工登录态才可回传本机执行');
+    const dispatch = db.getRemoteDispatch(dispatchId);
+    if (!dispatch || dispatch.requirementId !== requirementId) throw new HttpError(404, `派发记录不存在：${dispatchId}`);
+    if (dispatch.ownerActorId !== actorId) throw new HttpError(403, '这次派发不是派给你的，不能代为回传');
+    return dispatch;
+  };
+
   const issueSession = (user: HubUser, deviceName?: string) => {
     const rawToken = randomBytes(32).toString('hex');
     const expiresAt = Date.now() + SESSION_TTL_MS;
@@ -380,7 +420,7 @@ export async function createKiteSyncServer(options?: {
       }
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     }
     if (enforceHost && !allowedHosts.has(hostnameOf(req.headers.host))) {
@@ -584,6 +624,13 @@ export async function createKiteSyncServer(options?: {
           }
         }, 25_000);
         keepalive.unref?.();
+        if (auth.actor) {
+          const ownerId = auth.actor.id;
+          void orchestrator
+            .flushQueuedDispatches(ownerId)
+            .then((n) => (n > 0 && pgStore ? pgStore.flush() : undefined))
+            .catch(() => {});
+        }
 
         // IMPORTANT: In Node.js 16+, `req` emits 'close' as soon as the GET request body finishes
         // (within ~1ms), whereas `res` emits 'close' only when the SSE stream actually disconnects!
@@ -918,6 +965,69 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      const remoteToolMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/remote-tool$/);
+      if (req.method === 'POST' && remoteToolMatch) {
+        const requirementId = requireRequirement(remoteToolMatch[1]);
+        const body = await readJsonBody<{ dispatchId: string; toolName: unknown; args?: unknown }>(req, [
+          'dispatchId',
+          'toolName',
+        ]);
+        const dispatch = requireDispatchOwnedBy(requirementId, body.dispatchId, auth.actor?.id);
+        if (!isRemoteToolName(body.toolName)) throw new HttpError(400, `本机不能转交这个工具给 Hub：${String(body.toolName)}`);
+        const args = body.args && typeof body.args === 'object' ? (body.args as Record<string, unknown>) : {};
+        sendJson(res, 200, { result: await orchestrator.applyRemoteTool(dispatch.id, body.toolName, args) });
+        return;
+      }
+
+      const remoteEventsMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/remote-events$/);
+      if (req.method === 'POST' && remoteEventsMatch) {
+        const requirementId = requireRequirement(remoteEventsMatch[1]);
+        const body = await readJsonBody<{ dispatchId: string; events: unknown }>(req, ['dispatchId', 'events']);
+        const dispatch = requireDispatchOwnedBy(requirementId, body.dispatchId, auth.actor?.id);
+        if (!Array.isArray(body.events)) throw new HttpError(400, 'events 必须是数组');
+        const events = body.events.filter(
+          (e): e is RemoteRunEvent =>
+            !!e && typeof e === 'object' && ['text_delta', 'tool_call', 'tool_result'].includes((e as { type?: string }).type ?? '')
+        );
+        orchestrator.recordRemoteRunEvents(dispatch.id, events);
+        sendJson(res, 200, { accepted: events.length });
+        return;
+      }
+
+      const branchReportMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/branch-report$/);
+      if (req.method === 'PUT' && branchReportMatch) {
+        const requirementId = requireRequirement(branchReportMatch[1]);
+        const actor = auth.actor;
+        if (!actor) throw new HttpError(401, '需要企业员工登录态才可上报需求分支状态');
+        const holder = db
+          .listRemoteDispatches({ requirementId })
+          .filter((d) => d.status === 'running' || d.status === 'done')
+          .sort((a, b) => b.createdAt - a.createdAt)[0];
+        if (holder?.ownerActorId !== actor.id) {
+          throw new HttpError(403, '只有最近一次在本机执行这个需求的人才能上报需求分支状态');
+        }
+        const body = await readJsonBody<Record<string, unknown>>(req, ['branchName', 'host']);
+        if (typeof body.branchName !== 'string' || !body.branchName) throw new HttpError(400, 'branchName 不能为空');
+        const diff = typeof body.diff === 'string' ? body.diff : '';
+        const report = orchestrator.recordBranchReport({
+          requirementId,
+          ownerActorId: actor.id,
+          ownerName: auth.user?.name ?? actor.name,
+          host: String(body.host).slice(0, 200),
+          branchName: body.branchName,
+          baseCommit: toOptionalString(body.baseCommit),
+          localHead: toOptionalString(body.localHead),
+          remoteHead: toOptionalString(body.remoteHead),
+          unpushedCount: toCount(body.unpushedCount),
+          dirtyCount: toCount(body.dirtyCount),
+          merged: body.merged === true,
+          diffStat: typeof body.diffStat === 'string' ? body.diffStat.slice(0, 20_000) : '',
+          diff: diff.length > MAX_UPLOADED_DIFF_CHARS ? `${diff.slice(0, MAX_UPLOADED_DIFF_CHARS)}\n…（diff 过长已截断）` : diff,
+        });
+        sendJson(res, 200, report);
+        return;
+      }
+
       const runnerResMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/runner-result$/);
       if (req.method === 'POST' && runnerResMatch) {
         const requirementId = requireRequirement(runnerResMatch[1]);
@@ -942,10 +1052,16 @@ export async function createKiteSyncServer(options?: {
           changeSummary?: string;
           executedBy?: { mode?: unknown; location?: unknown };
           branchName?: unknown;
+          dispatchId?: unknown;
+          failed?: unknown;
         }>(req, ['content', 'twinPayload']);
         const actorId = auth.actor?.id;
         if (!actorId) throw new HttpError(401, '需要企业员工登录态才可回传本机执行结果');
-        const { executedBy: reportedBy, branchName: reportedBranch, ...rest } = body;
+        const { executedBy: reportedBy, branchName: reportedBranch, dispatchId: rawDispatchId, failed, ...rest } = body;
+        const dispatchId =
+          typeof rawDispatchId === 'string' && rawDispatchId
+            ? requireDispatchOwnedBy(requirementId, rawDispatchId, actorId).id
+            : undefined;
         const location = reportedBy?.location;
         const mode = reportedBy?.mode;
         const executedBy =
@@ -962,6 +1078,8 @@ export async function createKiteSyncServer(options?: {
           ...rest,
           executedBy,
           branchName: typeof reportedBranch === 'string' && reportedBranch ? reportedBranch : undefined,
+          dispatchId,
+          failed: failed === true,
         });
         sendJson(res, 201, msg);
         return;
@@ -969,7 +1087,9 @@ export async function createKiteSyncServer(options?: {
 
       sendJson(res, 404, { error: `Route not found: ${req.method} ${pathname}` });
     } catch (err) {
-      sendJson(res, err instanceof HttpError ? err.status : 500, {
+      const status =
+        err instanceof HttpError ? err.status : err instanceof RemoteDispatchClosedError ? 409 : 500;
+      sendJson(res, status, {
         error: err instanceof Error ? err.message : String(err),
       });
     } finally {

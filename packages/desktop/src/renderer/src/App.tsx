@@ -34,6 +34,7 @@ import {
   type ActorPresenceInfo,
   type AgentRun,
   type AppSettings,
+  type BranchReport,
   type GitCheckpoint,
   type HubConnectionStatus,
   type Message,
@@ -89,6 +90,7 @@ export default function App() {
   const [logs, setLogs] = useState<WorkflowLogEntry[]>([]);
   const [evidences, setEvidences] = useState<VerificationEvidence[]>([]);
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
+  const [branchReport, setBranchReport] = useState<BranchReport | null>(null);
   // Size of the sections every run injects regardless of the dialogue budget (skills / memory /
   // MCP). Only the Node side can read `.kite/*`, so it comes from the last compiled run.
   const [pinnedChars, setPinnedChars] = useState(0);
@@ -254,6 +256,7 @@ export default function App() {
     setLogs(detail.logs);
     setEvidences(detail.evidences);
     setCheckpoints(detail.checkpoints);
+    setBranchReport(detail.branchReport ?? null);
   };
 
   const reloadContextBudget = async (reqId: string) => {
@@ -271,6 +274,7 @@ export default function App() {
       setLogs([]);
       setEvidences([]);
       setCheckpoints([]);
+      setBranchReport(null);
       setPinnedChars(0);
       setPinnedKnown(false);
       return;
@@ -312,6 +316,8 @@ export default function App() {
         setStreamingText(null);
         setRuns((prev) => prev.map((r) => (r.id === event.run.id ? event.run : r)));
         if (activeReqId) void reloadDetail(activeReqId);
+      } else if (event.type === 'branch_report_updated' && event.requirementId === activeReqId) {
+        setBranchReport(event.report);
       } else if (event.type === 'actor_joined') {
         setActors((prev) =>
           prev.some((a) => a.id === event.actor.id) ? prev : [...prev, event.actor]
@@ -1994,6 +2000,8 @@ export default function App() {
                   logs={logs}
                   evidences={evidences}
                   checkpoints={checkpoints}
+                  branchReport={branchReport}
+                  myActorId={hubStatus?.mode === 'hub' ? (hubStatus.actor?.id ?? null) : null}
                   actorsById={actorsById}
                   externalTab={requestedRightTab}
                   onExternalTabHandled={() => setRequestedRightTab(null)}
@@ -2128,6 +2136,24 @@ export default function App() {
             已随单携带：{pendingDispatch.specMd ? `Living Spec + ${pendingDispatch.acChecklist.length} 条 AC` : '当前对话上下文'}
           </div>
           <div className="mt-3 flex items-center justify-end gap-2">
+            {pendingDispatch.hubRunId && (
+              <button
+                type="button"
+                disabled={dispatchRunning}
+                onClick={async () => {
+                  setDispatchRunning(true);
+                  try {
+                    await window.relayApi.declineDispatchedTask(pendingDispatch);
+                    setPendingDispatch(null);
+                  } finally {
+                    setDispatchRunning(false);
+                  }
+                }}
+                className="rounded-xl px-3 py-1.5 text-[11.5px] font-medium text-rose-600 hover:bg-rose-50"
+              >
+                拒绝
+              </button>
+            )}
             <button
               type="button"
               disabled={dispatchRunning}

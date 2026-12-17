@@ -18,6 +18,8 @@ const PG_TABLES = [
   'app_settings',
   'hub_users',
   'hub_sessions',
+  'remote_dispatches',
+  'branch_reports',
 ] as const;
 
 const TABLE_PK: Record<string, string> = {
@@ -36,6 +38,8 @@ const TABLE_PK: Record<string, string> = {
   app_settings: 'key',
   hub_users: 'id',
   hub_sessions: 'token_hash',
+  remote_dispatches: 'id',
+  branch_reports: 'requirement_id',
 };
 
 const BIGINT_COLUMNS = new Set([
@@ -50,6 +54,9 @@ const BIGINT_COLUMNS = new Set([
   'review_rounds',
   'input_tokens',
   'output_tokens',
+  'unpushed_count',
+  'dirty_count',
+  'merged',
 ]);
 
 const PG_SCHEMA_SQL = `
@@ -227,6 +234,36 @@ CREATE TABLE IF NOT EXISTS hub_sessions (
   device_name TEXT NOT NULL DEFAULT '',
   expires_at BIGINT NOT NULL,
   created_at BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS remote_dispatches (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL,
+  owner_actor_id TEXT NOT NULL,
+  mode_actor_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  run_id TEXT,
+  baseline_branch TEXT,
+  baseline_commit TEXT,
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS branch_reports (
+  requirement_id TEXT PRIMARY KEY,
+  owner_actor_id TEXT NOT NULL,
+  owner_name TEXT NOT NULL,
+  host TEXT NOT NULL,
+  branch_name TEXT NOT NULL,
+  base_commit TEXT,
+  local_head TEXT,
+  remote_head TEXT,
+  unpushed_count INTEGER NOT NULL DEFAULT 0,
+  dirty_count INTEGER NOT NULL DEFAULT 0,
+  merged INTEGER NOT NULL DEFAULT 0,
+  diff_stat TEXT NOT NULL DEFAULT '',
+  diff TEXT NOT NULL DEFAULT '',
+  updated_at BIGINT NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_requirements_workspace ON requirements(workspace_id);

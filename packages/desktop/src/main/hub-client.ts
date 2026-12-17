@@ -31,6 +31,15 @@ function normalizeServerUrl(raw: string): string {
   return trimmed;
 }
 
+export class HubRequestError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+  }
+}
+
 export class DesktopHubClient {
   private session: PersistedHubSession | null = null;
   private sseConnected = false;
@@ -282,7 +291,7 @@ export class DesktopHubClient {
         parsed && typeof parsed === 'object' && 'error' in parsed
           ? String((parsed as { error: unknown }).error)
           : `HTTP ${res.status}`;
-      throw new Error(msg);
+      throw new HubRequestError(msg, res.status);
     }
     return parsed as T;
   }

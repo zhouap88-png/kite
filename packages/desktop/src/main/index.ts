@@ -6,7 +6,9 @@ import { promisify } from 'node:util';
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron';
 import {
   createMcpClient,
+  createRemoteDispatchBridge,
   DEFAULT_AGENT_ACTORS,
+  FORWARDED_RUN_EXCLUDED_TOOLS,
   loadWorkspaceMcpConfigs,
   loadWorkspaceSkills,
   MODE_LABELS,
@@ -29,7 +31,7 @@ import {
   type TwinMessagePayload,
   type Workspace,
 } from '@relay-space/core';
-import { DesktopHubClient } from './hub-client';
+import { DesktopHubClient, HubRequestError } from './hub-client';
 import { KiteUpdater, type UpdateState } from './updater';
 
 let mainWindow: BrowserWindow | null = null;
@@ -107,13 +109,17 @@ async function resolveLocalRepoForDispatch(
 function buildDispatchActor(envelope: TaskDispatchEnvelope, hostname: string, repoPath: string): Actor {
   const preset = envelope.mode ? DEFAULT_AGENT_ACTORS.find((a) => a.roleKey === envelope.mode) : undefined;
   const isCodeWorkflow = envelope.mode === 'dev' || envelope.suggestedWorkflow === 'code_build';
-  // Hub-side tools (baton, AC, MCP) are not wired on this machine yet; the owner hands off in Kite.
-  const localOnly = new Set(['handoff_baton', 'check_ac_item', 'mcp']);
+  // Untracked dispatches have no Hub run to forward Hub-record tools into, so the owner hands off in Kite.
+  const tracked = Boolean(envelope.hubRunId);
+  const excluded = new Set(tracked ? FORWARDED_RUN_EXCLUDED_TOOLS : ['handoff_baton', 'check_ac_item', 'mcp']);
   const allowedTools = preset
-    ? preset.allowedTools.filter((t) => !localOnly.has(t))
+    ? preset.allowedTools.filter((t) => !excluded.has(t))
     : isCodeWorkflow
       ? ['list_dir', 'read_file', 'grep_search', 'write_file', 'edit_file', 'run_command', 'git_diff']
       : ['list_dir', 'read_file', 'grep_search', 'update_spec'];
+  const codeInstruction = tracked
+    ? '按 Living Spec 与 AC 修改代码并运行验证命令，用 check_ac_item 记录自测通过的 AC；完成后调用 handoff_baton 交给评审，交棒前会自动提交并推送需求分支，推送失败则交棒不会发生。'
+    : '按 Living Spec 与 AC 修改代码并运行验证命令，最后用简洁中文汇报改动文件、验证结果与下一步建议；交棒由本人在 Kite 中操作，不要调用交棒工具。';
   return {
     id: envelope.targetActorId,
     name: preset ? `${envelope.targetActorName} 的 AI · ${MODE_LABELS[preset.roleKey!]}` : `${envelope.targetActorName} · 本机分身`,
@@ -132,7 +138,7 @@ function buildDispatchActor(envelope: TaskDispatchEnvelope, hostname: string, re
       `同事「${envelope.fromActorName}」在需求 ${envelope.requirementId}「${envelope.requirementTitle}」中发起了任务。`,
       `触发指令：${envelope.triggerText}`,
       isCodeWorkflow
-        ? '按 Living Spec 与 AC 修改代码并运行验证命令，最后用简洁中文汇报改动文件、验证结果与下一步建议；交棒由本人在 Kite 中操作，不要调用交棒工具。'
+        ? codeInstruction
         : '请结合本地仓库现状，调用 update_spec 或直接输出结构化的需求规格草案与可验收 AC 清单。',
     ]
       .filter(Boolean)
@@ -166,12 +172,20 @@ async function executeDispatchedTaskLocally(
     intentReason: envelope.intentReason,
     executedOnHost: hostname,
   };
-  const report = (body: Record<string, unknown>) =>
-    hubClient.request('POST', `/api/requirements/${encodeURIComponent(envelope.requirementId)}/runner-result`, {
-      twinPayload,
-      executedBy,
-      ...body,
-    });
+  const tracked = Boolean(envelope.hubRunId);
+  const report = async (body: Record<string, unknown>): Promise<void> => {
+    try {
+      await hubClient.request('POST', `/api/requirements/${encodeURIComponent(envelope.requirementId)}/runner-result`, {
+        twinPayload,
+        executedBy,
+        ...(tracked ? { dispatchId: envelope.dispatchId } : {}),
+        ...body,
+      });
+    } catch (err) {
+      // 409: the dispatch was stopped on the Hub while this machine was working; nothing to report.
+      if (!(err instanceof HubRequestError && err.status === 409)) throw err;
+    }
+  };
 
   let localWs: Workspace | undefined;
   let workDir: string;
@@ -179,7 +193,7 @@ async function executeDispatchedTaskLocally(
   if (isCodeWorkflow) {
     const resolved = await resolveLocalRepoForDispatch(localOrch, envelope);
     if ('error' in resolved) {
-      await report({ content: `未能在本机（${hostname}）开工：${resolved.error}` });
+      await report({ content: `未能在本机（${hostname}）开工：${resolved.error}`, failed: true });
       return { ok: false, error: resolved.error };
     }
     localWs = resolved.workspace;
@@ -190,12 +204,20 @@ async function executeDispatchedTaskLocally(
         title: envelope.requirementTitle,
         baseBranch: envelope.baseBranch ?? localWs.defaultBranch,
         baseCommit: envelope.baseCommit ?? null,
+        requirementBranch: envelope.requirementBranch ?? null,
       });
       workDir = wt.worktreePath;
       branchName = wt.branchName;
+      if (tracked) {
+        trackedBranches.set(envelope.requirementId, {
+          workDir,
+          branchName,
+          defaultBranch: localWs.defaultBranch,
+        });
+      }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err);
-      await report({ content: `未能在本机（${hostname}）建立独立工作区：${reason}` });
+      await report({ content: `未能在本机（${hostname}）建立独立工作区：${reason}`, failed: true });
       return { ok: false, error: reason };
     }
   } else {
@@ -223,6 +245,23 @@ async function executeDispatchedTaskLocally(
   let updatedAcChecklist: AcItem[] | undefined;
   let changeSummary: string | undefined;
   let finalText = '';
+  let failed = false;
+  const controller = new AbortController();
+  const bridge = tracked
+    ? createRemoteDispatchBridge({
+        requirementId: envelope.requirementId,
+        dispatchId: envelope.dispatchId,
+        stage: envelope.stage,
+        host: hostname,
+        request: (method, endpoint, body) => hubClient.request(method, endpoint, body),
+        code:
+          branchName && localWs
+            ? { repoRoot: localWs.repoPath, workDir, branchName, defaultBranch: localWs.defaultBranch }
+            : null,
+        isClosedError: (err) => err instanceof HubRequestError && err.status === 409,
+        onClosed: () => controller.abort(),
+      })
+    : null;
 
   if (activeProvider !== 'demo' && activeApiKey) {
     const localActor = buildDispatchActor(envelope, hostname, workDir);
@@ -288,12 +327,11 @@ async function executeDispatchedTaskLocally(
     };
 
     const runtime = new NativeRuntime(new WorktreeManager());
-    const controller = new AbortController();
     const chunks: string[] = [];
     try {
       for await (const chunk of runtime.run(
         ctx,
-        {
+        bridge?.callbacks ?? {
           updateSpec: async (specInput) => {
             updatedSpecMd = specInput.contentMd;
             updatedAcChecklist = specInput.acChecklist;
@@ -326,17 +364,30 @@ async function executeDispatchedTaskLocally(
         },
         controller.signal
       )) {
+        bridge?.forward(chunk);
         if (chunk.type === 'text_delta') {
           chunks.push(chunk.text);
         }
       }
       finalText = chunks.join('').trim();
     } catch (err) {
+      failed = true;
       finalText = `本机（${hostname}）执行模型调用失败：${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
+  if (bridge) {
+    await bridge.flush();
+    // The Hub cancelled this dispatch (e.g. it restarted); it no longer accepts results for it.
+    if (bridge.isClosed()) return { ok: false, error: '这次派发已在 Hub 上结束，本机已停止执行' };
+    await bridge.uploadBranchReport();
+  }
+
+  if (!finalText && activeProvider !== 'demo' && activeApiKey) {
+    finalText = `本机（${hostname}）执行完成。`;
+  }
   if (!finalText) {
+    failed = tracked;
     const workflowLabel = isCodeWorkflow ? '研发编码' : '需求方案起草';
     finalText = [
       `已在 **${envelope.targetActorName}** 本机（\`${hostname}\`）接收「${workflowLabel}」任务：`,
@@ -349,15 +400,43 @@ async function executeDispatchedTaskLocally(
     ].join('\n');
   }
   if (branchName) {
-    finalText += `\n\n— 本机独立工作区：\`${workDir}\`，分支 \`${branchName}\`（基线 ${envelope.baseCommit?.slice(0, 8) ?? envelope.baseBranch ?? '默认分支'}）。改动尚未推送。`;
+    finalText += tracked
+      ? `\n\n— 本机独立工作区：\`${workDir}\`，需求分支 \`${branchName}\`。推送状态见「需求分支状态板」，交棒时会自动提交并推送。`
+      : `\n\n— 本机独立工作区：\`${workDir}\`，分支 \`${branchName}\`（基线 ${envelope.baseCommit?.slice(0, 8) ?? envelope.baseBranch ?? '默认分支'}）。改动尚未推送。`;
   }
 
   await report({
     content: finalText,
+    ...(failed ? { failed: true } : {}),
     ...(branchName ? { branchName } : {}),
     ...(updatedSpecMd ? { updatedSpecMd, updatedAcChecklist, changeSummary } : {}),
   });
-  return { ok: true, message: finalText };
+  return { ok: !failed, message: finalText };
+}
+
+/** Requirement branches this machine works on for the Hub; their status is re-reported so the board stays current. */
+const trackedBranches = new Map<string, { workDir: string; branchName: string; defaultBranch: string }>();
+
+async function reportTrackedBranches(): Promise<void> {
+  if (!hubClient.isActive() || trackedBranches.size === 0) return;
+  const wm = new WorktreeManager();
+  for (const [requirementId, t] of trackedBranches) {
+    if (!fs.existsSync(t.workDir)) {
+      trackedBranches.delete(requirementId);
+      continue;
+    }
+    try {
+      const report = await wm.collectBranchReport(t.workDir, t.branchName, t.defaultBranch);
+      await hubClient.request('PUT', `/api/requirements/${encodeURIComponent(requirementId)}/branch-report`, {
+        branchName: t.branchName,
+        host: os.hostname(),
+        ...report,
+      });
+      if (report.merged) trackedBranches.delete(requirementId);
+    } catch (err) {
+      if (err instanceof HubRequestError && (err.status === 403 || err.status === 404)) trackedBranches.delete(requirementId);
+    }
+  }
 }
 
 function dispatchRuntimeEvent(event: RuntimeEvent, fromHub = false): void {
@@ -369,7 +448,9 @@ function dispatchRuntimeEvent(event: RuntimeEvent, fromHub = false): void {
       }
       shell.beep();
       if (event.envelope.autoStart || event.envelope.twinMode === 'autopilot') {
-        void executeDispatchedTaskLocally(event.envelope);
+        void executeDispatchedTaskLocally(event.envelope).catch((err) => {
+          console.error('[Kite] 本机执行派发任务失败', err);
+        });
       }
     }
   }
@@ -1238,6 +1319,23 @@ function registerIpcHandlers(): void {
     'relay:executeDispatchedTask',
     async (_e, envelope: TaskDispatchEnvelope) => executeDispatchedTaskLocally(envelope)
   );
+  ipcMain.handle('relay:declineDispatchedTask', async (_e, envelope: TaskDispatchEnvelope) => {
+    const status = hubClient.getStatus();
+    const name = status.user?.name ?? envelope.targetActorName;
+    await hubClient.request('POST', `/api/requirements/${encodeURIComponent(envelope.requirementId)}/runner-result`, {
+      content: `「${name}」没有接这个任务，不会在本机执行，请重新安排。`,
+      dispatchId: envelope.dispatchId,
+      failed: true,
+      twinPayload: {
+        isTwin: true,
+        twinOwnerName: name,
+        twinMode: envelope.twinMode,
+        twinIntent: envelope.intent,
+        suggestedWorkflow: envelope.suggestedWorkflow,
+        intentReason: '本人拒绝',
+      },
+    });
+  });
   ipcMain.handle('relay:hubLogout', async () => hubClient.logout());
 
   // ── Online Auto-Update IPCs (GitHub Releases) ──
@@ -1259,6 +1357,8 @@ app.whenReady().then(async () => {
   setTimeout(() => {
     void updater.checkForUpdates();
   }, 5000).unref?.();
+
+  setInterval(() => void reportTrackedBranches(), 120_000).unref?.();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
