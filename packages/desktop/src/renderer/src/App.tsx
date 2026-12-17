@@ -308,6 +308,23 @@ export default function App() {
     setMainMode('board');
   };
 
+  const handleStartQuickChat = async () => {
+    if (!activeWorkspaceId) return;
+    const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const chat = await window.relayApi.createRequirement({
+      workspaceId: activeWorkspaceId,
+      kind: 'chat',
+      title: `自由对话 ${nowLabel}`,
+      priority: 'p2',
+      workflowTier: 'lite',
+      initialPrompt: '',
+    });
+    setRequirements((prev) => [chat, ...prev.filter((r) => r.id !== chat.id)]);
+    setActiveReqId(chat.id);
+    setMainMode('room');
+    window.setTimeout(() => textareaRef.current?.focus(), 60);
+  };
+
   const handleCreateRequirement = async (input: {
     title: string;
     kind: WorkItemKind;
@@ -701,6 +718,19 @@ export default function App() {
                 </button>
               )}
 
+              {/* Quick Chat (non-requirement assistant) */}
+              <button
+                type="button"
+                onClick={() => void handleStartQuickChat()}
+                title="新建自由对话（装 Skill/MCP、问代码、临时杂活，不进需求看板）"
+                className={`liquid-glass-hover flex w-full items-center rounded-[14px] py-2 text-[13px] font-medium text-zinc-700 transition-all duration-150 active:scale-[0.98] ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
+                }`}
+              >
+                <MessageSquare className="h-[17px] w-[17px] text-zinc-600" strokeWidth={1.5} />
+                {!sidebarCollapsed && <span>自由对话</span>}
+              </button>
+
               {/* Quick Create Requirement (matches "+ Create") */}
               <button
                 type="button"
@@ -875,7 +905,7 @@ export default function App() {
             project={activeProject}
             projects={projects}
             milestones={milestones}
-            requirements={requirements}
+            requirements={requirements.filter((r) => r.kind !== 'chat')}
             actors={actors}
             actorsById={actorsById}
             onOpenRequirement={(reqId) => {
@@ -897,63 +927,95 @@ export default function App() {
         ) : (
           <div key="room" className="flex min-h-0 flex-1 animate-fade-in flex-col">
             {/* Minimal macOS Room Top Header */}
-            <header className="drag-region flex h-12 shrink-0 items-center justify-between border-b border-black/[0.05] px-5">
+            <header className="drag-region flex h-12 shrink-0 items-center justify-between gap-3 border-b border-black/[0.05] px-5">
               {activeReq ? (
-                <div className="no-drag flex min-w-0 items-center gap-2.5">
+                <div className="no-drag flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                   <button
                     onClick={() => setMainMode('board')}
-                    className="btn-soft inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                    className="btn-soft inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-1 text-[11px] font-medium"
                   >
                     <ArrowLeft className="h-3 w-3" />
                     <span>看板</span>
                   </button>
-                  <h1 className="truncate text-[14px] font-semibold tracking-tight text-ink">
+                  <h1
+                    title={activeReq.title}
+                    className="min-w-0 max-w-[360px] truncate text-[14px] font-semibold tracking-tight text-ink"
+                  >
                     {activeReq.title}
                   </h1>
-                  <PriorityPill
-                    priority={activeReq.priority}
-                    title="点击切换优先级 (P0 / P1 / P2)"
-                    onClick={async () => {
-                      const next = cyclePriority(activeReq.priority);
-                      await window.relayApi.updateRequirementMeta(activeReq.id, {
-                        priority: next,
-                      });
-                      await reloadDetail(activeReq.id);
-                    }}
-                  />
-                  <StagePill stage={activeReq.stage} />
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                      activeReq.workflowTier === 'lite'
-                        ? 'bg-info-soft text-info'
-                        : 'bg-inset text-zinc-500'
-                    }`}
-                  >
-                    {WORKFLOW_TIER_LABELS[activeReq.workflowTier]}
-                  </span>
-                  {activeReq.workflowTier === 'lite' && activeReq.stage !== 'done' && (
-                    <button
-                      onClick={async () => {
-                        await window.relayApi.upgradeToFullWorkflow(activeReq.id);
-                        await reloadDetail(activeReq.id);
-                      }}
-                      className="rounded-full border border-black/10 px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition-all duration-150 hover:border-ink hover:bg-ink hover:text-white active:scale-95"
-                    >
-                      升级全流程
-                    </button>
-                  )}
-                  {activeReq.kind !== 'bug' && (
-                    <button
-                      onClick={() => setBugModalOpen(true)}
-                      title="上线后发现缺陷，拉起修复前滚热修单"
-                      className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-[10px] font-medium text-danger transition-all duration-150 hover:bg-rose-100 active:scale-95"
-                    >
-                      <Bug className="h-3 w-3" />
-                      <span>报线上 Bug</span>
-                    </button>
+                  {activeReq.kind === 'chat' ? (
+                    <>
+                      <span className="shrink-0 whitespace-nowrap rounded-full bg-inset px-2.5 py-0.5 text-[10.5px] font-medium text-zinc-600">
+                        自由对话
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const promoted = await window.relayApi.promoteChatToRequirement(
+                            activeReq.id
+                          );
+                          setRequirements((prev) =>
+                            prev.map((r) => (r.id === promoted.id ? promoted : r))
+                          );
+                          await reloadDetail(activeReq.id);
+                        }}
+                        className="shrink-0 whitespace-nowrap rounded-full border border-black/10 px-2.5 py-0.5 text-[10.5px] font-medium text-zinc-600 transition-all duration-150 hover:border-ink hover:bg-ink hover:text-white active:scale-95"
+                      >
+                        转为正式需求
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <span className="shrink-0">
+                        <PriorityPill
+                          priority={activeReq.priority}
+                          title="点击切换优先级 (P0 / P1 / P2)"
+                          onClick={async () => {
+                            const next = cyclePriority(activeReq.priority);
+                            await window.relayApi.updateRequirementMeta(activeReq.id, {
+                              priority: next,
+                            });
+                            await reloadDetail(activeReq.id);
+                          }}
+                        />
+                      </span>
+                      <span className="shrink-0">
+                        <StagePill stage={activeReq.stage} />
+                      </span>
+                      <span
+                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                          activeReq.workflowTier === 'lite'
+                            ? 'bg-info-soft text-info'
+                            : 'bg-inset text-zinc-500'
+                        }`}
+                      >
+                        {WORKFLOW_TIER_LABELS[activeReq.workflowTier]}
+                      </span>
+                      {activeReq.workflowTier === 'lite' && activeReq.stage !== 'done' && (
+                        <button
+                          onClick={async () => {
+                            await window.relayApi.upgradeToFullWorkflow(activeReq.id);
+                            await reloadDetail(activeReq.id);
+                          }}
+                          className="shrink-0 whitespace-nowrap rounded-full border border-black/10 px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition-all duration-150 hover:border-ink hover:bg-ink hover:text-white active:scale-95"
+                        >
+                          升级全流程
+                        </button>
+                      )}
+                      {activeReq.kind !== 'bug' && (
+                        <button
+                          onClick={() => setBugModalOpen(true)}
+                          title="上线后发现缺陷，拉起修复前滚热修单"
+                          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-danger-soft px-2.5 py-0.5 text-[10px] font-medium text-danger transition-all duration-150 hover:bg-rose-100 active:scale-95"
+                        >
+                          <Bug className="h-3 w-3" />
+                          <span>报线上 Bug</span>
+                        </button>
+                      )}
+                    </>
                   )}
                   {batonActor && (
-                    <span className="text-[12px] text-zinc-400">
+                    <span className="hidden shrink-0 whitespace-nowrap text-[12px] text-zinc-400 xl:inline">
                       · 当前由 <strong className="font-medium text-zinc-700">{batonActor.name}</strong> 跟进
                     </span>
                   )}
@@ -962,7 +1024,7 @@ export default function App() {
                 <div />
               )}
 
-              <div className="no-drag flex items-center gap-2">
+              <div className="no-drag flex shrink-0 items-center gap-2">
                 <button
                   onClick={() => setRolesOpen(true)}
                   title="查看或自定义群成员角色"
@@ -999,8 +1061,9 @@ export default function App() {
               <main className="relative flex min-w-0 flex-1 flex-col bg-white">
                 {activeReq ? (
                   <>
-                    {/* Minimal Horizontal Stage Progress Stepper */}
-                    {(() => {
+                    {/* Minimal Horizontal Stage Progress Stepper (formal requirements only) */}
+                    {activeReq.kind !== 'chat' &&
+                      (() => {
                       const steps: Array<{
                         stage: RequirementStage;
                         label: string;
@@ -1671,7 +1734,7 @@ export default function App() {
                 )}
               </main>
 
-              {activeReq && rightPanelOpen && (
+              {activeReq && activeReq.kind !== 'chat' && rightPanelOpen && (
                 <SpecRightPanel
                   requirement={activeReq}
                   specs={specs}

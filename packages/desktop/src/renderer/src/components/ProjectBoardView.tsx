@@ -61,6 +61,7 @@ const KIND_BADGE: Record<WorkItemKind, { label: string; cls: string }> = {
   feature: { label: '需求', cls: 'bg-inset text-zinc-600' },
   bug: { label: '缺陷', cls: 'bg-danger-soft text-danger' },
   chore: { label: '优化', cls: 'bg-info-soft text-info' },
+  chat: { label: '对话', cls: 'bg-inset text-zinc-500' },
 };
 
 const VIEW_OPTIONS = [

@@ -85,8 +85,8 @@ export function focusGroupOf(req: Pick<Requirement, 'stage' | 'status' | 'kind'>
 }
 
 /** Work items that are still in flight (neither delivered nor archived). */
-export function isActiveWorkItem(req: Pick<Requirement, 'stage'>): boolean {
-  return req.stage !== 'done' && req.stage !== 'archived';
+export function isActiveWorkItem(req: Pick<Requirement, 'stage' | 'kind'>): boolean {
+  return req.kind !== 'chat' && req.stage !== 'done' && req.stage !== 'archived';
 }
 
 /** Bugs still blocking a release: bug-kind items that are neither delivered nor archived. */

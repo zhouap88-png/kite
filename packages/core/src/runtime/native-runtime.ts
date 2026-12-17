@@ -120,6 +120,7 @@ export class NativeRuntime implements AgentRuntime {
 
     let emittedText = false;
     let toolCallCount = 0;
+    let lastFinishReason: string | undefined;
     let result: ReturnType<typeof streamText> | null = null;
 
     try {
@@ -128,7 +129,7 @@ export class NativeRuntime implements AgentRuntime {
         system,
         messages,
         tools: { ...localTools, ...mcp.tools },
-        maxSteps: 24,
+        maxSteps: 40,
         abortSignal: signal,
       });
 
@@ -142,6 +143,7 @@ export class NativeRuntime implements AgentRuntime {
           args?: unknown;
           result?: unknown;
           error?: unknown;
+          finishReason?: string;
           usage?: { promptTokens?: number; completionTokens?: number };
         };
 
@@ -166,21 +168,29 @@ export class NativeRuntime implements AgentRuntime {
             toolName: part.toolName,
             result: part.result,
           };
-        } else if (part.type === 'finish' && part.usage) {
-          yield {
-            type: 'usage',
-            inputTokens: part.usage.promptTokens || 0,
-            outputTokens: part.usage.completionTokens || 0,
-          };
+        } else if (part.type === 'finish') {
+          if (part.finishReason) lastFinishReason = part.finishReason;
+          if (part.usage) {
+            yield {
+              type: 'usage',
+              inputTokens: part.usage.promptTokens || 0,
+              outputTokens: part.usage.completionTokens || 0,
+            };
+          }
         }
       }
     } finally {
       await mcp.close();
     }
 
-    // If the model spent all steps calling tools and emitted zero text, run one final
-    // tool-less synthesis pass so the user always receives a clear reply in the room.
-    if (!signal.aborted && !emittedText && toolCallCount > 0 && result) {
+    // If the model hit maxSteps mid-tool-loop (finishReason === 'tool-calls') or emitted zero text,
+    // run one final tool-less wrap-up pass so the user never gets cut off mid-sentence.
+    if (
+      !signal.aborted &&
+      result &&
+      toolCallCount > 0 &&
+      (!emittedText || lastFinishReason === 'tool-calls')
+    ) {
       let responseMessages: CoreMessage[] = [];
       try {
         const resp = await result.response;
