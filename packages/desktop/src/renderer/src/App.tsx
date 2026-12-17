@@ -1111,7 +1111,7 @@ export default function App() {
                             )
                           )}
 
-                          {streamingText && (
+                          {streamingText ? (
                             <div className="my-4 flex animate-msg-in items-start gap-3">
                               <RoleAvatarBadge
                                 avatar={actorsById.get(streamingText.actorId)?.avatar}
@@ -1125,7 +1125,7 @@ export default function App() {
                                     {actorsById.get(streamingText.actorId)?.name}
                                   </span>
                                   <span className="shimmer-text text-[11px] font-medium">
-                                    正在思考
+                                    正在输出
                                   </span>
                                   <span className="inline-flex items-center gap-0.5">
                                     {[0, 1, 2].map((i) => (
@@ -1140,6 +1140,43 @@ export default function App() {
                                 <MarkdownView content={streamingText.text} />
                               </div>
                             </div>
+                          ) : (
+                            activeReq.status === 'running' &&
+                            (() => {
+                              const runningRun = runs.find((r) => r.status === 'running');
+                              const activeActor =
+                                (runningRun ? actorsById.get(runningRun.actorId) : null) ??
+                                batonActor;
+                              if (!activeActor) return null;
+                              return (
+                                <div className="my-4 flex animate-msg-in items-center gap-3">
+                                  <RoleAvatarBadge
+                                    avatar={activeActor.avatar}
+                                    roleKey={activeActor.roleKey}
+                                    size="md"
+                                    halo
+                                  />
+                                  <div className="inline-flex items-center gap-2 rounded-full bg-inset px-3 py-1.5 text-[12px] text-zinc-600 ring-1 ring-inset ring-black/[0.05]">
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500" />
+                                    <span className="font-medium text-ink">{activeActor.name}</span>
+                                    <span className="text-zinc-500">
+                                      {activeActor.runtimeType === 'native'
+                                        ? '正在思考与调用工具'
+                                        : `正在通过 ${activeActor.runtimeType} 审查执行`}
+                                    </span>
+                                    <span className="inline-flex items-center gap-0.5">
+                                      {[0, 1, 2].map((i) => (
+                                        <span
+                                          key={i}
+                                          className="h-1 w-1 animate-typing-dot rounded-full bg-zinc-400"
+                                          style={{ animationDelay: `${i * 0.18}s` }}
+                                        />
+                                      ))}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })()
                           )}
                           <div ref={chatBottomRef} />
                         </div>
