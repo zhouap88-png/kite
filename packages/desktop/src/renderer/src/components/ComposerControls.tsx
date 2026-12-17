@@ -1,24 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
   Hand,
+  Plus,
   Settings2,
   Shield,
   ShieldAlert,
   Sparkles,
 } from 'lucide-react';
-import type { AppSettings, PermissionMode } from '@relay-space/core/shared';
-
-const MODEL_PRESETS: Array<{ id: string; label: string; hint: string }> = [
-  { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4', hint: '均衡主力 · 推荐' },
-  { id: 'claude-opus-4-20250514', label: 'Claude Opus 4', hint: '复杂架构与深度推理' },
-  { id: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku', hint: '极速轻量' },
-  { id: 'gpt-4o', label: 'GPT-4o', hint: 'OpenAI 通用' },
-  { id: 'o3-mini', label: 'o3-mini', hint: 'OpenAI 推理' },
-  { id: 'deepseek-chat', label: 'DeepSeek V3', hint: '高性价比' },
-  { id: 'deepseek-reasoner', label: 'DeepSeek R1', hint: '深度思考' },
-];
+import type { AppSettings, ModelProfile, PermissionMode } from '@relay-space/core/shared';
 
 const PERMISSION_OPTIONS: Array<{
   mode: PermissionMode;
@@ -48,21 +39,36 @@ const PERMISSION_OPTIONS: Array<{
   },
 ];
 
-function shortModelLabel(settings: AppSettings | null): string {
+function resolveConfiguredProfiles(settings: AppSettings | null): ModelProfile[] {
+  if (!settings) return [];
+  if (settings.modelProfiles && settings.modelProfiles.length > 0) {
+    return settings.modelProfiles;
+  }
+  if (settings.provider !== 'demo' && (settings.defaultModel || settings.apiKey)) {
+    return [
+      {
+        id: 'mp_default_migrated',
+        name: settings.defaultModel || '当前模型',
+        provider: settings.provider,
+        modelId: settings.defaultModel,
+        apiKey: settings.apiKey,
+        baseUrl: settings.baseUrl,
+      },
+    ];
+  }
+  return [];
+}
+
+function shortModelLabel(settings: AppSettings | null, profiles: ModelProfile[]): string {
   if (!settings) return '选择模型';
   if (settings.provider === 'demo') return 'Demo 模式';
   const activeProfile = settings.activeModelProfileId
-    ? (settings.modelProfiles ?? []).find((p) => p.id === settings.activeModelProfileId)
-    : undefined;
-  if (activeProfile?.name) {
-    return activeProfile.name.length > 22
-      ? `${activeProfile.name.slice(0, 22)}…`
-      : activeProfile.name;
-  }
-  const raw = settings.defaultModel || 'claude-sonnet-4';
-  const preset = MODEL_PRESETS.find((m) => m.id === raw);
-  if (preset) return preset.label;
-  return raw.length > 22 ? `${raw.slice(0, 22)}…` : raw;
+    ? profiles.find((p) => p.id === settings.activeModelProfileId)
+    : profiles.find(
+        (p) => p.provider === settings.provider && p.modelId === settings.defaultModel
+      );
+  const label = activeProfile?.name || settings.defaultModel || '未配置模型';
+  return label.length > 22 ? `${label.slice(0, 22)}…` : label;
 }
 
 interface ComposerControlsProps {
@@ -77,8 +83,9 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
   onOpenFullSettings,
 }) => {
   const [openMenu, setOpenMenu] = useState<'model' | 'permission' | null>(null);
-  const [customModel, setCustomModel] = useState('');
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const profiles = useMemo(() => resolveConfiguredProfiles(settings), [settings]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -103,11 +110,15 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
     PERMISSION_OPTIONS.find((o) => o.mode === currentMode) ?? PERMISSION_OPTIONS[1];
   const ActivePermIcon = activePerm.icon;
 
-  const selectModel = async (modelId: string) => {
-    const trimmed = modelId.trim();
-    if (!trimmed) return;
-    await onUpdateSettings({ defaultModel: trimmed });
-    setCustomModel('');
+  const selectProfile = async (p: ModelProfile) => {
+    await onUpdateSettings({
+      modelProfiles: profiles,
+      activeModelProfileId: p.id,
+      provider: p.provider,
+      defaultModel: p.modelId,
+      apiKey: p.apiKey,
+      baseUrl: p.baseUrl,
+    });
     setOpenMenu(null);
   };
 
@@ -122,7 +133,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
       <button
         type="button"
         onClick={() => setOpenMenu((m) => (m === 'model' ? null : 'model'))}
-        title="切换当前执行模型"
+        title="切换已配置的执行模型"
         className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
           openMenu === 'model'
             ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
@@ -130,7 +141,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
         }`}
       >
         <Sparkles className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.6} />
-        <span className="max-w-[140px] truncate">{shortModelLabel(settings)}</span>
+        <span className="max-w-[160px] truncate">{shortModelLabel(settings, profiles)}</span>
         <ChevronDown
           className={`h-3 w-3 text-zinc-400 transition-transform duration-200 ${
             openMenu === 'model' ? 'rotate-180' : ''
@@ -162,112 +173,73 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
         />
       </button>
 
-      {/* Upward Model Selector Popover */}
+      {/* Upward Model Selector Popover — ONLY user-configured models */}
       {openMenu === 'model' && (
-        <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[292px] animate-pop-in rounded-[18px] p-1.5">
-          {(settings?.modelProfiles?.length ?? 0) > 0 && (
-            <>
-              <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold tracking-wide text-zinc-400">
-                我的已配置模型
-              </div>
-              <div className="mb-1.5 max-h-48 space-y-0.5 overflow-y-auto">
-                {(settings?.modelProfiles ?? []).map((p) => {
-                  const selected = settings?.activeModelProfileId === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={async () => {
-                        await onUpdateSettings({
-                          activeModelProfileId: p.id,
-                          provider: p.provider,
-                          defaultModel: p.modelId,
-                          apiKey: p.apiKey,
-                          baseUrl: p.baseUrl,
-                        });
-                        setOpenMenu(null);
-                      }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
-                        selected
-                          ? 'bg-black/[0.06] text-ink'
-                          : 'text-zinc-700 hover:bg-black/[0.035]'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="truncate text-[12.5px] font-semibold text-ink">{p.name}</div>
-                        <div className="truncate font-mono text-[10.5px] text-zinc-400">
-                          {p.modelId}
-                        </div>
+        <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[284px] animate-pop-in rounded-[18px] p-1.5">
+          <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
+            <span className="text-[10.5px] font-semibold tracking-wide text-zinc-400">
+              我的模型
+            </span>
+            <span className="font-mono text-[10px] text-zinc-400">{profiles.length}</span>
+          </div>
+
+          {profiles.length > 0 ? (
+            <div className="max-h-60 space-y-0.5 overflow-y-auto">
+              {profiles.map((p) => {
+                const selected =
+                  settings?.provider !== 'demo' &&
+                  (settings?.activeModelProfileId === p.id ||
+                    (!settings?.activeModelProfileId &&
+                      settings?.provider === p.provider &&
+                      settings?.defaultModel === p.modelId));
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => void selectProfile(p)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                      selected ? 'bg-black/[0.06] text-ink' : 'text-zinc-700 hover:bg-black/[0.035]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[12.5px] font-semibold text-ink">{p.name}</div>
+                      <div className="truncate font-mono text-[10.5px] text-zinc-400">
+                        {p.modelId}
                       </div>
-                      {selected && (
-                        <Check className="h-3.5 w-3.5 shrink-0 text-ink" strokeWidth={2} />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="my-1 border-t border-black/[0.06]" />
-            </>
+                    </div>
+                    {selected && (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-ink" strokeWidth={2} />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="px-3 py-4 text-center text-[12px] text-zinc-400">
+              暂未配置模型，点击下方添加你自己的模型
+            </div>
           )}
 
-          <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold tracking-wide text-zinc-400">
-            快速切换 Model ID ({settings?.provider ?? 'demo'})
-          </div>
-          <div className="max-h-44 space-y-0.5 overflow-y-auto">
-            {MODEL_PRESETS.map((m) => {
-              const selected =
-                !settings?.activeModelProfileId && settings?.defaultModel === m.id;
-              return (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => void selectModel(m.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
-                    selected ? 'bg-black/[0.05] text-ink' : 'text-zinc-700 hover:bg-black/[0.035]'
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <div className="truncate text-[12px] font-medium text-ink">{m.label}</div>
-                    <div className="truncate text-[10px] text-zinc-400">{m.hint}</div>
-                  </div>
-                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-ink" strokeWidth={2} />}
-                </button>
-              );
-            })}
-          </div>
-
           <div className="mt-1.5 border-t border-black/[0.06] pt-1.5">
-            <div className="flex items-center gap-1 px-1">
-              <input
-                type="text"
-                value={customModel}
-                onChange={(e) => setCustomModel(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void selectModel(customModel);
-                  }
-                }}
-                placeholder="输入自定义 Model ID 回车..."
-                className="input-field min-w-0 flex-1 rounded-lg px-2 py-1 font-mono text-[11px] text-ink outline-none"
-              />
-            </div>
             <button
               type="button"
               onClick={() => {
                 setOpenMenu(null);
                 onOpenFullSettings();
               }}
-              className="mt-1 flex w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-500 transition hover:bg-black/[0.04] hover:text-ink"
+              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12px] font-medium text-zinc-600 transition hover:bg-black/[0.04] hover:text-ink"
             >
-              <Settings2 className="h-3.5 w-3.5" strokeWidth={1.6} />
-              <span>管理多模型与 API Key…</span>
+              <span className="inline-flex items-center gap-1.5">
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>添加 / 管理我的模型</span>
+              </span>
+              <Settings2 className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.6} />
             </button>
           </div>
         </div>
       )}
 
-      {/* Upward Permission Mode Popover (faithful to macOS 3-tier access selector) */}
+      {/* Upward Permission Mode Popover */}
       {openMenu === 'permission' && (
         <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[348px] animate-pop-in rounded-[20px] p-2">
           <div className="space-y-1">
