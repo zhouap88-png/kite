@@ -452,6 +452,15 @@ export class NativeRuntime implements AgentRuntime {
       }
     };
 
+    // Quick Chat must never run the fake Dev -> Reviewer -> Done demo relay script!
+    if (ctx.requirement.kind === 'chat') {
+      yield* emitText(
+        '当前运行环境处于 **Demo 演示模式**（未配置真实模型 API Key）。请在左下角「设置 → 模型管理」中配置并启用你的模型，保存后即可在自由对话中直接调用真实大模型。'
+      );
+      yield { type: 'usage', inputTokens: 60, outputTokens: 50 };
+      return;
+    }
+
     const hasAnsweredClarification = ctx.recentMessages.some(
       (m) =>
         m.msgType === 'clarification_card' &&

@@ -625,6 +625,17 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/settings') {
+        sendJson(res, 200, orchestrator.getSettings());
+        return;
+      }
+
+      if (req.method === 'PATCH' && pathname === '/api/settings') {
+        const patch = await readJsonBody<Record<string, unknown>>(req);
+        sendJson(res, 200, orchestrator.saveSettings(patch));
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/workspaces') {
         sendJson(res, 200, orchestrator.listWorkspaces());
         return;
