@@ -14,6 +14,7 @@ import type {
   HubSessionRecord,
   HubUser,
   Message,
+  TwinMode,
   MessageType,
   Milestone,
   Project,
@@ -214,6 +215,8 @@ CREATE TABLE IF NOT EXISTS hub_users (
   password_hash TEXT NOT NULL,
   actor_id TEXT NOT NULL,
   auth_provider TEXT NOT NULL DEFAULT 'local',
+  twin_mode TEXT NOT NULL DEFAULT 'copilot',
+  twin_prompt TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
 
@@ -307,6 +310,15 @@ export class RelayDatabase {
     }
     if (!cols.includes('pr_url')) {
       this.db.run('ALTER TABLE requirements ADD COLUMN pr_url TEXT');
+    }
+    const hubUserCols = this.queryAll<{ name: string }>('PRAGMA table_info(hub_users)').map((c) =>
+      String(c.name)
+    );
+    if (!hubUserCols.includes('twin_mode')) {
+      this.db.run("ALTER TABLE hub_users ADD COLUMN twin_mode TEXT NOT NULL DEFAULT 'copilot'");
+    }
+    if (!hubUserCols.includes('twin_prompt')) {
+      this.db.run("ALTER TABLE hub_users ADD COLUMN twin_prompt TEXT NOT NULL DEFAULT ''");
     }
     this.persist();
   }
@@ -1315,6 +1327,8 @@ export class RelayDatabase {
     passwordHash: string;
     actorId: string;
     authProvider?: 'local' | 'feishu' | 'oidc';
+    twinMode?: TwinMode;
+    twinPrompt?: string;
   }): HubUser {
     const normalizedEmail = input.email.trim().toLowerCase();
     const user: HubUser = {
@@ -1324,11 +1338,13 @@ export class RelayDatabase {
       roleTitle: singleLine(input.roleTitle || '成员'),
       actorId: input.actorId,
       authProvider: input.authProvider ?? 'local',
+      twinMode: input.twinMode ?? 'copilot',
+      twinPrompt: input.twinPrompt ?? '',
       createdAt: Date.now(),
     };
     this.exec(
-      `INSERT INTO hub_users (id, email, name, role_title, password_hash, actor_id, auth_provider, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO hub_users (id, email, name, role_title, password_hash, actor_id, auth_provider, twin_mode, twin_prompt, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         user.id,
         user.email,
@@ -1337,6 +1353,8 @@ export class RelayDatabase {
         input.passwordHash,
         user.actorId,
         user.authProvider,
+        user.twinMode,
+        user.twinPrompt,
         user.createdAt,
       ]
     );
@@ -1352,6 +1370,27 @@ export class RelayDatabase {
   getHubUserById(id: string): HubUser | null {
     const r = this.queryOne('SELECT * FROM hub_users WHERE id = ?', [id]);
     return r ? this.mapHubUser(r) : null;
+  }
+
+  getHubUserByActorId(actorId: string): HubUser | null {
+    const r = this.queryOne('SELECT * FROM hub_users WHERE actor_id = ?', [actorId]);
+    return r ? this.mapHubUser(r) : null;
+  }
+
+  updateHubUserTwin(
+    userId: string,
+    patch: { twinMode?: TwinMode; twinPrompt?: string }
+  ): HubUser | null {
+    const current = this.getHubUserById(userId);
+    if (!current) return null;
+    const nextMode = patch.twinMode ?? current.twinMode;
+    const nextPrompt = patch.twinPrompt !== undefined ? patch.twinPrompt : current.twinPrompt;
+    this.exec('UPDATE hub_users SET twin_mode = ?, twin_prompt = ? WHERE id = ?', [
+      nextMode,
+      nextPrompt,
+      userId,
+    ]);
+    return { ...current, twinMode: nextMode, twinPrompt: nextPrompt };
   }
 
   listHubUsers(): HubUser[] {
@@ -1407,13 +1446,18 @@ export class RelayDatabase {
   }
 
   private mapHubUser(r: Record<string, SqlValue>): HubUser {
+    const rawMode = String(r.twin_mode || 'copilot');
+    const twinMode: TwinMode =
+      rawMode === 'off' || rawMode === 'autopilot' ? rawMode : 'copilot';
     return {
       id: String(r.id),
       email: String(r.email),
       name: String(r.name),
       roleTitle: String(r.role_title || '成员'),
       actorId: String(r.actor_id),
-      authProvider: (String(r.auth_provider || 'local') as HubUser['authProvider']),
+      authProvider: String(r.auth_provider || 'local') as HubUser['authProvider'],
+      twinMode,
+      twinPrompt: String(r.twin_prompt || ''),
       createdAt: Number(r.created_at),
     };
   }

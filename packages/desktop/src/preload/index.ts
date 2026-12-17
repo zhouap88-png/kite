@@ -272,6 +272,10 @@ export interface RelayDesktopApi {
     email: string;
     password: string;
   }) => Promise<HubConnectionStatus>;
+  hubUpdateTwin: (input: {
+    twinMode?: 'off' | 'copilot' | 'autopilot';
+    twinPrompt?: string;
+  }) => Promise<HubConnectionStatus>;
   hubLogout: () => Promise<HubConnectionStatus>;
   onHubStatusChanged: (listener: (status: HubConnectionStatus) => void) => () => void;
 }
@@ -354,6 +358,7 @@ const api: RelayDesktopApi = {
   hubProbe: (serverUrl) => ipcRenderer.invoke('relay:hubProbe', serverUrl),
   hubRegister: (input) => ipcRenderer.invoke('relay:hubRegister', input),
   hubLogin: (input) => ipcRenderer.invoke('relay:hubLogin', input),
+  hubUpdateTwin: (input) => ipcRenderer.invoke('relay:hubUpdateTwin', input),
   hubLogout: () => ipcRenderer.invoke('relay:hubLogout'),
   onHubStatusChanged: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, status: HubConnectionStatus) =>

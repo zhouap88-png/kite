@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Building2, CheckCircle2, LogOut, ShieldCheck, Wifi, WifiOff, X } from 'lucide-react';
-import type { HubAuthInfo, HubConnectionStatus } from '@relay-space/core/shared';
+import { Building2, CheckCircle2, LogOut, ShieldCheck, Sparkles, Wifi, WifiOff, X } from 'lucide-react';
+import type { HubAuthInfo, HubConnectionStatus, TwinMode } from '@relay-space/core/shared';
 
 interface HubAuthModalProps {
   open: boolean;
@@ -30,12 +30,20 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [twinMode, setTwinMode] = useState<TwinMode>('copilot');
+  const [twinPrompt, setTwinPrompt] = useState('');
+  const [twinSaved, setTwinSaved] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setTwinSaved(false);
     if (status?.serverUrl) {
       setServerUrl(status.serverUrl);
+    }
+    if (status?.user) {
+      setTwinMode(status.user.twinMode ?? 'copilot');
+      setTwinPrompt(status.user.twinPrompt ?? '');
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
@@ -44,7 +52,7 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, status?.serverUrl, onClose]);
+  }, [open, status?.serverUrl, status?.user?.twinMode, status?.user?.twinPrompt, onClose]);
 
   if (!open) return null;
 
@@ -85,6 +93,24 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
             });
       onConnected(nextStatus);
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSaveTwin = async () => {
+    setSubmitting(true);
+    setError(null);
+    setTwinSaved(false);
+    try {
+      const nextStatus = await window.relayApi.hubUpdateTwin({
+        twinMode,
+        twinPrompt: twinPrompt.trim(),
+      });
+      onConnected(nextStatus);
+      setTwinSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -177,6 +203,75 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
                   <span>登录态已通过系统钥匙串加密保存，群聊可直接 @ 企业内同事</span>
                 </div>
               </div>
+
+              {/* Employee AI Digital Twin Settings */}
+              <div className="rounded-2xl border border-violet-200/80 bg-violet-50/40 p-4">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-violet-950">
+                    <Sparkles className="h-3.5 w-3.5 text-violet-600" />
+                    <span>我的 AI 数字分身</span>
+                  </div>
+                  {twinSaved && (
+                    <span className="text-[11px] font-medium text-emerald-700">已保存</span>
+                  )}
+                </div>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  同事在群里 @ 你时，分身先做意图识别：轻咨询代答、任务自动起草方案，敏感审批只提醒你本人拍板。
+                </p>
+                <div className="mt-2.5 grid grid-cols-3 gap-1.5 rounded-xl bg-white/80 p-1 ring-1 ring-violet-200/60">
+                  {(
+                    [
+                      { id: 'off', label: '关闭分身' },
+                      { id: 'copilot', label: '副驾起草' },
+                      { id: 'autopilot', label: '自动托管' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setTwinMode(opt.id);
+                        setTwinSaved(false);
+                      }}
+                      className={`rounded-lg py-1.5 text-[11.5px] font-medium transition ${
+                        twinMode === opt.id
+                          ? 'bg-violet-600 text-white shadow-xs'
+                          : 'text-zinc-600 hover:bg-violet-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                {twinMode !== 'off' && (
+                  <textarea
+                    rows={2}
+                    value={twinPrompt}
+                    onChange={(e) => {
+                      setTwinPrompt(e.target.value);
+                      setTwinSaved(false);
+                    }}
+                    placeholder="可选：给分身的个人指令（如「我负责前端与体验设计，回答尽量简洁并附验收项」）"
+                    className="mt-2.5 w-full resize-none rounded-xl border border-violet-200/80 bg-white px-3 py-2 text-[12px] text-zinc-800 outline-none focus:border-violet-400"
+                  />
+                )}
+                <div className="mt-2.5 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={handleSaveTwin}
+                    className="rounded-xl bg-violet-600 px-3.5 py-1.5 text-[11.5px] font-medium text-white transition hover:bg-violet-700 disabled:opacity-50"
+                  >
+                    保存分身设置
+                  </button>
+                </div>
+              </div>
+
+              {error && (
+                <div className="rounded-xl bg-rose-50 px-3 py-2 text-[12px] text-rose-700">
+                  {error}
+                </div>
+              )}
 
               {status.error && (
                 <div className="rounded-xl bg-amber-50 px-3 py-2 text-[12px] text-amber-800">

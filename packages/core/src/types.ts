@@ -380,6 +380,19 @@ export interface ActorPresenceInfo {
   reason?: string;
 }
 
+export type TwinMode = 'off' | 'copilot' | 'autopilot';
+
+export type TwinIntent = 'quick_reply' | 'task_delegate' | 'human_decision';
+
+export interface TwinMessagePayload {
+  isTwin: true;
+  twinOwnerName: string;
+  twinMode: TwinMode;
+  twinIntent: TwinIntent;
+  suggestedWorkflow: 'chat_reply' | 'spec_draft' | 'code_build' | 'human_gate';
+  intentReason: string;
+}
+
 export interface HubUser {
   id: string;
   email: string;
@@ -387,6 +400,8 @@ export interface HubUser {
   roleTitle: string;
   actorId: string;
   authProvider: 'local' | 'feishu' | 'oidc';
+  twinMode: TwinMode;
+  twinPrompt: string;
   createdAt: number;
 }
 
