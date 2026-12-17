@@ -851,7 +851,10 @@ export default function App() {
             <div className="space-y-0.5">
               <button
                 type="button"
-                onClick={() => setHubAuthOpen(true)}
+                onClick={() => {
+                  void window.relayApi.getHubStatus().then(setHubStatus);
+                  setHubAuthOpen(true);
+                }}
                 title={
                   hubStatus?.mode === 'hub'
                     ? `企业中台：${hubStatus.companyName} (${hubStatus.user?.name ?? ''})`
