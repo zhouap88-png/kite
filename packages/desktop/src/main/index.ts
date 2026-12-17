@@ -431,6 +431,21 @@ function registerIpcHandlers(): void {
     }
   );
 
+  ipcMain.handle(
+    'relay:resolveToolApproval',
+    async (
+      _e,
+      input: {
+        requirementId: string;
+        messageId: string;
+        decision: 'approved' | 'rejected';
+      }
+    ) => {
+      const orch = await initOrchestrator();
+      return orch.resolveToolApproval(input);
+    }
+  );
+
   ipcMain.handle('relay:interruptRun', async (_e, requirementId: string) => {
     const orch = await initOrchestrator();
     return orch.interruptRun(requirementId);

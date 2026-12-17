@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Check, ChevronRight, Wrench } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, ShieldAlert, Terminal, Wrench, X } from 'lucide-react';
 import type {
   Actor,
   ClarificationCardPayload,
@@ -7,6 +7,7 @@ import type {
   HandoffCardPayload,
   Message,
   SpecDiffPayload,
+  ToolApprovalCardPayload,
   ToolTracePayload,
 } from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
@@ -20,6 +21,10 @@ interface MessageCardProps {
     messageId: string,
     decision: 'approved' | 'rejected',
     feedback?: string
+  ) => Promise<void>;
+  onResolveToolApproval?: (
+    messageId: string,
+    decision: 'approved' | 'rejected'
   ) => Promise<void>;
   onPromoteToAc?: (messageId: string) => Promise<void>;
   onPromoteToMemory?: (messageId: string) => Promise<void>;
@@ -76,6 +81,7 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   actor,
   onSubmitClarification,
   onResolveGate,
+  onResolveToolApproval,
   onPromoteToAc,
   onPromoteToMemory,
 }) => {
@@ -188,7 +194,101 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             onResolve={onResolveGate}
           />
         )}
+
+        {message.msgType === 'tool_approval_card' && onResolveToolApproval && (
+          <ToolApprovalCard
+            messageId={message.id}
+            payload={message.payload as ToolApprovalCardPayload}
+            onResolve={onResolveToolApproval}
+          />
+        )}
       </div>
+    </div>
+  );
+};
+
+const ToolApprovalCard: React.FC<{
+  messageId: string;
+  payload: ToolApprovalCardPayload;
+  onResolve: (messageId: string, decision: 'approved' | 'rejected') => Promise<void>;
+}> = ({ messageId, payload, onResolve }) => {
+  const [busy, setBusy] = useState(false);
+  const decided = payload.decision !== 'pending';
+  const act = async (decision: 'approved' | 'rejected') => {
+    setBusy(true);
+    try {
+      await onResolve(messageId, decision);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div
+      className={`mt-2 rounded-[20px] bg-white p-4 shadow-card ring-1 transition-shadow duration-200 hover:shadow-card-hover ${
+        payload.riskLevel === 'caution' ? 'ring-[#c46a45]/30' : 'ring-black/[0.08]'
+      }`}
+    >
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span
+            className={`flex h-7 w-7 items-center justify-center rounded-[9px] ${
+              payload.riskLevel === 'caution'
+                ? 'bg-[#f6ede8] text-[#9a411f]'
+                : 'bg-inset text-ink'
+            }`}
+          >
+            {payload.toolName === 'run_command' ? (
+              <Terminal className="h-3.5 w-3.5" strokeWidth={1.7} />
+            ) : (
+              <ShieldAlert className="h-3.5 w-3.5" strokeWidth={1.7} />
+            )}
+          </span>
+          <div>
+            <div className="text-[13.5px] font-semibold text-ink">{payload.title}</div>
+            <div className="font-mono text-[10.5px] text-zinc-400">
+              请求权限 · {payload.toolName}
+            </div>
+          </div>
+        </div>
+        {decided && (
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+              payload.decision === 'approved'
+                ? 'bg-success-soft text-success'
+                : 'bg-danger-soft text-danger'
+            }`}
+          >
+            {payload.decision === 'approved' ? '已允许' : '已拒绝'}
+          </span>
+        )}
+      </div>
+
+      <pre className="mb-3 max-h-36 overflow-auto rounded-xl bg-inset px-3 py-2 font-mono text-[11.5px] leading-relaxed text-zinc-700 ring-1 ring-inset ring-black/[0.05]">
+        {payload.detail}
+      </pre>
+
+      {!decided && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void act('approved')}
+            className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-medium"
+          >
+            <Check className="h-3.5 w-3.5" />
+            <span>允许本次执行</span>
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void act('rejected')}
+            className="btn-soft inline-flex items-center gap-1 rounded-full px-4 py-1.5 text-[12px] font-medium"
+          >
+            <X className="h-3.5 w-3.5" />
+            <span>拒绝</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

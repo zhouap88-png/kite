@@ -48,6 +48,7 @@ import type {
   RequirementStage,
   RoleKey,
   RuntimeEvent,
+  ToolApprovalCardPayload,
   RuntimeToolCallbacks,
   SourceChannel,
   SpecDiffPayload,
@@ -81,6 +82,10 @@ export class RelayOrchestrator {
   private activeControllers = new Map<string, AbortController>();
   private inflightRuns = new Set<Promise<AgentRun | null>>();
   private humanPresenceOverrides = new Map<string, ActorPresence>();
+  private pendingApprovals = new Map<
+    string,
+    { requirementId: string; messageId: string; resolve: (approved: boolean) => void }
+  >();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -112,6 +117,33 @@ export class RelayOrchestrator {
 
   setActorPresence(actorId: string, presence: ActorPresence): void {
     this.humanPresenceOverrides.set(actorId, presence);
+  }
+
+  resolveToolApproval(input: {
+    requirementId: string;
+    messageId: string;
+    decision: 'approved' | 'rejected';
+  }): { ok: boolean } {
+    const msg = this.db.getMessage(input.messageId);
+    if (!msg || msg.requirementId !== input.requirementId || msg.msgType !== 'tool_approval_card') {
+      throw new Error(`Tool approval card not found: ${input.messageId}`);
+    }
+    const payload = msg.payload as ToolApprovalCardPayload | null;
+    if (!payload || payload.decision !== 'pending') {
+      return { ok: false };
+    }
+    const updatedPayload: ToolApprovalCardPayload = {
+      ...payload,
+      decision: input.decision,
+      decidedAt: Date.now(),
+    };
+    this.db.updateMessagePayload(msg.id, updatedPayload);
+    const pending = this.pendingApprovals.get(msg.id);
+    if (pending) {
+      this.pendingApprovals.delete(msg.id);
+      pending.resolve(input.decision === 'approved');
+    }
+    return { ok: true };
   }
 
   async getActorsPresence(): Promise<ActorPresenceInfo[]> {
@@ -1494,6 +1526,63 @@ export class RelayOrchestrator {
           content: input.content,
           createdBy: actor.name,
         });
+      },
+
+      requestToolApproval: async (input: {
+        toolName: string;
+        title: string;
+        detail: string;
+        riskLevel?: 'normal' | 'caution';
+      }) => {
+        assertRunActive();
+        const approvalId = `appr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const payload: ToolApprovalCardPayload = {
+          approvalId,
+          toolName: input.toolName,
+          title: input.title,
+          detail: input.detail,
+          riskLevel: input.riskLevel ?? 'normal',
+          decision: 'pending',
+        };
+        const msg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'tool_approval_card',
+          content: input.title,
+          payload,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: msg });
+
+        const waitingReq = this.db.updateRequirement(requirementId, { status: 'waiting_human' });
+        this.emit({ type: 'requirement_updated', requirement: waitingReq });
+
+        const approved = await new Promise<boolean>((resolve) => {
+          const onAbort = () => {
+            this.pendingApprovals.delete(msg.id);
+            this.db.updateMessagePayload(msg.id, {
+              ...payload,
+              decision: 'rejected',
+              decidedAt: Date.now(),
+            });
+            resolve(false);
+          };
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+          this.pendingApprovals.set(msg.id, {
+            requirementId,
+            messageId: msg.id,
+            resolve: (val) => {
+              controller.signal.removeEventListener('abort', onAbort);
+              resolve(val);
+            },
+          });
+        });
+
+        if (!controller.signal.aborted && this.activeControllers.get(requirementId) === controller) {
+          const resumedReq = this.db.updateRequirement(requirementId, { status: 'running' });
+          this.emit({ type: 'requirement_updated', requirement: resumedReq });
+        }
+        return approved;
       },
 
       handoffBaton: async (input: {

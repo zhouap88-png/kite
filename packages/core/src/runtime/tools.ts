@@ -33,6 +33,34 @@ export function createRuntimeTools(
     error: `当前权限模式为「每次询问」，已暂停自动执行（${actionDesc}）。请先在群聊中向用户说明计划并征得确认，或提示用户切换为「自动审批 / 完全访问」。`,
   });
 
+  const requireHumanApproval = async (
+    toolName: string,
+    title: string,
+    detail: string,
+    riskLevel: 'normal' | 'caution' = 'normal'
+  ) => {
+    if (!callbacks.requestToolApproval) {
+      return { ok: false, result: askModeBlocked(title) };
+    }
+    const approved = await callbacks.requestToolApproval({
+      toolName,
+      title,
+      detail,
+      riskLevel,
+    });
+    if (!approved) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          blockedByPolicy: true,
+          error: `用户已拒绝执行该操作（${title}）。请调整方案或向用户确认下一步。`,
+        },
+      };
+    }
+    return { ok: true as const };
+  };
+
   const allTools: Record<string, CoreTool> = {
     update_spec: tool({
       description:
@@ -258,7 +286,12 @@ export function createRuntimeTools(
           const target = resolveSafePath(workingDir, filePath);
           if (isProtectedWritePath(workingDir, target)) return protectedPathBlocked(filePath);
           if (permissionMode === 'ask_every_time') {
-            return askModeBlocked(`写入文件 ${filePath}`);
+            const check = await requireHumanApproval(
+              'write_file',
+              `写入文件 ${filePath}`,
+              `文件路径: ${filePath}\n大小: ${Buffer.byteLength(content, 'utf-8')} 字节`
+            );
+            if (!check.ok) return check.result;
           }
           fs.mkdirSync(path.dirname(target), { recursive: true });
           fs.writeFileSync(target, content, 'utf-8');
@@ -284,7 +317,12 @@ export function createRuntimeTools(
           const full = resolveSafePath(workingDir, filePath);
           if (isProtectedWritePath(workingDir, full)) return protectedPathBlocked(filePath);
           if (permissionMode === 'ask_every_time') {
-            return askModeBlocked(`编辑文件 ${filePath}`);
+            const check = await requireHumanApproval(
+              'edit_file',
+              `修改文件 ${filePath}`,
+              `文件路径: ${filePath}\n替换片段: ${target.slice(0, 120)}`
+            );
+            if (!check.ok) return check.result;
           }
           const content = fs.readFileSync(full, 'utf-8');
           if (!content.includes(target)) {
@@ -318,16 +356,22 @@ export function createRuntimeTools(
           };
         }
         if (permissionMode === 'ask_every_time') {
-          return askModeBlocked(`执行命令 \`${command}\``);
+          const check = await requireHumanApproval(
+            'run_command',
+            `执行终端命令`,
+            command,
+            policy.level === 'caution' ? 'caution' : 'normal'
+          );
+          if (!check.ok) return check.result;
         }
         if (permissionMode === 'auto_approve' && policy.level === 'caution') {
-          return {
-            ok: false,
-            blockedByPolicy: true,
-            requiresApproval: true,
-            riskLevel: policy.level,
-            error: `当前权限模式为「自动审批」，检测到含潜在变更/外网风险的命令 \`${command}\`。请先向用户说明并确认，或提示切换为「完全访问」。`,
-          };
+          const check = await requireHumanApproval(
+            'run_command',
+            `执行潜在风险命令`,
+            command,
+            'caution'
+          );
+          if (!check.ok) return check.result;
         }
         try {
           const { stdout, stderr } = await execAsync(command, {

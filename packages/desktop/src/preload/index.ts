@@ -152,6 +152,11 @@ export interface RelayDesktopApi {
     decision: 'approved' | 'rejected';
     feedback?: string;
   }) => Promise<Requirement>;
+  resolveToolApproval: (input: {
+    requirementId: string;
+    messageId: string;
+    decision: 'approved' | 'rejected';
+  }) => Promise<{ ok: boolean }>;
   interruptRun: (requirementId: string) => Promise<boolean>;
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
@@ -206,6 +211,7 @@ const api: RelayDesktopApi = {
   submitClarificationAnswers: (input) =>
     ipcRenderer.invoke('relay:submitClarificationAnswers', input),
   resolveGate: (input) => ipcRenderer.invoke('relay:resolveGate', input),
+  resolveToolApproval: (input) => ipcRenderer.invoke('relay:resolveToolApproval', input),
   interruptRun: (requirementId) => ipcRenderer.invoke('relay:interruptRun', requirementId),
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),

@@ -951,6 +951,14 @@ export default function App() {
                               actor={actorsById.get(item.message.actorId)}
                               onSubmitClarification={handleSubmitClarification}
                               onResolveGate={handleResolveGate}
+                              onResolveToolApproval={async (msgId, decision) => {
+                                await window.relayApi.resolveToolApproval({
+                                  requirementId: activeReq.id,
+                                  messageId: msgId,
+                                  decision,
+                                });
+                                await reloadDetail(activeReq.id);
+                              }}
                               onPromoteToAc={async (msgId) => {
                                 await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
                                 await reloadDetail(activeReq.id);

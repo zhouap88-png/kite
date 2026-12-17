@@ -115,6 +115,7 @@ export type MessageType =
   | 'clarification_card'
   | 'handoff_card'
   | 'gate_card'
+  | 'tool_approval_card'
   | 'tool_trace'
   | 'spec_diff';
 
@@ -230,6 +231,16 @@ export interface GateCardPayload {
   decidedBy?: string;
   decidedAt?: number;
   feedback?: string;
+}
+
+export interface ToolApprovalCardPayload {
+  approvalId: string;
+  toolName: string;
+  title: string;
+  detail: string;
+  riskLevel: 'normal' | 'caution';
+  decision: 'pending' | 'approved' | 'rejected';
+  decidedAt?: number;
 }
 
 export interface ToolTracePayload {
@@ -410,6 +421,12 @@ export interface RuntimeToolCallbacks {
     title: string;
     content: string;
   }) => Promise<VerificationEvidence>;
+  requestToolApproval?: (input: {
+    toolName: string;
+    title: string;
+    detail: string;
+    riskLevel?: 'normal' | 'caution';
+  }) => Promise<boolean>;
 }
 
 export type InternalRuntimeChunk =
