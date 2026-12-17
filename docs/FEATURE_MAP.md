@@ -28,7 +28,7 @@
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
 | **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:631` `POST /api/runners/register` 仅将节点信息存入内存 `Map` 并在 `/api/health` 返回，无心跳超时清理。写代码任务已改走 SSE `task_dispatch` 派发到员工本机（`M-03`），不经过 Runner 注册表。 |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（44 个文件 / 231 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 `SettingsModal.esc.test.tsx`、`BranchStatusBoard.test.tsx`、`DirectModeCreation.test.tsx`、`ComposerAutocomplete.test.tsx`、`MessageImageAttachments.test.tsx`、`PlanModeControls.test.tsx`、`HarnessAttestationAndCost.test.tsx`、`WorktreeQuickOpen.test.tsx`、`MergePreflightPanel.test.tsx` 九个文件（26 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（45 个文件 / 233 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 `SettingsModal.esc.test.tsx`、`BranchStatusBoard.test.tsx`、`DirectModeCreation.test.tsx`、`ComposerAutocomplete.test.tsx`、`MessageImageAttachments.test.tsx`、`PlanModeControls.test.tsx`、`HarnessAttestationAndCost.test.tsx`、`WorktreeQuickOpen.test.tsx`、`MergePreflightPanel.test.tsx` 九个文件（26 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 | **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
@@ -169,7 +169,7 @@
 ---
 
 ### M-09 · 多端实时同步与 Runner 注册服务端 (`Server · Multi-Client Sync Hub`)
-- **职责**：提供独立可容器化部署的轻量 HTTP REST + SSE 协同中心（`@relay-space/server`，即企业 Hub），支持多客户端共享需求/项目/消息/Living Spec、公司邀请口令注册与 Session 鉴权、基于 SSE 连接生命周期维护真人实时在线状态（`/api/presence`）、接收分布式算力节点注册（`/api/runners/register`），可选 PostgreSQL 写穿持久化（`pg-store.ts`），并内置默认 `127.0.0.1` 绑定、`Origin/Host` 白名单防跨站与 DNS Rebinding、`application/json` 强校验、`2MB` 请求体上限及可选 `KITE_SERVER_TOKEN` Bearer 鉴权。Hub 启动时调用 `setExecutionLocation('hub')`，只执行不写代码的角色，写代码的角色派发到员工本机（见 `M-03`）。
+- **职责**：提供独立可容器化部署的轻量 HTTP REST + SSE 协同中心（`@relay-space/server`，即企业 Hub），支持多客户端共享需求/项目/消息/Living Spec、公司邀请口令注册与 Session 鉴权、基于 SSE 连接生命周期维护真人实时在线状态（`/api/presence`）、接收分布式算力节点注册（`/api/runners/register`），可选 PostgreSQL 写穿持久化（`pg-store.ts`），并内置默认 `127.0.0.1` 绑定、`Origin/Host` 白名单防跨站与 DNS Rebinding、`application/json` 强校验、`8MB` 请求体上限（适配最多 4 张多模态截图粘贴）及可选 `KITE_SERVER_TOKEN` Bearer 鉴权。Hub 启动时调用 `setExecutionLocation('hub')`，只执行不写代码的角色，写代码的角色派发到员工本机（见 `M-03`）。
 - **入口文件**：`packages/server/src/index.ts`
 - **关键文件**：`packages/server/src/index.ts`、`packages/server/src/pg-store.ts`、`packages/server/Dockerfile`
 - **对外接口**：

@@ -59,7 +59,7 @@ class HttpError extends Error {
   }
 }
 
-const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
 // A subscriber that stops reading must not be able to grow the hub without bound.
 const MAX_CLIENT_BUFFER_BYTES = 4 * 1024 * 1024;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -111,7 +111,7 @@ async function readJsonBody<T>(req: IncomingMessage, required: string[] = []): P
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.length;
     if (totalBytes > MAX_BODY_BYTES) {
-      throw new HttpError(413, 'Payload too large (limit 2MB)');
+      throw new HttpError(413, 'Payload too large (limit 8MB)');
     }
     chunks.push(buf);
   }
@@ -832,11 +832,16 @@ export async function createKiteSyncServer(options?: {
       if (req.method === 'POST' && msgMatch) {
         const requirementId = requireRequirement(msgMatch[1]);
         const body = await readJsonBody<{
-          content: string;
+          content?: unknown;
           actorId?: string;
           attachments?: unknown;
           baseline?: { branch?: unknown; commit?: unknown };
-        }>(req, ['content']);
+        }>(req);
+        const contentStr = typeof body.content === 'string' ? body.content : '';
+        const hasAttachments = Array.isArray(body.attachments) && body.attachments.length > 0;
+        if (!contentStr.trim() && !hasAttachments) {
+          throw new HttpError(400, 'Missing required field(s): content');
+        }
         // Stamp authenticated employee's real actorId so colleagues cannot spoof each other
         const effectiveActorId = auth.actor?.id ?? body.actorId;
         const baseline =
@@ -845,9 +850,9 @@ export async function createKiteSyncServer(options?: {
             : undefined;
         const msg = await orchestrator.sendHumanMessage({
           requirementId,
-          content: body.content,
+          content: contentStr,
           actorId: effectiveActorId,
-          attachments: Array.isArray(body.attachments) ? (body.attachments as never) : undefined,
+          attachments: hasAttachments ? (body.attachments as never) : undefined,
           baseline,
         });
         sendJson(res, 201, msg);

@@ -631,7 +631,8 @@ export class RelayOrchestrator {
     return this.worktreeManager.checkMergeClean(
       ws.repoPath,
       req.branchName,
-      ws.defaultBranch || 'main'
+      ws.defaultBranch || 'main',
+      req.worktreePath ?? undefined
     );
   }
 
@@ -646,7 +647,9 @@ export class RelayOrchestrator {
     const res = await this.worktreeManager.mergeBranchToDefault(
       ws.repoPath,
       req.branchName,
-      ws.defaultBranch || 'main'
+      ws.defaultBranch || 'main',
+      req.worktreePath ?? undefined,
+      `${req.id}: ${req.title}`
     );
     if (res.ok) {
       this.db.appendWorkflowLog(
@@ -2728,7 +2731,7 @@ export class RelayOrchestrator {
           });
         });
 
-        if (!controller.signal.aborted && this.activeControllers.get(requirementId) === controller) {
+        if (!controller.signal.aborted && ownsController()) {
           const resumedReq = this.db.updateRequirement(requirementId, { status: 'running' });
           this.emit({ type: 'requirement_updated', requirement: resumedReq });
         }

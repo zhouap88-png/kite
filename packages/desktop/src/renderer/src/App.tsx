@@ -617,7 +617,11 @@ export default function App() {
   };
 
   const insertMention = (actorName: string) => {
-    setComposerText((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${actorName} `);
+    setComposerText((prev) => {
+      const next = `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${actorName} `;
+      setComposerCaret(next.length);
+      return next;
+    });
     textareaRef.current?.focus();
   };
 
