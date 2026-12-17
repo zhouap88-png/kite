@@ -13,7 +13,12 @@ import type {
   ToolTracePayload,
   TwinMessagePayload,
 } from '@relay-space/core/shared';
-import { formatExecutedBy, readExecutedBy, STAGE_LABELS } from '@relay-space/core/shared';
+import {
+  formatExecutedBy,
+  readExecutedBy,
+  readImageAttachments,
+  STAGE_LABELS,
+} from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
 import { MarkdownView } from './MarkdownView';
 
@@ -230,11 +235,24 @@ export const MessageItem: React.FC<MessageCardProps> = ({
 
   const isHuman = actor?.kind === 'human_local' || actor?.kind === 'human_feishu';
   const isMe = message.actorId === currentActorId;
+  const imageAttachments = message.msgType === 'text' ? readImageAttachments(message.payload) : [];
 
   if (isHuman && isMe && message.msgType === 'text') {
     return (
       <div className="group my-3.5 flex animate-msg-in flex-col items-end">
         <div className="max-w-[76%] rounded-[18px] rounded-br-[6px] bg-ink px-4 py-2.5 text-[14px] leading-[1.6] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_2px_10px_rgba(0,0,0,0.1)]">
+          {imageAttachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {imageAttachments.map((img, i) => (
+                <img
+                  key={`${img.name}-${i}`}
+                  src={img.dataUrl}
+                  alt={img.name}
+                  className="max-h-52 max-w-full rounded-xl object-contain ring-1 ring-white/15"
+                />
+              ))}
+            </div>
+          )}
           <div className="whitespace-pre-wrap">{message.content}</div>
           <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-white/50">
             {message.sourceChannel === 'feishu' && <span>飞书</span>}
@@ -278,6 +296,18 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             </span>
           </div>
           <div className="rounded-[18px] rounded-tl-[6px] bg-white px-4 py-2.5 text-[14px] leading-[1.6] text-zinc-900 shadow-[0_1px_6px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06]">
+            {imageAttachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {imageAttachments.map((img, i) => (
+                  <img
+                    key={`${img.name}-${i}`}
+                    src={img.dataUrl}
+                    alt={img.name}
+                    className="max-h-52 max-w-full rounded-xl object-contain ring-1 ring-black/[0.08]"
+                  />
+                ))}
+              </div>
+            )}
             <div className="whitespace-pre-wrap">{message.content}</div>
           </div>
           <QuickActions

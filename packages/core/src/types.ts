@@ -285,6 +285,12 @@ export interface SpecDiffPayload {
   acCount: number;
 }
 
+export interface ImageAttachment {
+  name: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  dataUrl: string;
+}
+
 export interface Message {
   id: string;
   requirementId: string;

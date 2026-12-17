@@ -24,10 +24,13 @@ import {
   SlidersHorizontal,
   Square,
   Users,
+  X,
 } from 'lucide-react';
 import {
   cyclePriority,
   estimateContextBudget,
+  MAX_IMAGE_ATTACHMENTS,
+  MAX_IMAGE_DATA_URL_CHARS,
   STAGE_LABELS,
   WORKFLOW_TIER_LABELS,
   type Actor,
@@ -37,6 +40,7 @@ import {
   type BranchReport,
   type GitCheckpoint,
   type HubConnectionStatus,
+  type ImageAttachment,
   type Message,
   type Milestone,
   type Project,
@@ -106,6 +110,8 @@ export default function App() {
 
   const [streamingText, setStreamingText] = useState<{ actorId: string; text: string } | null>(null);
   const [composerText, setComposerText] = useState('');
+  const [pendingImages, setPendingImages] = useState<ImageAttachment[]>([]);
+  const [imagePasteError, setImagePasteError] = useState<string | null>(null);
   const [composerCaret, setComposerCaret] = useState(0);
   const [composerFocused, setComposerFocused] = useState(false);
   const [acActiveIdx, setAcActiveIdx] = useState(0);
@@ -538,10 +544,57 @@ export default function App() {
   };
 
   const handleSendMessage = async () => {
-    if (!activeReqId || !composerText.trim()) return;
+    if (!activeReqId || (!composerText.trim() && pendingImages.length === 0)) return;
     const text = composerText.trim();
+    const attachments = pendingImages;
     setComposerText('');
-    await window.relayApi.sendHumanMessage({ requirementId: activeReqId, content: text });
+    setPendingImages([]);
+    setImagePasteError(null);
+    await window.relayApi.sendHumanMessage({
+      requirementId: activeReqId,
+      content: text,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    });
+  };
+
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imageItems = items.filter((it) =>
+      /^image\/(png|jpeg|webp|gif)$/i.test(it.type)
+    );
+    if (imageItems.length === 0) return;
+    e.preventDefault();
+    setImagePasteError(null);
+    for (const item of imageItems) {
+      const file = item.getAsFile();
+      if (!file) continue;
+      const mimeType = file.type.toLowerCase() as ImageAttachment['mimeType'];
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        if (dataUrl.length > MAX_IMAGE_DATA_URL_CHARS) {
+          setImagePasteError('截图体积超过 1.5MB 上限，请裁剪局部区域后再粘贴');
+          return;
+        }
+        setPendingImages((prev) => {
+          if (prev.length >= MAX_IMAGE_ATTACHMENTS) {
+            setImagePasteError(`单条消息最多附加 ${MAX_IMAGE_ATTACHMENTS} 张图片`);
+            return prev;
+          }
+          const ext = mimeType.split('/')[1] || 'png';
+          return [
+            ...prev,
+            {
+              name: file.name || `paste-${Date.now()}.${ext}`,
+              mimeType,
+              dataUrl,
+            },
+          ];
+        });
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const insertMention = (actorName: string) => {
@@ -1871,9 +1924,40 @@ export default function App() {
                             onHoverIndex={setAcActiveIdx}
                             onSelect={handleSelectAutocomplete}
                           />
-                          {/* Top Tier: Input area with animated cycling placeholder */}
+                          {/* Top Tier: Input area with pasted screenshots + animated cycling placeholder */}
+                          {pendingImages.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+                              {pendingImages.map((img, idx) => (
+                                <div
+                                  key={`${img.name}-${idx}`}
+                                  className="group relative h-14 w-14 overflow-hidden rounded-xl bg-zinc-100 ring-1 ring-black/[0.08]"
+                                >
+                                  <img
+                                    src={img.dataUrl}
+                                    alt={img.name}
+                                    className="h-full w-full object-cover"
+                                  />
+                                  <button
+                                    type="button"
+                                    title="移除图片"
+                                    onClick={() =>
+                                      setPendingImages((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white transition hover:bg-black"
+                                  >
+                                    <X className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {imagePasteError && (
+                            <div className="px-4 pt-2 text-[11px] text-rose-600">
+                              {imagePasteError}
+                            </div>
+                          )}
                           <div className="relative px-4 pb-2 pt-3.5">
-                            {!composerText && (
+                            {!composerText && pendingImages.length === 0 && (
                               <span
                                 key={placeholderIdx}
                                 aria-hidden="true"
@@ -1886,6 +1970,7 @@ export default function App() {
                               ref={textareaRef}
                               rows={2}
                               value={composerText}
+                              onPaste={handleComposerPaste}
                               onFocus={(e) => {
                                 setComposerFocused(true);
                                 setComposerCaret(e.currentTarget.selectionStart ?? composerText.length);
@@ -2106,7 +2191,7 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => void handleSendMessage()}
-                                disabled={!composerText.trim()}
+                                disabled={!composerText.trim() && pendingImages.length === 0}
                                 title="发送 (Enter)"
                                 className="btn-primary flex h-8 w-8 items-center justify-center rounded-full"
                               >

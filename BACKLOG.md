@@ -302,9 +302,9 @@
   - **证据**：`context-compiler.ts` 已支持解析 `@path/to/file.ts#L10-50` 代码切片且工作区已加载 `Skill`，但 `App.tsx:1774-1820` 输入框仅能点按钮 `@角色`，无法输入 `@` 搜索仓库文件或输入 `/` 唤起已装技能，用户必须手敲完整相对路径。调研依据 R-U01。
   - **改动与验收**：新增 `packages/core/src/runtime/workspace-files.ts`（`listWorkspaceFiles` 跳过符号链接与构建/依赖/traces 目录）、`relay:listWorkspaceFiles` IPC 与 `ComposerAutocomplete.tsx`（支持键盘 `↑↓ / Tab / Enter / Esc` 选择 `@角色`、`@文件` 与 `/技能`）；新增 `workspace-files.test.ts`（2 项）与 `ComposerAutocomplete.test.tsx`（3 项）通过。
 
-- [ ] **[U-04] `[可用性跃迁]` 输入框 `⌘V` 剪贴板截图直粘与多模态图片消息透传** — `待处理`
+- [x] **[U-04] `[可用性跃迁]` 输入框 `⌘V` 剪贴板截图直粘与多模态图片消息透传** — `已完成`
   - **证据**：前端报错/UI 走查最自然的交互是直接截图 `⌘V` 粘进输入框，但 `App.tsx` 的 `textarea` 未处理剪贴板图片，`Message` 与 `NativeRuntime.buildCoreMessages` 也仅发送纯文本，无法将图片传给多模态模型。调研依据 R-U01。
-  - **预期改动**：支持输入框 `onPaste` 捕获剪贴板图片（含体积上限校验、缩略图预览与移除），存入消息 `payload.attachments`，在 `MessageCards.tsx` 渲染图片附件，并在 `NativeRuntime.buildCoreMessages` 构造 AI SDK 多模态 `image` content part + `core` & `desktop` 单测（<240 行）。
+  - **改动与验收**：定义 `ImageAttachment` 与防 XSS 的 `sanitizeImageAttachments` / `readImageAttachments`（仅允许 `data:image/(png|jpeg|webp|gif);base64,...` 且单张 ≤2MB、最多 4 张），支持 `App.tsx` 输入框 `onPaste` 截图预览与纯图发送、气泡内渲染图片、`ContextCompiler` 按固定视觉成本计入对话预算不驱逐历史文本、以及 `buildCoreMessagesForContext` 生成 AI SDK 多模态 `image` 分片；新增 `multimodal-vision.test.ts`（2 项）与 `MessageImageAttachments.test.tsx`（1 项）通过。
 
 - [ ] **[U-05] `[战略演进]` 桌面端透出 Plan-First 只读规划锁开关与异常中断一键 JSONL 断点续跑** — `待处理`
   - **证据**：`orchestrator.ts` 已实现 `setPlanMode(reqId, enabled)`（锁定写工具直至 `submit_plan`）与 `resumeLastRun(reqId)`（从 `.kite/traces/<runId>.jsonl` 恢复断点），但 `main/index.ts`、`preload/index.ts` 与渲染层零调用，用户无法在界面开启只读规划锁或一键续跑失败/中断的任务。调研依据 R-U01。

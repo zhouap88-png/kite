@@ -168,7 +168,15 @@ export interface RelayDesktopApi {
     acChecklist: Array<{ id: string; text: string; status: 'todo' | 'passed' | 'failed'; evidence?: string }>;
     changeSummary?: string;
   }) => Promise<RequirementSpec>;
-  sendHumanMessage: (input: { requirementId: string; content: string }) => Promise<Message>;
+  sendHumanMessage: (input: {
+    requirementId: string;
+    content: string;
+    attachments?: Array<{
+      name: string;
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      dataUrl: string;
+    }>;
+  }) => Promise<Message>;
   submitClarificationAnswers: (input: {
     requirementId: string;
     messageId: string;

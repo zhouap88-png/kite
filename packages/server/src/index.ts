@@ -834,6 +834,7 @@ export async function createKiteSyncServer(options?: {
         const body = await readJsonBody<{
           content: string;
           actorId?: string;
+          attachments?: unknown;
           baseline?: { branch?: unknown; commit?: unknown };
         }>(req, ['content']);
         // Stamp authenticated employee's real actorId so colleagues cannot spoof each other
@@ -846,6 +847,7 @@ export async function createKiteSyncServer(options?: {
           requirementId,
           content: body.content,
           actorId: effectiveActorId,
+          attachments: Array.isArray(body.attachments) ? (body.attachments as never) : undefined,
           baseline,
         });
         sendJson(res, 201, msg);

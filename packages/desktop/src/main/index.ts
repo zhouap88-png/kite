@@ -26,6 +26,7 @@ import {
   type CompiledRunContext,
   type ExecutedBy,
   type HubConnectionStatus,
+  type ImageAttachment,
   type RuntimeEvent,
   type TaskDispatchEnvelope,
   type Requirement,
@@ -995,14 +996,21 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'relay:sendHumanMessage',
-    async (_e, input: { requirementId: string; content: string }) => {
+    async (
+      _e,
+      input: { requirementId: string; content: string; attachments?: ImageAttachment[] }
+    ) => {
       if (hubClient.isActive()) {
         const baseline = input.content.includes('@') ? await resolveSendBaseline(input) : null;
         if (baseline && 'blocked' in baseline) throw new Error(baseline.blocked);
         return hubClient.request(
           'POST',
           `/api/requirements/${encodeURIComponent(input.requirementId)}/messages`,
-          { content: input.content, ...(baseline ? { baseline } : {}) }
+          {
+            content: input.content,
+            ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+            ...(baseline ? { baseline } : {}),
+          }
         );
       }
       const orch = await initOrchestrator();

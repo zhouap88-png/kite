@@ -23,6 +23,7 @@ import {
   nextAcId,
   parseMentionedRole,
   requiresHumanGate,
+  sanitizeImageAttachments,
   STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
@@ -53,6 +54,7 @@ import type {
   ClarificationQuestion,
   DefectSource,
   DerivedWorkflowState,
+  ImageAttachment,
   DispatchBaseline,
   ExecutedBy,
   EvidenceKind,
@@ -1149,6 +1151,7 @@ export class RelayOrchestrator {
     content: string;
     actorId?: string;
     sourceChannel?: SourceChannel;
+    attachments?: ImageAttachment[];
     baseline?: DispatchBaseline;
   }): Promise<Message> {
     const req = this.db.getRequirement(input.requirementId);
@@ -1156,12 +1159,17 @@ export class RelayOrchestrator {
     if (input.actorId) this.runInitiators.set(req.id, input.actorId);
     if (input.baseline) this.requirementBaselines.set(req.id, input.baseline);
 
+    const safeAttachments = sanitizeImageAttachments(input.attachments);
+    const effectiveContent =
+      input.content.trim() || (safeAttachments.length > 0 ? '（附截图）' : '');
+    const msgPayload = safeAttachments.length > 0 ? { attachments: safeAttachments } : null;
+
     // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
     const allRoleActors = this.db
       .listActors()
       .filter((a) => a.id !== 'actor_human_local');
-    const matchedActors = matchMentionedActors(input.content, allRoleActors);
-    const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(input.content) : null;
+    const matchedActors = matchMentionedActors(effectiveContent, allRoleActors);
+    const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(effectiveContent) : null;
     const explicitRoleActor = mentionedRole ? this.db.getActorByRole(mentionedRole) : null;
 
     // Mid-run Streaming Steer: if an agent is actively running and human didn't explicitly @mention
@@ -1173,14 +1181,15 @@ export class RelayOrchestrator {
         requirementId: req.id,
         actorId: input.actorId ?? 'actor_human_local',
         msgType: 'text',
-        content: input.content,
+        content: effectiveContent,
+        payload: msgPayload,
         sourceChannel: input.sourceChannel ?? 'desktop',
       });
       this.emit({ type: 'message_created', requirementId: req.id, message: msg });
       const queue = this.steerQueues.get(req.id) ?? [];
-      queue.push(input.content);
+      queue.push(effectiveContent);
       this.steerQueues.set(req.id, queue);
-      this.db.appendWorkflowLog(req.id, '[实时插话]', `已向运行中 Agent 注入实时纠偏指令：${input.content.slice(0, 80)}`);
+      this.db.appendWorkflowLog(req.id, '[实时插话]', `已向运行中 Agent 注入实时纠偏指令：${effectiveContent.slice(0, 80)}`);
       return msg;
     }
 
@@ -1191,7 +1200,8 @@ export class RelayOrchestrator {
       requirementId: req.id,
       actorId: input.actorId ?? 'actor_human_local',
       msgType: 'text',
-      content: input.content,
+      content: effectiveContent,
+      payload: msgPayload,
       sourceChannel: input.sourceChannel ?? 'desktop',
     });
     this.emit({ type: 'message_created', requirementId: req.id, message: msg });

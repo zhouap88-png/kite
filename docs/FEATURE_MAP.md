@@ -28,7 +28,7 @@
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
 | **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:631` `POST /api/runners/register` 仅将节点信息存入内存 `Map` 并在 `/api/health` 返回，无心跳超时清理。写代码任务已改走 SSE `task_dispatch` 派发到员工本机（`M-03`），不经过 Runner 注册表。 |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（38 个文件 / 219 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 `SettingsModal.esc.test.tsx`、`BranchStatusBoard.test.tsx`、`DirectModeCreation.test.tsx`、`ComposerAutocomplete.test.tsx` 四个文件（19 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（39 个文件 / 221 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 `SettingsModal.esc.test.tsx`、`BranchStatusBoard.test.tsx`、`DirectModeCreation.test.tsx`、`ComposerAutocomplete.test.tsx`、`MessageImageAttachments.test.tsx` 五个文件（20 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 | **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
@@ -69,7 +69,7 @@
 - **入口文件**：`packages/core/src/types.ts`、`packages/core/src/db/database.ts`
 - **关键文件**：`packages/core/src/types.ts`、`packages/core/src/db/database.ts`、`packages/core/src/presets/roles.ts`、`packages/core/src/shared.ts`
 - **对外接口**：
-  - 类型导出：`Workspace`（含 `remoteUrl`，按 `origin` 跨机器识别同一仓库）、`Project`、`Milestone`、`Requirement`、`RequirementSpec`、`AcItem`、`Message`（含 `tool_approval_card`；AI 消息 payload 可带 `executedBy`）、`ToolApprovalCardPayload`、`Actor`、`RuntimeType`（`native | claude_code | codex | qoder`）、`AgentRun`、`Subtask`、`VerificationEvidence`、`GitCheckpoint`、`ModelProfile`、`PermissionMode`、`AppSettings`、`RuntimeEvent`、`ExecutionLocation`（`'hub' | 'host:<机器名>'`）、`ExecutedBy`（`ownerActorId / ownerName / mode / location`）、`TaskDispatchEnvelope`（含 `mode`、`remoteUrl`、`baseBranch`、`baseCommit`）等（通过 `@relay-space/core` 与浏览器安全的 `@relay-space/core/shared` 双入口导出）。
+  - 类型导出：`Workspace`（含 `remoteUrl`，按 `origin` 跨机器识别同一仓库）、`Project`、`Milestone`、`Requirement`、`RequirementSpec`、`AcItem`、`Message`（含 `tool_approval_card`；AI 消息 payload 可带 `executedBy`，人类消息 payload 可带安全校验后的 `attachments: ImageAttachment[]`）、`ImageAttachment`、`ToolApprovalCardPayload`、`Actor`、`RuntimeType`（`native | claude_code | codex | qoder`）、`AgentRun`、`Subtask`、`VerificationEvidence`、`GitCheckpoint`、`ModelProfile`、`PermissionMode`、`AppSettings`、`RuntimeEvent`、`ExecutionLocation`（`'hub' | 'host:<机器名>'`）、`ExecutedBy`（`ownerActorId / ownerName / mode / location`）、`TaskDispatchEnvelope`（含 `mode`、`remoteUrl`、`baseBranch`、`baseCommit`）等（通过 `@relay-space/core` 与浏览器安全的 `@relay-space/core/shared` 双入口导出）。
   - 类与预设：`RelayDatabase.open(dbPath)` 及各实体 CRUD 方法（`workspaces.remote_url` 列，老库自动补列）；`PRESET_ACTORS` 默认角色集。
 - **依赖**：`sql.js`、`nanoid`、Node `node:fs` / `node:path`（仅 `database.ts`；`types.ts` 与 `shared.ts` 零 Node 依赖以供前端 Renderer 直接引用）。
 - **状态**：`稳定`（含 `database-resilience.test.ts` 损坏容错与同毫秒排序单测覆盖）。
@@ -82,7 +82,7 @@
 - **入口文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/state-machine/brigade-workflow.ts`
 - **关键文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/state-machine/brigade-workflow.ts`、`packages/core/src/execution-owner.ts`、`packages/core/src/shared.ts`
 - **对外接口**：
-  - `classifyRequirementIntent(title, initialPrompt)`、`requiresHumanGate(from, to, tier)`、`canTransitionStage(from, to)`、`parseMentionedRole(text)`、`matchMentionedActors(text, actors)`、`cyclePriority(current)`、`nextAcId(existing)`、`estimateContextBudget(latestSpec, messages, maxDialogueChars?, droppedMessages?, pinnedChars?, maxRecentMessages?)`、`auditAcEvidenceReadiness(spec, evidences)`；
+  - `classifyRequirementIntent(title, initialPrompt)`、`requiresHumanGate(from, to, tier)`、`canTransitionStage(from, to)`、`parseMentionedRole(text)`、`matchMentionedActors(text, actors)`、`cyclePriority(current)`、`nextAcId(existing)`、`estimateContextBudget(latestSpec, messages, maxDialogueChars?, droppedMessages?, pinnedChars?, maxRecentMessages?)`、`auditAcEvidenceReadiness(spec, evidences)`、`sanitizeImageAttachments(raw)`、`readImageAttachments(payload)`；
   - `deriveRequirementWorkflow(req, subtasks, actorsById)`、`focusGroupOf(req, derived)`、`isActiveWorkItem(req)`、`isOpenBug(req)`；
   - 执行归属（`execution-owner.ts`）：`isCodeWritingActor(actor)`（Hub 上据此决定派发到本机还是就地执行）、`MODE_LABELS`、`formatExecutedBy(executedBy)`、`readExecutedBy(payload)`、`normalizeRemoteUrl(url)`、`sameRemote(a, b)`（SSH / scp 风格 / HTTPS 地址统一为 `host/group/repo`，主机名不区分大小写，忽略 `.git` 后缀）。
 - **依赖**：仅依赖 `M-01` (`types.ts`)，可通过 `@relay-space/core/shared` 在浏览器/Renderer 安全运行。
@@ -125,7 +125,7 @@
 - **职责**：统一实现 `AgentRuntime` 流式执行接口：(1) `NativeRuntime` 基于 Vercel AI SDK 驱动多模型配置（`ModelProfile`）与零配置 Demo 接力演示，默认 40 步工具上限并在 `finishReason === 'tool-calls'` 撞上限或无文字时自动补发无工具收尾总结轮，支持 `runIsolatedSubagent()` 在洁净上下文派生子智能体（严格受父角色 `allowedTools` 权限交集约束，并支持 `.kite/agents` 自定义专家配置进一步收窄工具与系统提示词），真实 Provider 分支会合并工作区 MCP 工具并保证结束/失败/中止时关闭连接；(2) `ExternalCliRuntime` 无头调用本机 `Claude Code`、`Codex` 与 `Qoder CN` CLI，按角色写/Shell 权限自动映射 `--permission-mode`、`--sandbox` 与安全测试命令白名单，并在 `每次询问` 模式下启动前触发交互式权限审批卡。
 - **入口文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`
 - **关键文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`、`packages/core/src/runtime/model-pricing.ts`
-- **对外接口**：`NativeRuntime`（三重预算 `maxSteps/maxTokens/maxDurationMs` 分批循环 + 触顶优雅降级总结 + `drainSteerMessages` 中途实时插话 + 429/5xx 指数退避重试与 `fallbackModel` 降级）、`calculateModelCostUsd`、`withRetryAndFallback`、`resolveSubagentTools(parentAllowed, readOnly, profileTools?)`、`buildSubagentActorContext(parentCtx, input)`、`ExternalCliRuntime`、`detectInstalledRuntimes()`、`buildExternalCliArgs(type, prompt, options)`。
+- **对外接口**：`NativeRuntime`（三重预算 `maxSteps/maxTokens/maxDurationMs` 分批循环 + 触顶优雅降级总结 + `drainSteerMessages` 中途实时插话 + 429/5xx 指数退避重试与 `fallbackModel` 降级）、`buildCoreMessagesForContext(ctx)`（支持 `ImageAttachment` 多模态 `image` content part）、`calculateModelCostUsd`、`withRetryAndFallback`、`resolveSubagentTools(parentAllowed, readOnly, profileTools?)`、`buildSubagentActorContext(parentCtx, input)`、`ExternalCliRuntime`、`detectInstalledRuntimes()`、`buildExternalCliArgs(type, prompt, options)`。
 - **依赖**：`ai`、`@ai-sdk/anthropic`、`@ai-sdk/openai`、`M-04`（MCP 客户端/自定义 Agent 配置/技能工具）、`M-06`、`M-07`、Node `node:child_process`。
 - **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`runtime-cli.test.ts`、`custom-agents.test.ts`、`harness-phase2a.test.ts` 覆盖）。
 - **已知缺口**：无。

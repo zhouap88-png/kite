@@ -1,5 +1,6 @@
 import type {
   ContextBudgetEstimate,
+  ImageAttachment,
   Message,
   RequirementPriority,
   RequirementStage,
@@ -482,4 +483,42 @@ export function auditAcEvidenceReadiness(
       acList.length === 0 ||
       (unverifiedAcIds.length === 0 && missingEvidenceAcIds.length === 0),
   };
+}
+
+export const MAX_IMAGE_ATTACHMENTS = 4;
+export const MAX_IMAGE_DATA_URL_CHARS = 2_000_000;
+
+const ALLOWED_IMAGE_MIMES = new Set<ImageAttachment['mimeType']>([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+]);
+
+const SAFE_IMAGE_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i;
+
+export function sanitizeImageAttachments(raw: unknown): ImageAttachment[] {
+  if (!Array.isArray(raw)) return [];
+  const valid: ImageAttachment[] = [];
+  for (const entry of raw) {
+    if (valid.length >= MAX_IMAGE_ATTACHMENTS) break;
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Partial<ImageAttachment>;
+    const mimeType = item.mimeType as ImageAttachment['mimeType'] | undefined;
+    const dataUrl = typeof item.dataUrl === 'string' ? item.dataUrl.trim() : '';
+    if (!mimeType || !ALLOWED_IMAGE_MIMES.has(mimeType)) continue;
+    if (!dataUrl || dataUrl.length > MAX_IMAGE_DATA_URL_CHARS) continue;
+    if (!SAFE_IMAGE_DATA_URL_RE.test(dataUrl)) continue;
+    const name =
+      typeof item.name === 'string' && item.name.trim()
+        ? item.name.trim().slice(0, 80)
+        : `screenshot-${valid.length + 1}.png`;
+    valid.push({ name, mimeType, dataUrl });
+  }
+  return valid;
+}
+
+export function readImageAttachments(payload: unknown): ImageAttachment[] {
+  if (!payload || typeof payload !== 'object') return [];
+  return sanitizeImageAttachments((payload as { attachments?: unknown }).attachments);
 }
