@@ -6,6 +6,7 @@ import { compileRunContext } from './runtime/context-compiler.js';
 import { runHarnessVerificationGate } from './runtime/harness-gate.js';
 import { calculateModelCostUsd } from './runtime/model-pricing.js';
 import { appendRunTraceEvent, buildResumeContextFromTrace } from './runtime/run-trace.js';
+import { backgroundSessionManager } from './runtime/background-sessions.js';
 import {
   detectInstalledRuntimes,
   ExternalCliRuntime,
@@ -1544,6 +1545,7 @@ export class RelayOrchestrator {
   }
 
   interruptAllRuns(): void {
+    backgroundSessionManager.stopAll();
     for (const [key, controller] of this.activeControllers.entries()) {
       controller.abort();
       this.activeControllers.delete(key);
@@ -1559,6 +1561,7 @@ export class RelayOrchestrator {
   }
 
   interruptRun(requirementId: string): boolean {
+    backgroundSessionManager.stopForRequirement(requirementId);
     let interrupted = false;
     for (const [key, controller] of this.activeControllers.entries()) {
       if (key === requirementId || key.startsWith(`${requirementId}:`)) {
