@@ -1,63 +1,83 @@
 <div align="center">
   <img src="./docs/assets/kite-logo.png" width="96" height="96" alt="Kite Logo" />
   <h1>Kite</h1>
-  <p><strong>Requirement-First, Group-Relay AI Engineering Space for macOS</strong></p>
+  <p><strong>AI-Native Engineering Space for macOS — Spec-Driven Multi-Agent Relay, Deterministic OS Sandbox Harness & Employee AI Digital Twins</strong></p>
 
   <p>
     <a href="./README.md"><strong>English</strong></a> ·
     <a href="./README.zh-CN.md">简体中文</a> ·
-    <a href="./README.ja.md">日本語</a>
+    <a href="./README.ja.md">日本語</a> ·
+    <a href="https://github.com/zhouap88-png/kite/releases/latest"><strong>Download macOS App</strong></a>
   </p>
 
   <p>
+    <a href="https://github.com/zhouap88-png/kite/releases/latest"><img src="https://img.shields.io/github/v/release/zhouap88-png/kite?style=flat-square&color=0A70FA&label=macOS%20Release" alt="Latest Release" /></a>
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%26%20Intel-1D1D1F?style=flat-square&logo=apple" alt="macOS" />
-    <img src="https://img.shields.io/badge/License-Open--Core-0A70FA?style=flat-square" alt="Open-Core License" />
-    <img src="https://img.shields.io/badge/Runtime-Built--in%20%2B%20Claude%20Code%20%2B%20Codex-10B981?style=flat-square" alt="Runtime" />
-    <img src="https://img.shields.io/badge/PRs-Welcome-black?style=flat-square" alt="PRs Welcome" />
+    <img src="https://img.shields.io/badge/Runtime-Built--in%20%2B%20Claude%20Code%20%2B%20Codex%20%2B%20Qoder%20%2B%20MCP-10B981?style=flat-square" alt="Runtime" />
+    <img src="https://img.shields.io/badge/Harness-Seatbelt%20Sandbox%20%2B%20Eval%20Suite-7C3AED?style=flat-square" alt="Harness" />
+    <img src="https://img.shields.io/badge/Hub-PostgreSQL%2016%20%2B%20SSE-336791?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL Hub" />
+    <img src="https://img.shields.io/badge/License-Open--Core-black?style=flat-square" alt="Open-Core License" />
   </p>
 </div>
 
 <p align="center">
-  <img src="./docs/assets/hero-banner.svg" alt="Kite macOS Requirement Room Preview" width="100%" />
+  <img src="./docs/assets/hero-banner.svg" alt="Kite macOS Engineering Space Preview" width="100%" />
 </p>
 
 ---
 
 ## Why Kite?
 
-Most AI coding tools trap you in a solitary terminal chat where context evaporates, specs live in separate docs, and nobody holds the AI accountable for real verification.
+Most AI coding tools trap developers in a solitary terminal chat where **requirements drift, context evaporates, AI grades its own homework, and teammates are completely disconnected**.
 
-**Kite makes the Requirement a first-class citizen**:
-- Every requirement is a calm, Muse-inspired **Group Relay Room** where **real humans** (PMs, engineers, reviewers) and **customizable AI roles** pass the baton together.
-- A live, versioned **Living Spec + AC Checklist** stays anchored beside the group (with rendered Markdown, raw `.kite/specs/<REQ>.md` source editing, and fullscreen split view).
-- Code changes run inside isolated **Git Worktrees** with automatic **Git Checkpoints**, **First-Class Verification Evidences**, **Intent-Tiered Workflows (Lite vs. Full)**, and **Fix-Forward Production Bug Hotfixes**.
+**Kite unifies Spec-Driven Engineering, a Deterministic Agent Harness, and Multi-Employee Collaboration into one calm macOS desktop workspace:**
+
+- **Requirement-First Space + Quick Chat**: Every formal requirement gets a dedicated relay room with a versioned **Living Spec + AC Checklist** anchored beside it (auto-mirrored to `.kite/specs/<REQ>.md`). Need a quick task without ceremony? Switch to **Quick Chat** and promote to a formal requirement in one click.
+- **Deterministic Harness (Zero Blind Trust)**: Code changes run inside isolated **Git Worktrees** and a **macOS Seatbelt OS-level write sandbox** (`/usr/bin/sandbox-exec`). Handoffs are gated by host-enforced **`.kite/verify.json`** commands and **`.kite/hooks.json`** lifecycle hooks — the host verifies tests and stamps real exit codes & touched files, never trusting AI self-reports.
+- **Pluggable Multi-Runtime + Real MCP + Progressive Skills**: Mix built-in multi-model LLM profiles (Anthropic, OpenAI, DeepSeek, OpenRouter, Ollama, or zero-key Demo) with headless **Claude Code**, **Codex**, and **Qoder CN** CLIs per role, connected to real **stdio / HTTP MCP Servers** and progressive **`.kite/skills` / `~/.kite/skills` (`SKILL.md`)**.
+- **PostgreSQL 16 Team Hub & Employee AI Digital Twins**: Connect a whole engineering team to a lightweight self-hosted **PostgreSQL 16 + SSE Hub** (`docker compose up -d`). When you `@colleague`, their **Employee AI Digital Twin** classifies intent first (quick Q&A vs. spec/code delegation vs. human-only approval) under 3-tier autonomy (`Off` / `Co-pilot` / `Autopilot`).
 
 ---
 
-## Product Walkthrough & Demo Video
+## How Kite Compares
 
-> **Demo Video (30s Walkthrough)**
->
-> *Upload a screen recording directly to GitHub Releases or drag-and-drop an `.mp4` / `.gif` into this section to showcase Kite's live group relay.*
->
-> **What the demo covers:**
-> 1. Creating a requirement with automatic **Lite vs. Full** intent routing + **Cross-Requirement Memory Recall**
-> 2. Interactive **Clarification Cards** → locking **Living Spec & AC Checklist**
-> 3. **Human + AI Group Relay** (`@PM` → `@Arch` → `@Dev` in isolated Worktree → `@Reviewer` attaching real test evidence)
-> 4. **Project Focus View**, **Milestones & Release Notes**, **Fix-Forward Production Bug (`D1`)**, and **`⌘K` Command Palette**
+| Dimension | Terminal Coding Agents (Claude Code / Codex) | AI IDEs (Cursor / Windsurf) | Traditional PM + IM (Linear + Slack) | **Kite** |
+| :--- | :---: | :---: | :---: | :---: |
+| **Requirement Living Spec + AC Checklist** | Manual | Manual | Disconnected from code | **First-class, versioned, synced to `.kite/specs/`** |
+| **Multi-Role & Human-AI Relay** | Single agent | Single developer | Humans only | **Human colleagues + AI roles + Employee AI Twins** |
+| **OS Sandbox + Host Verification Gate** | Varies | Limited | None | **macOS Seatbelt + `.kite/verify.json` + `.kite/hooks.json`** |
+| **Pluggable Runtimes + Real MCP** | Single vendor | Built-in | None | **Native + Claude Code + Codex + Qoder CN + stdio/HTTP MCP** |
+| **Git Worktree Isolation + Time-Travel** | Manual | Manual | None | **Auto Worktree, Git Checkpoints, 1-Click PR / Merge** |
+| **Built-in Regression Eval Suite** | None | None | None | **`@relay-space/eval` micro-repo benchmark scorecard** |
 
 ---
 
 ## Core Capabilities
 
-| Pillar | What Kite Does |
-| :--- | :--- |
-| **Requirement-First Living Spec** | Rendered Markdown + Raw Source + Fullscreen Split Editor, auto-synced to `.kite/specs/<REQ>.md`, one-click Spec & Delivery Report `.md` download. |
-| **Human + AI Group Relay** | Decoupled Roles & Actors — any role can be an **AI Agent** or a **Real Human** (with live Online/Offline presence dots and native macOS `@mention` notifications). |
-| **Intent-Tiered Workflow** | Small tweaks (`Lite`) skip heavy ceremony and go straight to `@Dev`; complex features (`Full`) run `Clarify → G1 → Design/Subtasks → G2 → Build → Verify → G3 → Done`. |
-| **Dual-Engine Agent Runtime** | Built-in **Requirement-Native Runtime** (Anthropic, OpenAI, DeepSeek, OpenRouter, Ollama, zero-key Demo mode) + pluggable **Claude Code CLI** / **Codex CLI** per role, isolated `spawn_subagent`, `.kite/skills/*.md` & `.kite/memory.md`, and dangerous command blocking. |
-| **First-Class Evidence & Safety** | Attach real test logs / API snapshots directly to AC items; auto **Git Checkpoints** before every `@Dev` run for one-click time-travel rollback; one-click `gh`/`glab` PR creation & review comment sync. |
-| **Complete Project Management** | **Ball-in-Court Focus View**, Drag-and-Drop **Stage Kanban**, **Milestones & Release Notes**, **Fix-Forward Production Bugs (`D1/D2`)**, Member Workload, and **Proactive AI Daily Standup**. |
+### 1. Kite v2.0 Harness-First Core (`@relay-space/core`)
+- **macOS Seatbelt OS Sandbox** (`seatbelt-sandbox.ts`): Default OS-level write boundary via `/usr/bin/sandbox-exec` restricting writes strictly to the requirement's Git Worktree (blocks even `node -e` escape attempts).
+- **Host-Enforced Deterministic Gate** (`harness-gate.ts`): Configure `.kite/verify.json` — `@Dev` cannot hand off to `@Reviewer` until the host runs every verification command and attaches tamper-proof `harnessAttestation` + `test_log` evidence.
+- **Deterministic Lifecycle Hooks** (`hooks-runner.ts`): `.kite/hooks.json` supports `preToolUse`, `postToolUse`, and `preHandoff` scripts.
+- **Plan-First Read/Write Lock**: Enforce read-only exploration until the agent calls `submit_plan` and a human approves.
+- **3D Budget Loop, Mid-Run Streaming Steer & JSONL Resume**: Configurable `maxSteps / maxTokens / maxDurationMs` with graceful wrap-up, live mid-run human steering without killing runs, real USD cost accounting + 429/5xx retry & `fallbackModel`, and `.kite/traces/<runId>.jsonl` checkpoint resume.
+- **Production Tool Kernel**: `rg` (ripgrep) regex/glob/context `grep_search`, atomic multi-block `edit_file` with rollback, `@path/to/file.ts#L10-50` context slice auto-injection, and `BackgroundSessionManager` (`start_bg_session` / `read_bg_session` / `stop_bg_session`) for dev servers & test watchers.
+- **Internal Eval Suite (`packages/eval`)**: Reproducible micro-repo benchmarks (`pnpm eval`) outputting quantitative Markdown & JSON scorecards.
+
+### 2. Multi-Runtime, Real MCP & Progressive Skills
+- **Pluggable Runtimes**: Native Vercel AI SDK multi-model profiles + headless **Claude Code**, **Codex**, and **Qoder CN** CLI adapters per role.
+- **Real MCP Client (`mcp-client.ts`)**: Full JSON-RPC 2.0 `stdio` & `HTTP/SSE` client with per-role tool whitelisting (`mcp__<server>__<tool>`), live connectivity test UI, and secret-safe prompt boundaries.
+- **Progressive `SKILL.md` & Custom Subagents**: Auto-discovers workspace (`.kite/skills`, `.claude/skills`, `.agents/skills`) and user-global (`~/.kite/skills`, `~/.claude/skills`, `~/.agents/skills`) skills via index + on-demand `read_skill`, plus `.kite/agents/*.md` isolated subagents.
+- **3-Tier Execution Permissions**: `Ask Every Time` / `Auto-Approve Safe` / `Full Access` with interactive in-chat `tool_approval_card` pausing both built-in tools and external CLIs.
+
+### 3. macOS Liquid Glass Desktop & Project Management
+- **Calm macOS Native UI**: Flush vibrancy sidebar, waterfall `AgentTraceCard`, full GFM Markdown rendering, interactive Context Window breakdown popover, Turn Navigator minimap, and 1-click GitHub PR / zero-`glab` GitLab MR / local merge cards.
+- **Complete Project Management**: Focus View, Drag-and-Drop Stage Kanban, Milestones & Release Notes export, Fix-Forward Production Bugs (`D1/D2`), Daily Standup summary, and global `⌘K` Command Palette.
+- **Built-in Online Auto-Updater**: Checks GitHub Releases automatically and downloads/swaps/relaunches `Kite.app` in one click.
+
+### 4. Enterprise Light Hub & Employee AI Digital Twins (`@relay-space/server`)
+- **PostgreSQL 16 + SSE Hub**: Run a shared company hub on any single host via `docker compose up -d` (`KITE_DATABASE_URL=postgres://...`), keeping local SQLite for zero-config personal mode.
+- **Enterprise Auth & Security**: Company invite code (`KITE_INVITE_CODE`) + `scrypt` salted password hashing + optional email domain whitelist + macOS Keychain (`safeStorage`) encrypted client sessions + real-time presence sync.
+- **Employee AI Digital Twins**: Every employee on the Hub has a personal AI Twin (`off` | `copilot` | `autopilot`) that performs intent routing on `@mentions`, drafts specs/plans, and escalates approvals to the human owner.
 
 ---
 
@@ -65,65 +85,89 @@ Most AI coding tools trap you in a solitary terminal chat where context evaporat
 
 ```mermaid
 flowchart LR
-    UI["Kite macOS Desktop\n(Muse Light Vibrancy · ⌘K · Spec Editor)"] --> Core["@relay-space/core\n(State Machine · Baton · Brigade Subtasks · SQLite)"]
-    Core --> Runtime["Dual-Engine Agent Runtime\n(Built-in Native + Claude Code / Codex + Subagent)"]
-    Runtime --> WT["Git Worktree Sandbox\n(Checkpoints · Tool Policy · gh/glab PR)"]
-    UI -.->|"Enterprise License"| Hub["Kite Sync Hub (@relay-space/server)\n(Multi-Client SSE · Runner Pool · Feishu Bridge)"]
+    UI["Kite macOS Desktop\n(Liquid Glass · Spec Editor · Auto-Updater)"] --> Core["@relay-space/core\n(Orchestrator · State Machine · Living Spec)"]
+    Core --> Harness["v2.0 Harness Layer\n(Seatbelt Sandbox · Hooks · Verify Gate · Trace)"]
+    Core --> Runtime["Multi-Runtime + MCP\n(Native SDK · Claude Code · Codex · Qoder · MCP)"]
+    Runtime --> WT["Git Worktree + Tools\n(rg · Atomic Multi-Edit · Bg Sessions · PR/MR)"]
+    UI -.->|"Team / Enterprise Mode"| Hub["Kite Light Hub (@relay-space/server)\n(PostgreSQL 16 · Auth · SSE · AI Digital Twins)"]
+    Core -.-> Eval["@relay-space/eval\n(Micro-Repo Benchmark Scorecard)"]
 ```
 
 ---
 
-## Quick Start (Personal Local macOS Desktop)
+## Quick Start
 
+### Option A: Download macOS App (Fastest)
+1. Download the latest `.dmg` from [GitHub Releases](https://github.com/zhouap88-png/kite/releases/latest).
+2. Drag `Kite.app` into `/Applications`.
+3. For unsigned community builds, clear macOS quarantine once:
+   ```bash
+   xattr -cr /Applications/Kite.app
+   ```
+4. Future updates work automatically inside Kite via **Check for Updates**.
+
+### Option B: Run from Source
 ```bash
 git clone https://github.com/zhouap88-png/kite.git
 cd kite
 pnpm install
-pnpm test    # Run core engine & runtime verification tests
-pnpm dev     # Launch Kite macOS Desktop App (zero-key Demo mode ready!)
+pnpm test        # Run all 4 test suites (Core + Server + Eval + Desktop)
+pnpm eval        # Run the Harness benchmark scorecard
+pnpm dev         # Launch Kite macOS Desktop App (zero-key Demo mode ready)
 ```
 
-To package a macOS `.app` / `.dmg` / `.zip` (see [docs/BUILD_AND_PACKAGE.md](./docs/BUILD_AND_PACKAGE.md) for mirror acceleration, unsigned local builds & troubleshooting):
+### Option C: Self-Host the PostgreSQL 16 Team Hub (Enterprise License)
+```bash
+docker compose up -d postgres
+KITE_HOST=0.0.0.0 \
+PORT=7878 \
+KITE_COMPANY_NAME="Your Team" \
+KITE_INVITE_CODE="TEAM-2026" \
+KITE_DATABASE_URL="postgres://kite:kite_secret_2026@127.0.0.1:5433/kite" \
+pnpm server
+```
+
+To package a macOS `.app` / `.dmg` / `.zip` or publish a GitHub Release (see [docs/BUILD_AND_PACKAGE.md](./docs/BUILD_AND_PACKAGE.md)):
 ```bash
 pnpm dist:mac
+pnpm release:mac "Release notes"
 ```
 
 ---
 
-## Open-Core License & Enterprise Private Deployment
+## Open-Core License & Enterprise Deployment
 
-Kite is **Open-Core** — **free for personal local desktop use and open-source co-creation**, while **private / on-premise enterprise deployment is commercial and paid**:
+Kite is **Open-Core** — **free for personal local desktop use and open-source co-creation**, while **private / on-premise enterprise deployment requires a commercial license**:
 
 | Capability | Community (Personal Local) | Enterprise (Private Deployment · Paid) |
 | :--- | :---: | :---: |
-| macOS Desktop App & Full Group Relay | Free | Included |
-| Built-in Runtime + Claude Code / Codex CLI | Free | Included |
-| Living Spec, Subtasks, Checkpoints, PR Sync | Free | Included |
-| **On-Premise / Private Multi-Client Sync Hub (`packages/server`)** | Not Permitted | **Commercial License** |
-| **Shared Enterprise Runner Pool & Container Sandbox** | Not Permitted | **Commercial License** |
+| macOS Desktop App, Quick Chat & Full Group Relay | Free | Included |
+| v2.0 Harness (Seatbelt Sandbox, Hooks, Verify Gate, Eval) | Free | Included |
+| Native Multi-Model + Claude Code / Codex / Qoder CLI + MCP | Free | Included |
+| Living Spec, Subtasks, Checkpoints, PR/MR Sync & Auto-Update | Free | Included |
+| **Private / On-Premise PostgreSQL Multi-Client Hub (`packages/server`)** | Not Permitted | **Commercial License** |
+| **Employee AI Digital Twins & Distributed Team Runner Pool** | Not Permitted | **Commercial License** |
 | **Enterprise Feishu / DingTalk / WeCom Bidirectional Gateway** | Not Permitted | **Commercial License** |
 | **SSO / RBAC / Audit Compliance & Dedicated Support** | Not Permitted | **Commercial License** |
 
-See [LICENSE](./LICENSE) and [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md) for full details.
+See [LICENSE](./LICENSE) and [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md) for details.
 
 ---
 
-## Co-Creating with Us (Strict GitHub Workflow)
+## Contributing & Architecture Map
 
-We warmly welcome contributors! All changes are strictly managed on GitHub with a **protected `main` branch**:
-- Fork the repository and create a branch from `main`
-- Run `pnpm build && pnpm typecheck && pnpm test`
-- Open a Pull Request (CI checks and maintainer approval are required before merge)
+We warmly welcome contributors! `main` is protected — please fork, branch from `main`, verify with `pnpm typecheck && pnpm test && pnpm build`, and open a Pull Request.
 
-Read [CONTRIBUTING.md](./CONTRIBUTING.md) to get started.
+- Read [docs/FEATURE_MAP.md](./docs/FEATURE_MAP.md) for the live 13-module architecture map and explicit gap tracker.
+- Read [CONTRIBUTING.md](./CONTRIBUTING.md) for contributor guidelines.
 
 ---
 
-## Contact Me
+## Contact
 
-Have ideas, want to co-create, or interested in **Enterprise Private Deployment**? Reach out directly:
+For AI-native engineering workflow discussions, open-source co-creation, or **Enterprise Private Deployment licensing**:
 
 - **GitHub**: [@zhouap88-png](https://github.com/zhouap88-png)
-- **Issues & Feature Requests**: [github.com/zhouap88-png/kite/issues](https://github.com/zhouap88-png/kite/issues)
+- **Issues**: [github.com/zhouap88-png/kite/issues](https://github.com/zhouap88-png/kite/issues)
 - **Discussions**: [github.com/zhouap88-png/kite/discussions](https://github.com/zhouap88-png/kite/discussions)
-- **Email / Business**: [zhouap88@gmail.com](mailto:zhouap88@gmail.com)
+- **Email / Enterprise Licensing**: [zhouap88@gmail.com](mailto:zhouap88@gmail.com)
