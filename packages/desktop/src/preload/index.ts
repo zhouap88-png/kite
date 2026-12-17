@@ -163,6 +163,94 @@ export interface RelayDesktopApi {
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
   getContextBudget: (requirementId: string) => Promise<ContextBudgetEstimate | null>;
+  listWorkspaceSkills: (workspaceId: string) => Promise<
+    Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+    }>
+  >;
+  saveWorkspaceSkill: (input: {
+    workspaceId: string;
+    name: string;
+    description: string;
+    content: string;
+  }) => Promise<
+    Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+    }>
+  >;
+  deleteWorkspaceSkill: (input: { workspaceId: string; filePath: string }) => Promise<
+    Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+    }>
+  >;
+  listWorkspaceMcpConfigs: (workspaceId: string) => Promise<
+    Array<{
+      name: string;
+      sourceFile: string;
+      transport: 'stdio' | 'http';
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      url?: string;
+      headers?: Record<string, string>;
+    }>
+  >;
+  saveWorkspaceMcpServer: (input: {
+    workspaceId: string;
+    name: string;
+    transport: 'stdio' | 'http';
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    url?: string;
+    headers?: Record<string, string>;
+  }) => Promise<
+    Array<{
+      name: string;
+      sourceFile: string;
+      transport: 'stdio' | 'http';
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      url?: string;
+      headers?: Record<string, string>;
+    }>
+  >;
+  deleteWorkspaceMcpServer: (input: { workspaceId: string; name: string }) => Promise<
+    Array<{
+      name: string;
+      sourceFile: string;
+      transport: 'stdio' | 'http';
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      url?: string;
+      headers?: Record<string, string>;
+    }>
+  >;
+  testMcpServer: (input: { workspaceId: string; name: string }) => Promise<{
+    ok: boolean;
+    tools: Array<{ name: string; description: string }>;
+    error?: string;
+  }>;
   onEvent: (listener: (event: RuntimeEvent) => void) => () => void;
   onFocusRequirement: (listener: (requirementId: string) => void) => () => void;
 }
@@ -220,6 +308,15 @@ const api: RelayDesktopApi = {
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),
+  listWorkspaceSkills: (workspaceId) =>
+    ipcRenderer.invoke('relay:listWorkspaceSkills', workspaceId),
+  saveWorkspaceSkill: (input) => ipcRenderer.invoke('relay:saveWorkspaceSkill', input),
+  deleteWorkspaceSkill: (input) => ipcRenderer.invoke('relay:deleteWorkspaceSkill', input),
+  listWorkspaceMcpConfigs: (workspaceId) =>
+    ipcRenderer.invoke('relay:listWorkspaceMcpConfigs', workspaceId),
+  saveWorkspaceMcpServer: (input) => ipcRenderer.invoke('relay:saveWorkspaceMcpServer', input),
+  deleteWorkspaceMcpServer: (input) => ipcRenderer.invoke('relay:deleteWorkspaceMcpServer', input),
+  testMcpServer: (input) => ipcRenderer.invoke('relay:testMcpServer', input),
   onEvent: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: RuntimeEvent) => listener(payload);
     ipcRenderer.on('relay:event', wrapped);

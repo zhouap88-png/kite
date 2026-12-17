@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
+  BookOpen,
   Check,
   Cpu,
   FolderGit2,
   Hand,
   Link2,
+  Loader2,
   Pencil,
+  Plug,
   Plus,
   Search,
   Shield,
@@ -27,7 +30,36 @@ import type {
 import { RoleAvatarBadge } from './SFIcons';
 import { SegmentedControl } from './ui';
 
-type SettingsTab = 'general' | 'models' | 'notifications' | 'agents' | 'integrations' | 'workspace';
+type SettingsTab =
+  | 'general'
+  | 'models'
+  | 'skills'
+  | 'mcp'
+  | 'notifications'
+  | 'agents'
+  | 'integrations'
+  | 'workspace';
+
+interface LoadedSkillItem {
+  name: string;
+  description: string;
+  filePath: string;
+  content: string;
+  baseDir: string;
+  sourceDir: string;
+  resources: string[];
+}
+
+interface McpServerItem {
+  name: string;
+  sourceFile: string;
+  transport: 'stdio' | 'http';
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+}
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -61,6 +93,8 @@ const NAV_GROUPS: Array<{
     group: '核心能力',
     items: [
       { id: 'models', label: '模型管理', icon: Cpu, keywords: '模型 api key claude openai deepseek provider' },
+      { id: 'skills', label: 'Skill 技能库', icon: BookOpen, keywords: 'skill 技能 规范 prompt md' },
+      { id: 'mcp', label: 'MCP 服务', icon: Plug, keywords: 'mcp 工具 server stdio http' },
       { id: 'agents', label: '智能体与角色', icon: Users, keywords: '智能体 角色 agent prompt' },
     ],
   },
@@ -113,6 +147,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // Model editor form state
   const [editingProfile, setEditingProfile] = useState<ModelProfile | null>(null);
   const [isAddingModel, setIsAddingModel] = useState(false);
+
+  // Skills & MCP state (loaded from active workspace)
+  const [skills, setSkills] = useState<LoadedSkillItem[]>([]);
+  const [editingSkill, setEditingSkill] = useState<{
+    name: string;
+    description: string;
+    content: string;
+  } | null>(null);
+
+  const [mcpServers, setMcpServers] = useState<McpServerItem[]>([]);
+  const [editingMcp, setEditingMcp] = useState<{
+    name: string;
+    transport: 'stdio' | 'http';
+    command: string;
+    argsText: string;
+    envText: string;
+    url: string;
+  } | null>(null);
+  const [testingMcpName, setTestingMcpName] = useState<string | null>(null);
+  const [mcpTestResult, setMcpTestResult] = useState<
+    Record<string, { ok: boolean; tools: Array<{ name: string; description: string }>; error?: string }>
+  >({});
+
+  useEffect(() => {
+    if (!activeWorkspace?.id) {
+      setSkills([]);
+      setMcpServers([]);
+      return;
+    }
+    void Promise.all([
+      window.relayApi.listWorkspaceSkills(activeWorkspace.id),
+      window.relayApi.listWorkspaceMcpConfigs(activeWorkspace.id),
+    ]).then(([s, m]) => {
+      setSkills(s);
+      setMcpServers(m);
+    });
+  }, [activeWorkspace?.id]);
 
   // General & integration local fields
   const [displayName, setDisplayName] = useState(settings.userDisplayName || '我');
@@ -285,6 +356,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       {item.id === 'models' && (
                         <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
                           {profiles.length}
+                        </span>
+                      )}
+                      {item.id === 'skills' && (
+                        <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                          {skills.length}
+                        </span>
+                      )}
+                      {item.id === 'mcp' && (
+                        <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                          {mcpServers.length}
                         </span>
                       )}
                     </button>
@@ -710,6 +791,528 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </button>
                   )}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── Skills Library Management ── */}
+          {tab === 'skills' && (
+            <div key="skills" className="animate-panel-in space-y-6">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h1 className="text-[22px] font-semibold tracking-tight text-ink">
+                    Skill 技能库
+                  </h1>
+                  <p className="mt-1 text-[13px] text-zinc-500">
+                    自动发现当前仓库 <code className="font-mono">.kite/skills</code> /{' '}
+                    <code className="font-mono">.claude/skills</code> /{' '}
+                    <code className="font-mono">.agents/skills</code>，采用渐进式披露按需加载。
+                  </p>
+                </div>
+                {activeWorkspace && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingSkill({
+                        name: '',
+                        description: '',
+                        content: '## 适用场景\n\n## 执行规范\n- ',
+                      })
+                    }
+                    className="btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium"
+                  >
+                    <Plus className="h-4 w-4" strokeWidth={1.8} />
+                    <span>新建 Skill</span>
+                  </button>
+                )}
+              </div>
+
+              {editingSkill && activeWorkspace && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!editingSkill.name.trim()) return;
+                    const updated = await window.relayApi.saveWorkspaceSkill({
+                      workspaceId: activeWorkspace.id,
+                      ...editingSkill,
+                    });
+                    setSkills(updated);
+                    setEditingSkill(null);
+                    showToast(`已保存 Skill「${editingSkill.name.trim()}」到 .kite/skills/`);
+                  }}
+                  className="animate-pop-in space-y-3 rounded-[20px] bg-canvas p-5 ring-1 ring-black/[0.08]"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[14px] font-semibold text-ink">编辑 Skill (SKILL.md)</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingSkill(null)}
+                      className="text-[12px] text-zinc-400 hover:text-ink"
+                    >
+                      取消
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                        技能名称 *
+                      </label>
+                      <input
+                        required
+                        value={editingSkill.name}
+                        onChange={(e) => setEditingSkill({ ...editingSkill, name: e.target.value })}
+                        placeholder="如：api-design / release-check"
+                        className="input-field w-full rounded-xl px-3 py-2 text-[13px] text-ink outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                        一句话简介（注入索引，决定何时触发）
+                      </label>
+                      <input
+                        value={editingSkill.description}
+                        onChange={(e) =>
+                          setEditingSkill({ ...editingSkill, description: e.target.value })
+                        }
+                        placeholder="何时需要 Agent 调用 read_skill 读取本技能"
+                        className="input-field w-full rounded-xl px-3 py-2 text-[13px] text-ink outline-none"
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                      技能正文 (Markdown)
+                    </label>
+                    <textarea
+                      rows={8}
+                      value={editingSkill.content}
+                      onChange={(e) =>
+                        setEditingSkill({ ...editingSkill, content: e.target.value })
+                      }
+                      className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12px] leading-relaxed text-ink outline-none"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingSkill(null)}
+                      className="btn-soft rounded-full px-4 py-1.5 text-[12px] font-medium"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-primary rounded-full px-5 py-1.5 text-[12px] font-medium"
+                    >
+                      保存到 .kite/skills
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="space-y-2.5">
+                {skills.length === 0 ? (
+                  <div className="rounded-[18px] border border-dashed border-black/[0.1] bg-canvas p-8 text-center text-[13px] text-zinc-400">
+                    当前仓库尚未发现 Skill，点击右上角「新建 Skill」即可创建第一个团队规范技能。
+                  </div>
+                ) : (
+                  skills.map((s) => {
+                    const isKiteOwned = s.sourceDir === '.kite/skills';
+                    return (
+                      <div
+                        key={s.filePath}
+                        className="flex items-start justify-between gap-4 rounded-[18px] bg-canvas p-4 ring-1 ring-black/[0.06] transition hover:bg-white"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <BookOpen className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.6} />
+                            <span className="text-[14px] font-semibold text-ink">{s.name}</span>
+                            <span className="rounded-full bg-inset px-2 py-0.5 font-mono text-[10px] text-zinc-500">
+                              {s.sourceDir}
+                            </span>
+                            {s.resources.length > 0 && (
+                              <span className="rounded-full bg-info-soft px-2 py-0.5 text-[10px] text-info">
+                                {s.resources.length} 个附属资源
+                              </span>
+                            )}
+                          </div>
+                          {s.description && (
+                            <p className="mt-1 text-[12.5px] text-zinc-600">{s.description}</p>
+                          )}
+                          <div className="mt-1 truncate font-mono text-[11px] text-zinc-400">
+                            {s.filePath}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingSkill({
+                                name: s.name,
+                                description: s.description,
+                                content: s.content,
+                              })
+                            }
+                            title={isKiteOwned ? '编辑 Skill' : '复制到 .kite/skills 并编辑'}
+                            className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-black/[0.05] hover:text-ink"
+                          >
+                            <Pencil className="h-3.5 w-3.5" strokeWidth={1.6} />
+                          </button>
+                          {isKiteOwned && activeWorkspace && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const updated = await window.relayApi.deleteWorkspaceSkill({
+                                  workspaceId: activeWorkspace.id,
+                                  filePath: s.filePath,
+                                });
+                                setSkills(updated);
+                                showToast(`已删除 Skill「${s.name}」`);
+                              }}
+                              title="删除 Skill"
+                              className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-danger-soft hover:text-danger"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ── MCP Servers Management ── */}
+          {tab === 'mcp' && (
+            <div key="mcp" className="animate-panel-in space-y-6">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h1 className="text-[22px] font-semibold tracking-tight text-ink">MCP 服务</h1>
+                  <p className="mt-1 text-[13px] text-zinc-500">
+                    管理当前仓库 <code className="font-mono">.kite/mcp.json</code> 中的外部 MCP
+                    工具服务（支持 stdio 与 HTTP/SSE），可一键测试连通并查看暴露的工具列表。
+                  </p>
+                </div>
+                {activeWorkspace && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingMcp({
+                        name: '',
+                        transport: 'stdio',
+                        command: 'npx',
+                        argsText: '-y @modelcontextprotocol/server-filesystem .',
+                        envText: '',
+                        url: '',
+                      })
+                    }
+                    className="btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium"
+                  >
+                    <Plus className="h-4 w-4" strokeWidth={1.8} />
+                    <span>添加 MCP</span>
+                  </button>
+                )}
+              </div>
+
+              {editingMcp && activeWorkspace && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!editingMcp.name.trim()) return;
+                    const env: Record<string, string> = {};
+                    for (const line of editingMcp.envText.split('\n')) {
+                      const idx = line.indexOf('=');
+                      if (idx > 0) {
+                        const k = line.slice(0, idx).trim();
+                        const v = line.slice(idx + 1).trim();
+                        if (k) env[k] = v;
+                      }
+                    }
+                    const updated = await window.relayApi.saveWorkspaceMcpServer({
+                      workspaceId: activeWorkspace.id,
+                      name: editingMcp.name.trim(),
+                      transport: editingMcp.transport,
+                      command: editingMcp.command.trim(),
+                      args: editingMcp.argsText.trim()
+                        ? editingMcp.argsText.trim().split(/\s+/)
+                        : [],
+                      env,
+                      url: editingMcp.url.trim(),
+                    });
+                    setMcpServers(updated);
+                    setEditingMcp(null);
+                    showToast(`已保存 MCP 服务「${editingMcp.name.trim()}」到 .kite/mcp.json`);
+                  }}
+                  className="animate-pop-in space-y-3 rounded-[20px] bg-canvas p-5 ring-1 ring-black/[0.08]"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[14px] font-semibold text-ink">配置 MCP 服务</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingMcp(null)}
+                      className="text-[12px] text-zinc-400 hover:text-ink"
+                    >
+                      取消
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                        服务名称 *
+                      </label>
+                      <input
+                        required
+                        value={editingMcp.name}
+                        onChange={(e) => setEditingMcp({ ...editingMcp, name: e.target.value })}
+                        placeholder="如：github / postgres / figma"
+                        className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                        传输协议
+                      </label>
+                      <select
+                        value={editingMcp.transport}
+                        onChange={(e) =>
+                          setEditingMcp({
+                            ...editingMcp,
+                            transport: e.target.value as 'stdio' | 'http',
+                          })
+                        }
+                        className="input-field w-full rounded-xl px-3 py-2 text-[13px] text-ink outline-none"
+                      >
+                        <option value="stdio">stdio（本地子进程）</option>
+                        <option value="http">HTTP / SSE（远程端点）</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {editingMcp.transport === 'stdio' ? (
+                    <>
+                      <div className="grid grid-cols-3 gap-3">
+                        <div>
+                          <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                            Command *
+                          </label>
+                          <input
+                            required
+                            value={editingMcp.command}
+                            onChange={(e) =>
+                              setEditingMcp({ ...editingMcp, command: e.target.value })
+                            }
+                            placeholder="npx / uvx / node"
+                            className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
+                          />
+                        </div>
+                        <div className="col-span-2">
+                          <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                            Args（空格分隔）
+                          </label>
+                          <input
+                            value={editingMcp.argsText}
+                            onChange={(e) =>
+                              setEditingMcp({ ...editingMcp, argsText: e.target.value })
+                            }
+                            placeholder="-y @modelcontextprotocol/server-..."
+                            className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                          环境变量（每行一个 KEY=VALUE，可选）
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={editingMcp.envText}
+                          onChange={(e) =>
+                            setEditingMcp({ ...editingMcp, envText: e.target.value })
+                          }
+                          placeholder="GITHUB_TOKEN=ghp_..."
+                          className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12px] text-ink outline-none"
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                        MCP Endpoint URL *
+                      </label>
+                      <input
+                        required
+                        value={editingMcp.url}
+                        onChange={(e) => setEditingMcp({ ...editingMcp, url: e.target.value })}
+                        placeholder="https://mcp.example.com/sse"
+                        className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingMcp(null)}
+                      className="btn-soft rounded-full px-4 py-1.5 text-[12px] font-medium"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-primary rounded-full px-5 py-1.5 text-[12px] font-medium"
+                    >
+                      保存到 .kite/mcp.json
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              <div className="space-y-2.5">
+                {mcpServers.length === 0 ? (
+                  <div className="rounded-[18px] border border-dashed border-black/[0.1] bg-canvas p-8 text-center text-[13px] text-zinc-400">
+                    当前仓库未配置 MCP 服务，点击右上角「添加 MCP」接入外部工具（研发角色默认已开启 MCP 权限）。
+                  </div>
+                ) : (
+                  mcpServers.map((srv) => {
+                    const trusted = srv.sourceFile === '.kite/mcp.json';
+                    const testRes = mcpTestResult[srv.name];
+                    const testing = testingMcpName === srv.name;
+                    return (
+                      <div
+                        key={`${srv.sourceFile}-${srv.name}`}
+                        className="rounded-[18px] bg-canvas p-4 ring-1 ring-black/[0.06] transition hover:bg-white"
+                      >
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Plug className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.6} />
+                              <span className="font-mono text-[13.5px] font-semibold text-ink">
+                                {srv.name}
+                              </span>
+                              <span className="rounded-full bg-inset px-2 py-0.5 font-mono text-[10px] uppercase text-zinc-500">
+                                {srv.transport}
+                              </span>
+                              <span
+                                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                                  trusted
+                                    ? 'bg-success-soft text-success'
+                                    : 'bg-warning-soft text-warning'
+                                }`}
+                              >
+                                {trusted ? '已信任 · .kite/mcp.json' : `仅发现 (${srv.sourceFile})`}
+                              </span>
+                            </div>
+                            <div className="mt-1 truncate font-mono text-[11.5px] text-zinc-500">
+                              {srv.transport === 'http'
+                                ? srv.url
+                                : `${srv.command ?? ''} ${(srv.args ?? []).join(' ')}`.trim()}
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {trusted && activeWorkspace ? (
+                              <button
+                                type="button"
+                                disabled={testing}
+                                onClick={async () => {
+                                  setTestingMcpName(srv.name);
+                                  try {
+                                    const res = await window.relayApi.testMcpServer({
+                                      workspaceId: activeWorkspace.id,
+                                      name: srv.name,
+                                    });
+                                    setMcpTestResult((prev) => ({ ...prev, [srv.name]: res }));
+                                  } finally {
+                                    setTestingMcpName(null);
+                                  }
+                                }}
+                                className="btn-soft inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11.5px] font-medium"
+                              >
+                                {testing && <Loader2 className="h-3 w-3 animate-spin" />}
+                                <span>{testing ? '连接中...' : '测试连通'}</span>
+                              </button>
+                            ) : (
+                              activeWorkspace && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const updated = await window.relayApi.saveWorkspaceMcpServer({
+                                      workspaceId: activeWorkspace.id,
+                                      name: srv.name,
+                                      transport: srv.transport,
+                                      command: srv.command,
+                                      args: srv.args,
+                                      env: srv.env,
+                                      url: srv.url,
+                                      headers: srv.headers,
+                                    });
+                                    setMcpServers(updated);
+                                    showToast(`已将「${srv.name}」导入并信任到 .kite/mcp.json`);
+                                  }}
+                                  className="btn-soft rounded-full px-3 py-1 text-[11.5px] font-medium"
+                                >
+                                  信任并导入
+                                </button>
+                              )
+                            )}
+                            {trusted && activeWorkspace && (
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const updated = await window.relayApi.deleteWorkspaceMcpServer({
+                                    workspaceId: activeWorkspace.id,
+                                    name: srv.name,
+                                  });
+                                  setMcpServers(updated);
+                                  showToast(`已移除 MCP 服务「${srv.name}」`);
+                                }}
+                                title="删除 MCP 服务"
+                                className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-danger-soft hover:text-danger"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {testRes && (
+                          <div
+                            className={`mt-3 rounded-xl px-3 py-2 text-[11.5px] ${
+                              testRes.ok
+                                ? 'bg-success-soft text-success'
+                                : 'bg-danger-soft text-danger'
+                            }`}
+                          >
+                            {testRes.ok ? (
+                              <div>
+                                <div className="font-medium">
+                                  连接成功，发现 {testRes.tools.length} 个工具：
+                                </div>
+                                {testRes.tools.length > 0 && (
+                                  <div className="mt-1 flex flex-wrap gap-1">
+                                    {testRes.tools.slice(0, 12).map((t) => (
+                                      <span
+                                        key={t.name}
+                                        title={t.description}
+                                        className="rounded-md bg-white/85 px-1.5 py-0.5 font-mono text-[10.5px] text-ink"
+                                      >
+                                        {t.name}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div>连接失败：{testRes.error}</div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
           )}
