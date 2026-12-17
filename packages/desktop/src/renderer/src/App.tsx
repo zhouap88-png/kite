@@ -1123,7 +1123,8 @@ export default function App() {
                                   </span>
                                 );
                               })()}
-                              {activeReq.status === 'running' && (
+                              {(activeReq.status === 'running' ||
+                                runs.some((r) => r.status === 'running')) && (
                                 <button
                                   type="button"
                                   onClick={() => void window.relayApi.interruptRun(activeReq.id)}

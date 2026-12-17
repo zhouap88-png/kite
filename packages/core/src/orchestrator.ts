@@ -1558,6 +1558,10 @@ export class RelayOrchestrator {
         riskLevel?: 'normal' | 'caution';
       }) => {
         assertRunActive();
+        // Honor live mid-run permission changes immediately (e.g. switching to full_access mid-run)
+        const liveMode = this.db.getSettings().permissionMode ?? 'auto_approve';
+        if (liveMode === 'full_access') return true;
+        if (liveMode === 'auto_approve' && input.riskLevel !== 'caution') return true;
         const approvalId = `appr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
         const payload: ToolApprovalCardPayload = {
           approvalId,
