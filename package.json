@@ -8,6 +8,7 @@
     "server": "pnpm --filter @relay-space/server dev",
     "build": "pnpm --filter @relay-space/core build && pnpm --filter @relay-space/server build && pnpm --filter @relay-space/desktop build",
     "dist:mac": "pnpm build && pnpm --filter @relay-space/desktop exec electron-builder --mac",
+    "release:mac": "bash scripts/release-mac.sh",
     "test": "pnpm --filter @relay-space/core build && pnpm --filter @relay-space/core test && pnpm --filter @relay-space/server test && pnpm --filter @relay-space/eval test && pnpm --filter @relay-space/desktop test",
     "eval": "pnpm --filter @relay-space/core build && pnpm --filter @relay-space/eval eval",
     "typecheck": "pnpm --filter @relay-space/core build && pnpm -r typecheck"
