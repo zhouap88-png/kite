@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron';
 import {
   createMcpClient,
   loadWorkspaceMcpConfigs,
@@ -19,24 +19,30 @@ let mainWindow: BrowserWindow | null = null;
 let orchestrator: RelayOrchestrator | null = null;
 
 function dispatchRuntimeEvent(event: RuntimeEvent, fromHub = false): void {
-  if (event.type === 'human_mentioned' && Notification.isSupported()) {
+  if (event.type === 'human_mentioned') {
     const myActorId = hubClient.getCurrentActorId();
-    // In Hub mode, pop notification when YOU are mentioned (or if no actor filter applies locally)
+    // In Hub mode, notify when YOU are mentioned (or if no actor filter applies locally)
     const shouldNotify = !fromHub || !myActorId || event.targetActor.id === myActorId;
     if (shouldNotify) {
-      const notif = new Notification({
-        title: `Kite · ${event.targetActor.name} 被 @ 提及`,
-        subtitle: `${event.requirementId} ${event.requirementTitle}`,
-        body: event.isOnline ? event.previewText : `（当前离线）${event.previewText}`,
-      });
-      notif.on('click', () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.show();
-          mainWindow.focus();
-          mainWindow.webContents.send('relay:focusRequirement', event.requirementId);
-        }
-      });
-      notif.show();
+      if (process.platform === 'darwin') {
+        app.dock?.bounce('informational');
+      }
+      shell.beep();
+      if (Notification.isSupported()) {
+        const notif = new Notification({
+          title: `Kite · ${event.targetActor.name} 被 @ 提及`,
+          subtitle: `${event.requirementId} ${event.requirementTitle}`,
+          body: event.isOnline ? event.previewText : `（当前离线）${event.previewText}`,
+        });
+        notif.on('click', () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.show();
+            mainWindow.focus();
+            mainWindow.webContents.send('relay:focusRequirement', event.requirementId);
+          }
+        });
+        notif.show();
+      }
     }
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -374,11 +380,25 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('relay:upgradeToFullWorkflow', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      return hubClient.request(
+        'POST',
+        `/api/requirements/${encodeURIComponent(requirementId)}/upgrade-workflow`,
+        {}
+      );
+    }
     const orch = await initOrchestrator();
     return orch.upgradeToFullWorkflow(requirementId);
   });
 
   ipcMain.handle('relay:promoteChatToRequirement', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      return hubClient.request(
+        'POST',
+        `/api/requirements/${encodeURIComponent(requirementId)}/promote-chat`,
+        {}
+      );
+    }
     const orch = await initOrchestrator();
     return orch.promoteChatToRequirement(requirementId);
   });

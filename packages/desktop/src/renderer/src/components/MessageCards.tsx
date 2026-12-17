@@ -16,6 +16,7 @@ import { MarkdownView } from './MarkdownView';
 interface MessageCardProps {
   message: Message;
   actor?: Actor;
+  currentActorId?: string;
   onSubmitClarification: (messageId: string, answers: Record<string, string>) => Promise<void>;
   onResolveGate: (
     messageId: string,
@@ -79,6 +80,7 @@ const QuickActions: React.FC<{
 export const MessageItem: React.FC<MessageCardProps> = ({
   message,
   actor,
+  currentActorId = 'actor_human_local',
   onSubmitClarification,
   onResolveGate,
   onResolveToolApproval,
@@ -112,9 +114,24 @@ export const MessageItem: React.FC<MessageCardProps> = ({
     );
   }
 
-  const isHuman = actor?.kind === 'human_local' || actor?.kind === 'human_feishu';
+  const isSystemNotice =
+    /^已向(?:在线|离线)成员「.+」发送/.test(message.content) ||
+    /^成员「.+」当前离线/.test(message.content);
 
-  if (isHuman && message.msgType === 'text') {
+  if (isSystemNotice && message.msgType === 'text') {
+    return (
+      <div className="my-2 flex justify-center">
+        <span className="rounded-full bg-zinc-100/90 px-3 py-1 text-[11px] text-zinc-500 ring-1 ring-black/[0.04]">
+          {message.content}
+        </span>
+      </div>
+    );
+  }
+
+  const isHuman = actor?.kind === 'human_local' || actor?.kind === 'human_feishu';
+  const isMe = message.actorId === currentActorId;
+
+  if (isHuman && isMe && message.msgType === 'text') {
     return (
       <div className="group my-3.5 flex animate-msg-in flex-col items-end">
         <div className="max-w-[76%] rounded-[18px] rounded-br-[6px] bg-ink px-4 py-2.5 text-[14px] leading-[1.6] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_2px_10px_rgba(0,0,0,0.1)]">
@@ -135,6 +152,41 @@ export const MessageItem: React.FC<MessageCardProps> = ({
           onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
           onPromoted={setPromotedLabel}
         />
+      </div>
+    );
+  }
+
+  if (isHuman && !isMe && message.msgType === 'text') {
+    return (
+      <div className="group my-3.5 flex animate-msg-in items-start gap-2.5">
+        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-100 text-[11px] font-semibold text-sky-700 ring-1 ring-sky-200/80">
+          {(actor?.avatar || actor?.name || '同').slice(0, 2)}
+        </div>
+        <div className="min-w-0 max-w-[76%]">
+          <div className="mb-1 flex items-center gap-2">
+            <span className="text-[12px] font-semibold text-zinc-800">
+              {actor?.name ?? '企业同事'}
+            </span>
+            <span className="rounded-full bg-sky-50 px-1.5 py-0.5 text-[9.5px] font-medium text-sky-700">
+              同事
+            </span>
+            <span className="text-[10px] tabular-nums text-zinc-400">
+              {new Date(message.createdAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          </div>
+          <div className="rounded-[18px] rounded-tl-[6px] bg-white px-4 py-2.5 text-[14px] leading-[1.6] text-zinc-900 shadow-[0_1px_6px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06]">
+            <div className="whitespace-pre-wrap">{message.content}</div>
+          </div>
+          <QuickActions
+            promotedLabel={promotedLabel}
+            onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
+            onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
+            onPromoted={setPromotedLabel}
+          />
+        </div>
       </div>
     );
   }
