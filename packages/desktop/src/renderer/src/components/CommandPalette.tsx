@@ -134,7 +134,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   useEffect(() => {
     const el = listRef.current?.querySelector(`[data-idx="${activeIdx}"]`);
-    el?.scrollIntoView({ block: 'nearest' });
+    el?.scrollIntoView?.({ block: 'nearest' });
   }, [activeIdx]);
 
   if (!open) return null;
@@ -146,6 +146,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
+      // 输入法组合态按 ESC 是取消候选词，不视为关闭命令面板
+      if (e.nativeEvent.isComposing) return;
+      // 阻止冒泡到 window：避免命令面板与下层弹层（如设置弹窗）的 ESC 监听同时触发
+      e.stopPropagation();
       onClose();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
