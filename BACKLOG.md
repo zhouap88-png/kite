@@ -286,3 +286,46 @@
   - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针 `p1.mjs` 显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令 "deletes a worktree with its uncommitted changes"。Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 在 req-1 的工作区里可删掉 req-2 正在进行的工作。
   - **实现**：`git worktree remove` 仅在带 `-f` / `--force` 时判 `dangerous`（普通 `remove` 会拒绝删除脏工作区，保留放行）。
   - **验证**：`pnpm test`（core 116/116 + server 12/12）、`pnpm typecheck`、`pnpm build` 全绿；首跑 `expected 'caution' to be 'dangerous'`。
+
+
+## 可用性与超越国内 Harness 攻坚条目（分支 `iter/v3-usability-harness`，U 系列）
+
+- [x] **[U-01] `[体验修复]` Worktree 孤儿目录未 `prune` 导致重建崩溃，且 `.kite/traces/` 污染客户仓库 `git status`** — `已完成`
+  - **证据**：① `WorktreeManager.ensureWorktree`（`packages/core/src/worktree/worktree-manager.ts:76-93`）未执行 `git worktree prune`，当旧工作树目录被外力删除后重建同分支抛 `fatal: 'req/...' is already used by worktree`；② `.gitignore` 与 `excludeFromStatus` 仅排除了 `.relay-worktrees/`，未排除 `.kite/traces/`，导致 `RunTraceRecorder` 落盘的 `run_*.jsonl` 出现在仓库 `git status` 中甚至被 `commitAndPush`（`git add -A`）提交。调研依据 R-U03。
+  - **改动与验收**：`.gitignore` 与 `ensureWorktree` 的 `excludeFromStatus` 同步排除 `.kite/traces/`，并在 `git worktree add` 前执行 `git worktree prune`；新增 `worktree-hygiene.test.ts` 2 项集成测试通过。
+
+- [ ] **[U-02] `[可用性跃迁]` 新建需求默认切换为「极速直出 (`lite`)」并提供侧边栏一键极速建任务入口** — `待处理`
+  - **证据**：`packages/desktop/src/renderer/src/components/Modals.tsx:292` 默认 `workflowTier = 'auto'`，常规开发标题经常进入 4 角色全流程（澄清 → G1 → 方案 → G2 → 开发 → 验收 → G3），首分钟无法直接改代码；侧边栏新建任务必须填完完整弹窗。调研依据 R-U01。
+  - **预期改动**：将 `NewRequirementModal` 默认档位改为 `'lite'`（极速直出，直达 `@研发`），重塑三档卡片文案，并在侧边栏/命令面板支持回车极速直达编码 + `desktop` jsdom 单测（<150 行）。
+
+- [ ] **[U-03] `[可用性跃迁]` 输入框 `@文件` 模糊搜索自动补全与 `/技能` 斜杠菜单** — `待处理`
+  - **证据**：`context-compiler.ts` 已支持解析 `@path/to/file.ts#L10-50` 代码切片且工作区已加载 `Skill`，但 `App.tsx:1774-1820` 输入框仅能点按钮 `@角色`，无法输入 `@` 搜索仓库文件或输入 `/` 唤起已装技能，用户必须手敲完整相对路径。调研依据 R-U01。
+  - **预期改动**：`packages/core` 新增有界安全文件索引 `listWorkspaceFiles(rootDir, limit)`，经 `relay:listWorkspaceFiles` IPC 暴露给桌面端；新增 `ComposerAutocomplete.tsx` 支持键盘上下选择 `@文件` / `@角色` 与 `/技能` 补全 + `core` & `desktop` 单测（<260 行）。
+
+- [ ] **[U-04] `[可用性跃迁]` 输入框 `⌘V` 剪贴板截图直粘与多模态图片消息透传** — `待处理`
+  - **证据**：前端报错/UI 走查最自然的交互是直接截图 `⌘V` 粘进输入框，但 `App.tsx` 的 `textarea` 未处理剪贴板图片，`Message` 与 `NativeRuntime.buildCoreMessages` 也仅发送纯文本，无法将图片传给多模态模型。调研依据 R-U01。
+  - **预期改动**：支持输入框 `onPaste` 捕获剪贴板图片（含体积上限校验、缩略图预览与移除），存入消息 `payload.attachments`，在 `MessageCards.tsx` 渲染图片附件，并在 `NativeRuntime.buildCoreMessages` 构造 AI SDK 多模态 `image` content part + `core` & `desktop` 单测（<240 行）。
+
+- [ ] **[U-05] `[战略演进]` 桌面端透出 Plan-First 只读规划锁开关与异常中断一键 JSONL 断点续跑** — `待处理`
+  - **证据**：`orchestrator.ts` 已实现 `setPlanMode(reqId, enabled)`（锁定写工具直至 `submit_plan`）与 `resumeLastRun(reqId)`（从 `.kite/traces/<runId>.jsonl` 恢复断点），但 `main/index.ts`、`preload/index.ts` 与渲染层零调用，用户无法在界面开启只读规划锁或一键续跑失败/中断的任务。调研依据 R-U01。
+  - **预期改动**：打通 `getPlanMode / setPlanMode / resumeLastRun` IPC，在输入框控制栏加入「规划锁（只读）」胶囊开关，并在最近一次运行处于 `interrupted / failed` 时展示「从检查点续跑」操作按钮 + `core` & `desktop` 单测（<220 行）。
+
+- [ ] **[U-06] `[战略演进]` 交接单醒目渲染宿主实测印章（`harnessAttestation`）与真实美元成本遥测** — `待处理`
+  - **证据**：`attemptVerifiedHandoff` 已生成 `HandoffCardPayload.harnessAttestation`（`verifiedByHost`、`commands`、`touchedFiles`、`gitShortStat`），且 `AgentRun` 已计算 `costUsd`，但 `MessageCards.tsx:266-310` 的 `HandoffCard` 与 `AgentTraceCard.tsx` 完全未展示这两项核心信任证据。调研依据 R-U03。
+  - **预期改动**：在 `HandoffCard` 渲染宿主实测通过印章、校验命令退出码与改动统计；在 `AgentTraceCard` 与需求顶栏展示真实 Token / USD 成本胶囊 + `desktop` jsdom 单测（<180 行）。
+
+- [ ] **[U-07] `[战略演进]` `ContextCompiler` 自动注入相关性排序的轻量级仓库符号地图（Repo Map）** — `待处理`
+  - **证据**：`packages/core/src/runtime/context-compiler.ts` 未注入任何仓库目录与导出符号骨架，导致 `NativeRuntime` 开局盲跑多次 `list_dir / grep_search`。调研依据 R-U02。
+  - **预期改动**：新增零原生依赖 `packages/core/src/runtime/repo-map.ts`（扫描工作区源码提取 `export class/function/interface/type/const` 签名，按与需求标题及近期消息的相关性打分裁剪在字符预算内），接入 `collectPinnedSections` 并精确计入 `measurePinnedContextChars`，新增 `eval-06` 基准评测与单测（<240 行）。
+
+- [ ] **[U-08] `[战略演进]` `write_file` / `edit_file` 落盘后毫秒级内存语法实时诊断（Auto-Diagnostics）** — `待处理`
+  - **证据**：`packages/core/src/runtime/tools.ts` 中 `write_file` 与 `edit_file` 写入 TS/JS/JSON 文件后不检查语法错误，Agent 改漏括号或写坏 JSON 需等到后续跑命令才暴露。调研依据 R-U02。
+  - **预期改动**：新增 `packages/core/src/runtime/diagnostics.ts`，对 `.ts/.tsx/.js/.jsx/.mjs/.cjs` 使用内存级 `ts.transpileModule` 提取语法诊断、对 `.json` 校验 `JSON.parse`，在写工具结果中返回 `diagnostics` 提示 Agent 当场自愈 + 单测（<160 行）。
+
+- [ ] **[U-09] `[可用性跃迁]` 右侧面板支持一键在本地 IDE（Qoder / Trae / Cursor / VS Code）或终端打开隔离 Worktree** — `待处理`
+  - **证据**：本机 `/Applications` 实测装有 `Qoder`、`Trae CN`、`Xcode` 等应用但未配置 CLI `PATH`；`SpecRightPanel.tsx:738-785` 仅显示分支名与回滚按钮，用户想在熟悉编辑器或终端查看当前需求独立 `.relay-worktrees/<req>` 目录时无处可点。调研依据 R-U01。
+  - **预期改动**：在 `main/index.ts` 新增 `detectInstalledEditors` 与 `openInExternalApp`（基于 `open -a` 安全打开目标 Worktree 目录，校验目录存在），在 `SpecRightPanel.tsx` 增加一键「在 IDE / 终端打开」控件 + 单测（<200 行）。
+
+- [ ] **[U-10] `[战略演进]` 多 Worktree 并行调度状态微徽章与 `git merge-tree` 零破坏合并冲突预检** — `待处理`
+  - **证据**：① 侧边栏需求列表仅有一个纯色小圆点，并行跑多个需求时看不出哪个需求卡在「待批命令」或「待过门控」；② `mergeBranchToDefault` 直接在主工作区执行 `git merge`，用户在点「合并主分支」前无法预知是否存在冲突文件。调研依据 R-U03。
+  - **预期改动**：`WorktreeManager` 新增 `checkMergeClean(repoPath, branchName, baseBranch)`（基于 `git merge-tree --write-tree` 零破坏检测冲突文件列表），经 IPC 在右侧代码变更/交付面板展示「可无冲突合并 / 存在 N 个冲突文件」预检徽章；侧边栏需求项补齐并行状态微胶囊 + `core` & `desktop` 单测（<240 行）。

@@ -63,6 +63,7 @@ export class WorktreeManager {
     const worktreePath = path.join(worktreesRoot, safeId);
 
     if (fs.existsSync(worktreePath)) {
+      await this.excludeFromStatus(repoPath, '.kite/traces/');
       if (opts.startPoint) await this.fastForwardTo(worktreePath, opts.startPoint);
       return { worktreePath, branchName };
     }
@@ -77,6 +78,8 @@ export class WorktreeManager {
       fs.mkdirSync(worktreesRoot, { recursive: true });
     }
     await this.excludeFromStatus(repoPath, '.relay-worktrees/');
+    await this.excludeFromStatus(repoPath, '.kite/traces/');
+    await execFileAsync('git', ['worktree', 'prune'], { cwd: repoPath }).catch(() => {});
 
     // Try creating a new branch; if it already exists, attach worktree to existing branch
     try {

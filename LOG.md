@@ -439,3 +439,13 @@
 - **刻意不做**：不做 `/context` 式的按类别 / per-item 拆分（需 per-item 明细与独立入口，超出本轮切口）；不做 deferred tools（Kite 的 MCP 只注入服务清单、不含工具描述，本就没有这块开销）。
 - **改动文件**：`packages/core/src/orchestrator.ts`（+12）、`packages/core/src/__tests__/context-budget.test.ts`（新增）、`packages/desktop/src/main/index.ts`（+5）、`packages/desktop/src/preload/index.ts`（+3）、`packages/desktop/src/renderer/src/App.tsx`（+30/-6）、`docs/RESEARCH.md`（R-W05）、`docs/FEATURE_MAP.md`（M-03 / M-10 / M-11）、`BACKLOG.md`、`LOG.md`。
 - **验证**：`pnpm test`（core **141/141** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿。
+
+
+---
+
+## U-Round 1 · [U-01] `[体验修复]` + 战略调研飞轮 R-U01 / R-U02 / R-U03（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研飞轮**：结合本机真实环境（`/Applications/Qoder*.app`、`Trae CN.app`、`WorkBuddy.app`、`claude`、`codex`、`git 2.54.0`）与源码取证，完成 `R-U01`（国内主流 Harness 首分钟直出与输入人体工学）、`R-U02`（Repo Map 与写时内存语法诊断）、`R-U03`（多 Worktree 并行调度台与非破坏性合并预检）三项调研并写入 `docs/RESEARCH.md`，拆解 `U-01 ~ U-10` 登记至 `BACKLOG.md`。
+- **问题证据**：① `WorktreeManager.ensureWorktree` 未先执行 `git worktree prune`，旧工作树目录被外力删除后重建同分支直接抛 `already used by worktree`；② `.gitignore` 与 `excludeFromStatus` 漏排除 `.kite/traces/`，导致 `RunTraceRecorder` 产生的 `.jsonl` 污染仓库 `git status`。
+- **TDD 实现**：先写 `packages/core/src/__tests__/worktree-hygiene.test.ts`（2 用例），首跑 2/2 按预期失败；在 `.gitignore` 追加 `.kite/traces/`，在 `ensureWorktree` 增加 `excludeFromStatus(repoPath, '.kite/traces/')` 与 `git worktree prune`。
+- **改动文件**：`.gitignore`, `packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/worktree-hygiene.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `BLOCKED.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 217/217 + server 18/18 + eval 1/1 + desktop 13/13）、`pnpm eval`（5/5）、`pnpm build` 全绿。

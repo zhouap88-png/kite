@@ -7,5 +7,6 @@ out/
 *.db
 .DS_Store
 .relay-worktrees/
+.kite/traces/
 .env
 .env.local
