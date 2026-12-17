@@ -66,6 +66,7 @@ export interface RelayDesktopApi {
   createPullRequest: (
     requirementId: string
   ) => Promise<{ ok: boolean; prUrl?: string; message: string }>;
+  mergeToMain: (requirementId: string) => Promise<{ ok: boolean; message: string }>;
   syncPrComments: (
     requirementId: string
   ) => Promise<{ ok: boolean; syncedCount: number; message: string }>;
@@ -182,6 +183,7 @@ const api: RelayDesktopApi = {
   generateStandupSummary: (workspaceId) =>
     ipcRenderer.invoke('relay:generateStandupSummary', workspaceId),
   createPullRequest: (requirementId) => ipcRenderer.invoke('relay:createPullRequest', requirementId),
+  mergeToMain: (requirementId) => ipcRenderer.invoke('relay:mergeToMain', requirementId),
   syncPrComments: (requirementId) => ipcRenderer.invoke('relay:syncPrComments', requirementId),
   listRequirements: (workspaceId) => ipcRenderer.invoke('relay:listRequirements', workspaceId),
   updateRequirementMeta: (requirementId, patch) =>

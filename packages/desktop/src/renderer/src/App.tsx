@@ -1198,6 +1198,11 @@ export default function App() {
                     await reloadDetail(activeReq.id);
                     return res;
                   }}
+                  onMergeToMain={async () => {
+                    const res = await window.relayApi.mergeToMain(activeReq.id);
+                    await reloadDetail(activeReq.id);
+                    return res;
+                  }}
                   onSyncPrComments={async () => {
                     const res = await window.relayApi.syncPrComments(activeReq.id);
                     await reloadDetail(activeReq.id);

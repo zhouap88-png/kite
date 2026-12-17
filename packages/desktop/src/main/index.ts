@@ -210,6 +210,11 @@ function registerIpcHandlers(): void {
     return orch.createPullRequestForRequirement(requirementId);
   });
 
+  ipcMain.handle('relay:mergeToMain', async (_e, requirementId: string) => {
+    const orch = await initOrchestrator();
+    return orch.mergeRequirementToMain(requirementId);
+  });
+
   ipcMain.handle('relay:syncPrComments', async (_e, requirementId: string) => {
     const orch = await initOrchestrator();
     return orch.syncPrCommentsToRoom(requirementId);

@@ -190,27 +190,113 @@ export class WorktreeManager {
   ): Promise<{ ok: boolean; prUrl?: string; message: string }> {
     const isGit = await this.isGitRepo(workingDir);
     if (!isGit) return { ok: false, message: '当前目录不是 Git 仓库' };
+
+    let remoteUrl = '';
     try {
-      const { stdout } = await execFileAsync('gh', ['pr', 'create', '--title', title, '--body', body], {
+      const { stdout } = await execFileAsync('git', ['remote', 'get-url', 'origin'], {
         cwd: workingDir,
       });
-      const prUrl = stdout.trim().split('\n').pop()?.trim();
-      return { ok: true, prUrl, message: prUrl ? `已创建 PR：${prUrl}` : 'PR 创建成功' };
+      remoteUrl = stdout.trim();
     } catch {
+      return { ok: false, message: '当前仓库未配置 origin 远程地址，可直接使用「本地合并主分支」。' };
+    }
+
+    const isGitHub = /github\.com/i.test(remoteUrl);
+    if (isGitHub) {
       try {
+        await execFileAsync('git', ['push', '-u', 'origin', 'HEAD'], { cwd: workingDir });
         const { stdout } = await execFileAsync(
-          'glab',
-          ['mr', 'create', '--title', title, '--description', body, '--yes'],
+          'gh',
+          ['pr', 'create', '--title', title, '--body', body],
           { cwd: workingDir }
         );
-        const prUrl = stdout.trim().split('\n').find((l) => l.startsWith('http'));
-        return { ok: true, prUrl, message: prUrl ? `已创建 MR：${prUrl}` : 'MR 创建成功' };
+        const prUrl = stdout.trim().split('\n').pop()?.trim();
+        return { ok: true, prUrl, message: prUrl ? `已创建 GitHub PR：${prUrl}` : 'PR 创建成功' };
       } catch (err) {
         return {
           ok: false,
-          message: `创建 PR/MR 失败（请确认已安装并登录 gh 或 glab CLI 且已推送分支）：${err instanceof Error ? err.message : String(err)}`,
+          message: `创建 GitHub PR 失败：${err instanceof Error ? err.message : String(err)}`,
         };
       }
+    }
+
+    // Non-GitHub (GitLab / self-hosted): try glab first, then zero-dependency GitLab push option
+    try {
+      const { stdout } = await execFileAsync(
+        'glab',
+        ['mr', 'create', '--title', title, '--description', body, '--yes'],
+        { cwd: workingDir }
+      );
+      const prUrl = stdout.trim().split('\n').find((l) => l.startsWith('http'));
+      return { ok: true, prUrl, message: prUrl ? `已创建 MR：${prUrl}` : 'MR 创建成功' };
+    } catch {
+      try {
+        const safeTitle = title.replace(/\r?\n/g, ' ').slice(0, 180);
+        const safeDesc = body.replace(/\r?\n/g, ' ').slice(0, 400);
+        const { stdout, stderr } = await execFileAsync(
+          'git',
+          [
+            'push',
+            '-u',
+            'origin',
+            'HEAD',
+            '-o',
+            'merge_request.create',
+            '-o',
+            `merge_request.title=${safeTitle}`,
+            ...(safeDesc ? ['-o', `merge_request.description=${safeDesc}`] : []),
+          ],
+          { cwd: workingDir }
+        );
+        const combined = `${stdout}\n${stderr}`;
+        const urlMatch = combined.match(/https?:\/\/[^\s]+merge_requests\/\d+/);
+        const prUrl = urlMatch?.[0];
+        return {
+          ok: true,
+          prUrl,
+          message: prUrl
+            ? `已通过 git push 自动创建 GitLab MR（无需 glab）：${prUrl}`
+            : '已推送分支至 origin（若分支有新提交，GitLab 已自动创建 MR）',
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message: `推送并创建 GitLab MR 失败：${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+  }
+
+  async mergeBranchToDefault(
+    repoPath: string,
+    branchName: string,
+    defaultBranch: string
+  ): Promise<{ ok: boolean; message: string }> {
+    const isGit = await this.isGitRepo(repoPath);
+    if (!isGit) return { ok: false, message: '主仓库不是有效的 Git 目录' };
+    try {
+      const { stdout: statusOut } = await execFileAsync('git', ['status', '--porcelain'], {
+        cwd: repoPath,
+      });
+      if (statusOut.trim()) {
+        return {
+          ok: false,
+          message: '主工作区存在未提交改动，请先提交或暂存主分支变更后再合并。',
+        };
+      }
+      await execFileAsync('git', ['checkout', defaultBranch], { cwd: repoPath });
+      const { stdout } = await execFileAsync(
+        'git',
+        ['merge', '--no-ff', branchName, '-m', `merge: ${branchName}`],
+        { cwd: repoPath }
+      );
+      const summary = stdout.trim().split('\n')[0] || `已合并 ${branchName} 到 ${defaultBranch}`;
+      return { ok: true, message: `已将 ${branchName} 合并回 ${defaultBranch}（${summary}）` };
+    } catch (err) {
+      return {
+        ok: false,
+        message: `本地合并失败：${err instanceof Error ? err.message : String(err)}`,
+      };
     }
   }
 

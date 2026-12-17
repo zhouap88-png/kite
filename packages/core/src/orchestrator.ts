@@ -536,6 +536,29 @@ export class RelayOrchestrator {
     return res;
   }
 
+  async mergeRequirementToMain(
+    requirementId: string
+  ): Promise<{ ok: boolean; message: string }> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    if (!req.branchName) return { ok: false, message: '当前需求尚未创建独立分支' };
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const res = await this.worktreeManager.mergeBranchToDefault(
+      ws.repoPath,
+      req.branchName,
+      ws.defaultBranch || 'main'
+    );
+    if (res.ok) {
+      this.db.appendWorkflowLog(
+        requirementId,
+        '[合并主分支]',
+        `已将 ${req.branchName} 合并回 ${ws.defaultBranch || 'main'}`
+      );
+    }
+    return res;
+  }
+
   async syncPrCommentsToRoom(
     requirementId: string
   ): Promise<{ ok: boolean; syncedCount: number; message: string }> {

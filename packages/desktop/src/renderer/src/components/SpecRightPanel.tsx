@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Circle,
   Download,
+  GitMerge,
   GitPullRequest,
   History,
   Lock,
@@ -59,6 +60,7 @@ interface SpecRightPanelProps {
   onRollbackWorktree: () => Promise<{ ok: boolean; message: string }>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<{ ok: boolean; message: string }>;
   onCreatePr: () => Promise<{ ok: boolean; prUrl?: string; message: string }>;
+  onMergeToMain?: () => Promise<{ ok: boolean; message: string }>;
   onSyncPrComments: () => Promise<{ ok: boolean; syncedCount: number; message: string }>;
   onExportSpec: () => Promise<{ saved: boolean; filePath?: string }>;
   onExportReport: () => Promise<{ saved: boolean; filePath?: string }>;
@@ -89,6 +91,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onRollbackWorktree,
   onRestoreCheckpoint,
   onCreatePr,
+  onMergeToMain,
   onSyncPrComments,
   onExportSpec,
   onExportReport,
@@ -512,28 +515,50 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 )}
                 {requirement.prUrl && (
                   <div className="mt-1 truncate font-mono text-[11px] text-info">
-                    PR：{requirement.prUrl}
+                    PR/MR：
+                    <a
+                      href={requirement.prUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline decoration-info/40 hover:decoration-info"
+                    >
+                      {requirement.prUrl}
+                    </a>
                   </div>
                 )}
 
-                {/* One-Click GitHub / GitLab PR + Review Comments Sync */}
-                <div className="mt-3 flex items-center gap-1.5">
+                {/* One-Click GitHub PR / GitLab MR (zero-glab fallback) + Local Merge + Review Sync */}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   <button
                     onClick={async () => {
                       const res = await onCreatePr();
                       showToast(res.message);
                     }}
+                    title="GitHub 自动走 gh；GitLab 无需 glab，自动通过 git push -o merge_request.create 创建 MR"
                     className="btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
                   >
                     <GitPullRequest className="h-3 w-3" />
-                    <span>一键提 PR</span>
+                    <span>一键提 PR / MR</span>
                   </button>
+                  {onMergeToMain && requirement.branchName && (
+                    <button
+                      onClick={async () => {
+                        const res = await onMergeToMain();
+                        showToast(res.message);
+                      }}
+                      title="直接把当前需求分支合并回本地主分支"
+                      className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
+                    >
+                      <GitMerge className="h-3 w-3" />
+                      <span>合并主分支</span>
+                    </button>
+                  )}
                   <button
                     onClick={async () => {
                       const res = await onSyncPrComments();
                       showToast(res.message);
                     }}
-                    className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
+                    className="btn-soft inline-flex w-full items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
                   >
                     <MessageSquarePlus className="h-3 w-3" />
                     <span>拉取 PR 评论</span>
