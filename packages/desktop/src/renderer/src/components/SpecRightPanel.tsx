@@ -24,11 +24,15 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  deriveBranchState,
+  formatBranchState,
   nextAcId,
   SUBTASK_STATUS_LABELS,
   type AcItem,
   type Actor,
   type AgentRun,
+  type BranchReport,
+  type BranchState,
   type EvidenceKind,
   type GitCheckpoint,
   type Requirement,
@@ -49,6 +53,9 @@ interface SpecRightPanelProps {
   logs: WorkflowLogEntry[];
   evidences: VerificationEvidence[];
   checkpoints: GitCheckpoint[];
+  /** Hub mode: what the baton holder's machine last reported about the requirement branch. */
+  branchReport?: BranchReport | null;
+  myActorId?: string | null;
   actorsById: Map<string, Actor>;
   onSaveSpec: (input: {
     contentMd: string;
@@ -85,6 +92,69 @@ const SUBTASK_STATUS_CLS: Record<Subtask['status'], string> = {
   in_review: 'bg-info-soft text-info',
 };
 
+const BRANCH_STEPS: Array<{ state: BranchState; label: string }> = [
+  { state: 'no_branch', label: '未建分支' },
+  { state: 'local_dev', label: '本机开发中' },
+  { state: 'pushed', label: '已推送' },
+  { state: 'mr_open', label: 'MR 已开' },
+  { state: 'merged', label: '已合并' },
+];
+
+const shortSha = (sha: string | null) => (sha ? sha.slice(0, 8) : '—');
+
+export const BranchStatusBoard: React.FC<{
+  requirement: Requirement;
+  report: BranchReport | null;
+  myActorId: string | null;
+}> = ({ requirement, report, myActorId }) => {
+  const state = deriveBranchState(requirement, report);
+  const stepIdx = BRANCH_STEPS.findIndex((s) => s.state === state);
+  const isMine = Boolean(report && myActorId && report.ownerActorId === myActorId);
+  const where = report ? (isMine ? `你本机（${report.host}）` : `${report.ownerName} 本机（${report.host}）`) : '持棒人本机';
+  const branchName = report?.branchName ?? requirement.branchName;
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1">
+        {BRANCH_STEPS.map((step, i) => (
+          <div
+            key={step.state}
+            className={`flex-1 rounded-full px-1 py-0.5 text-center text-[10px] font-medium ${
+              i === stepIdx
+                ? 'bg-accent-soft text-accent-deep'
+                : i < stepIdx
+                  ? 'bg-success-soft text-success'
+                  : 'bg-inset text-zinc-400'
+            }`}
+          >
+            {step.label}
+          </div>
+        ))}
+      </div>
+      <div className="text-[12px] font-medium text-ink">{formatBranchState(state, report)}</div>
+      {branchName && <div className="truncate font-mono text-[11px] text-ink">分支：{branchName}</div>}
+      {report ? (
+        <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px] text-zinc-500">
+          <span>持棒人：{isMine ? '你' : report.ownerName}</span>
+          <span>机器：{report.host}</span>
+          <span className="font-mono">本机 HEAD：{shortSha(report.localHead)}</span>
+          <span className="font-mono">远程 HEAD：{shortSha(report.remoteHead)}</span>
+          <span>未推送提交：{report.unpushedCount}</span>
+          <span>未提交文件：{report.dirtyCount}</span>
+          <span className="col-span-2">上报时间：{new Date(report.updatedAt).toLocaleString()}</span>
+        </div>
+      ) : (
+        <div className="text-[11px] leading-relaxed text-zinc-500">
+          {branchName ? '持棒人本机还没有上报分支状态。' : '持棒人在本机开工后显示分支。'}
+        </div>
+      )}
+      <div className="rounded-xl bg-inset px-2.5 py-1.5 text-[11px] leading-relaxed text-zinc-500">
+        代码以远程分支为准。提交、推送、回退、rebase 和合并都在{where}进行；交棒时会自动提交并推送需求分支，推送失败交棒不会发生。
+      </div>
+    </div>
+  );
+};
+
 export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   requirement,
   specs,
@@ -93,6 +163,8 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   logs,
   evidences,
   checkpoints,
+  branchReport = null,
+  myActorId = null,
   actorsById,
   onSaveSpec,
   onAttachEvidence,
@@ -679,16 +751,13 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   )}
                 </div>
                 {codeIsRemote ? (
-                  <div className="text-[11px] leading-relaxed text-zinc-500">
-                    代码在持棒人自己的电脑上，以远程仓库为准；
-                    {requirement.branchName ? '持棒人推送后，同事按这个分支拉取。' : '持棒人在本机开工后显示分支。'}
-                  </div>
+                  <BranchStatusBoard requirement={requirement} report={branchReport} myActorId={myActorId} />
                 ) : (
                   <div className="truncate font-mono text-[11px] text-zinc-500">
                     {requirement.worktreePath ?? '进入开发阶段后自动隔离创建'}
                   </div>
                 )}
-                {requirement.branchName && (
+                {!codeIsRemote && requirement.branchName && (
                   <div className="mt-1 font-mono text-[11px] text-ink">
                     分支：{requirement.branchName}
                   </div>
@@ -813,6 +882,22 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 {diffText || '暂无未提交变更'}
               </pre>
               </>)}
+
+              {codeIsRemote && (
+                <>
+                  <div className="flex items-center justify-between px-1">
+                    <span className="text-[12px] text-zinc-500">变更预览（持棒人本机上传，相对分叉点，含未推送）</span>
+                  </div>
+                  {branchReport?.diffStat && (
+                    <pre className="overflow-auto rounded-[14px] bg-inset px-3 py-2 font-mono text-[11px] leading-relaxed text-zinc-600">
+                      {branchReport.diffStat}
+                    </pre>
+                  )}
+                  <pre className="max-h-[520px] overflow-auto rounded-[18px] bg-white p-3.5 font-mono text-[11px] leading-relaxed text-zinc-700 shadow-card ring-1 ring-black/[0.05]">
+                    {branchReport ? branchReport.diff || '相对分叉点没有改动' : '持棒人本机还没有上传需求分支的改动'}
+                  </pre>
+                </>
+              )}
             </div>
           )}
 

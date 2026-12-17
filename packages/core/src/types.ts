@@ -437,7 +437,60 @@ export interface TaskDispatchEnvelope {
   repoRemoteUrl?: string | null;
   baseBranch?: string;
   baseCommit?: string | null;
+  /** The requirement's branch name as recorded on the Hub; receivers must reuse it so everyone pushes to one branch. */
+  requirementBranch?: string | null;
+  /** Hub-side mode actor whose run this is; forwarded tool calls and events are attributed to it. */
+  modeActorId?: string;
+  /** Hub-side run record that streamed events and the final result attach to. */
+  hubRunId?: string;
 }
+
+export type RemoteDispatchStatus = 'queued' | 'running' | 'done' | 'cancelled';
+
+export interface RemoteDispatch {
+  id: string;
+  requirementId: string;
+  ownerActorId: string;
+  modeActorId: string;
+  status: RemoteDispatchStatus;
+  runId: string | null;
+  baselineBranch: string | null;
+  baselineCommit: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** What the baton holder's machine reports about the requirement branch; never includes file contents beyond the diff. */
+export interface BranchReport {
+  requirementId: string;
+  ownerActorId: string;
+  ownerName: string;
+  host: string;
+  branchName: string;
+  baseCommit: string | null;
+  localHead: string | null;
+  remoteHead: string | null;
+  unpushedCount: number;
+  dirtyCount: number;
+  merged: boolean;
+  diffStat: string;
+  diff: string;
+  updatedAt: number;
+}
+
+export type BranchState = 'no_branch' | 'local_dev' | 'pushed' | 'mr_open' | 'merged';
+
+export type RemoteToolName =
+  | 'update_spec'
+  | 'check_ac_item'
+  | 'attach_evidence'
+  | 'ask_clarification'
+  | 'handoff_baton';
+
+export type RemoteRunEvent =
+  | { type: 'text_delta'; text: string }
+  | { type: 'tool_call'; callId: string; toolName: string; args: unknown }
+  | { type: 'tool_result'; callId: string; toolName: string; result: unknown; isError?: boolean };
 
 export interface HubUser {
   id: string;
@@ -487,6 +540,7 @@ export type RuntimeEvent =
   | { type: 'actor_joined'; actor: Actor; user?: HubUser }
   | { type: 'presence_changed'; actorId: string; presence: ActorPresence }
   | { type: 'task_dispatch'; envelope: TaskDispatchEnvelope }
+  | { type: 'branch_report_updated'; requirementId: string; report: BranchReport }
   | {
       type: 'human_mentioned';
       requirementId: string;
@@ -566,6 +620,8 @@ export interface RuntimeToolCallbacks {
     riskLevel?: 'normal' | 'caution';
   }) => Promise<boolean>;
   reportNotice?: (text: string) => Promise<void> | void;
+  /** When set, git_diff returns this instead of reading the local worktree (the Hub reads the owner's uploaded diff). */
+  readCodeDiff?: () => Promise<string>;
 }
 
 export type InternalRuntimeChunk =

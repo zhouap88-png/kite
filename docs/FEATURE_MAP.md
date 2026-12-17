@@ -18,9 +18,8 @@
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
 | **GAP-01** | ② 未接入调用 + ① 代码占位 (`// v0.2`) | `M-08` 外部 IM 渠道投影桥接 | `packages/core/src/channels/channel-adapter.ts:45` 中 `FeishuChannelBridge.projectMessage()` 仅有 `// v0.2: dispatch Feishu interactive card...` 占位注释；且 `RelayOrchestrator` 未实例化或调用 `FeishuChannelBridge`，设置页填写的飞书 `App ID / Secret` 尚未接入实际收发。 |
-| **GAP-11** | ② 安全边界未收紧 | `M-03` / `M-06` Hub 只读执行 | Hub 上只有 `isCodeWritingActor()`（`packages/core/src/execution-owner.ts:10-13`，仅 `write_file` / `edit_file` 或 `roleKey='dev'`）判定为写代码的角色会派发到本机；评审预设角色带 `run_command`（`packages/core/src/presets/roles.ts:110-118`），自定义角色带 `run_command` / `start_bg_session` 也会在 Hub 进程上执行命令。对应方案 P1-5（Hub 强制只读工具集）。 |
-| **GAP-12** | ② 主流程未打通 | `M-03` / `M-09` Hub 评审 | Hub 上评审模式的 `git_diff` 读的是 Hub 自己的仓库，看不到持棒人本机的改动；本机执行也不回传 diff（方案 P1-3、P1-4）。在补齐之前，Hub 上的评审结论不可信。 |
 
+> 注：**GAP-11 / GAP-12 / GAP-13（Hub 只读、Hub 评审看不到本机改动、本机执行不回传）已在 P1 关闭**——Hub 上执行的角色一律经 `restrictToHubReadOnly()`（`packages/core/src/execution-owner.ts:37`）收窄到 `HUB_READ_ONLY_TOOLS`，外部 CLI 角色（`mustRunOnOwnerMachine()`）也派发到本机；Hub 评审的 `git_diff` 读持棒人本机上传的需求分支 diff（`readUploadedDiff`，`packages/core/src/orchestrator.ts:3198`）；本机执行经 `createRemoteDispatchBridge()`（`packages/core/src/runtime/remote-dispatch-bridge.ts:45`）回传执行轨迹、`check_ac_item` / `attach_evidence` / `handoff_baton` 和分支状态；持棒人离线时派发排队，上线后由 `flushQueuedDispatches()` 自动开始。
 > 注：**GAP-02（桌面端未接入多端 SSE 同步）已关闭**——`packages/server` 新增企业轻中台账号与 Session 鉴权（`hub_users`/`hub_sessions` + `scrypt` 密码哈希 + 公司邀请口令注册/登录 + 员工自动注册为企业成员并实时广播 `actor_joined`/`presence_changed`），桌面端新增 `DesktopHubClient`（`safeStorage` 钥匙串加密保存登录态 + HTTP/SSE 实时代理 + 原生 `@` 通知）与 `HubAuthModal` 登录弹窗，支持在本地单机与企业中台间无缝切换。
 > 注：**GAP-03（MCP 仅探测不接入）已关闭**——`iter/harness-phase1` 新增 stdio / HTTP MCP 客户端（`runtime/mcp-client.ts`）及 `buildMcpRuntimeTools()`，工作区 `.kite/mcp.json` / `.mcp.json` 配置的 MCP Server 会在 NativeRuntime 真实模型运行时连接并按角色白名单注册为 `mcp__<server>__<tool>` 工具；Demo 模式不连接，脱敏边界仍由 `loadWorkspaceMcpServers()` 保持。
 
@@ -29,8 +28,7 @@
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
 | **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:631` `POST /api/runners/register` 仅将节点信息存入内存 `Map` 并在 `/api/health` 返回，无心跳超时清理。写代码任务已改走 SSE `task_dispatch` 派发到员工本机（`M-03`），不经过 Runner 注册表。 |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（36 个文件 / 204 项）、`packages/server`（9 个文件 / 17 项）与 `packages/eval`（5 项基准评测）均有自动化测试；`packages/desktop` 已有 `vitest`，但只有 `SettingsModal.esc.test.tsx` 一个文件。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验）暂无自动化测试，需两台机器人工验证。 |
-| **GAP-13** | ② 主流程未打通 | `M-03` / `M-10` 本机执行回传 | 本机执行派发任务时，`check_ac_item` / `handoff_baton` 等回调没有回传 Hub，本机暂时屏蔽这两个工具；执行过程只回传最终文字，群里看不到实时轨迹（方案 P1-1、P1-2）。持棒人离线时直接提示，不排队（P1-6）。「持棒人」暂取消息发起人，不是需求上的人类持棒人（P2-1）。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（36 个文件 / 215 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 只有 `SettingsModal.esc.test.tsx` 与 `BranchStatusBoard.test.tsx` 两个文件。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 | **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
@@ -97,16 +95,17 @@
 - **职责**：作为核心应用服务层，协调需求创建（含历史经验主动召回）、人机混编群消息路由（真人被 `@` 触发在/离线检测与通知，多 AI 角色支持并行执棒）、澄清卡片回答与 `[暂定` 待决项自动写入 Living Spec、群消息一键转 AC / 经验账本、Living Spec 双向镜像落盘 `.kite/specs/<REQ>.md`、子任务评审 ≥ 3 轮自动升级人工门控、线上缺陷修复前滚（`父需求/Dn`）、发版说明与每日站会摘要生成、在途运行跟踪及崩溃遗留 `running` 状态自动恢复。
 - **入口文件**：`packages/core/src/orchestrator.ts`
 - **关键文件**：`packages/core/src/orchestrator.ts`、`packages/core/src/runtime/harness-gate.ts`、`packages/core/src/runtime/run-trace.ts`、`packages/core/src/runtime/run-text-buffer.ts`、`packages/core/src/runtime/tool-result-bound.ts`
-- **对外接口**：`RelayOrchestrator` 类（核心方法：`createRequirement`（支持 `kind: 'chat'` 自由对话免 Worktree/免需求仪式）、`promoteChatToRequirement`、`sendHumanMessage`（支持非 `@mention` 运行中实时插话 Streaming Steer）、`setPlanMode`、`attemptVerifiedHandoff`（`.kite/verify.json` 宿主强制验收门禁 + `harnessAttestation`）、`resumeLastRun`（基于 `.kite/traces/<runId>.jsonl` 断点续跑）、`submitClarificationAnswers`、`resolveGate`、`resolveToolApproval`、`saveHumanSpecEdit`、`promoteMessageToAc`、`promoteMessageToMemory`、`transitionSubtaskWithGuard`、`createFixForwardBug`、`createPullRequestForRequirement`、`mergeRequirementToMain`、`generateReleaseNotes`、`generateStandupSummary`、`buildDeliveryReportMarkdown`、`interruptRun`、`interruptAllRunsAndWait`、`getLastContextBudget`、`onEvent`、`setExecutionLocation('hub' | 'local')`、`recordRemoteRunnerResult(requirementId, input)`）；并支持外部 CLI 在 `verify` 阶段输出打回/推进指令时的自动交棒桥接。
-- **执行位置语义**：本机模式下所有角色在本机执行，AI 消息标注「我的 AI · 模式 · 本机」。Hub 模式（服务端调用 `setExecutionLocation('hub')`）下，`executeBatonRun` 遇到 `isCodeWritingActor()` 为真的角色不起运行时，改为发 `task_dispatch` 给消息发起人本机（信封带 `mode`、`remoteUrl`、`baseBranch` / `baseCommit`）；发起人离线或不是员工时在群里提示并转「等人」。其余角色在 Hub 执行，消息标注 `location: 'hub'`。本机执行的结果经 `recordRemoteRunnerResult` 回群，可回写需求的 `branchName`。
+- **对外接口**：`RelayOrchestrator` 类（核心方法：`createRequirement`（支持 `kind: 'chat'` 自由对话免 Worktree/免需求仪式）、`promoteChatToRequirement`、`sendHumanMessage`（支持非 `@mention` 运行中实时插话 Streaming Steer）、`setPlanMode`、`attemptVerifiedHandoff`（`.kite/verify.json` 宿主强制验收门禁 + `harnessAttestation`）、`resumeLastRun`（基于 `.kite/traces/<runId>.jsonl` 断点续跑）、`submitClarificationAnswers`、`resolveGate`、`resolveToolApproval`、`saveHumanSpecEdit`、`promoteMessageToAc`、`promoteMessageToMemory`、`transitionSubtaskWithGuard`、`createFixForwardBug`、`createPullRequestForRequirement`、`mergeRequirementToMain`、`generateReleaseNotes`、`generateStandupSummary`、`buildDeliveryReportMarkdown`、`interruptRun`、`interruptAllRunsAndWait`、`getLastContextBudget`、`onEvent`、`setExecutionLocation('hub' | 'local')`、`setReadOnlyMirrorsRoot(dir)`、`recordRemoteRunnerResult(requirementId, input)`、`recordRemoteRunEvents(dispatchId, events)`、`applyRemoteTool(dispatchId, toolName, args)`、`recordBranchReport(report)`、`flushQueuedDispatches(ownerActorId)`、`getRemoteDispatch(dispatchId)`）；`RemoteDispatchClosedError`（派发已取消或已结束时抛出）；并支持外部 CLI 在 `verify` 阶段输出打回/推进指令时的自动交棒桥接。
+- **执行位置语义**：本机模式下所有角色在本机执行，AI 消息标注「我的 AI · 模式 · 本机」。Hub 模式（服务端调用 `setExecutionLocation('hub')`）下，`executeBatonRun` 遇到 `isCodeWritingActor()` 为真的角色不起运行时，改为发 `task_dispatch` 给消息发起人本机（信封带 `mode`、`remoteUrl`、`baseBranch` / `baseCommit`）；发起人离线或不是员工时在群里提示并转「等人」。其余角色在 Hub 执行，工具集经 `restrictToHubReadOnly()` 收窄为只读，消息标注 `location: 'hub'`；外部 CLI 角色（`mustRunOnOwnerMachine()`）也派发到本机。
+- **远程派发生命周期**：每次派发建一条 `RemoteDispatch`（`queued → running → done | cancelled`，PG 表 `remote_dispatches`）。持棒人离线时为 `queued`，上线（SSE 连接）后 `flushQueuedDispatches()` 开始执行；`running` 时在 Hub 建一条 run，信封带 `dispatchId`、`hubRunId` 与 Hub 命名的需求分支 `requirementBranch`（`req/<id>-<slug>`）。本机经 `recordRemoteRunEvents` 回传执行轨迹，经 `applyRemoteTool` 执行 `check_ac_item` / `attach_evidence` / `handoff_baton`（交棒前要求最新分支状态里没有未推送提交和未提交文件），经 `recordBranchReport` 上报分支状态（PG 表 `branch_reports`，广播 `branch_report_updated`）。`interruptRun` 会取消该需求的排队和执行中派发，之后这些调用和迟到的 `recordRemoteRunnerResult` 都抛 `RemoteDispatchClosedError`；`recordRemoteRunnerResult` 成功后派发转 `done`，同一派发不能交两次结果。
+- **Hub 读代码**：Hub 在 `setReadOnlyMirrorsRoot(dir)` 下按 `remoteUrl` 维护只读镜像，切到需求分支（远程没有时退回默认分支）供 `read_file` / `grep_search` 读；`git_diff` 读持棒人本机上传的 diff（`readUploadedDiff`），Hub 不保存也不写代码。
 - **运行输出落库语义**：`executeBatonRun` 不再用字符串累加整场运行的 `text_delta`，改用 `createBoundedRunText(maxChars = MAX_PERSISTED_RUN_TEXT_CHARS = 20000)`（`runtime/run-text-buffer.ts`）：内存中只保留开头 `ceil(max/2)` 与结尾 `floor(max/2)` 字符，超出部分计入 `elidedChars`，落库时在中间插入一行「共输出 N 字符，已省略中间 M 字符」的说明；SSE `text_delta` 事件仍按原始分片全量广播，不受影响。
 - **工具结果落库语义**：`tool_result` 分支对 SSE 事件与 `tool_trace` 落库统一使用 `boundToolResult(result, maxChars = MAX_TOOL_RESULT_CHARS = 200000)`（`runtime/tool-result-bound.ts`）：超限替换为 `{ __truncated, originalChars, note, preview }`（保留序列化文本的开头与结尾），stub 不比原文小时原样返回，不可序列化的结果返回 `__unserializable` stub 而不再抛错；tool-call / tool-result 配对不变。
 - **依赖**：`M-01`、`M-02`、`M-04`、`M-05`、`M-07`。
 - **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`lifecycle.test.ts`、`release-notes.test.ts`、`run-text-buffer.test.ts`、`collab-execution-location.test.ts` 覆盖）。
 - **已知缺口**：
   - 尚未接入 `M-08` `FeishuChannelBridge` 实例做外部 IM 自动投影（**GAP-01**）；
-  - Hub 上执行的角色工具集未强制只读（**GAP-11**），Hub 评审看不到本机改动（**GAP-12**）；
-  - 本机执行的 AC / 交棒回调未回传、离线不排队、持棒人取消息发起人（**GAP-13**）；
+  - 「持棒人」暂取消息发起人，不是需求上的人类持棒人（方案 P2-1）；
   - `getActorsPresence()` 在没有 Hub 实时在线记录时，仍以 `Boolean(settings.syncServerUrl)` 粗略判定真人在线（`orchestrator.ts:225-226`）。
 
 ---
@@ -149,7 +148,7 @@
 - **职责**：为每个进入编码阶段的需求在 `.relay-worktrees/<req>` 下创建独立 Git Worktree 与分支；提供基于 `fs.realpathSync` 最长存在前缀校验的 `resolveSafePath()` 防符号链接沙箱逃逸及 `isProtectedWritePath()` 禁止 Agent 篡改 `.git/`（含大小写变体）；合并输出分支已提交（`merge-base..HEAD`）与未提交 Diff；支持运行前自动 Checkpoint SHA 捕获与一键回退；封装 `gh` / `glab` CLI 一键创建 PR 与拉取 PR Review 评论。
 - **入口文件**：`packages/core/src/worktree/worktree-manager.ts`
 - **关键文件**：`packages/core/src/worktree/worktree-manager.ts`
-- **对外接口**：`WorktreeManager` 类（`isGitRepo`、`getRemoteUrl`（读 `origin`）、`ensureWorktree`、`prepareDispatchWorktree`（先 fetch，从基线 commit 建 `.relay-worktrees/<id>` 与 `req/<id>-<slug>` 分支，基线不在远程直接报错）、`checkBranchPushed`（校验分支 HEAD 已推送到远程）、`getStatusSummary`、`getDiff`、`removeWorktree`、`rollbackWorktree`、`captureCheckpoint`、`restoreToCommit`、`createPullRequest`（支持 GitHub `gh` 及 GitLab 零 `glab` `git push -o merge_request.create` 回退）、`mergeBranchToDefault`、`fetchPrComments`）、`resolveSafePath(rootDir, candidate)`、`isProtectedWritePath(rootDir, absPath)`。
+- **对外接口**：`WorktreeManager` 类（`isGitRepo`、`getRemoteUrl`（读 `origin`）、`ensureWorktree`、`prepareDispatchWorktree`（先 fetch，从基线 commit 建 `.relay-worktrees/<id>` 与 `req/<id>-<slug>` 分支，远程已有需求分支时从远程分支继续，否则从基线开始；基线不在远程直接报错）、`commitAndPush(workDir, branch, message)`（交棒前自动提交并推送需求分支，推送失败返回错误）、`collectBranchReport(workDir, branch, defaultBranch)`（本机 / 远程 HEAD、未推送提交数、未提交文件数、相对分叉点的 diffStat 与 diff）、`checkBranchPushed`（校验分支 HEAD 已推送到远程）、`getStatusSummary`、`getDiff`、`removeWorktree`、`rollbackWorktree`、`captureCheckpoint`、`restoreToCommit`、`createPullRequest`（支持 GitHub `gh` 及 GitLab 零 `glab` `git push -o merge_request.create` 回退）、`mergeBranchToDefault`、`fetchPrComments`）、`resolveSafePath(rootDir, candidate)`、`isProtectedWritePath(rootDir, absPath)`。
 - **依赖**：Node `node:child_process` (`git` / `gh` / `glab`)、`node:fs`、`node:path`。
 - **状态**：`稳定`（由 `sandbox-safety.test.ts`、`worktree-diff.test.ts`、`collab-execution-location.test.ts` 覆盖）。
 - **已知缺口**：无。
@@ -175,14 +174,14 @@
 - **关键文件**：`packages/server/src/index.ts`、`packages/server/src/pg-store.ts`、`packages/server/Dockerfile`
 - **对外接口**：
   - 函数导出：`createKiteSyncServer(options)`（含 `adminEmails`，默认读 `KITE_ADMIN_EMAILS`）；
-  - HTTP 路由：`GET /api/health`、`GET /api/events` (SSE)、`GET /api/presence`、`POST /api/runners/register`；`GET /api/auth/info`、`POST /api/auth/register|login|logout`、`GET /api/auth/me`、`PATCH /api/auth/twin`；`GET /api/actors`；`GET|PATCH /api/settings`；`GET|POST /api/workspaces`（`POST` 接收 `remoteUrl`）、`GET|POST /api/projects`、`GET|POST /api/milestones`、`GET /api/standup`；`GET|POST /api/requirements`、`GET|PATCH /api/requirements/:id`，以及 `POST /api/requirements/:id/` 下的 `messages`（接收 `baseline: { branch, commit }`）、`spec`、`gate`、`clarification`、`tool-approval`、`interrupt`、`trigger`、`promote-ac`、`promote-memory`、`promote-chat`、`upgrade-workflow`、`runner-result`。
-- **权限语义**：Hub 的模型设置只由管理员维护（服务令牌、零配置本地，或 `adminEmails` 中的员工）；其他员工 `PATCH /api/settings` 返回 403，`GET` 时 `apiKey` / `feishuAppSecret` / `modelProfiles[].apiKey` 打码为 `********`。`runner-result` 的 `executedBy.ownerActorId / ownerName` 由服务端改写为当前登录员工，`location` 必须以 `host:` 开头，防止冒充。
+  - HTTP 路由：`GET /api/health`、`GET /api/events` (SSE)、`GET /api/presence`、`POST /api/runners/register`；`GET /api/auth/info`、`POST /api/auth/register|login|logout`、`GET /api/auth/me`、`PATCH /api/auth/twin`；`GET /api/actors`；`GET|PATCH /api/settings`；`GET|POST /api/workspaces`（`POST` 接收 `remoteUrl`）、`GET|POST /api/projects`、`GET|POST /api/milestones`、`GET /api/standup`；`GET|POST /api/requirements`、`GET|PATCH /api/requirements/:id`，以及 `POST /api/requirements/:id/` 下的 `messages`（接收 `baseline: { branch, commit }`）、`spec`、`gate`、`clarification`、`tool-approval`、`interrupt`、`trigger`、`promote-ac`、`promote-memory`、`promote-chat`、`upgrade-workflow`、`runner-result`（接收 `dispatchId`、`failed`）、`remote-tool`、`remote-events`，以及 `PUT /api/requirements/:id/branch-report`；`GET /api/requirements/:id` 返回 `branchReport`。
+- **配置**：`createKiteSyncServer({ mirrorsDir })`，默认读 `KITE_MIRRORS_DIR`，未设置时为数据库目录下的 `mirrors`，传 `null` 不建只读镜像。
+- **权限语义**：Hub 的模型设置只由管理员维护（服务令牌、零配置本地，或 `adminEmails` 中的员工）；其他员工 `PATCH /api/settings` 返回 403，`GET` 时 `apiKey` / `feishuAppSecret` / `modelProfiles[].apiKey` 打码为 `********`。`runner-result` 的 `executedBy.ownerActorId / ownerName` 由服务端改写为当前登录员工，`location` 必须以 `host:` 开头，防止冒充。`remote-tool` / `remote-events` 只接受该派发的持棒人（否则 403），`remote-tool` 只允许 `check_ac_item` / `attach_evidence` / `handoff_baton`（否则 400），`remote-events` 丢弃未知事件类型；`branch-report` 只接受最近一次在本机执行该需求的人（否则 403），`ownerName` 由服务端按登录员工填写；派发已在 Hub 上停止或已交结果时，`remote-tool` / `remote-events` / `runner-result` 返回 409。员工 SSE 连接建立时自动开始其排队中的派发。
 - **依赖**：`@relay-space/core` (`M-01`, `M-03`)、Node `node:http` / `node:crypto`、可选 `pg`。
-- **状态**：`进行中`（由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs`、`hub-auth.test.mjs`、`pg-store.test.mjs`、`collab-execution.test.mjs` 共 17 项集成测试覆盖）。
+- **状态**：`进行中`（由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs`、`hub-auth.test.mjs`、`pg-store.test.mjs`、`collab-execution.test.mjs` 共 18 项集成测试覆盖）。
 - **已知缺口**：
   - **GAP-04**（② 未接入调度）：`/api/runners/register` 登记的 Runner 无心跳超时清理；
-  - **GAP-08**（② 缺配置文档）：环境变量与多端部署启动方式未写入 `README`；
-  - **GAP-11 / GAP-12**：Hub 上执行的角色未强制只读、Hub 评审看不到本机改动。
+  - **GAP-08**（② 缺配置文档）：环境变量与多端部署启动方式未写入 `README`。
 - **SSE 投递语义（对外行为约定）**：`GET /api/events` 按单连接 `writableLength` 施加 4 MB 背压上限——超限时先跳过 `text_delta`（非持久状态，完整文本由 `message_created` 送达），仍跟不上则服务端主动关闭该连接，客户端经 REST 重新同步。
 
 ---
@@ -191,18 +190,17 @@
 - **职责**：作为 macOS 桌面应用主进程宿主，配置原生 `vibrancy: 'sidebar'` 浅色毛玻璃窗口与高清 Dock 图标，初始化本地 `~/.relay-space/relay-space.sqlite` 数据库与 `RelayOrchestrator`，在真人被 `@` 时推送 macOS 原生 `Notification`（点击直达对应需求群），提供原生文件夹选择与 Markdown 保存弹窗，处理 `before-quit` 防重入优雅排空关库，并通过 Preload `contextBridge` 向渲染层暴露类型安全的 `window.relayApi`。
 - **入口文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`
 - **关键文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`、`packages/desktop/electron.vite.config.ts`、`packages/desktop/electron-builder.yml`
-- **对外接口**：`window.relayApi`（`RelayDesktopApi` 共 60 个 `relay:*` IPC invoke 方法 + `onEvent` / `onFocusRequirement` / `onHubStatusChanged` 事件订阅），含 `promoteChatToRequirement`、`resolveToolApproval`、`mergeToMain`、`getContextBudget`、企业 Hub 登录与分身接口（`getHubStatus`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）。
-- **Hub 模式下的本机执行**：收到 `task_dispatch` 后，`executeDispatchedTaskLocally()` 按信封里的 `remoteUrl` 用 `resolveLocalRepoForDispatch()` 匹配本机仓库，找不到弹「克隆到本机 / 选择已有目录 / 拒绝」并记住选择，再用 `prepareDispatchWorktree()` 从基线 commit 建独立 worktree，用本机模型配置执行，结果经 `runner-result` 回群。发送含 `@研发` 的消息前，`resolveSendBaseline()` 校验当前分支已推送，未推送则拦截。个人模型配置不再推送到 Hub。Hub 模式下回退快照 / 回滚 / 提 PR / 合并 / 拉评论 / 建工作区 / 取 diff 等本机 git IPC 被 `HUB_LOCAL_ONLY` 拦截。
+- **对外接口**：`window.relayApi`（`RelayDesktopApi` 共 61 个 `relay:*` IPC invoke 方法 + `onEvent` / `onFocusRequirement` / `onHubStatusChanged` 事件订阅），含 `promoteChatToRequirement`、`resolveToolApproval`、`mergeToMain`、`getContextBudget`、企业 Hub 登录与分身接口（`getHubStatus`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`、`declineDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）。
+- **Hub 模式下的本机执行**：收到 `task_dispatch` 后，`executeDispatchedTaskLocally()` 按信封里的 `remoteUrl` 用 `resolveLocalRepoForDispatch()` 匹配本机仓库，找不到弹「克隆到本机 / 选择已有目录 / 拒绝」并记住选择，再用 `prepareDispatchWorktree()` 在 `.relay-worktrees/<id>` 建需求分支 worktree（远程已有则继续），用本机模型配置执行。执行经 `createRemoteDispatchBridge()` 把轨迹合并后发 `remote-events`、把 AC / 证据 / 交棒发 `remote-tool`；交棒前先 `commitAndPush()`，推送失败不交棒；执行结束和之后每 2 分钟 `PUT branch-report`；最终结果经 `runner-result` 回群。Hub 返回 409（已在 Hub 上停止）时本机停止执行、不再上报。信封要求自动开工或本人分身为 `autopilot` 时直接开工，否则先弹确认，拒绝时调 `declineDispatchedTask` 在群里说明。发送含 `@研发` 的消息前，`resolveSendBaseline()` 校验当前分支已推送，未推送则拦截。个人模型配置不再推送到 Hub。Hub 模式下回退快照 / 回滚 / 提 PR / 合并 / 拉评论 / 建工作区 / 取 diff 等本机 git IPC 被 `HUB_LOCAL_ONLY` 拦截。
 - **依赖**：`electron`、`@relay-space/core`。
 - **状态**：`稳定`
 - **已知缺口**：
-  - **GAP-05**：缺少 Main/Preload IPC 自动化测试（含本机执行派发与仓库弹窗）；
-  - **GAP-13**：本机执行的 AC / 交棒回调与执行轨迹未回传 Hub。
+  - **GAP-05**：缺少 Main/Preload IPC 自动化测试（含本机执行派发、仓库弹窗、交棒推送与分支上报）。
 
 ---
 
 ### M-11 · 需求作战群与活文档共编工作台 (`Desktop · Requirement Room & Living Spec UI`)
-- **职责**：实现贴边原生 macOS 液态玻璃可折叠侧边栏与需求作战室主界面：顶部极简阶段进度条（含进行中微转圈与一键「确认交付」）、群聊消息流（GFM Markdown 表格/代码块渲染、合并式瀑布流 `AgentTraceCard`、实时运行中状态胶囊、交互式权限审批卡 `ToolApprovalCard`、澄清卡、交接单、门控卡、群内一键 PR/合并交付行动卡）、右侧对话刻度尺快速跳转与底部悬浮回到底部按钮、双层动效 AI 输入框（快捷 `@` 成员、自配多模型秒切、三档执行权限弹窗、上下文窗口分段明细弹窗），以及右侧 Qoder 风格三模式 Living Spec 编辑器、AC 证据抽屉、子任务与 Git Checkpoint 面板。AI 消息头用 `ExecutedByBadge` 显示「我的 AI / X 的 AI · 模式 · 本机 / Hub」；Hub 模式下 `SpecRightPanel` 的 `codeIsRemote` 隐藏本机 git 按钮和 diff，改为「需求分支」说明。
+- **职责**：实现贴边原生 macOS 液态玻璃可折叠侧边栏与需求作战室主界面：顶部极简阶段进度条（含进行中微转圈与一键「确认交付」）、群聊消息流（GFM Markdown 表格/代码块渲染、合并式瀑布流 `AgentTraceCard`、实时运行中状态胶囊、交互式权限审批卡 `ToolApprovalCard`、澄清卡、交接单、门控卡、群内一键 PR/合并交付行动卡）、右侧对话刻度尺快速跳转与底部悬浮回到底部按钮、双层动效 AI 输入框（快捷 `@` 成员、自配多模型秒切、三档执行权限弹窗、上下文窗口分段明细弹窗），以及右侧 Qoder 风格三模式 Living Spec 编辑器、AC 证据抽屉、子任务与 Git Checkpoint 面板。AI 消息头用 `ExecutedByBadge` 显示「我的 AI / X 的 AI · 模式 · 本机 / Hub」；Hub 模式下 `SpecRightPanel` 的 `codeIsRemote` 隐藏本机 git 按钮，变更页改为 `BranchStatusBoard` 需求分支状态板（步骤条、分支名、持棒人与机器、本机 / 远程 HEAD、未推送与未提交数、上报时间，以及「提交、推送、回退、rebase 和合并都在持棒人本机进行」的说明），下方显示持棒人本机上传的相对分叉点 diff；收到 `branch_report_updated` 时刷新。
 - **入口文件**：`packages/desktop/src/renderer/src/App.tsx`
 - **关键文件**：`packages/desktop/src/renderer/src/App.tsx`、`packages/desktop/src/renderer/src/components/AgentTraceCard.tsx`、`packages/desktop/src/renderer/src/components/ComposerControls.tsx`、`packages/desktop/src/renderer/src/components/MessageCards.tsx`、`packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`、`packages/desktop/src/renderer/src/components/MarkdownView.tsx`、`packages/desktop/src/renderer/src/components/SFIcons.tsx`
 - **对外接口**：React 根组件 `<App />`、`<AgentTraceCard />`、`<ComposerControls />`、`<MessageItem />`、`<SpecRightPanel />`、`<MarkdownView />` 及 SF-Symbols 风格自定义矢量图标集。
@@ -210,7 +208,7 @@
 - **上下文健康度胶囊口径**：`pinnedChars` 取自 `window.relayApi.getContextBudget()`（`M-03` 的 `getLastContextBudget`，Node 侧才读得到 `.kite/*`），在切换需求与 `run_started` 时刷新；点击百分比胶囊向上弹出「上下文窗口」分段明细卡，清晰展示技能/记忆/MCP 清单、Living Spec 与群聊历史各自占比及已自动折叠条数。
 - **状态**：`稳定`
 - **已知缺口**：
-  - **GAP-05**：缺少前端组件与交互自动化测试；
+  - **GAP-05**：前端组件只有 `BranchStatusBoard` 有 jsdom 测试，其余交互缺自动化测试；
   - **GAP-07**：`packages/desktop/package.json` 声明的 `zustand` 未被使用。
 
 ---

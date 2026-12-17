@@ -121,11 +121,11 @@
 - [~] P0：发起方基线 commit 没推送到远程时，派发被拦截，接收方收不到任务。（`checkBranchPushed` 三种状态已自动化；桌面发送入口的拦截需人工验证）
 - [~] P0：接收方没有仓库权限时，克隆失败的原因如实回到群里，Hub 上没有代为执行的记录。（已实现：失败经 runner-result 回群；需人工验证）
 - [x] P0：群里每条 AI 消息都显示归属、模式和执行位置；单机模式显示「我的 AI · 本机」。（core 单机 / Hub 标注测试；server 校验回传的执行者被强制为登录员工）
-- [ ] P1：本机研发模式里调用 check_ac_item 和 handoff_baton，Hub 上的验收清单和交接卡实时更新。
-- [ ] P1：评审模式在 Hub 执行时，工具集里没有 write_file / edit_file / run_command，读取的 diff 和本机上传的一致。
-- [ ] P1：持棒人离线时 @研发，消息提示排队，Hub 上没有执行记录；上线后自动开始执行。
-- [ ] P1：小六子本机有 3 个未推送提交时，其他人的变更面板显示「小六子本机开发中 · 3 个提交未推送」，回滚 / 回退按钮不可点；推送后变成「已推送」，变更预览和远程分支一致。
-- [ ] P1：build → verify 交棒后，远程 `req/<id>` 的 HEAD 等于交棒时本机的 HEAD；推送失败时交棒不发生。
+- [x] P1：本机研发模式里调用 check_ac_item 和 handoff_baton，Hub 上的验收清单和交接卡实时更新。（core：`check_ac_item from the owner machine…`、bridge 转发两条；server：`remote-tool` 只认派发持有人）
+- [x] P1：评审模式在 Hub 执行时，工具集里没有 write_file / edit_file / run_command，读取的 diff 和本机上传的一致。（core：`restrictToHubReadOnly`、`readUploadedDiff` 两条；只读镜像跟随远程需求分支一条）
+- [x] P1：持棒人离线时 @研发，消息提示排队，Hub 上没有执行记录；上线后自动开始执行。（core：离线排队 + `flushQueuedDispatches`；server 在持棒人 SSE 连上时触发）
+- [~] P1：小六子本机有 3 个未推送提交时，其他人的变更面板显示「小六子本机开发中 · 3 个提交未推送」，回滚 / 回退按钮不可点；推送后变成「已推送」，变更预览和远程分支一致。（状态板文案与状态切换有 jsdom 渲染测试；Hub 模式下不显示本机 git 按钮，改为「在 X 本机进行」；Electron 实机界面需人工验证。变更预览是本机上传的「分叉点 vs 本机工作区」，含未推送部分）
+- [x] P1：build → verify 交棒后，远程 `req/<id>` 的 HEAD 等于交棒时本机的 HEAD；推送失败时交棒不发生。（core：`commitAndPush` 推送后远程 HEAD 校验、bridge 推送失败不转发交棒、Hub 门禁看上报状态三条）
 - [ ] P2：需求的 `batonActorId` 全部指向人；老库迁移后没有需求的持棒人是 agent。
 - [ ] 每一项都有对应的自动化测试，现有测试全部通过。
 
@@ -143,11 +143,31 @@
 
 已知限制：
 - 「持棒人」暂取消息或审批的发起人，不是需求上的人类持棒人（P2-1 解决）。
-- 离线不排队（P1-6）。
-- Hub 只读模式的工具集还没收紧（P1-5）。
-- 本机执行的 AC、交棒工具还没回传 Hub，本机暂时屏蔽这两个工具（P1-1）。
+- ~~离线不排队（P1-6）~~、~~Hub 只读模式工具集未收紧（P1-5）~~、~~本机 AC / 交棒不回传（P1-1）~~：已在 P1 解决，见下节。
 
 测试：core 36 文件 / 204 条、server 17 条、eval 1 条、desktop 10 条，全部通过；typecheck 与桌面构建通过。
+
+## 四之二、P1 实施结果（2026-12-17，分支 `feat/collab-model-p1`）
+
+| 项 | 落点 | 说明 |
+| :--- | :--- | :--- |
+| P1-1 | `core/src/runtime/remote-dispatch-bridge.ts`；Hub `POST /api/requirements/:id/remote-tool` → `orchestrator.applyRemoteTool` | 本机运行的 update_spec / check_ac_item / attach_evidence / ask_clarification / handoff_baton 原样交给 Hub 执行；只有派发持有人能调，派发已停止返回 409，本机随即停下 |
+| P1-2 | bridge `forward` 合并文字片段、400ms 一批；Hub `POST /remote-events` → `recordRemoteRunEvents` | 本机执行轨迹进 Hub 上的同一个 run，群里看到的工具轨迹和在 Hub 执行一致 |
+| P1-3 | 本机 `PUT /branch-report`（交棒推送后、执行结束、之后每 2 分钟）；`readUploadedDiff` | Hub 不存代码，只存持棒人上报的分支摘要与「分叉点 vs 本机工作区」diff（上限 400k 字符）；评审模式的 git_diff 读这份 |
+| P1-4 | `WorktreeManager.ensureReadOnlyMirror`；Hub 启动参数 `mirrorsDir` / `KITE_MIRRORS_DIR` | 每次在 Hub 执行只读模式前 fetch，按「需求分支 → 默认分支 → main」detached 检出；拉取失败退回工作区目录或无代码 |
+| P1-5 | `restrictToHubReadOnly` + `HUB_READ_ONLY_TOOLS` | Hub 上执行的模式去掉 write_file / edit_file / run_command 等；本机转发运行去掉 mcp / 子任务 / 子 agent |
+| P1-6 | `remote_dispatches` 表（SQLite + PG）；`flushQueuedDispatches` | 写代码任务先落库为 queued；持棒人离线时提示排队，SSE 连上自动开始；同一需求同时只有一个研发派发 |
+| P1-7 | `branch_reports` 表；`SpecRightPanel` `BranchStatusBoard` | 状态：未建分支 → X 本机开发中 → 已推送 → MR 已开 → 已合并；显示持棒人、机器、本机 / 远程 HEAD、未推送提交数、未提交文件数和上报时间；只有最近一次执行该需求的人能上报 |
+| P1-8 | bridge `handoffBaton`：本机门禁 → `commitAndPush` → 上报 → 转发；Hub `attemptVerifiedHandoff` 再查上报状态 | 推送失败或推送后远程 HEAD ≠ 本机 HEAD，交棒不发生；Hub 侧要求上报里远程 HEAD = 本机 HEAD、无未推送、无未提交 |
+
+分支管理（与上文 P1-7 的差异）：
+- 一个需求一条远程分支 `req/<id>-<slug>`，由 Hub 命名，派发信封带 `requirementBranch`；远程已有就从 `origin/req/...` 接着写，没有就从发起方基线建。
+- 本机在 `.relay-worktrees/<id>` 里写，交棒时自动提交并推送。
+- **偏离**：提 MR、合并、rebase、处理冲突都由持棒人在本机人工完成，Hub 不建 MR、不拉评论（Hub 上没有代码仓库的写权限，也不该有）。状态板里的「MR 已开」来自需求上记录的 `prUrl`，「已合并」来自本机上报的「远程分支已并入默认分支」。
+- **偏离**：Hub 模式下不显示快照列表、回滚、回退按钮，统一提示「在 X 本机进行」；没有做「持棒人切换远程 / 本机视图」，变更预览始终是本机上传的那份（含未推送部分）。
+- @同事（分身 autopilot）派发的写代码任务也走同一条派发记录；copilot 模式要本人在本机确认，可「拒绝」，拒绝后需求转 blocked。
+
+测试：core 36 文件 / 215 条、server 18 条、eval 1 条、desktop 13 条，全部通过；四个包 typecheck 通过。
 
 ## 五、风险
 
