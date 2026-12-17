@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Circle,
   Download,
+  GitMerge,
   GitPullRequest,
   History,
   Lock,
@@ -18,6 +19,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  nextAcId,
   SUBTASK_STATUS_LABELS,
   type AcItem,
   type Actor,
@@ -31,6 +33,7 @@ import {
   type WorkflowLogEntry,
 } from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFBranchIcon, SFDocIcon } from './SFIcons';
+import { SegmentedControl } from './ui';
 import { MarkdownView } from './MarkdownView';
 
 interface SpecRightPanelProps {
@@ -57,11 +60,21 @@ interface SpecRightPanelProps {
   onRollbackWorktree: () => Promise<{ ok: boolean; message: string }>;
   onRestoreCheckpoint: (checkpointId: string) => Promise<{ ok: boolean; message: string }>;
   onCreatePr: () => Promise<{ ok: boolean; prUrl?: string; message: string }>;
+  onMergeToMain?: () => Promise<{ ok: boolean; message: string }>;
   onSyncPrComments: () => Promise<{ ok: boolean; syncedCount: number; message: string }>;
   onExportSpec: () => Promise<{ saved: boolean; filePath?: string }>;
   onExportReport: () => Promise<{ saved: boolean; filePath?: string }>;
   onFetchDiff: () => Promise<string>;
 }
+
+const SUBTASK_STATUS_CLS: Record<Subtask['status'], string> = {
+  done: 'bg-success-soft text-success',
+  rework: 'bg-danger-soft text-danger',
+  waiting_human: 'bg-warning-soft text-warning',
+  todo: 'bg-inset text-zinc-600',
+  in_progress: 'bg-accent-soft text-accent-deep',
+  in_review: 'bg-info-soft text-info',
+};
 
 export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   requirement,
@@ -78,6 +91,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onRollbackWorktree,
   onRestoreCheckpoint,
   onCreatePr,
+  onMergeToMain,
   onSyncPrComments,
   onExportSpec,
   onExportReport,
@@ -146,7 +160,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
     if (!newAcText.trim()) return;
     setDraftAc((prev) => [
       ...prev,
-      { id: `AC-${prev.length + 1}`, text: newAcText.trim(), status: 'todo' },
+      { id: nextAcId(prev), text: newAcText.trim(), status: 'todo' },
     ]);
     setNewAcText('');
   };
@@ -170,11 +184,11 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
       {/* Qoder-style Toolbar: Rendered Markdown | Raw Source | Split (fullscreen) */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-zinc-500">
         <div className="flex items-center gap-2">
-          <span className="font-mono font-medium text-[#1D1D1F]">
+          <span className="font-mono font-medium text-ink">
             {latestSpec ? `v${latestSpec.version}` : '草稿'}
           </span>
           {latestSpec?.isLocked ? (
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+            <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[10px] font-medium text-success">
               <Lock className="h-2.5 w-2.5" /> 已锁定
             </span>
           ) : (
@@ -186,49 +200,22 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
         <div className="flex items-center gap-1.5">
           {/* Rendered / Source / Split Segmented Toggle */}
-          <div className="inline-flex rounded-[8px] bg-black/[0.05] p-[2px] text-[11px]">
-            <button
-              type="button"
-              onClick={() => setDocMode('preview')}
-              className={`rounded-[6px] px-2 py-0.5 font-medium transition ${
-                docMode === 'preview'
-                  ? 'bg-white text-[#1D1D1F] shadow-2xs'
-                  : 'text-zinc-500 hover:text-zinc-800'
-              }`}
-            >
-              渲染
-            </button>
-            <button
-              type="button"
-              onClick={() => setDocMode('source')}
-              className={`rounded-[6px] px-2 py-0.5 font-medium transition ${
-                docMode === 'source'
-                  ? 'bg-white text-[#1D1D1F] shadow-2xs'
-                  : 'text-zinc-500 hover:text-zinc-800'
-              }`}
-            >
-              源文件
-            </button>
-            {isFullscreen && (
-              <button
-                type="button"
-                onClick={() => setDocMode('split')}
-                className={`rounded-[6px] px-2 py-0.5 font-medium transition ${
-                  docMode === 'split'
-                    ? 'bg-white text-[#1D1D1F] shadow-2xs'
-                    : 'text-zinc-500 hover:text-zinc-800'
-                }`}
-              >
-                分屏对照
-              </button>
-            )}
-          </div>
+          <SegmentedControl
+            options={[
+              { key: 'preview', label: '渲染' },
+              { key: 'source', label: '源文件' },
+              ...(isFullscreen ? [{ key: 'split' as const, label: '分屏对照' }] : []),
+            ]}
+            value={docMode}
+            onChange={setDocMode}
+            textClass="text-[11px]"
+          />
 
           {isSourceActive && (
             <button
               disabled={saving}
               onClick={() => void handleSave()}
-              className="inline-flex items-center gap-1 rounded-full bg-[#1D1D1F] px-3 py-1 text-[11px] font-medium text-white transition hover:bg-zinc-800 active:scale-95 disabled:opacity-50"
+              className="btn-primary inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-medium"
             >
               <Check className="h-3 w-3" />
               <span>{saving ? '保存中...' : '保存'}</span>
@@ -242,7 +229,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 if (res.saved) showToast('已下载 Living Spec (.md)');
               }}
               title="下载 Living Spec (.md)"
-              className="rounded-full bg-white p-1.5 text-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.05] transition hover:text-[#1D1D1F] active:scale-95"
+              className="rounded-full bg-white p-1.5 text-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.05] transition-all duration-150 hover:text-ink hover:shadow-[0_2px_6px_rgba(0,0,0,0.1)] active:scale-90"
             >
               <Download className="h-3 w-3" />
             </button>
@@ -255,7 +242,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 setFullscreen(true);
               }}
               title="全屏分屏编辑文档"
-              className="rounded-full bg-white p-1.5 text-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.05] transition hover:text-[#1D1D1F] active:scale-95"
+              className="rounded-full bg-white p-1.5 text-zinc-500 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.05] transition-all duration-150 hover:text-ink hover:shadow-[0_2px_6px_rgba(0,0,0,0.1)] active:scale-90"
             >
               <Maximize2 className="h-3 w-3" />
             </button>
@@ -264,10 +251,10 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
       </div>
 
       {/* AC Checklist */}
-      <div className="rounded-[18px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+      <div className="rounded-[18px] bg-white p-4 shadow-card ring-1 ring-black/[0.05]">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-[12px] font-semibold text-[#1D1D1F]">验收标准 (AC)</h3>
-          <span className="text-[11px] text-zinc-400">
+          <h3 className="text-[12px] font-semibold text-ink">验收标准 (AC)</h3>
+          <span className="text-[11px] tabular-nums text-zinc-400">
             {draftAc.filter((a) => a.status === 'passed').length} / {draftAc.length}
           </span>
         </div>
@@ -282,14 +269,14 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   cycleAcStatus(idx);
                 }}
                 title="点击切换验收状态"
-                className="mt-0.5 shrink-0 transition active:scale-90"
+                className="mt-0.5 shrink-0 transition-transform duration-150 ease-spring active:scale-90"
               >
                 {ac.status === 'passed' ? (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  <CheckCircle2 className="h-4 w-4 text-success" />
                 ) : ac.status === 'failed' ? (
-                  <XCircle className="h-4 w-4 text-rose-500" />
+                  <XCircle className="h-4 w-4 text-danger" />
                 ) : (
-                  <Circle className="h-4 w-4 text-zinc-300 hover:text-zinc-500" />
+                  <Circle className="h-4 w-4 text-zinc-300 transition-colors duration-150 hover:text-zinc-500" />
                 )}
               </button>
               <div className="min-w-0 flex-1">
@@ -301,7 +288,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                         prev.map((x, i) => (i === idx ? { ...x, text: e.target.value } : x))
                       )
                     }
-                    className="w-full rounded-md bg-[#F5F5F7] px-2 py-1 text-[12px] text-[#1D1D1F] outline-none focus:bg-white focus:ring-1 focus:ring-black/15"
+                    className="input-field w-full rounded-md px-2 py-1 text-[12px] text-ink outline-none"
                   />
                 ) : (
                   <span className="text-zinc-800">{ac.text}</span>
@@ -316,11 +303,11 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   .map((ev) => (
                     <details
                       key={ev.id}
-                      className="mt-1.5 rounded-xl bg-[#F5F5F7] px-2.5 py-1.5 text-[11px] ring-1 ring-black/[0.04]"
+                      className="mt-1.5 rounded-xl bg-inset px-2.5 py-1.5 text-[11px] ring-1 ring-inset ring-black/[0.04]"
                     >
                       <summary className="flex cursor-pointer items-center justify-between font-medium text-zinc-700">
                         <span className="inline-flex items-center gap-1">
-                          <Paperclip className="h-3 w-3 text-emerald-600" />
+                          <Paperclip className="h-3 w-3 text-success" />
                           {ev.title}
                         </span>
                         <span className="text-[10px] text-zinc-400">{ev.createdBy}</span>
@@ -332,25 +319,25 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   ))}
 
                 {addingEvAcId === ac.id ? (
-                  <div className="mt-2 space-y-1.5 rounded-xl bg-[#F5F5F7] p-2">
+                  <div className="mt-2 animate-pop-in space-y-1.5 rounded-xl bg-inset p-2">
                     <input
                       value={evTitle}
                       onChange={(e) => setEvTitle(e.target.value)}
                       placeholder="证据标题（如：单测输出 / 接口响应）"
-                      className="w-full rounded-lg bg-white px-2 py-1 text-[11px] outline-none"
+                      className="input-field w-full rounded-lg bg-white px-2 py-1 text-[11px] outline-none"
                     />
                     <textarea
                       rows={2}
                       value={evContent}
                       onChange={(e) => setEvContent(e.target.value)}
                       placeholder="贴入真实测试日志、响应 JSON 或验证截图路径..."
-                      className="w-full rounded-lg bg-white px-2 py-1 font-mono text-[11px] outline-none"
+                      className="input-field w-full rounded-lg bg-white px-2 py-1 font-mono text-[11px] outline-none"
                     />
                     <div className="flex justify-end gap-1.5">
                       <button
                         type="button"
                         onClick={() => setAddingEvAcId(null)}
-                        className="rounded-full px-2 py-0.5 text-[10px] text-zinc-500"
+                        className="rounded-full px-2 py-0.5 text-[10px] text-zinc-500 transition-colors duration-150 hover:bg-black/[0.05]"
                       >
                         取消
                       </button>
@@ -369,7 +356,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                           setAddingEvAcId(null);
                           showToast(`已为 ${ac.id} 挂载验证证据`);
                         }}
-                        className="rounded-full bg-[#1D1D1F] px-2.5 py-0.5 text-[10px] text-white"
+                        className="btn-primary rounded-full px-2.5 py-0.5 text-[10px]"
                       >
                         保存证据
                       </button>
@@ -379,7 +366,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   <button
                     type="button"
                     onClick={() => setAddingEvAcId(ac.id)}
-                    className="mt-1 inline-flex items-center gap-1 text-[10px] text-zinc-400 hover:text-[#1D1D1F]"
+                    className="mt-1 inline-flex items-center gap-1 text-[10px] text-zinc-400 transition-colors duration-150 hover:text-accent"
                   >
                     <Paperclip className="h-2.5 w-2.5" />
                     <span>挂载验证证据</span>
@@ -390,7 +377,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 <button
                   type="button"
                   onClick={() => setDraftAc((prev) => prev.filter((_, i) => i !== idx))}
-                  className="rounded p-1 text-zinc-300 hover:bg-rose-50 hover:text-rose-500"
+                  className="rounded p-1 text-zinc-300 transition-colors duration-150 hover:bg-danger-soft hover:text-danger"
                 >
                   <Trash2 className="h-3 w-3" />
                 </button>
@@ -411,12 +398,12 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 }
               }}
               placeholder="新增一条验收标准，回车添加..."
-              className="flex-1 rounded-xl bg-[#F5F5F7] px-3 py-1.5 text-[12px] text-[#1D1D1F] outline-none focus:bg-white focus:ring-1 focus:ring-black/15"
+              className="input-field flex-1 rounded-xl px-3 py-1.5 text-[12px] text-ink outline-none"
             />
             <button
               type="button"
               onClick={addAcItem}
-              className="rounded-full bg-[#F5F5F7] p-1.5 text-zinc-600 hover:bg-zinc-200"
+              className="btn-soft rounded-full p-1.5"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -427,29 +414,29 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
       {/* Living Spec Body: Rendered Markdown vs Raw Source vs Split */}
       {docMode === 'split' && isFullscreen ? (
         <div className="grid grid-cols-2 gap-4">
-          <div className="rounded-[18px] bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+          <div className="rounded-[18px] bg-white p-5 shadow-card ring-1 ring-black/[0.05]">
             <div className="mb-2 text-[11px] font-medium text-zinc-400">Markdown 源文件</div>
             <textarea
               value={draftMd}
               onChange={(e) => setDraftMd(e.target.value)}
               rows={24}
-              className="w-full resize-none bg-transparent font-mono text-[13px] leading-[1.7] text-[#1D1D1F] outline-none"
+              className="w-full resize-none bg-transparent font-mono text-[13px] leading-[1.7] text-ink outline-none"
             />
           </div>
-          <div className="rounded-[18px] bg-white p-5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+          <div className="rounded-[18px] bg-white p-5 shadow-card ring-1 ring-black/[0.05]">
             <div className="mb-2 text-[11px] font-medium text-zinc-400">实时渲染预览</div>
             <MarkdownView content={draftMd} />
           </div>
         </div>
       ) : (
-        <div className="rounded-[18px] bg-white p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+        <div className="rounded-[18px] bg-white p-4 shadow-card ring-1 ring-black/[0.05]">
           {docMode === 'source' ? (
             <textarea
               value={draftMd}
               onChange={(e) => setDraftMd(e.target.value)}
               rows={isFullscreen ? 24 : 15}
               placeholder="使用 Markdown 源文件格式编写需求规格..."
-              className="w-full resize-none bg-transparent font-mono text-[13px] leading-[1.7] text-[#1D1D1F] outline-none"
+              className="w-full resize-none bg-transparent font-mono text-[13px] leading-[1.7] text-ink outline-none"
             />
           ) : latestSpec || draftMd.trim() ? (
             <div
@@ -478,51 +465,41 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
   return (
     <>
-      <aside className="flex h-full w-[364px] shrink-0 flex-col border-l border-black/[0.06] bg-[#FAFAFB]">
+      <aside className="flex h-full w-[364px] shrink-0 flex-col border-l border-black/[0.06] bg-canvas">
         {/* macOS Native Segmented Control */}
         <div className="px-4 py-3">
-          <div className="grid grid-cols-3 rounded-[10px] bg-black/[0.05] p-[3px] text-[12px]">
-            {[
+          <SegmentedControl
+            options={[
               { key: 'spec', label: '需求文档' },
               { key: 'tasks', label: `子任务 (${subtasks.length})` },
               { key: 'diff', label: '代码变更' },
-            ].map((item) => (
-              <button
-                key={item.key}
-                onClick={() => setTab(item.key as 'spec' | 'tasks' | 'diff')}
-                className={`rounded-[7px] py-1 font-medium transition-all duration-150 ${
-                  tab === item.key
-                    ? 'bg-white text-[#1D1D1F] shadow-[0_1px_2px_rgba(0,0,0,0.12),0_0.5px_1px_rgba(0,0,0,0.06)]'
-                    : 'text-zinc-500 hover:text-zinc-800'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
+            ]}
+            value={tab}
+            onChange={setTab}
+          />
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-4 pb-4">
           {toastMsg && (
-            <div className="mb-3 rounded-xl bg-[#1D1D1F] px-3 py-2 text-[11px] text-white shadow-sm">
+            <div className="mb-3 animate-pop-in rounded-xl bg-ink px-3 py-2 text-[11px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_4px_16px_rgba(0,0,0,0.18)]">
               {toastMsg}
             </div>
           )}
-          {tab === 'spec' && renderSpecBody(false)}
+          {tab === 'spec' && <div key="spec" className="animate-panel-in">{renderSpecBody(false)}</div>}
 
           {tab === 'diff' && (
-            <div className="space-y-3">
-              <div className="rounded-[18px] bg-white p-3.5 text-[12px] shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
+            <div key="diff" className="animate-panel-in space-y-3">
+              <div className="rounded-[18px] bg-white p-3.5 text-[12px] shadow-card ring-1 ring-black/[0.05]">
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-[#1D1D1F]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-ink">
                     <SFBranchIcon className="h-3.5 w-3.5 text-zinc-400" />
                     独立工作区
                   </span>
                   {!requirement.worktreePath && (
                     <button
                       onClick={onEnsureWorktree}
-                      className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-200/80 active:scale-95"
+                      className="btn-soft rounded-full px-2.5 py-0.5 text-[11px] font-medium"
                     >
                       立即创建
                     </button>
@@ -532,34 +509,56 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   {requirement.worktreePath ?? '进入开发阶段后自动隔离创建'}
                 </div>
                 {requirement.branchName && (
-                  <div className="mt-1 font-mono text-[11px] text-[#1D1D1F]">
+                  <div className="mt-1 font-mono text-[11px] text-ink">
                     分支：{requirement.branchName}
                   </div>
                 )}
                 {requirement.prUrl && (
-                  <div className="mt-1 truncate font-mono text-[11px] text-sky-600">
-                    PR：{requirement.prUrl}
+                  <div className="mt-1 truncate font-mono text-[11px] text-info">
+                    PR/MR：
+                    <a
+                      href={requirement.prUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="underline decoration-info/40 hover:decoration-info"
+                    >
+                      {requirement.prUrl}
+                    </a>
                   </div>
                 )}
 
-                {/* One-Click GitHub / GitLab PR + Review Comments Sync */}
-                <div className="mt-3 flex items-center gap-1.5">
+                {/* One-Click GitHub PR / GitLab MR (zero-glab fallback) + Local Merge + Review Sync */}
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   <button
                     onClick={async () => {
                       const res = await onCreatePr();
                       showToast(res.message);
                     }}
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#1D1D1F] py-1.5 text-[11px] font-medium text-white transition hover:bg-zinc-800 active:scale-95"
+                    title="GitHub 自动走 gh；GitLab 无需 glab，自动通过 git push -o merge_request.create 创建 MR"
+                    className="btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
                   >
                     <GitPullRequest className="h-3 w-3" />
-                    <span>一键提 PR</span>
+                    <span>一键提 PR / MR</span>
                   </button>
+                  {onMergeToMain && requirement.branchName && (
+                    <button
+                      onClick={async () => {
+                        const res = await onMergeToMain();
+                        showToast(res.message);
+                      }}
+                      title="直接把当前需求分支合并回本地主分支"
+                      className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
+                    >
+                      <GitMerge className="h-3 w-3" />
+                      <span>合并主分支</span>
+                    </button>
+                  )}
                   <button
                     onClick={async () => {
                       const res = await onSyncPrComments();
                       showToast(res.message);
                     }}
-                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#F5F5F7] py-1.5 text-[11px] font-medium text-zinc-700 transition hover:bg-zinc-200/80 active:scale-95"
+                    className="btn-soft inline-flex w-full items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
                   >
                     <MessageSquarePlus className="h-3 w-3" />
                     <span>拉取 PR 评论</span>
@@ -569,8 +568,8 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
               {/* Auto Git Checkpoints (Time-Travel Snapshots) */}
               {checkpoints.length > 0 && (
-                <div className="rounded-[18px] bg-white p-3.5 text-[12px] shadow-[0_1px_3px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]">
-                  <div className="mb-2 flex items-center gap-1.5 font-medium text-[#1D1D1F]">
+                <div className="rounded-[18px] bg-white p-3.5 text-[12px] shadow-card ring-1 ring-black/[0.05]">
+                  <div className="mb-2 flex items-center gap-1.5 font-medium text-ink">
                     <History className="h-3.5 w-3.5 text-zinc-400" />
                     <span>自动快照 (Git Checkpoints)</span>
                   </div>
@@ -578,10 +577,10 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                     {checkpoints.slice(0, 5).map((cp) => (
                       <div
                         key={cp.id}
-                        className="flex items-center justify-between gap-2 rounded-xl bg-[#F5F5F7] px-2.5 py-1.5 text-[11px]"
+                        className="flex items-center justify-between gap-2 rounded-xl bg-inset px-2.5 py-1.5 text-[11px] transition-shadow duration-150 hover:shadow-[0_1px_4px_rgba(0,0,0,0.06)]"
                       >
                         <div className="min-w-0">
-                          <span className="mr-1.5 font-mono font-semibold text-[#1D1D1F]">
+                          <span className="mr-1.5 font-mono font-semibold text-ink">
                             {cp.commitSha}
                           </span>
                           <span className="truncate text-zinc-600">{cp.label}</span>
@@ -592,7 +591,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                             showToast(res.message);
                             await refreshDiff();
                           }}
-                          className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-rose-600 ring-1 ring-black/[0.05] hover:bg-rose-50"
+                          className="shrink-0 rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-danger ring-1 ring-black/[0.05] transition-all duration-150 hover:bg-danger-soft active:scale-95"
                         >
                           回退
                         </button>
@@ -612,14 +611,14 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       await refreshDiff();
                     }}
                     title="回滚当前工作区未提交改动"
-                    className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] text-rose-600 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04] transition hover:bg-rose-50 active:scale-95"
+                    className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] text-danger shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04] transition-all duration-150 hover:bg-danger-soft active:scale-95"
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>回滚改动</span>
                   </button>
                   <button
                     onClick={refreshDiff}
-                    className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] text-zinc-600 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04] transition hover:text-zinc-900 active:scale-95"
+                    className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] text-zinc-600 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04] transition-all duration-150 hover:text-zinc-900 hover:shadow-[0_2px_6px_rgba(0,0,0,0.1)] active:scale-95"
                   >
                     <RefreshCw className={`h-3 w-3 ${loadingDiff ? 'animate-spin' : ''}`} />
                     <span>刷新</span>
@@ -627,14 +626,14 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 </div>
               </div>
 
-              <pre className="max-h-[520px] overflow-auto rounded-[18px] bg-white p-3.5 font-mono text-[11px] leading-relaxed text-zinc-700 ring-1 ring-black/[0.05]">
+              <pre className="max-h-[520px] overflow-auto rounded-[18px] bg-white p-3.5 font-mono text-[11px] leading-relaxed text-zinc-700 shadow-card ring-1 ring-black/[0.05]">
                 {diffText || '暂无未提交变更'}
               </pre>
             </div>
           )}
 
           {tab === 'tasks' && (
-            <div className="space-y-4">
+            <div key="tasks" className="animate-panel-in space-y-4">
               <div className="space-y-2">
                 <div className="px-1 text-[11px] font-semibold text-zinc-500">
                   拆分任务包 ({subtasks.filter((s) => s.status === 'done').length}/{subtasks.length})
@@ -644,26 +643,21 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                     架构师在技术方案阶段会自动拆分 BE / FE / QA 子任务
                   </div>
                 ) : (
-                  subtasks.map((s) => {
+                  subtasks.map((s, idx) => {
                     const owner = s.ownerActorId ? actorsById.get(s.ownerActorId) : null;
                     return (
                       <div
                         key={s.id}
-                        className="rounded-[15px] bg-white p-3 text-[12px] shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.05]"
+                        className="animate-rise-in rounded-[15px] bg-white p-3 text-[12px] shadow-card ring-1 ring-black/[0.05] transition-shadow duration-200 hover:shadow-card-hover"
+                        style={{ animationDelay: `${Math.min(idx, 6) * 50}ms` }}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-[11px] font-semibold text-[#1D1D1F]">
+                          <span className="font-mono text-[11px] font-semibold text-ink">
                             {s.id}
                           </span>
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                              s.status === 'done'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : s.status === 'rework'
-                                  ? 'bg-rose-50 text-rose-600'
-                                  : s.status === 'waiting_human'
-                                    ? 'bg-amber-50 text-amber-700'
-                                    : 'bg-[#F5F5F7] text-zinc-600'
+                              SUBTASK_STATUS_CLS[s.status] ?? 'bg-inset text-zinc-600'
                             }`}
                           >
                             {SUBTASK_STATUS_LABELS[s.status]}
@@ -697,20 +691,20 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 <div className="px-1 text-[11px] font-semibold text-zinc-500">
                   流转轨迹（扁平日志）
                 </div>
-                <div className="rounded-[16px] bg-white p-3 ring-1 ring-black/[0.05]">
+                <div className="rounded-[16px] bg-white p-3 shadow-card ring-1 ring-black/[0.05]">
                   {logs.length === 0 ? (
                     <p className="text-center text-[11px] text-zinc-400">暂无日志</p>
                   ) : (
                     <ul className="space-y-2 text-[11px]">
                       {logs.slice(0, 15).map((l) => (
                         <li key={l.id} className="flex items-start gap-2 text-zinc-600">
-                          <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                          <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-400">
                             {new Date(l.createdAt).toLocaleTimeString([], {
                               hour: '2-digit',
                               minute: '2-digit',
                             })}
                           </span>
-                          <span className="shrink-0 font-mono font-medium text-[#1D1D1F]">
+                          <span className="shrink-0 font-mono font-medium text-ink">
                             {l.tag}
                           </span>
                           <span className="min-w-0 flex-1">{l.text}</span>
@@ -722,7 +716,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
               </div>
 
               {runs.length > 0 && (
-                <div className="px-1 text-[11px] text-zinc-400">
+                <div className="px-1 text-[11px] tabular-nums text-zinc-400">
                   累计执行 {runs.length} 次 ·{' '}
                   {runs.reduce((sum, r) => sum + r.inputTokens + r.outputTokens, 0)} tokens
                 </div>
@@ -738,7 +732,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
               const res = await onExportReport();
               if (res.saved) showToast('已下载完整交付报告 (.md)');
             }}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#F5F5F7] py-2 text-[12px] font-medium text-[#1D1D1F] ring-1 ring-black/[0.05] transition hover:bg-zinc-200/75 active:scale-[0.98]"
+            className="btn-soft flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-[12px] font-medium"
           >
             <Download className="h-3.5 w-3.5 text-zinc-500" />
             <span>下载完整交付报告 (.md)</span>
@@ -748,16 +742,16 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
       {/* Fullscreen Muse Document Canvas Modal */}
       {fullscreen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-[#F7F7F8]/98 backdrop-blur-xl">
+        <div className="fixed inset-0 z-50 flex animate-fade-in flex-col bg-[#F7F7F8]/98 backdrop-blur-xl">
           <div className="flex h-13 items-center justify-between border-b border-black/[0.06] bg-white/80 px-6">
             <div className="flex items-center gap-2.5">
               <SFDocIcon className="h-4 w-4 text-zinc-500" />
               <span className="font-mono text-[12px] text-zinc-400">{requirement.id}</span>
-              <span className="text-[14px] font-semibold text-[#1D1D1F]">{requirement.title}</span>
+              <span className="text-[14px] font-semibold text-ink">{requirement.title}</span>
             </div>
             <button
               onClick={() => setFullscreen(false)}
-              className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-200/80"
+              className="btn-soft inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-medium"
             >
               <X className="h-3.5 w-3.5" />
               <span>关闭全屏</span>

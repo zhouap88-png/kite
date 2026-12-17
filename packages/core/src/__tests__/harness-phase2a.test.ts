@@ -159,14 +159,15 @@ describe('Harness Phase 2A — Budgets, Mid-Run Steer, JSONL Traces/Resume, Cost
           _ctx: CompiledRunContext,
           callbacks: RuntimeToolCallbacks
         ): AsyncGenerator<InternalRuntimeChunk> {
-          const decision = await callbacks.requestToolApproval!({
+          const approved = await callbacks.requestToolApproval!({
             toolName: 'run_command',
-            commandOrTarget: 'pnpm add zod-validation-error',
-            reason: '安装新增依赖包需人工确认',
+            title: '安装新增依赖包需人工确认',
+            detail: 'pnpm add zod-validation-error',
+            riskLevel: 'caution',
           });
           yield {
             type: 'text_delta',
-            text: decision.approved ? '已获批并执行依赖安装' : `已拒绝：${decision.feedback}`,
+            text: approved ? '已获批并执行依赖安装' : '已拒绝依赖安装',
           };
         },
       };
@@ -186,10 +187,10 @@ describe('Harness Phase 2A — Budgets, Mid-Run Steer, JSONL Traces/Resume, Cost
       const card = db.listMessages(req.id).find((m) => m.msgType === 'tool_approval_card')!;
       expect(card).toBeDefined();
 
-      await orch.resolveToolApproval({
+      orch.resolveToolApproval({
         requirementId: req.id,
         messageId: card.id,
-        approved: true,
+        decision: 'approved',
       });
 
       await runPromise;

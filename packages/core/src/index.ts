@@ -12,6 +12,8 @@ export * from './runtime/harness-gate.js';
 export * from './runtime/model-pricing.js';
 export * from './runtime/run-trace.js';
 export * from './runtime/skills-memory.js';
+export * from './runtime/mcp-client.js';
+export * from './runtime/agent-profiles.js';
 export * from './runtime/external-cli-runtime.js';
 export * from './runtime/native-runtime.js';
 export * from './channels/channel-adapter.js';

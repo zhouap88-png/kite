@@ -6,7 +6,7 @@ export type RequirementPriority = 'p0' | 'p1' | 'p2';
 
 export type WorkflowTier = 'lite' | 'full';
 
-export type WorkItemKind = 'feature' | 'bug' | 'chore';
+export type WorkItemKind = 'feature' | 'bug' | 'chore' | 'chat';
 
 export type DefectSource = 'prod' | 'qa' | 'uat' | 'user';
 
@@ -108,7 +108,7 @@ export type ActorKind = 'human_local' | 'human_feishu' | 'agent';
 
 export type RoleKey = 'clarifier' | 'arch' | 'dev' | 'reviewer';
 
-export type RuntimeType = 'native' | 'claude_code' | 'codex';
+export type RuntimeType = 'native' | 'claude_code' | 'codex' | 'qoder';
 
 export type MessageType =
   | 'text'
@@ -260,13 +260,13 @@ export interface GateCardPayload {
 }
 
 export interface ToolApprovalCardPayload {
+  approvalId: string;
   toolName: string;
-  commandOrTarget: string;
-  reason: string;
+  title: string;
+  detail: string;
+  riskLevel: 'normal' | 'caution';
   decision: 'pending' | 'approved' | 'rejected';
-  decidedBy?: string;
   decidedAt?: number;
-  feedback?: string;
 }
 
 export interface ToolTracePayload {
@@ -310,11 +310,28 @@ export interface AgentRun {
   finishedAt: number | null;
 }
 
+export type PermissionMode = 'ask_every_time' | 'auto_approve' | 'full_access';
+
+export interface ModelProfile {
+  id: string;
+  name: string;
+  provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
+  modelId: string;
+  apiKey: string;
+  baseUrl: string;
+}
+
 export interface AppSettings {
   provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
   apiKey: string;
   baseUrl: string;
   defaultModel: string;
+  modelProfiles?: ModelProfile[];
+  activeModelProfileId?: string;
+  permissionMode?: PermissionMode;
+  sendKey?: 'enter' | 'cmd_enter';
+  notifyOnTurnComplete?: boolean;
+  notifyOnHumanWait?: boolean;
   feishuAppId: string;
   feishuAppSecret: string;
   feishuEnabled: boolean;
@@ -325,6 +342,8 @@ export interface AppSettings {
 export interface ContextBudgetEstimate {
   specChars: number;
   historyChars: number;
+  /** Always-injected sections outside the dialogue budget: skills, memory ledger, MCP list, AC lines, handoff card. */
+  pinnedChars: number;
   totalChars: number;
   maxBudgetChars: number;
   usageRatio: number;
@@ -414,11 +433,6 @@ export interface RuntimeToolCallbacks {
   } | void>;
   submitPlan?: (input: { title: string; planMd: string }) => Promise<Message>;
   drainSteerMessages?: () => string[];
-  requestToolApproval?: (input: {
-    toolName: string;
-    commandOrTarget: string;
-    reason: string;
-  }) => Promise<{ approved: boolean; feedback?: string }>;
   checkAcItem: (input: {
     acId: string;
     status: AcStatus;
@@ -447,6 +461,13 @@ export interface RuntimeToolCallbacks {
     title: string;
     content: string;
   }) => Promise<VerificationEvidence>;
+  requestToolApproval?: (input: {
+    toolName: string;
+    title: string;
+    detail: string;
+    riskLevel?: 'normal' | 'caution';
+  }) => Promise<boolean>;
+  reportNotice?: (text: string) => Promise<void> | void;
 }
 
 export type InternalRuntimeChunk =

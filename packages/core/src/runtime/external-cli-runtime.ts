@@ -1,4 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { buildSystemPrompt } from './context-compiler.js';
 import type {
@@ -28,6 +31,33 @@ async function whichBinary(bin: string): Promise<string | null> {
   }
 }
 
+async function resolveQoderBinary(): Promise<string | null> {
+  for (const name of ['qodercli', 'qoderclicn']) {
+    const found = await whichBinary(name);
+    if (found) return found;
+  }
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, '.qoderwake-cn', 'bin', 'qodercli-cn-wake'),
+    path.join(home, '.qoderwake-cn', 'qodercli', 'qodercli-cn-wake'),
+    path.join(home, '.qoderwake', 'bin', 'qodercli-wake'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // continue checking next path
+    }
+  }
+  return null;
+}
+
+function resolveQoderConfigDir(): string | null {
+  const cnDir = path.join(os.homedir(), '.qoder-cn');
+  return fs.existsSync(cnDir) ? cnDir : null;
+}
+
 const WRITE_TOOLS = ['write_file', 'edit_file'];
 const SAFE_CLI_BASH_PATTERNS = [
   'Bash(pnpm test:*)',
@@ -43,9 +73,9 @@ const SAFE_CLI_BASH_PATTERNS = [
 
 // Headless CLIs deny anything that would need a prompt, so the role's intent must be passed explicitly.
 export function buildExternalCliArgs(
-  type: 'claude_code' | 'codex',
+  type: 'claude_code' | 'codex' | 'qoder',
   prompt: string,
-  options: { canWrite: boolean; isGitRepo: boolean; canRunShell?: boolean }
+  options: { canWrite: boolean; isGitRepo: boolean; canRunShell?: boolean; workingDir?: string }
 ): string[] {
   if (type === 'claude_code') {
     const base = ['-p', prompt, '--permission-mode', options.canWrite ? 'acceptEdits' : 'plan'];
@@ -53,6 +83,17 @@ export function buildExternalCliArgs(
       base.push('--allowedTools', ...SAFE_CLI_BASH_PATTERNS);
     }
     return base;
+  }
+  if (type === 'qoder') {
+    const configDir = resolveQoderConfigDir();
+    return [
+      '-p',
+      prompt,
+      ...(options.workingDir ? ['-w', options.workingDir] : []),
+      ...(configDir ? ['--config-dir', configDir] : []),
+      '--permission-mode',
+      options.canWrite || options.canRunShell ? 'accept_edits' : 'default',
+    ];
   }
   return [
     'exec',
@@ -73,9 +114,10 @@ async function isGitRepo(dir: string): Promise<boolean> {
 }
 
 export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> {
-  const [claudePath, codexPath] = await Promise.all([
+  const [claudePath, codexPath, qoderPath] = await Promise.all([
     whichBinary('claude'),
     whichBinary('codex'),
+    resolveQoderBinary(),
   ]);
 
   return [
@@ -96,28 +138,41 @@ export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> 
       available: Boolean(codexPath),
       binaryPath: codexPath ?? undefined,
     },
+    {
+      type: 'qoder',
+      label: 'Qoder CN CLI',
+      available: Boolean(qoderPath),
+      binaryPath: qoderPath ?? undefined,
+    },
   ];
 }
 
 /**
- * Pluggable External CLI Runtime Adapter for Claude Code and Codex CLI.
+ * Pluggable External CLI Runtime Adapter for Claude Code, Codex CLI, and Qoder CN CLI.
  * Runs in the requirement's isolated Git Worktree, streams stdout live,
  * and respects AbortSignal interruption.
  */
 export class ExternalCliRuntime implements AgentRuntime {
-  readonly type: 'claude_code' | 'codex';
+  readonly type: 'claude_code' | 'codex' | 'qoder';
 
-  constructor(type: 'claude_code' | 'codex') {
+  constructor(type: 'claude_code' | 'codex' | 'qoder') {
     this.type = type;
   }
 
   async *run(
     ctx: CompiledRunContext,
-    _callbacks: RuntimeToolCallbacks,
+    callbacks: RuntimeToolCallbacks,
     signal: AbortSignal
   ): AsyncGenerator<InternalRuntimeChunk> {
-    const bin = this.type === 'claude_code' ? 'claude' : 'codex';
-    const resolved = await whichBinary(bin);
+    if (signal.aborted) return;
+    const bin =
+      this.type === 'claude_code'
+        ? 'claude'
+        : this.type === 'qoder'
+          ? 'qodercli'
+          : 'codex';
+    const resolved =
+      this.type === 'qoder' ? await resolveQoderBinary() : await whichBinary(bin);
     if (!resolved) {
       throw new Error(
         `本机未检测到 ${bin} CLI。请先安装 ${bin}，或在「自定义角色」中将该角色的运行引擎切回「Kite 内置原生 Runtime」。`
@@ -137,20 +192,62 @@ export class ExternalCliRuntime implements AgentRuntime {
       canWrite: ctx.actor.allowedTools.some((t) => WRITE_TOOLS.includes(t)),
       canRunShell: ctx.actor.allowedTools.includes('run_command'),
       isGitRepo: await isGitRepo(workingDir),
+      workingDir,
     });
+
+    if (signal.aborted) return;
+
+    const permissionMode = ctx.settings?.permissionMode ?? 'auto_approve';
+    if (permissionMode === 'ask_every_time' && callbacks.requestToolApproval) {
+      const cliFlags = args.slice(0, -1).join(' ');
+      const approved = await callbacks.requestToolApproval({
+        toolName: `${bin}_cli`,
+        title: `启动外部 CLI 引擎 (${bin})`,
+        detail: `工作目录: ${workingDir}\n执行命令: ${bin} ${cliFlags}`,
+        riskLevel: 'caution',
+      });
+      if (!approved) {
+        yield { type: 'text_delta', text: `已按你的选择取消启动外部 ${bin} CLI。` };
+        return;
+      }
+      if (signal.aborted) return;
+    }
 
     const child = spawn(resolved, args, {
       cwd: workingDir,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
+      // Own process group, so pausing can reach the tool subprocesses the CLI spawned.
+      detached: true,
+      // Node terminates the child itself even when the signal was already aborted before spawn.
+      signal,
     });
 
+    // `child.kill()` only reaches the direct child: the grandchildren a headless CLI starts
+    // (shell tools, sub-agents) would keep running, and keep editing the worktree, after the
+    // human pressed pause. Signalling the process group stops the whole tree.
+    const killGroup = (sig: NodeJS.Signals) => {
+      if (!child.pid) return;
+      try {
+        process.kill(-child.pid, sig);
+      } catch {
+        // process group already gone
+      }
+    };
+
+    let escalation: NodeJS.Timeout | undefined;
     const onAbort = () => {
-      child.kill('SIGTERM');
+      killGroup('SIGTERM');
+      // SIGTERM is advisory; a CLI that ignores it must not outlive a pause.
+      escalation = setTimeout(() => killGroup('SIGKILL'), 3000);
+      escalation.unref?.();
     };
     signal.addEventListener('abort', onAbort, { once: true });
+    // A listener added after the abort never fires, so an already-aborted signal is handled here.
+    if (signal.aborted) child.once('spawn', onAbort);
 
     const queue: string[] = [];
+    const stderrChunks: string[] = [];
     let ended = false;
     let exitError: Error | null = null;
     let notify: (() => void) | null = null;
@@ -164,17 +261,19 @@ export class ExternalCliRuntime implements AgentRuntime {
     child.stdout.on('data', (buf: Buffer) => pushChunk(buf.toString('utf-8')));
     child.stderr.on('data', (buf: Buffer) => {
       const s = buf.toString('utf-8').trim();
-      if (s) pushChunk(`\n[stderr] ${s}\n`);
+      if (s) stderrChunks.push(s);
     });
     child.on('error', (err) => {
-      exitError = err;
+      // Aborting through the spawn `signal` option surfaces as AbortError: that is a pause, not a failure.
+      if ((err as NodeJS.ErrnoException).name !== 'AbortError') exitError = err;
       ended = true;
       notify?.();
       notify = null;
     });
     child.on('close', (code) => {
       if (code !== 0 && !signal.aborted) {
-        exitError = new Error(`${bin} CLI 退出码 ${code}`);
+        const tail = stderrChunks.join('\n').slice(-400);
+        exitError = new Error(tail ? `${bin} CLI 退出码 ${code}: ${tail}` : `${bin} CLI 退出码 ${code}`);
       }
       ended = true;
       notify?.();
@@ -182,13 +281,17 @@ export class ExternalCliRuntime implements AgentRuntime {
     });
 
     try {
-      while (!ended || queue.length > 0) {
+      // After an abort we stop forwarding output but still wait for the process tree to die,
+      // so "paused" never resolves while a tool subprocess is still writing to the worktree.
+      while (!ended || (queue.length > 0 && !signal.aborted)) {
         if (queue.length === 0) {
+          if (ended) break;
           await new Promise<void>((resolve) => {
             notify = resolve;
           });
+          continue;
         }
-        while (queue.length > 0) {
+        while (queue.length > 0 && !signal.aborted) {
           const text = queue.shift()!;
           yield { type: 'text_delta', text };
         }
@@ -198,6 +301,7 @@ export class ExternalCliRuntime implements AgentRuntime {
       }
     } finally {
       signal.removeEventListener('abort', onAbort);
+      if (escalation) clearTimeout(escalation);
     }
   }
 }

@@ -10,6 +10,9 @@ import type {
 } from '../types.js';
 import { estimateContextBudget, STAGE_LABELS } from '../state-machine/relay-rules.js';
 import {
+  loadCustomAgents,
+} from './agent-profiles.js';
+import {
   loadProjectMemory,
   loadWorkspaceMcpServers,
   loadWorkspaceSkills,
@@ -93,9 +96,53 @@ export function compileRunContext(params: {
     compacted.unshift(item);
   }
 
-  const budget = estimateContextBudget(latestSpec, allMessages, maxDialogueChars, droppedMessages);
+  // Capture trailing tool_trace actions after the last text message so resuming after a pause
+  // remembers what files/commands were already inspected instead of starting from scratch.
+  const trailingTraces: string[] = [];
+  for (let i = allMessages.length - 1; i >= 0; i--) {
+    const m = allMessages[i];
+    if (m.msgType === 'tool_trace') {
+      const p = (m.payload ?? null) as {
+        toolName?: string;
+        args?: Record<string, unknown>;
+        result?: unknown;
+      } | null;
+      const toolName = p?.toolName ?? m.content;
+      const argHint =
+        p?.args && typeof p.args === 'object'
+          ? String(
+              p.args.filePath ??
+                p.args.dirPath ??
+                p.args.path ??
+                p.args.command ??
+                p.args.query ??
+                ''
+            ).slice(0, 80)
+          : '';
+      const hasErr =
+        p?.result &&
+        typeof p.result === 'object' &&
+        ((p.result as Record<string, unknown>).ok === false ||
+          typeof (p.result as Record<string, unknown>).error === 'string');
+      trailingTraces.unshift(
+        `- ${toolName}${argHint ? `(${argHint})` : ''}${hasErr ? ' [失败/被拒]' : ' [已完成]'}`
+      );
+      if (trailingTraces.length >= 12) break;
+    } else if (m.msgType === 'text' && actorsById.get(m.actorId)?.kind === 'agent') {
+      break;
+    }
+  }
+  if (trailingTraces.length > 0) {
+    compacted.push({
+      actorName: 'System',
+      actorKind: 'agent',
+      msgType: 'text',
+      content: `（上一轮中断/暂停前已执行过的工具操作记录，请直接在此基础上继续推进，无需重复读取已完成步骤：\n${trailingTraces.join('\n')}）`,
+      payload: null,
+    });
+  }
 
-  return {
+  const compiled: CompiledRunContext = {
     requirement,
     workspace,
     actor,
@@ -104,8 +151,98 @@ export function compileRunContext(params: {
     recentMessages: compacted,
     worktreeStatusSummary,
     settings,
-    budget,
   };
+  compiled.budget = estimateContextBudget(
+    latestSpec,
+    allMessages,
+    maxDialogueChars,
+    droppedMessages,
+    measurePinnedContextChars(compiled),
+    maxRecentMessages
+  );
+  return compiled;
+}
+
+/**
+ * Sections `buildSystemPrompt` injects on every run regardless of the dialogue budget.
+ * Shared by the prompt builder and the budget estimate so the two can never drift apart.
+ */
+function collectPinnedSections(ctx: CompiledRunContext): string[] {
+  const sections: string[] = [];
+
+  // Inject Workspace Skills index (`.kite/skills`, `.claude/skills`, `.agents/skills`)
+  const skills = loadWorkspaceSkills(ctx.workspace.repoPath);
+  if (skills.length > 0) {
+    const skillLines = skills.map((s) => {
+      const resources = s.resources.length > 0 ? ` · 资源: ${s.resources.slice(0, 8).join(', ')}` : '';
+      return `- \`${s.name}\`（${s.sourceDir}${resources}）：${s.description || '（无描述）'}`;
+    });
+    sections.push(
+      [
+        '## 可用技能目录 (Workspace Skills)',
+        '按需调用只读工具 `read_skill(name, resource?)` 读取完整说明或技能目录下的资源文件；不要凭空假设技能内容。',
+        ...skillLines,
+      ].join('\n')
+    );
+  }
+
+  // Inject Custom Agent roster (`.kite/agents/*.md`, `.claude/agents/*.md`)
+  const customAgents = loadCustomAgents(ctx.workspace.repoPath);
+  if (customAgents.length > 0) {
+    const agentLines = customAgents.map((a) => {
+      const toolsNote = a.tools && a.tools.length > 0 ? `（tools: ${a.tools.join(', ')}）` : '';
+      return `- \`${a.name}\`：${a.description || '（无描述）'}${toolsNote}`;
+    });
+    sections.push(
+      [
+        '## 可派生专家子智能体 (Custom Agents)',
+        '可通过 `spawn_subagent(roleName, task, readOnly)` 派生以下专家，roleName 使用其名称：',
+        ...agentLines,
+      ].join('\n')
+    );
+  }
+
+  const memory = loadProjectMemory(ctx.workspace.repoPath);
+  if (memory) {
+    sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
+  }
+
+  const mcpServers = loadWorkspaceMcpServers(ctx.workspace.repoPath);
+  if (mcpServers.length > 0) {
+    const lines = mcpServers.map((s) => {
+      const endpoint =
+        s.transport === 'http'
+          ? `http: ${s.url}`
+          : `stdio: ${s.command}${s.args && s.args.length > 0 ? ` ${s.args.join(' ')}` : ''}`;
+      const envNote = s.envKeys.length > 0 ? ` (env keys: ${s.envKeys.join(', ')})` : '';
+      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
+    });
+    sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
+  }
+
+  return sections;
+}
+
+/**
+ * Characters of always-injected context: the pinned sections plus the AC checklist lines and
+ * the previous handoff card, none of which are covered by the sliding dialogue budget.
+ */
+export function measurePinnedContextChars(ctx: CompiledRunContext): number {
+  let chars = collectPinnedSections(ctx).reduce((sum, section) => sum + section.length, 0);
+
+  if (ctx.latestSpec) {
+    chars += ctx.latestSpec.acChecklist.reduce(
+      (sum, ac) => sum + ac.id.length + ac.text.length + (ac.evidence?.length ?? 0) + 12,
+      0
+    );
+  }
+  if (ctx.lastHandoff) {
+    chars +=
+      ctx.lastHandoff.summary.length +
+      ctx.lastHandoff.artifacts.join(', ').length +
+      ctx.lastHandoff.openRisks.join('; ').length;
+  }
+  return chars;
 }
 
 export function buildSystemPrompt(ctx: CompiledRunContext): string {
@@ -113,6 +250,30 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
 
   sections.push(ctx.actor.systemPrompt ?? `You are ${ctx.actor.name}.`);
+
+  if (ctx.requirement.kind === 'chat') {
+    sections.push(
+      [
+        '## 自由对话模式（快捷助手）',
+        '- 当前是**自由对话**，不是正式研发需求。',
+        '- **不要**调用 `update_spec`、`ask_clarification`、`create_subtask` 或 `handoff_baton`，也不要强行套用需求澄清/验收流程。',
+        '- 直接、高效地帮用户完成手头的事情（如安装全局或仓库级 Skill/MCP、排查问题、回答代码疑问、执行终端操作），并用清晰的中文直接回复结果。',
+        `- 当前工作区目录: ${workingDir}`,
+      ].join('\n')
+    );
+    sections.push(...collectPinnedSections(ctx));
+    return sections.join('\n\n---\n\n');
+  }
+
+  sections.push(
+    [
+      '## 群聊响应与工具使用准则',
+      '- 先判断人类最新一条消息的真实意图：',
+      '  - 如果只是打招呼（如“你好”）、简单确认、闲聊或询问当前状态/进展，直接结合下方 Living Spec 与群聊上下文用简洁自然的中文回复，**不要调用任何文件扫描或搜索工具**。',
+      '  - 只有在需要核实代码细节、产出/更新方案与代码、推进阶段任务或用户明确要求查代码时，才按需调用工具。',
+      '- 每次回复都要对人类给出清晰、直接的文字答复，不要只调工具不说话。',
+    ].join('\n')
+  );
 
   sections.push(
     [
@@ -167,36 +328,9 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
     );
   }
 
-  // Inject Workspace Skills (`.kite/skills/*.md`)
-  const skills = loadWorkspaceSkills(ctx.workspace.repoPath);
-  if (skills.length > 0) {
-    sections.push(
-      [
-        '## 团队规范与技能库 (Workspace Skills)',
-        ...skills.map((s) => `### Skill: ${s.name}\n${s.content}`),
-      ].join('\n\n')
-    );
-  }
-
-  // Inject Project Memory / Experience Ledger (`.kite/memory.md`)
-  const memory = loadProjectMemory(ctx.workspace.repoPath);
-  if (memory) {
-    sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
-  }
-
-  // Inject auto-detected Workspace MCP Servers (`.kite/mcp.json` / `.mcp.json`)
-  const mcpServers = loadWorkspaceMcpServers(ctx.workspace.repoPath);
-  if (mcpServers.length > 0) {
-    const lines = mcpServers.map((s) => {
-      const endpoint =
-        s.transport === 'http'
-          ? `http: ${s.url}`
-          : `stdio: ${s.command}${s.args && s.args.length > 0 ? ` ${s.args.join(' ')}` : ''}`;
-      const envNote = s.envKeys.length > 0 ? ` (env keys: ${s.envKeys.join(', ')})` : '';
-      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
-    });
-    sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
-  }
+  // Inject Workspace Skills index, Custom Agents, Project Memory and auto-detected Workspace MCP servers.
+  // Sourced from the same helper the budget estimate uses, so the two cannot drift apart.
+  sections.push(...collectPinnedSections(ctx));
 
   if (ctx.resumeContext) {
     sections.push(ctx.resumeContext);

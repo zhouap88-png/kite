@@ -6,7 +6,7 @@ import { isProtectedWritePath, resolveSafePath, WorktreeManager } from '../workt
 import { evaluateCommandPolicy } from './tool-policy.js';
 import { execInSeatbeltSandbox } from './seatbelt-sandbox.js';
 import { runLifecycleHooks } from './hooks-runner.js';
-import { appendProjectMemory } from './skills-memory.js';
+import { appendProjectMemory, findWorkspaceSkill, readSkillFile } from './skills-memory.js';
 import type { CompiledRunContext, RuntimeToolCallbacks } from '../types.js';
 
 const protectedPathBlocked = (filePath: string) => ({
@@ -15,6 +15,16 @@ const protectedPathBlocked = (filePath: string) => ({
   error: `已拦截写入受保护路径：${filePath}（.git 目录只读，Git 操作请交给人类或 run_command）。`,
 });
 
+// `read_file` is the only tool whose result size was not bounded: an explicit `startLine`/`endLine`
+// range let a single call return tens of megabytes, which then landed in the model context, in one
+// `tool_trace` row and in one SSE event. Three bounds, all reported back so the model can page.
+// 2000 lines / 2000 chars per line mirror Claude Code's Read tool; the total budget is sized so a
+// legitimate "read this whole 2000-line source file" still succeeds (2000 x ~40 chars), while the
+// pathological case (probe: 29 MB from one call) is cut by ~300x.
+export const MAX_READ_FILE_LINES = 2000;
+export const MAX_READ_FILE_LINE_CHARS = 2000;
+export const MAX_READ_FILE_CHARS = 100_000;
+
 export function createRuntimeTools(
   ctx: CompiledRunContext,
   callbacks: RuntimeToolCallbacks,
@@ -22,6 +32,42 @@ export function createRuntimeTools(
 ): Record<string, CoreTool> {
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
   const allowed = new Set(ctx.actor.allowedTools);
+  const permissionMode = ctx.settings?.permissionMode ?? 'auto_approve';
+
+  const askModeBlocked = (actionDesc: string) => ({
+    ok: false,
+    blockedByPolicy: true,
+    requiresApproval: true,
+    error: `当前权限模式为「每次询问」，已暂停自动执行（${actionDesc}）。请先在群聊中向用户说明计划并征得确认，或提示用户切换为「自动审批 / 完全访问」。`,
+  });
+
+  const requireHumanApproval = async (
+    toolName: string,
+    title: string,
+    detail: string,
+    riskLevel: 'normal' | 'caution' = 'normal'
+  ) => {
+    if (!callbacks.requestToolApproval) {
+      return { ok: false, result: askModeBlocked(title) };
+    }
+    const approved = await callbacks.requestToolApproval({
+      toolName,
+      title,
+      detail,
+      riskLevel,
+    });
+    if (!approved) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          blockedByPolicy: true,
+          error: `用户已拒绝执行该操作（${title}）。请调整方案或向用户确认下一步。`,
+        },
+      };
+    }
+    return { ok: true as const };
+  };
 
   const allTools: Record<string, CoreTool> = {
     update_spec: tool({
@@ -140,12 +186,19 @@ export function createRuntimeTools(
         dirPath: z.string().default('.').describe('相对工作区根目录的路径'),
       }),
       execute: async ({ dirPath }) => {
-        const target = resolveSafePath(workingDir, dirPath);
-        const entries = fs.readdirSync(target, { withFileTypes: true });
-        return entries
-          .filter((e) => !['node_modules', '.git', '.relay-worktrees'].includes(e.name))
-          .slice(0, 100)
-          .map((e) => ({ name: e.name, type: e.isDirectory() ? 'dir' : 'file' }));
+        try {
+          const target = resolveSafePath(workingDir, dirPath);
+          const entries = fs.readdirSync(target, { withFileTypes: true });
+          return entries
+            .filter((e) => !['node_modules', '.git', '.relay-worktrees'].includes(e.name))
+            .slice(0, 100)
+            .map((e) => ({ name: e.name, type: e.isDirectory() ? 'dir' : 'file' }));
+        } catch (err) {
+          return {
+            ok: false,
+            error: `无法列出目录 ${dirPath}: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
       },
     }),
 
@@ -157,16 +210,49 @@ export function createRuntimeTools(
         endLine: z.number().int().min(1).optional(),
       }),
       execute: async ({ filePath, startLine, endLine }) => {
-        const target = resolveSafePath(workingDir, filePath);
-        const raw = fs.readFileSync(target, 'utf-8');
-        const lines = raw.split('\n');
-        const start = (startLine ?? 1) - 1;
-        const end = endLine ?? Math.min(lines.length, start + 300);
-        return {
-          filePath,
-          totalLines: lines.length,
-          content: lines.slice(start, end).join('\n'),
-        };
+        try {
+          const target = resolveSafePath(workingDir, filePath);
+          const raw = fs.readFileSync(target, 'utf-8');
+          const lines = raw.split('\n');
+          const start = (startLine ?? 1) - 1;
+          // `endLine` keeps its historical exclusive-slice meaning; only the *reach* is bounded here.
+          const wantedEnd = Math.min(endLine ?? Math.min(lines.length, start + 300), lines.length);
+          const cappedEnd = Math.min(wantedEnd, start + MAX_READ_FILE_LINES);
+
+          const kept: string[] = [];
+          let chars = 0;
+          for (let i = start; i < cappedEnd; i++) {
+            const line =
+              lines[i].length > MAX_READ_FILE_LINE_CHARS
+                ? `${lines[i].slice(0, MAX_READ_FILE_LINE_CHARS)}…(单行超长已截断)`
+                : lines[i];
+            if (kept.length > 0 && chars + line.length > MAX_READ_FILE_CHARS) break;
+            kept.push(line);
+            chars += line.length;
+          }
+
+          const returnedEnd = start + kept.length;
+          const truncated = returnedEnd < wantedEnd;
+          return {
+            filePath,
+            totalLines: lines.length,
+            startLine: start + 1,
+            endLine: returnedEnd,
+            content: kept.join('\n'),
+            truncated,
+            nextStartLine: truncated ? returnedEnd + 1 : null,
+            ...(truncated
+              ? {
+                  note: `内容超出单次读取上限，本次仅返回第 ${start + 1}–${returnedEnd} 行；如需继续请用 startLine=${returnedEnd + 1} 分页读取。`,
+                }
+              : {}),
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `无法读取文件 ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
       },
     }),
 
@@ -177,39 +263,52 @@ export function createRuntimeTools(
         subdir: z.string().default('.'),
       }),
       execute: async ({ query, subdir }) => {
-        const target = resolveSafePath(workingDir, subdir);
-        const matches: Array<{ file: string; line: number; text: string }> = [];
-        const walk = (dir: string, depth: number) => {
-          if (depth > 5 || matches.length >= 40) return;
-          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-            if (['node_modules', '.git', 'dist', 'out', '.relay-worktrees'].includes(entry.name)) {
-              continue;
+        try {
+          const target = resolveSafePath(workingDir, subdir);
+          const matches: Array<{ file: string; line: number; text: string }> = [];
+          const walk = (dir: string, depth: number) => {
+            if (depth > 5 || matches.length >= 40) return;
+            let entries: fs.Dirent[];
+            try {
+              entries = fs.readdirSync(dir, { withFileTypes: true });
+            } catch {
+              return;
             }
-            const full = path.join(dir, entry.name);
-            if (entry.isDirectory()) {
-              walk(full, depth + 1);
-            } else if (entry.isFile()) {
-              try {
-                const stat = fs.statSync(full);
-                if (stat.size > 512 * 1024) continue;
-                const lines = fs.readFileSync(full, 'utf-8').split('\n');
-                lines.forEach((line, idx) => {
-                  if (matches.length < 40 && line.includes(query)) {
-                    matches.push({
-                      file: path.relative(workingDir, full),
-                      line: idx + 1,
-                      text: line.trim().slice(0, 160),
-                    });
-                  }
-                });
-              } catch {
-                // ignore unreadable binary files
+            for (const entry of entries) {
+              if (['node_modules', '.git', 'dist', 'out', '.relay-worktrees'].includes(entry.name)) {
+                continue;
+              }
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                walk(full, depth + 1);
+              } else if (entry.isFile()) {
+                try {
+                  const stat = fs.statSync(full);
+                  if (stat.size > 512 * 1024) continue;
+                  const lines = fs.readFileSync(full, 'utf-8').split('\n');
+                  lines.forEach((line, idx) => {
+                    if (matches.length < 40 && line.includes(query)) {
+                      matches.push({
+                        file: path.relative(workingDir, full),
+                        line: idx + 1,
+                        text: line.trim().slice(0, 160),
+                      });
+                    }
+                  });
+                } catch {
+                  // ignore unreadable binary files
+                }
               }
             }
-          }
-        };
-        walk(target, 0);
-        return { query, matchCount: matches.length, matches };
+          };
+          walk(target, 0);
+          return { query, matchCount: matches.length, matches };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `搜索目录 ${subdir} 失败: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
       },
     }),
 
@@ -227,32 +326,51 @@ export function createRuntimeTools(
             error: '当前处于只读规划模式 (Plan Mode)，请先探索代码并调用 submit_plan 提交执行方案，获批后自动解锁写权限。',
           };
         }
-        const target = resolveSafePath(workingDir, filePath);
-        if (isProtectedWritePath(workingDir, target)) return protectedPathBlocked(filePath);
-        const pre = await runLifecycleHooks({
-          repoRoot: ctx.workspace.repoPath,
-          cwd: workingDir,
-          event: 'preToolUse',
-          toolName: 'write_file',
-          targetFile: filePath,
-          requirementId: ctx.requirement.id,
-          actorRole: ctx.actor.roleKey ?? undefined,
-        });
-        if (!pre.allowed) {
-          return { ok: false, blockedByHook: true, error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}` };
+        try {
+          const target = resolveSafePath(workingDir, filePath);
+          if (isProtectedWritePath(workingDir, target)) return protectedPathBlocked(filePath);
+          if (permissionMode === 'ask_every_time') {
+            const check = await requireHumanApproval(
+              'write_file',
+              `写入文件 ${filePath}`,
+              `文件路径: ${filePath}\n大小: ${Buffer.byteLength(content, 'utf-8')} 字节`
+            );
+            if (!check.ok) return check.result;
+          }
+          const pre = await runLifecycleHooks({
+            repoRoot: ctx.workspace.repoPath,
+            cwd: workingDir,
+            event: 'preToolUse',
+            toolName: 'write_file',
+            targetFile: filePath,
+            requirementId: ctx.requirement.id,
+            actorRole: ctx.actor.roleKey ?? undefined,
+          });
+          if (!pre.allowed) {
+            return {
+              ok: false,
+              blockedByHook: true,
+              error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}`,
+            };
+          }
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, content, 'utf-8');
+          await runLifecycleHooks({
+            repoRoot: ctx.workspace.repoPath,
+            cwd: workingDir,
+            event: 'postToolUse',
+            toolName: 'write_file',
+            targetFile: filePath,
+            requirementId: ctx.requirement.id,
+            actorRole: ctx.actor.roleKey ?? undefined,
+          });
+          return { ok: true, filePath, bytes: Buffer.byteLength(content, 'utf-8') };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `写入文件 ${filePath} 失败: ${err instanceof Error ? err.message : String(err)}`,
+          };
         }
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, content, 'utf-8');
-        await runLifecycleHooks({
-          repoRoot: ctx.workspace.repoPath,
-          cwd: workingDir,
-          event: 'postToolUse',
-          toolName: 'write_file',
-          targetFile: filePath,
-          requirementId: ctx.requirement.id,
-          actorRole: ctx.actor.roleKey ?? undefined,
-        });
-        return { ok: true, filePath, bytes: Buffer.byteLength(content, 'utf-8') };
       },
     }),
 
@@ -271,36 +389,55 @@ export function createRuntimeTools(
             error: '当前处于只读规划模式 (Plan Mode)，请先探索代码并调用 submit_plan 提交执行方案，获批后自动解锁写权限。',
           };
         }
-        const full = resolveSafePath(workingDir, filePath);
-        if (isProtectedWritePath(workingDir, full)) return protectedPathBlocked(filePath);
-        const pre = await runLifecycleHooks({
-          repoRoot: ctx.workspace.repoPath,
-          cwd: workingDir,
-          event: 'preToolUse',
-          toolName: 'edit_file',
-          targetFile: filePath,
-          requirementId: ctx.requirement.id,
-          actorRole: ctx.actor.roleKey ?? undefined,
-        });
-        if (!pre.allowed) {
-          return { ok: false, blockedByHook: true, error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}` };
+        try {
+          const full = resolveSafePath(workingDir, filePath);
+          if (isProtectedWritePath(workingDir, full)) return protectedPathBlocked(filePath);
+          if (permissionMode === 'ask_every_time') {
+            const check = await requireHumanApproval(
+              'edit_file',
+              `修改文件 ${filePath}`,
+              `文件路径: ${filePath}\n替换片段: ${target.slice(0, 120)}`
+            );
+            if (!check.ok) return check.result;
+          }
+          const pre = await runLifecycleHooks({
+            repoRoot: ctx.workspace.repoPath,
+            cwd: workingDir,
+            event: 'preToolUse',
+            toolName: 'edit_file',
+            targetFile: filePath,
+            requirementId: ctx.requirement.id,
+            actorRole: ctx.actor.roleKey ?? undefined,
+          });
+          if (!pre.allowed) {
+            return {
+              ok: false,
+              blockedByHook: true,
+              error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}`,
+            };
+          }
+          const content = fs.readFileSync(full, 'utf-8');
+          if (!content.includes(target)) {
+            return { ok: false, error: 'Target snippet not found in file' };
+          }
+          const updated = content.replace(target, replacement);
+          fs.writeFileSync(full, updated, 'utf-8');
+          await runLifecycleHooks({
+            repoRoot: ctx.workspace.repoPath,
+            cwd: workingDir,
+            event: 'postToolUse',
+            toolName: 'edit_file',
+            targetFile: filePath,
+            requirementId: ctx.requirement.id,
+            actorRole: ctx.actor.roleKey ?? undefined,
+          });
+          return { ok: true, filePath };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `编辑文件 ${filePath} 失败: ${err instanceof Error ? err.message : String(err)}`,
+          };
         }
-        const content = fs.readFileSync(full, 'utf-8');
-        if (!content.includes(target)) {
-          return { ok: false, error: 'Target snippet not found in file' };
-        }
-        const updated = content.replace(target, replacement);
-        fs.writeFileSync(full, updated, 'utf-8');
-        await runLifecycleHooks({
-          repoRoot: ctx.workspace.repoPath,
-          cwd: workingDir,
-          event: 'postToolUse',
-          toolName: 'edit_file',
-          targetFile: filePath,
-          requirementId: ctx.requirement.id,
-          actorRole: ctx.actor.roleKey ?? undefined,
-        });
-        return { ok: true, filePath };
       },
     }),
 
@@ -319,6 +456,24 @@ export function createRuntimeTools(
             error: policy.reason,
           };
         }
+        if (permissionMode === 'ask_every_time') {
+          const check = await requireHumanApproval(
+            'run_command',
+            `执行终端命令`,
+            command,
+            policy.level === 'caution' ? 'caution' : 'normal'
+          );
+          if (!check.ok) return check.result;
+        }
+        if (permissionMode === 'auto_approve' && policy.level === 'caution') {
+          const check = await requireHumanApproval(
+            'run_command',
+            `执行潜在风险命令`,
+            command,
+            'caution'
+          );
+          if (!check.ok) return check.result;
+        }
         const pre = await runLifecycleHooks({
           repoRoot: ctx.workspace.repoPath,
           cwd: workingDir,
@@ -328,7 +483,11 @@ export function createRuntimeTools(
           actorRole: ctx.actor.roleKey ?? undefined,
         });
         if (!pre.allowed) {
-          return { ok: false, blockedByHook: true, error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}` };
+          return {
+            ok: false,
+            blockedByHook: true,
+            error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}`,
+          };
         }
         const res = await execInSeatbeltSandbox(command, {
           cwd: workingDir,
@@ -375,6 +534,35 @@ export function createRuntimeTools(
         }
         const msg = await callbacks.submitPlan({ title, planMd });
         return { ok: true, messageId: msg.id, status: 'waiting_plan_approval' };
+      },
+    }),
+
+    read_skill: tool({
+      description:
+        '读取工作区技能的完整说明（SKILL.md 正文）或技能目录下的资源文件（scripts / references 等）。技能名称见系统提示词的「可用技能目录」。',
+      parameters: z.object({
+        name: z.string().describe('技能名称，来自系统提示词中的技能目录'),
+        resource: z
+          .string()
+          .optional()
+          .describe('可选：技能目录下的相对资源路径，例如 scripts/check.sh'),
+      }),
+      execute: async ({ name, resource }) => {
+        const skill = findWorkspaceSkill(ctx.workspace.repoPath, name);
+        if (!skill) return { ok: false, error: `Skill not found: ${name}` };
+        try {
+          const content = readSkillFile(skill, resource);
+          return {
+            ok: true,
+            name: skill.name,
+            description: skill.description,
+            resource: resource ?? null,
+            content,
+            resources: skill.resources,
+          };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
       },
     }),
 
@@ -433,10 +621,11 @@ export function createRuntimeTools(
     }),
   };
 
-  // Filter strictly by actor's allowedTools whitelist (plus submit_plan whenever planMode is active)
+  // Filter strictly by actor's allowedTools whitelist; read_skill is always-on read-only,
+  // and submit_plan is unlocked whenever planMode is active.
   const filtered: Record<string, CoreTool> = {};
   for (const [name, definition] of Object.entries(allTools)) {
-    if (allowed.has(name) || (name === 'submit_plan' && ctx.planMode)) {
+    if (allowed.has(name) || name === 'read_skill' || (name === 'submit_plan' && ctx.planMode)) {
       filtered[name] = definition;
     }
   }

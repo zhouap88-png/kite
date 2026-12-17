@@ -96,7 +96,7 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
     const runtimes = await detectInstalledRuntimes();
     const native = runtimes.find((r) => r.type === 'native');
     expect(native?.available).toBe(true);
-    expect(runtimes.map((r) => r.type)).toEqual(['native', 'claude_code', 'codex']);
+    expect(runtimes.map((r) => r.type)).toEqual(['native', 'claude_code', 'codex', 'qoder']);
   });
 
   it('supports human-bound roles and mirrors edited Living Spec to .kite/specs/', async () => {

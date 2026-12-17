@@ -60,6 +60,99 @@
 - **对 Kite 的差异化取舍**：Kite 天生具备「多角色接力（`@Dev` 与 `@Reviewer` 角色隔离且可绑不同模型）+ 一等公民 Evidence」架构优势；只需将上述 4 项反盲区核对清单直接内化进 `@Reviewer` 预设角色规范，并提供程序化的 **AC 证据完整度校验器（`auditAcEvidenceReadiness`）**，在最终人工 Gate 验收前明确标出「哪些 AC 仍缺真实证据」，就能以极小代码量获得一线 AI Review 产品的核心保障。
 - **拆解提案**：`[B-10]` 程序化 AC 证据完整度校验器（`auditAcEvidenceReadiness`）+ 最终验收门控自动附带缺失证据告警与 `@Reviewer` 反盲区评审规范强化。
 
+## R-W05 · 上下文占用的「固定开销」怎么测、怎么给界面（2026-12-16 · 协作分支 `iter/autonomous-workbuddy`）
+
+- **对象与事实**：
+  - Claude Code 的 `/context` 按**类别**拆解当前会话占用：system prompt、system tools（含 deferred）、MCP tools、custom agents、skills、memory files、messages、free space、autocompact buffer（[code.claude.com · debug-your-config](http://code.claude.com/docs/en/debug-your-config)）。官方文档强调「Run it first to confirm whether your CLAUDE.md, rules, or skill descriptions are present at all」——即这个视图的首要用途是**确认固定注入到底有没有加载**，而不是看百分比。
+  - 一份真实输出（[mlq.ai · Context, compaction and cost](https://mlq.ai/academy/claude-code/claude-code-context-and-cost)，Claude Code 2.1.322）：空目录新会话 `13.9k / 1M`，其中 `Skills 9.7k (1.0%)`、`System tools (deferred) 16.9k`、`Custom agents 320`、`Messages 10`；作者结论是「installed skills and plugins add about 10,000 tokens to every session **before a single message**. Removing the ones you don't use is free context.」
+  - 同一来源给出**结构性观察**：固定开销（system prompt / system tools / skills / memory）在会话开始时就已就位且基本不变，**只有 Messages 一行随工作推进持续变大**——「盯着它就够了」。
+  - 同一来源还提到「the file-read tool stops at **25,000 tokens per read** by default」——按 4 字符/token 估算约 10 万字符，与 W-11 独立选定的 `MAX_READ_FILE_CHARS = 100000` 恰好同量级（**事后印证**：定这个数时并未参考该文档）。
+  - 中文资料同样指出「还没等您打出第一个字，窗口就已经被占了……Memory files 是加载进来的 CLAUDE.md 和项目规则，Skills 是可用 skill 的清单」（[codegym.cc](https://codegym.cc/zh/groups/posts/26646-claude-code-)）。
+- **核心亮点 / 解决的真实痛点**：Kite 的上下文胶囊（W-02 修正口径后）只算了 Living Spec + 群聊历史，**每次必注入的技能库 / 经验账本 / MCP 清单完全不计入**——探针 `p5.mjs` 实测 8 个技能 × 3000 + 账本 4000 = 28203 字符零计入，空会话也报 `healthy`。这正是 `/context` 文档说的那类「隐形开销」：界面显示健康，实际第一轮就已经吃掉一大块预算。根因是**渲染进程没有 fs 权限**，读不到 `.kite/*`，所以只能在 Node 侧编译时测量。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：在 orchestrator 侧按需求缓存最近一次 `compileRunContext` 的 `budget`（`getLastContextBudget`），经 IPC 暴露给渲染层，胶囊把它作为 `pinnedChars` 传入 `estimateContextBudget`。依据正是上面的结构性观察——**固定开销基本静态、只有历史在长**，因此「上次运行测得的 pinned + 实时估算的 history」这个混合口径是可接受的，而不是伪造一个实时值。
+  - **如实标注而非掩盖**：tooltip 明确区分两种状态——运行过则写「固定注入段落 N 字符，取自最近一次 Agent 运行」；**没运行过则写「该需求尚未运行过……暂按 0 计」**，而不是继续显示一个看似健康的百分比。
+  - **刻意不做按类别拆分**：`/context` 的价值在于「确认某个文件到底有没有加载」，那需要 per-item 明细与独立的 `/memory`、`/skills`、`/mcp` 入口；Kite 的胶囊是单色点 + 百分比，本轮只补齐缺失的 pinned **总量**，不扩 UI 契约。
+  - **刻意不做 deferred tools**：Claude Code 把 MCP 工具默认设为「只列名、不加载」以省窗口，Kite 的 MCP 目前只注入服务清单（不含工具描述），本来就没有这块开销，无需引入该机制。
+  - **刻意不持久化**：预算是一次性遥测而非记录，进程重启后回到「未运行过」的诚实状态，比留一个过期值更准确。
+- **可落地的拆解提案**：`[W-07]` 桌面端胶囊计入固定注入段落（本轮落地）。
+
+---
+
+## R-W04 · 工具输出体积：为什么「截断 + 标出省略」是行业默认，而不是「摘要」或「存文件」(2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
+
+- **对象与事实**：
+  - **Claude Code 官方 tools-reference 的输出上限**（[Claude Code Changelog · tools-reference](https://changelogs.core-directive.com/docs/change/5279)）：命令输出先流式写入工作文件，命令结束后回读。**成功结果 inline 上限约 30,000 字符**；超出则改为「会话目录中的文件路径 + 一段开头预览」，文件本身截断在 64 MiB。**失败结果 inline 约 10,000 字符**，且是「从回读窗口里切出的 head-and-tail 摘录，不给文件路径」。输出超过 5 GB 的命令会被直接 kill。
+  - 同一文档明确区分两个旋钮：`BASH_MAX_OUTPUT_LENGTH`（默认 30000，上限 150000）只调**回读窗口**，**不改变 inline 上限**；`bashOutputMaxChars` 设置（clamp 到 4000–128000）才同时决定 inline 上限与回读窗口。`taskOutputMaxChars`（4000–128000，默认 32000）用于后台任务输出，超出时保留**最近**的字符。
+  - **第三方插件 tokenbrake 的做法**（[npm · tokenbrake](https://yarnpkg.com/package?name=tokenbrake&version=0.2.1)）：Shell 输出 > 6,000 字符时替换为「前 40 行 + 后 40 行 + 中间最多 20 行含 error/warning 的行（带行号）」，完整输出另存并给出路径；对 > 60 KB 的文件，无 offset/limit 的 Read 被改写为 `limit: 300` 并告知真实大小。**它给出的核心理由值得单独记下**：「A tool result is not paid for once. It is re-sent as context on every later request until the session compacts」——一个 30k token 的测试输出在第 3 轮进来，会被读 57 次。
+  - **LangGraph 生态的 agent-blueprint 明确把「存储」和「给模型看」分成两层**（[agent-blueprint · memory.md](https://github.com/ahmetatar/agent-blueprint/raw/refs/heads/main/docs/memory.md)）：`agents.*.memory` 是 *context-view policy*——"limits what the LLM is shown, not what is stored"；checkpoint 始终保留完整历史。工具结果压缩用 `max_tool_result_chars: 4000`（"longer results keep head + tail with an 'omitted' marker"）与 `keep_recent_tool_results: 3`（更早的结果变成 stub：size + sha256 前缀）。三条实现约束值得照抄：**① tool-call / tool-result 配对必须保留，只改内容**；**② "a stub or marker is never used when it would be larger than the original"**；③ 明确声明 "LLM-based summarization of tool output is not implemented"。
+  - **LangGraph 官方**把手段分成 trim（只影响发给模型的，state 保留全量）/ delete（永久删，checkpoint 变小）/ summarize（多一次模型调用，且可能丢事实），并强调裁剪不能留下孤立的 tool result（托管 API 会直接拒绝）（[langgraph.dev/memory](https://langgraph.dev/memory)、[LangChain Docs · add-memory](https://docs.langchain.com/oss/javascript/langgraph/add-memory)）。
+  - 中文社区对同一问题的观察（[腾讯云开发者社区](https://cloud.tencent.com/developer/article/2703767)）：checkpoint 里存大体积工具返回会「数据库膨胀、反序列化变慢、前端渲染卡死」；推荐「引用 ID 解耦」——全量存独立表，只把摘要/引用返回给 LLM。
+- **核心亮点 / 解决的真实痛点**：Kite 的工具箱里 `run_command`（stdout 8000 / stderr 4000）、`git_diff`（12000）、`list_dir`（100 条）、`grep_search`（40 条 × 160 字符）都各自设了上限，**唯独 `read_file` 的显式行区间没有任何上限**：`endLine ?? Math.min(lines.length, start + 300)` 只保护默认调用，模型显式传 `startLine: 1, endLine: 400000` 时探针 `p16.mjs` 实测单次返回 **29,088,889 字符（28.1 MB JSON）**。这条路径同时打穿三层：① 模型上下文（AI SDK 会把它作为 tool result 放进对话，后续每一轮重发，正是 tokenbrake 说的「不是只付一次」）；② 落库（`orchestrator.ts` 把 `chunk.result` 原样写进一条 `tool_trace` 的 `payload_json`）；③ 传输（作为单个 `tool_result` SSE 事件广播，单事件即远超 W-10 的 4 MB 背压阈值，会把订阅连接直接判为「跟不上」而关闭）。而 `tool_trace` 本身 `syncToIm: false` 且被 `ContextCompiler` 排除，所以它**不会**进模型历史——Kite 的痛点不是「上下文税」而是「存储 + 传输 + 渲染」，这决定了修复点应该放在**工具返回值本身**，一处修复同时解三层。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：给 `read_file` 的返回体设「行数上限 + 单行字符上限 + 总字符上限」三重边界，并**返回可继续读取的 `nextStartLine`**，让模型能分页而不是被硬切。与 W-09 一致地采用「保留开头 + 明确标出省略」而不是静默截断。
+  - **刻意不做 LLM 摘要**：agent-blueprint 明确 "not implemented"，LangGraph 官方也把 summarize 列为「多一次模型调用且可能丢事实」。Kite 的工具结果是给人和审计看的证据，摘要会引入不可核查的二次加工。
+  - **刻意不引入「存文件 + 返回路径」**（Claude Code 的 Bash 方案）：Kite 已有 worktree 与文件系统，技术上可行，但它会把「工具结果」从 DB 行变成磁盘文件，改变 `tool_trace` 的取证语义与清理责任，属于跨模块改动，不适合塞进单轮 ≤300 行的切口。留作后续演进候选。
+  - **刻意不采用 agent-blueprint 的 `keep_recent_tool_results` stub（size + sha256）**：Kite 的 `tool_trace` 根本不进模型上下文，做「给模型看的压缩」没有收益；sha256 stub 只有在有独立存储可寻址时才有意义，而 Kite 没有。
+  - **刻意不在本轮加 orchestrator 层的通用兜底**：`read_file` 是当前**唯一**无上限的工具（其余工具已逐个设限），通用兜底属于防御性设计而非修复既有缺陷；已登记为 `W-12` 并附可复现探针，留待后续轮次。
+- **可落地的拆解提案**：`[W-11]` `read_file` 显式行区间与返回体积上限（本轮落地）；`[W-12]` `tool_result` 落库/广播缺通用体积兜底（已登记）。
+
+---
+
+## R-W03 · SSE 扇出的背压：为什么「关掉慢客户端」优于「等 drain」(2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
+
+- **对象与事实**：
+  - `res.write()` 返回 `false` 表示内核 TCP 发送缓冲已满、客户端读得比服务端写得慢；**"Ignoring this will grow Node's internal write buffer until OOM."**（[server-sent-events.com 背压章节](https://server-sent-events.com/backend-stream-generation-connection-management/nodejs-streaming-architecture-basics)）。
+  - LLM 流式场景尤其危险：**"如果没有背压机制，内存和 GC 压力都会被放大"**——模型每几十毫秒吐一个 delta，而客户端可能处于弱网、后台标签页、移动网络或低性能 WebView；生产建议包含"为单连接设置最大 pending bytes"。（[oh-bug.com LLM Streaming SSE 生产实战](https://oh-bug.com/zh/posts/llm-streaming-sse-backpressure-production)）
+  - 真实同类缺陷报告：openclaw `#127368`「Session-history SSE ignores backpressure and queues unbounded live output」——其合成复现数据 `{"eventsProcessed":4096,"falseReturnsIgnored":8163,"acceptedBytes":8969133,"writableLength":8953809,"drainEvents":0}`，即 4096 个事件在 8163 次背压信号后仍继续写入，堆了约 8.95 MiB。（[openclaw#127368](https://github.com/openclaw/openclaw/issues/127368)）
+  - **该报告给出的修复建议正是「关连接」**："release route resources and close/destroy the response on the first false write, allowing EventSource reconnect to obtain a fresh bounded snapshot"，并强调 **"Merely moving bytes from Node's buffer into an unbounded application queue is not sufficient."**（同上）
+  - 另一条路线是 `await drain` 让生产者暂停（[ash-ai backpressure 方案](https://github.com/ash-ai-org/ash-ai/blob/main/docs/jeff-dean-plan/05-backpressure.md)），但它要求上游是可暂停的 async generator。
+  - 扇出效率的既有共识是"序列化一次、循环外复用"——Kite 已经这样做（`payload` 在循环外构造），无需改动。
+- **核心亮点 / 解决的真实痛点**：Kite 的 SSE 扇出挂在 `orchestrator.onEvent()` 这个**同步 EventEmitter 监听器**里，而事件源是 Agent 运行主循环——无法在监听器里 `await drain`，否则要么阻塞运行、要么把字节搬进一个无上限的应用层队列（研究明确指出这不算修复）。实测（**服务端独立进程**，避免把客户端缓冲算进服务端）：一次 20k token delta 的运行 + 一个从不读取的订阅者，服务端 RSS **108.5 → 207.7 MB（+99 MB）**；无订阅者基线为 +58.5 MB，即 SSE 扇出本身贡献约 +40 MB 且随运行增长无上限。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：按单连接 `writableLength` 设 4 MB 上限。超限时**先跳过 `text_delta`**（高频且非持久状态，完整文本仍会通过 `message_created` 送达）；若连状态事件都跟不上，则**关闭该连接**——它可通过 REST 重新同步，且浏览器 `EventSource` 会自动重连并重新拉取有界快照。
+  - **刻意不照搬 `await drain`**：Kite 的扇出是同步监听器，等待 drain 会把背压反向传导到 Agent 运行主循环（让「一个卡住的订阅者」拖慢或挂起真实运行），这比丢弃一个落后客户端更糟。
+  - **刻意不改**：不把 `text_delta` 从 SSE 整体移除——健康的远端客户端确实需要实时 token 流，能力应当保留。
+  - **如实记录残余**：修复后同一场景 SSE 归因增长由约 +40 MB 降到约 +17 MB，剩余部分是内核 socket 缓冲（不在 Node 堆内，`writableLength` 观测不到），因此不宣称「内存完全有界」。
+- **可落地的拆解提案**：`[W-06]` SSE 扇出背压与慢客户端丢弃（已落地）；`[W-09]` `accumulatedText` 无上限累积成单条巨型消息（基线 +58 MB 的主要来源）。
+
+---
+
+## R-W02 · 可靠中断无头 CLI 子进程：单发 SIGTERM 为什么不够 (2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
+
+- **对象与事实**：
+  - Node 官方文档明确两点：**(1) `child.kill()` 只作用于直接子进程**——"On Linux, child processes of child processes will not be terminated when attempting to kill their parent"；**(2) 信号不保证终止**——"the signal delivered to the child process may not actually terminate the process"，且 `subprocess.killed` "does not indicate that the child process has been terminated"。来源：[Node.js child_process 文档](https://nodejs.org/dist/v23.9.0/docs/api/child_process.html)。
+  - `spawn()` 的 **`signal` 选项**会在对应 `AbortController` 上 `.abort()` 时终止子进程，并抛出 `AbortError`；**且实测在信号已处于 aborted 状态时依然生效**（探针 `p7.mjs`：已 aborted 的 signal 传入 spawn → 子进程启动后立即被杀、抛 `AbortError`、pid 随后不存在）。来源同上 + 本机实测。
+  - 孤儿进程的根治方式是**进程组**：`detached: true` 让子进程成为新进程组/session 的组长，随后 `process.kill(-pid, sig)` 即可覆盖整棵进程树。来源：[StackOverflow 33135663](https://stackoverflow.com/q/33135663)。
+  - **本机实测（探针 `p8.mjs`）**：`child.kill('SIGTERM')` 后孙进程存活（`grandchild still alive = true`）；`detached: true` + `process.kill(-pid, 'SIGTERM')` 后孙进程消失（`= false`）。
+- **核心亮点 / 解决的真实痛点**：Kite 的产品承诺是「点暂停立即中断」（用户路径 4.4）。但绑定外部 CLI 的角色实际会派生 shell 工具 / 子智能体——**`child.kill()` 只杀掉 CLI 本体，它启动的工具进程继续在 worktree 里写文件**，"暂停"在事实层面失效，且用户无法从界面察觉。更隐蔽的是**中断窗口**：`executeBatonRun` 注册 controller 后还要 `await captureCheckpoint`（git 子进程），此窗口内点暂停会让信号先于 `runtime.run()` 变为 aborted，而 `AbortSignal` 对**已 aborted 状态新增的监听器不会触发**（探针复现 `listener added AFTER abort fired -> false`），于是整个运行完全不可中断。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：① `spawn` 传 `{ signal }`，把「已 aborted」的正确处理交给 Node（它已覆盖该边界，无需自造）；② `detached: true` + `process.kill(-pid, sig)` 杀整棵进程树；③ SIGTERM 后 **3 秒升级 SIGKILL**（信号是建议性的，不能让忽略 SIGTERM 的 CLI 活过暂停）；④ 中断后不再转发输出，但**仍然等进程树真正退出**才 resolve——因为 `interruptAllRunsAndWait()` 依赖「运行已收尾」才能安全关库。
+  - **刻意不照搬**：不引入 `tree-kill` 之类第三方依赖（任务书禁止擅自新增依赖，且进程组信号已足够）；不在 POSIX 之外做 Windows 分支处理（Kite 定位 macOS 桌面端，Node 在 Windows 上对 SIGTERM 的处理本就是强杀）。
+  - **已知代价（如实记录）**：`detached: true` 使 CLI 脱离 Kite 的进程组，若 Kite 异常崩溃而未走 abort 路径，CLI 进程组会存活到自然结束。取舍理由：正常退出/暂停路径已显式杀组，而"暂停真的停"是面向用户的硬承诺；崩溃场景本就没有清理机会（旧实现同样会留下孤儿）。
+- **可落地的拆解提案**：`[W-05]` 外部 CLI 暂停真正停止进程树（已落地）。
+
+---
+
+## R-W01 · 「丢弃未提交工作」类 git 命令：为什么工作区沙箱挡不住 (2026-12-16 · 协作分支 `iter/autonomous-workbuddy`)
+
+- **对象与事实**：
+  - Claude Code 官方权限模式文档明确把 **`git reset --hard`、`git checkout -- .`、`git restore .`、`git clean -fd`、`git stash drop`、`git stash clear`** 归为同一类——"分类器会假定这些命令会丢弃未提交的更改"并予以阻止。来源：[code.claude.com 权限模式](https://code.claude.com/docs/zh-CN/permission-modes)。
+  - CC Safety Net 指出关键结构性事实：**"没有一款主流编码 CLI 会在你交给它的工作区内确定性地阻止破坏性 git 命令……这些命令操作的都是智能体本来就能写入的文件，因此把写入限制在项目内的沙箱看不出任何问题"**；OpenAI Codex 安全文档同样承认 `workspace-write` 下的命令 "can still mutate state and perform destructive operations"。来源：[ccsafetynet.com](https://ccsafetynet.com/docs/zh-Hans/introduction)。
+  - Anthropic 公布 auto-mode 分类器在真实过激操作上**漏报率 17%**，并自述 "not a drop-in replacement for careful human review"——即概率式判断不能替代确定性规则。来源同上。
+  - `git branch -D` 与 `-d` 的差别是硬性的：`-d` 拒绝删除未合并分支，`-D` 强删并**同时删除该分支的 reflog**（`logs/refs/heads/<name>`），此后 `git reflog show <branch>` 失效，只能靠其他 worktree 的 HEAD reflog 或 `git fsck --lost-found` 找悬空提交，而不可达对象默认 30 天后被 GC 回收（`gc.reflogExpireUnreachable`）。来源：[gitrc.com 误删分支恢复](https://gitrc.com/zh-hant/troubleshooting/recover-deleted-branch)、[Pro Git 10.7](https://git-scm.com/book/en/v2/Git-Internals-Maintenance-and-Data-Recovery)、[joxo.ai](https://joxo.ai/blog/recover-branch-coding-agent-deleted)。
+  - **stash 是全仓库共享的**："Stashes are shared between worktrees, so `git stash clear` in one still empties the list for all of them."（[excellent.so](https://www.excellent.so/guides/stop-ai-agent-git-reset-hard)）。
+  - 粒度取舍的行业共识：整树丢弃必须拦，但**单文件回滚是 Agent 的日常操作，应当放行**——"Undoing one file with `git restore src/app.ts` or `git checkout -- src/app.ts`. Agents do this constantly, so the rule lets it through."（同上）。Claude Code 自带的 ask 规则也只列 `Bash(git reset --hard *)`、`Bash(git clean *)`、`Bash(git stash clear *)`、`Bash(git stash drop *)`。
+  - 文本前缀规则的已知漏洞："Claude Code's built-in check matches the text, so `git -C . reset --hard` gets past it."（同上）。
+- **核心亮点 / 解决的真实痛点**：Kite 给每个需求配独立 worktree，看似隔离，但被丢弃的**正是 worktree 里那点未提交改动**——这恰好落在沙箱允许写的范围内，因此 worktree 隔离对这一类破坏完全无效。Kite 自己的 `WorktreeManager.rollbackWorktree()` 用的就是 `git checkout -- .` + `git clean -fd`，即产品把这两个命令定位为「人类发起的回滚」；但 `evaluateCommandPolicy` 只拦了 `clean -f` 与 `reset --hard`，把回滚的另一半 `git checkout -- .` 放行给了 Agent。更糟的是 `git branch` 是 `SAFE_PREFIXES` 成员，导致 `git branch -D <别的需求分支>` 被判为 **`safe`**。
+- **对 Kite 的差异化取舍**：
+  - **吸收**：把「整树丢弃未提交改动」与「强删/强移分支」「丢弃 stash 条目」统一纳入 `dangerous`；粒度严格按行业共识——只拦整树 pathspec（`.` / `:` / `:/` / `*` / `:(top)`），单文件与子目录回滚、`git restore --staged .`（只动 index）、`git branch -d`（安全删除）、`git stash list/pop/apply`、`git checkout -b`、普通 `git checkout <branch>` 全部保持放行。
+  - **刻意不照搬**：不引入 Claude Code 那种"逐条 Bash 前缀规则"，因为 Kite 已有更严格的 `evaluateSegment`（`git -C`/`-c` 前缀跳过、包装器剥离、`sh -c` 递归、旗标归一化），已覆盖前缀规则的已知漏洞；照搬只会增加重复实现。
+  - **刻意不做**：不拦 `git worktree remove --force`（会删掉别的需求的未提交工作）——属于同一危害类但改动面与回归面更大，单列为后续条目；不在本轮扩大。
+- **可落地的拆解提案**：`[W-01]` 命令策略补齐「丢弃未提交工作」类 git 操作（已落地）；`[W-05]` `git worktree remove --force` 跨需求破坏。
+
+---
+
 ## R-Q01 · Claude Code / Codex 本地命令安全边界：文本规则 vs 沙箱 (2026-12-16 · 协作分支 `iter/autonomous-qoder`)
 - **对象与事实**：
   - Claude Code 的 Bash deny/ask 规则会先把复合命令按 `&&`、`||`、`;`、`|`、换行拆段逐段匹配，`$(...)` 子 shell 也算；匹配前剥掉 `timeout`/`nice`/`nohup`/`command`/`xargs` 等包装器和行首 `FOO=bar` 变量赋值。官方同时声明「规则不是安全边界」，`/bin/rm`、`bash -c 'rm ...'`、`find -delete` 需配合 OS 沙箱或 PreToolUse hook。来源：[blog.csdn.net/forest_09/170805003](https://blog.csdn.net/forest_09/article/details/170805003)、[docs.qcode.cc 权限配置](https://docs.qcode.cc/docs/usage/permissions)、[xiexianbin.cn Claude Code 权限模式](https://xiexianbin.cn/ai/claude-code/permission-system/)。
@@ -79,3 +172,13 @@
 - **核心亮点 / 解决的真实痛点**：两家都把「无人值守」默认关在最保守的笼子里；调用方必须按角色意图显式放权，否则 Agent 只会「说」不会「改」。
 - **对 Kite 的差异化取舍**：README 宣称「可插拔 Claude Code / Codex CLI per role」，但 `external-cli-runtime.ts:92-95` 只传 `-p <prompt>` / `exec <prompt>`，绑定外部 CLI 的 `@研发` 实际无法写文件。按角色工具白名单映射：可写角色 → `acceptEdits` / `workspace-write`；只读角色 → `plan` / `read-only`；非 Git 目录才加 `--skip-git-repo-check`。不照搬 `bypassPermissions` / `--dangerously-bypass-approvals-and-sandbox`：Kite 的命令安全策略管不到外部 CLI 内部，放开 Shell 须人决定。
 - **可落地的拆解提案**：`[Q-14]` 外部 CLI 按角色权限传参；`[Q-15]` 外部 CLI 是否允许执行 Shell（如 `Bash(pnpm test:*)`）——`待人决定`。
+
+## R-K01 · Vercel AI SDK `streamText().fullStream` 的错误事件语义 (2026-12-16 · 分支 `iter/agent-kite-20261216`)
+- **对象与事实**：AI SDK 4.x 的 `fullStream` 除 `text-delta` / `tool-call` / `tool-result` / `finish` 外，还会产出 `{ type: 'error', error }` 事件。消费方若不显式检查该事件，流会正常结束且**不抛异常**，调用方看到的是"成功但无输出"。官方 changelog 的示例在 `for await (const part of result.fullStream)` 中显式写 `else if (part.type === 'error') { throw part.error; }`；provider 文档也提示 `streamText` 的错误在消费循环中异步到达（另有 `onError` 回调）。本地探针 `/tmp/kite-probe-k/probe2.mjs` 用本地 mock 服务返回 401 实测：`fullStream` 正常结束，仅产出 `[{ type: 'error', info: 'Incorrect API key provided' }]`。来源：[Vercel AI SDK changelog（fullStream error part）](https://vercel.com/changelog/gemini-omni-1-2-flash-now-available-on-ai-gateway)、[Minimax AI SDK 文档（onError + fullStream）](https://platform.minimax.cn/docs/api-reference/text-ai-sdk)、[腾讯云 Vercel AI SDK 技术百科（streamText 错误异步处理）](https://cloud.tencent.com/developer/techpedia/2693/)。
+- **独立取舍判断**：Kite 的运行状态（`AgentRun.status` / `requirement.status=blocked` / 群聊「执行出错」提示）是整个「球在谁手里」与阻断机制的事实源。静默把 error 当成功，会让「API Key 错误、限流、网络失败、模型名写错」在实际使用中表现成"Agent 一句话没说就结束了"，用户没有任何线索。应当把 error part 升级为失败 run，走已有的 catch 分支（记录 failed、发「执行出错」消息、需求置 `blocked`）。不需要引入 `onError` 回调或自建重试框架：AI SDK 已带默认重试，Kite 只需保证错误不被吞掉。
+- **小切口落地项**：`[K-01]` `NativeRuntime.run` 识别 `fullStream` 的 `error` 事件并抛出，让真实模型错误进入失败链路。
+
+## R-K02 · 异步任务取消后的「写入资格」(generation / ownership) 模式 (2026-12-16 · 分支 `iter/agent-kite-20261216`)
+- **对象与事实**：前后端与 Agent 工程实践普遍指出：`AbortController.abort()` 只负责发出取消信号，不等于旧任务不再写状态；旧任务的 `catch` / `finally` 迟到执行时，可能覆盖新任务的状态或清掉新任务在注册表中的条目。通用做法是给每次运行一个唯一标识/代次（requestId / version / generation / token），所有状态写入和注册表清理前先校验「我是否仍是当前持有者」；否则丢弃。来源：[JavaScript 异步竞态治理：先定义谁能写，再谈取消请求](https://juejin.cn/post/7674430607125397555)、[Codex 写异步请求为什么容易出现状态覆盖](https://blog.csdn.net/weixin_42578963/article/details/167359751)、[LangChain 异步子任务实战与迟到回报排障（generation 条件更新）](https://www.langchain.cn/t/topic/1073)。
+- **独立取舍判断**：Kite 的 `activeControllers` Map 就是「当前运行注册表」，但 `interruptRun()` 删除注册表条目后，旧 run 的 `finally` 会无条件 `this.activeControllers.delete(lockKey)`，把新 run 的 controller 一并删掉；旧 run 的 `catch` 还会无条件把需求写成 `status='idle'`。这会让新 run 运行期间「暂停」按钮失效、状态显示为空闲。值得借鉴「先校验归属再写入/清理」：Kite 是单机单进程内存态，直接用 controller 对象身份作为代次即可，不需要照搬分布式 generation + 数据库 CAS 或租约机制。
+- **小切口落地项**：`[K-02]` 运行收尾（状态写入、`finally` 清理、自动唤醒）增加 controller 归属校验。

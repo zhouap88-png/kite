@@ -226,6 +226,33 @@ export function parseMentionedRole(text: string): RoleKey | null {
   return best?.role ?? null;
 }
 
+// Finds actors explicitly @-mentioned in a message. Longest names win their span so
+// `@前端助手` never also wakes `前端`, and `@` must start a token so e-mails never match.
+export function matchMentionedActors<T extends { name: string }>(text: string, actors: T[]): T[] {
+  const lower = text.toLowerCase();
+  const byLongestName = [...actors]
+    .filter((a) => a.name.replace(/^@/, '').trim().length > 0)
+    .sort((a, b) => b.name.length - a.name.length);
+  const consumed: Array<[number, number]> = [];
+  const matched = new Set<T>();
+  for (const actor of byLongestName) {
+    const name = actor.name.replace(/^@/, '').trim().toLowerCase();
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const tail = /^[a-z0-9_.-]+$/.test(name) ? '(?![a-z0-9_])' : '';
+    const pattern = new RegExp(`(^|[^a-z0-9_.])@${escaped}${tail}`, 'g');
+    let match: RegExpExecArray | null;
+    while ((match = pattern.exec(lower)) !== null) {
+      const start = match.index + match[1].length;
+      const end = start + 1 + name.length;
+      if (consumed.some(([s, e]) => start < e && end > s)) continue;
+      consumed.push([start, end]);
+      matched.add(actor);
+      break;
+    }
+  }
+  return actors.filter((a) => matched.has(a));
+}
+
 /**
  * Estimates context window pressure for a requirement thread so both ContextCompiler
  * and the macOS UI can display transparent health cues without extra IPC calls.
@@ -236,18 +263,43 @@ export function cyclePriority(current: RequirementPriority): RequirementPriority
   return 'p0';
 }
 
+/** Next free `AC-n` id derived from the highest numeric suffix, safe after deletions. */
+export function nextAcId(existing: Array<{ id: string }>): string {
+  let max = 0;
+  for (const item of existing) {
+    const match = /^AC-(\d+)$/i.exec(item.id.trim());
+    if (match) max = Math.max(max, Number(match[1]));
+  }
+  return `AC-${max + 1}`;
+}
+
 export function estimateContextBudget(
   latestSpec: RequirementSpec | null,
   messages: Message[],
   maxDialogueChars = 14000,
-  droppedMessages = 0
+  droppedMessages = 0,
+  pinnedChars = 0,
+  maxRecentMessages = 24
 ): ContextBudgetEstimate {
   const specChars = latestSpec ? latestSpec.contentMd.length : 0;
-  const historyChars = messages
-    .filter((m) => m.msgType !== 'tool_trace')
-    .reduce((acc, m) => acc + Math.min(m.content.length, 2000), 0);
+  // Mirror ContextCompiler: only the newest messages reach the model, each is truncated to
+  // 2000 chars, and the whole dialogue is capped at maxDialogueChars. Counting the raw thread
+  // would report pressure for history that is never sent.
+  let historyChars = 0;
+  let counted = 0;
+  for (
+    let i = messages.length - 1;
+    i >= 0 && counted < maxRecentMessages && historyChars < maxDialogueChars;
+    i--
+  ) {
+    const message = messages[i];
+    if (message.msgType === 'tool_trace') continue;
+    historyChars += Math.min(message.content.length, 2000);
+    counted += 1;
+  }
+  historyChars = Math.min(historyChars, maxDialogueChars);
   const maxBudgetChars = maxDialogueChars + 6000;
-  const totalChars = specChars + historyChars;
+  const totalChars = specChars + historyChars + pinnedChars;
   const usageRatio = Math.min(1, Number((totalChars / Math.max(1, maxBudgetChars)).toFixed(2)));
   const level: ContextBudgetEstimate['level'] =
     droppedMessages > 0 || usageRatio >= 0.8
@@ -258,6 +310,7 @@ export function estimateContextBudget(
   return {
     specChars,
     historyChars,
+    pinnedChars,
     totalChars,
     maxBudgetChars,
     usageRatio,

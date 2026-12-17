@@ -1,16 +1,450 @@
 @import "tailwindcss";
 
+@theme {
+  /* ── Surface hierarchy · macOS light vibrancy-safe ─────────────── */
+  --color-canvas: #fafafb;
+  --color-surface: #ffffff;
+  --color-inset: #f5f5f7;
+  --color-well: #f2f3f5;
+
+  /* ── Ink ───────────────────────────────────────────────────────── */
+  --color-ink: #1d1d1f;
+  --color-ink-2: #52525b;
+  --color-ink-3: #8e8e93;
+  --color-ink-4: #aeaeb2;
+
+  /* ── Semantic · Apple system hues, restrained ──────────────────── */
+  --color-accent: #007aff;
+  --color-accent-deep: #0066d6;
+  --color-accent-soft: #ebf4ff;
+  --color-success: #059669;
+  --color-success-soft: #ecfdf5;
+  --color-warning: #d97706;
+  --color-warning-soft: #fffbeb;
+  --color-danger: #e11d48;
+  --color-danger-soft: #fff1f2;
+  --color-info: #0284c7;
+  --color-info-soft: #f0f9ff;
+
+  /* ── Ambient layered shadows ───────────────────────────────────── */
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.04);
+  --shadow-card-hover: 0 2px 4px rgb(0 0 0 / 0.04), 0 12px 32px rgb(0 0 0 / 0.08);
+  --shadow-pop: 0 2px 8px rgb(0 0 0 / 0.06), 0 16px 48px rgb(0 0 0 / 0.12);
+  --shadow-modal: 0 2px 8px rgb(0 0 0 / 0.06), 0 24px 70px rgb(0 0 0 / 0.18);
+  --shadow-glow-accent: 0 0 0 1px rgb(0 122 255 / 0.14), 0 0 20px rgb(0 122 255 / 0.16);
+
+  /* ── Motion ────────────────────────────────────────────────────── */
+  --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --animate-msg-in: msg-in 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-pop-in: pop-in 0.3s cubic-bezier(0.32, 0.72, 0, 1) both;
+  --animate-fade-in: fade-in 0.25s ease-out both;
+  --animate-rise-in: rise-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-breathe: breathe 2.4s ease-in-out infinite;
+  --animate-shimmer: shimmer 2.2s linear infinite;
+  --animate-ping-soft: ping-soft 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;
+  --animate-typing-dot: typing-dot 1.2s ease-in-out infinite;
+  --animate-panel-in: panel-in 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-span-grow: span-grow 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+  --animate-placeholder-in: placeholder-in 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+
+  @keyframes msg-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.995);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @keyframes rise-in {
+    from {
+      opacity: 0;
+      transform: translateY(16px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes breathe {
+    0%,
+    100% {
+      opacity: 0.45;
+      transform: scale(1);
+    }
+    50% {
+      opacity: 1;
+      transform: scale(1.08);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 200% 0;
+    }
+    to {
+      background-position: -200% 0;
+    }
+  }
+  @keyframes ping-soft {
+    0% {
+      transform: scale(1);
+      opacity: 0.55;
+    }
+    75%,
+    100% {
+      transform: scale(2.4);
+      opacity: 0;
+    }
+  }
+  @keyframes typing-dot {
+    0%,
+    60%,
+    100% {
+      transform: translateY(0);
+      opacity: 0.35;
+    }
+    30% {
+      transform: translateY(-3px);
+      opacity: 1;
+    }
+  }
+  @keyframes panel-in {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes span-grow {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+  @keyframes placeholder-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
 @layer base {
   html,
   body,
   #root {
     height: 100%;
     overflow: hidden;
+    /* 必须透明：透出 macOS 原生 vibrancy: 'sidebar' 毛玻璃 */
     background-color: transparent;
     color: #1d1d1f;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", sans-serif;
     letter-spacing: -0.011em;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: rgb(0 122 255 / 0.18);
+  }
+
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  button:focus-visible,
+  select:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid rgb(0 122 255 / 0.55);
+    outline-offset: 2px;
+  }
+
+  input,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+@layer components {
+  /* ── Buttons · unified press elasticity & top-edge highlight ───── */
+  .btn-primary {
+    background-color: #1d1d1f;
+    color: #fff;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.14),
+      0 1px 2px rgb(0 0 0 / 0.14);
+    transition:
+      background-color 0.18s ease,
+      transform 0.18s cubic-bezier(0.32, 0.72, 0, 1),
+      box-shadow 0.18s ease,
+      opacity 0.18s ease;
+  }
+  .btn-primary:hover:not(:disabled) {
+    background-color: #323236;
+  }
+  .btn-primary:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+  .btn-primary:disabled {
+    opacity: 0.4;
+  }
+
+  .btn-soft {
+    background-color: #f5f5f7;
+    color: #3f3f46;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.04);
+    transition:
+      background-color 0.18s ease,
+      color 0.18s ease,
+      transform 0.18s cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 0.18s ease;
+  }
+  .btn-soft:hover:not(:disabled) {
+    background-color: #e8e8ed;
+    color: #1d1d1f;
+  }
+  .btn-soft:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+  .btn-soft:disabled {
+    opacity: 0.5;
+  }
+
+  .btn-danger {
+    background-color: #e11d48;
+    color: #fff;
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.18),
+      0 1px 2px rgb(225 29 72 / 0.3);
+    transition:
+      background-color 0.18s ease,
+      transform 0.18s cubic-bezier(0.32, 0.72, 0, 1),
+      opacity 0.18s ease;
+  }
+  .btn-danger:hover:not(:disabled) {
+    background-color: #f43f5e;
+  }
+  .btn-danger:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+  .btn-danger:disabled {
+    opacity: 0.4;
+  }
+
+  /* ── Inputs · inset well → white focus lift ────────────────────── */
+  .input-field {
+    background-color: #f5f5f7;
+    box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.06);
+    transition:
+      background-color 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+  .input-field:focus {
+    background-color: #fff;
+    box-shadow:
+      inset 0 0 0 1px rgb(0 0 0 / 0.18),
+      0 0 0 3px rgb(0 122 255 / 0.12);
+    outline: none;
+  }
+  .input-field:disabled {
+    opacity: 0.6;
+  }
+
+  /* ── Glass pop surface · ⌘K palette & modals ───────────────────── */
+  .glass-pop {
+    background-color: rgb(255 255 255 / 0.88);
+    backdrop-filter: blur(28px) saturate(1.6);
+    -webkit-backdrop-filter: blur(28px) saturate(1.6);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.7),
+      0 0 0 1px rgb(0 0 0 / 0.07),
+      0 2px 8px rgb(0 0 0 / 0.06),
+      0 24px 70px rgb(0 0 0 / 0.18);
+  }
+
+  /* ── Spotlight card · pointer-tracked radial sheen (21st.dev) ──── */
+  .card-spotlight {
+    position: relative;
+  }
+  .card-spotlight::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    background: radial-gradient(
+      220px circle at var(--mx, 50%) var(--my, 50%),
+      rgb(0 122 255 / 0.07),
+      transparent 70%
+    );
+  }
+  .card-spotlight:hover::after {
+    opacity: 1;
+  }
+
+  /* ── Shimmer text · agent thinking state ───────────────────────── */
+  .shimmer-text {
+    background: linear-gradient(90deg, #a1a1aa 20%, #1d1d1f 50%, #a1a1aa 80%);
+    background-size: 200% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    animation: shimmer 2.2s linear infinite;
+  }
+
+  /* ── Breathing halo · running agent avatar ─────────────────────── */
+  .breathe-halo {
+    position: relative;
+  }
+  .breathe-halo::before {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: inherit;
+    pointer-events: none;
+    box-shadow: 0 0 0 1.5px rgb(0 122 255 / 0.35), 0 0 12px rgb(0 122 255 / 0.25);
+    animation: breathe 2.4s ease-in-out infinite;
+  }
+
+  /* ── Collapsible trace · grid-rows expand (no layout thrash) ───── */
+  .collapse-grid {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .collapse-grid.open {
+    grid-template-rows: 1fr;
+  }
+  .collapse-grid > .collapse-inner {
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  /* ── Hover quick-action capsule ────────────────────────────────── */
+  .quick-actions {
+    opacity: 0;
+    transform: translateY(3px);
+    transition:
+      opacity 0.2s ease,
+      transform 0.2s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .group:hover .quick-actions,
+  .group:focus-within .quick-actions {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  /* ── Apple Liquid Glass Sidebar (21st.dev liquid-glass-expandable-sidebar) ── */
+  .liquid-glass-sidebar {
+    background: linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.56) 0%,
+      rgb(248 248 250 / 0.44) 100%
+    );
+    backdrop-filter: blur(28px) saturate(1.85);
+    -webkit-backdrop-filter: blur(28px) saturate(1.85);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.92),
+      inset 0 -1px 0 rgb(255 255 255 / 0.35),
+      0 0 0 1px rgb(255 255 255 / 0.72),
+      0 10px 32px rgb(0 0 0 / 0.07),
+      0 1px 3px rgb(0 0 0 / 0.04);
+  }
+
+  .liquid-glass-search {
+    background: rgb(255 255 255 / 0.44);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.8),
+      0 0 0 1px rgb(255 255 255 / 0.62),
+      0 1px 2px rgb(0 0 0 / 0.03);
+    transition:
+      background-color 0.2s ease,
+      box-shadow 0.2s ease,
+      transform 0.18s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .liquid-glass-search:hover {
+    background: rgb(255 255 255 / 0.66);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.95),
+      0 0 0 1px rgb(255 255 255 / 0.85),
+      0 3px 10px rgb(0 0 0 / 0.05);
+  }
+
+  .liquid-glass-pill {
+    background: linear-gradient(
+      180deg,
+      rgb(255 255 255 / 0.76) 0%,
+      rgb(255 255 255 / 0.52) 100%
+    );
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.96),
+      0 0 0 1px rgb(255 255 255 / 0.74),
+      0 2px 10px rgb(0 0 0 / 0.05);
+  }
+
+  .liquid-glass-hover:hover {
+    background: rgb(255 255 255 / 0.36);
+  }
+
+  /* ── 2-Tier Animated AI Chat Composer (21st.dev ai-chat-input) ─── */
+  .ai-composer-shell {
+    background: linear-gradient(180deg, #ffffff 0%, #fcfcfd 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.95),
+      0 0 0 1px rgb(0 0 0 / 0.08),
+      0 4px 16px rgb(0 0 0 / 0.04),
+      0 12px 32px rgb(0 0 0 / 0.05);
+    transition:
+      box-shadow 0.28s cubic-bezier(0.32, 0.72, 0, 1),
+      transform 0.28s cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .ai-composer-shell:focus-within {
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 1),
+      0 0 0 1px rgb(0 0 0 / 0.16),
+      0 0 0 4px rgb(0 122 255 / 0.08),
+      0 8px 24px rgb(0 0 0 / 0.06),
+      0 18px 44px rgb(0 0 0 / 0.07);
+  }
+
+  /* ── Waterfall Agent Trace Span Bar (21st.dev agent-trace) ─────── */
+  .trace-span-bar {
+    transform-origin: left center;
+    animation: span-grow 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 }
 
@@ -22,17 +456,33 @@
   -webkit-app-region: no-drag;
 }
 
+/* ── Scrollbars · hairline overlay in palette language ───────────── */
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.12);
+  background: rgb(0 0 0 / 0.14);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.22);
+  background: rgb(0 0 0 / 0.26);
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ── Reduced motion · honor system setting ───────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

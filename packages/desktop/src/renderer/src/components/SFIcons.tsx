@@ -10,13 +10,13 @@ export const KiteLogo: React.FC<IconProps> = ({ className = 'h-4 w-4' }) => (
     <path
       d="M12 2.5L20.5 10.5L12 21.5L3.5 10.5L12 2.5Z"
       stroke="currentColor"
-      strokeWidth="1.75"
+      strokeWidth="1.6"
       strokeLinejoin="round"
     />
     <path
       d="M12 2.5V21.5M3.5 10.5H20.5"
       stroke="currentColor"
-      strokeWidth="1.35"
+      strokeWidth="1.6"
       strokeLinecap="round"
       opacity="0.45"
     />
@@ -121,7 +121,7 @@ export const SFBugIcon: React.FC<IconProps> = ({ className = 'h-4 w-4' }) => (
     <path
       d="M9.5 4.5L11 7M14.5 4.5L13 7M4 11H7.5M16.5 11H20M4.5 16H7.5M16.5 16H19.5"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth="1.6"
       strokeLinecap="round"
     />
   </svg>
@@ -160,7 +160,7 @@ export const SFDocIcon: React.FC<IconProps> = ({ className = 'h-4 w-4' }) => (
       strokeWidth="1.6"
       strokeLinejoin="round"
     />
-    <path d="M9 12.5H15M9 16H13" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    <path d="M9 12.5H15M9 16H13" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
   </svg>
 );
 
@@ -186,14 +186,54 @@ export const SFBranchIcon: React.FC<IconProps> = ({ className = 'h-4 w-4' }) => 
 );
 
 export const ROLE_ICON_PRESETS = [
-  { key: 'compass', label: '需求/产品', bg: 'bg-amber-500/10 text-amber-700', Icon: SFCompassIcon },
-  { key: 'layers', label: '架构/设计', bg: 'bg-violet-500/10 text-violet-700', Icon: SFLayersIcon },
-  { key: 'terminal', label: '研发/终端', bg: 'bg-sky-500/10 text-sky-700', Icon: SFTerminalIcon },
-  { key: 'shield', label: '评审/安全', bg: 'bg-emerald-500/10 text-emerald-700', Icon: SFShieldCheckIcon },
-  { key: 'code', label: '前端/代码', bg: 'bg-blue-500/10 text-blue-700', Icon: SFCodeIcon },
-  { key: 'palette', label: '视觉/交互', bg: 'bg-pink-500/10 text-pink-700', Icon: SFPaletteIcon },
-  { key: 'bug', label: '测试/排障', bg: 'bg-rose-500/10 text-rose-700', Icon: SFBugIcon },
-  { key: 'sparkle', label: '通用助手', bg: 'bg-zinc-900/8 text-zinc-700', Icon: SFSparkleIcon },
+  {
+    key: 'compass',
+    label: '需求/产品',
+    bg: 'bg-gradient-to-br from-amber-50 to-amber-100/80 text-amber-700 ring-amber-600/20',
+    Icon: SFCompassIcon,
+  },
+  {
+    key: 'layers',
+    label: '架构/设计',
+    bg: 'bg-gradient-to-br from-violet-50 to-violet-100/80 text-violet-700 ring-violet-600/20',
+    Icon: SFLayersIcon,
+  },
+  {
+    key: 'terminal',
+    label: '研发/终端',
+    bg: 'bg-gradient-to-br from-sky-50 to-sky-100/80 text-sky-700 ring-sky-600/20',
+    Icon: SFTerminalIcon,
+  },
+  {
+    key: 'shield',
+    label: '评审/安全',
+    bg: 'bg-gradient-to-br from-emerald-50 to-emerald-100/80 text-emerald-700 ring-emerald-600/20',
+    Icon: SFShieldCheckIcon,
+  },
+  {
+    key: 'code',
+    label: '前端/代码',
+    bg: 'bg-gradient-to-br from-blue-50 to-blue-100/80 text-blue-700 ring-blue-600/20',
+    Icon: SFCodeIcon,
+  },
+  {
+    key: 'palette',
+    label: '视觉/交互',
+    bg: 'bg-gradient-to-br from-pink-50 to-pink-100/80 text-pink-700 ring-pink-600/20',
+    Icon: SFPaletteIcon,
+  },
+  {
+    key: 'bug',
+    label: '测试/排障',
+    bg: 'bg-gradient-to-br from-rose-50 to-rose-100/80 text-rose-700 ring-rose-600/20',
+    Icon: SFBugIcon,
+  },
+  {
+    key: 'sparkle',
+    label: '通用助手',
+    bg: 'bg-gradient-to-br from-zinc-50 to-zinc-100 text-zinc-600 ring-zinc-500/15',
+    Icon: SFSparkleIcon,
+  },
 ] as const;
 
 export function resolveRoleIconKey(avatar?: string | null, roleKey?: string | null): string {
@@ -209,20 +249,21 @@ export const RoleAvatarBadge: React.FC<{
   avatar?: string | null;
   roleKey?: string | null;
   size?: 'xs' | 'sm' | 'md';
-}> = ({ avatar, roleKey, size = 'md' }) => {
+  halo?: boolean;
+}> = ({ avatar, roleKey, size = 'md', halo = false }) => {
   const key = resolveRoleIconKey(avatar, roleKey);
   const preset = ROLE_ICON_PRESETS.find((p) => p.key === key) ?? ROLE_ICON_PRESETS[7];
   const Icon = preset.Icon;
   const dims =
     size === 'xs'
-      ? 'h-5 w-5 rounded-md'
+      ? 'h-5 w-5 rounded-[6px]'
       : size === 'sm'
-        ? 'h-6 w-6 rounded-lg'
-        : 'h-8 w-8 rounded-xl';
+        ? 'h-6 w-6 rounded-[8px]'
+        : 'h-8 w-8 rounded-[10px]';
   const iconDims = size === 'xs' ? 'h-3 w-3' : size === 'sm' ? 'h-3.5 w-3.5' : 'h-4 w-4';
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center ring-1 ring-inset ring-black/[0.06] ${dims} ${preset.bg}`}
+      className={`inline-flex shrink-0 items-center justify-center ring-1 ring-inset shadow-[inset_0_1px_0_rgba(255,255,255,0.65),0_1px_2px_rgba(0,0,0,0.04)] ${dims} ${preset.bg} ${halo ? 'breathe-halo' : ''}`}
     >
       <Icon className={iconDims} />
     </span>

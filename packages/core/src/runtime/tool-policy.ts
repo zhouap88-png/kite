@@ -45,9 +45,14 @@ const SEGMENT_SEPARATOR = /&&|\|\||\$\(|[;|&\n`()]/;
 const WRAPPERS = new Set(['timeout', 'nice', 'nohup', 'command', 'builtin', 'exec', 'env', 'xargs', 'time', 'stdbuf', 'noglob']);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'eval']);
 const FIND_EXEC_FLAGS = new Set(['-exec', '-execdir', '-ok', '-okdir']);
+// Paths that make checkout/restore throw away *every* uncommitted change, not just one file.
+const WHOLE_TREE_PATHSPECS = new Set(['.', ':', ':/', '*', './*', './', ':(top)']);
 
 const hasShortFlag = (args: string[], letters: RegExp) =>
   args.some((a) => /^-[a-zA-Z]+$/.test(a) && letters.test(a.slice(1)));
+const hasLongFlag = (args: string[], name: string) =>
+  args.some((a) => a === `--${name}` || a.startsWith(`--${name}=`));
+const touchesWholeTree = (args: string[]) => args.some((a) => WHOLE_TREE_PATHSPECS.has(a));
 
 function stripWrappers(tokens: string[]): string[] {
   let i = 0;
@@ -98,6 +103,44 @@ function evaluateSegment(segment: string, depth = 0): string | null {
       return '清除未跟踪文件 (git clean -f)';
     }
     if (sub === 'reset' && rest.includes('--hard')) return '硬重置工作区丢弃改动 (git reset --hard)';
+    // Discarding uncommitted work is as irreversible as `reset --hard`, and the product reserves
+    // exactly these commands for its human-initiated rollback (`WorktreeManager.rollbackWorktree`).
+    if (sub === 'checkout') {
+      if (hasShortFlag(rest, /f/) || hasLongFlag(rest, 'force')) {
+        return '强制切换并丢弃未提交改动 (git checkout -f)';
+      }
+      if (touchesWholeTree(rest)) return '丢弃工作区全部未提交改动 (git checkout -- .)';
+    }
+    if (sub === 'restore') {
+      const stagedOnly = hasLongFlag(rest, 'staged') || hasShortFlag(rest, /S/);
+      const worktree = hasLongFlag(rest, 'worktree') || hasShortFlag(rest, /W/);
+      if (touchesWholeTree(rest) && (worktree || !stagedOnly)) {
+        return '丢弃工作区全部未提交改动 (git restore .)';
+      }
+    }
+    if (sub === 'switch' && hasLongFlag(rest, 'discard-changes')) {
+      return '丢弃工作区未提交改动 (git switch --discard-changes)';
+    }
+    // Stashes are shared by every worktree of the repository, so an agent clearing them
+    // destroys the human's stashes in the main checkout too.
+    if (sub === 'stash') {
+      const action = rest.find((a) => !a.startsWith('-'));
+      if (action === 'drop' || action === 'clear') return '丢弃 stash 条目 (git stash drop/clear)';
+    }
+    if (sub === 'branch') {
+      const deletes = hasShortFlag(rest, /d/) || hasLongFlag(rest, 'delete');
+      const forces = hasShortFlag(rest, /f/) || hasLongFlag(rest, 'force');
+      // `-D` and `-d -f` bypass the "refuse to delete unmerged work" guard of plain `-d`.
+      if (hasShortFlag(rest, /D/) || (deletes && forces)) return '强制删除分支 (git branch -D)';
+      if (hasShortFlag(rest, /M/) || (hasLongFlag(rest, 'move') && forces)) {
+        return '强制移动并覆盖已有分支 (git branch -M)';
+      }
+    }
+    // Worktrees are a shared per-requirement resource: a plain `remove` refuses to delete a
+    // dirty worktree, but `--force` throws away whatever the other requirement had in progress.
+    if (sub === 'worktree' && rest[0] === 'remove' && (hasShortFlag(rest, /f/) || hasLongFlag(rest, 'force'))) {
+      return '强制删除工作区并丢弃其中未提交改动 (git worktree remove --force)';
+    }
   }
   if (cmd === 'find') {
     if (args.includes('-delete')) return '批量删除文件 (find -delete)';

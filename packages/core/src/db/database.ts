@@ -37,6 +37,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   apiKey: '',
   baseUrl: '',
   defaultModel: 'claude-sonnet-4-20250514',
+  modelProfiles: [],
+  activeModelProfileId: '',
+  permissionMode: 'auto_approve',
+  sendKey: 'enter',
+  notifyOnTurnComplete: true,
+  notifyOnHumanWait: true,
   feishuAppId: '',
   feishuAppSecret: '',
   feishuEnabled: false,
@@ -771,6 +777,9 @@ export class RelayDatabase {
     const next: Subtask = {
       ...current,
       ...patch,
+      status: patch.status ?? current.status,
+      note: patch.note ?? current.note,
+      ownerActorId: patch.ownerActorId === undefined ? current.ownerActorId : patch.ownerActorId,
       reviewRounds: nextRounds,
       updatedAt: Date.now(),
     };

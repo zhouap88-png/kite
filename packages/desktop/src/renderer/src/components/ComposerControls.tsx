@@ -1,0 +1,307 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  Hand,
+  Plus,
+  Settings2,
+  Shield,
+  ShieldAlert,
+  Sparkles,
+} from 'lucide-react';
+import type { AppSettings, ModelProfile, PermissionMode } from '@relay-space/core/shared';
+
+const PERMISSION_OPTIONS: Array<{
+  mode: PermissionMode;
+  title: string;
+  description: string;
+  icon: typeof Hand;
+  dangerTone?: boolean;
+}> = [
+  {
+    mode: 'ask_every_time',
+    title: '每次询问',
+    description: '执行命令、修改 Workspace 文件或高风险操作前，始终询问',
+    icon: Hand,
+  },
+  {
+    mode: 'auto_approve',
+    title: '自动审批',
+    description: '仅在检测到潜在风险时询问',
+    icon: Shield,
+  },
+  {
+    mode: 'full_access',
+    title: '完全访问',
+    description: '不再询问，可自由访问你的文件、终端和网络',
+    icon: ShieldAlert,
+    dangerTone: true,
+  },
+];
+
+function resolveConfiguredProfiles(settings: AppSettings | null): ModelProfile[] {
+  if (!settings) return [];
+  if (settings.modelProfiles && settings.modelProfiles.length > 0) {
+    return settings.modelProfiles;
+  }
+  if (settings.provider !== 'demo' && (settings.defaultModel || settings.apiKey)) {
+    return [
+      {
+        id: 'mp_default_migrated',
+        name: settings.defaultModel || '当前模型',
+        provider: settings.provider,
+        modelId: settings.defaultModel,
+        apiKey: settings.apiKey,
+        baseUrl: settings.baseUrl,
+      },
+    ];
+  }
+  return [];
+}
+
+function shortModelLabel(settings: AppSettings | null, profiles: ModelProfile[]): string {
+  if (!settings) return '选择模型';
+  if (settings.provider === 'demo') return 'Demo 模式';
+  const activeProfile = settings.activeModelProfileId
+    ? profiles.find((p) => p.id === settings.activeModelProfileId)
+    : profiles.find(
+        (p) => p.provider === settings.provider && p.modelId === settings.defaultModel
+      );
+  const label = activeProfile?.name || settings.defaultModel || '未配置模型';
+  return label.length > 22 ? `${label.slice(0, 22)}…` : label;
+}
+
+interface ComposerControlsProps {
+  settings: AppSettings | null;
+  onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
+  onOpenFullSettings: () => void;
+}
+
+export const ComposerControls: React.FC<ComposerControlsProps> = ({
+  settings,
+  onUpdateSettings,
+  onOpenFullSettings,
+}) => {
+  const [openMenu, setOpenMenu] = useState<'model' | 'permission' | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const profiles = useMemo(() => resolveConfiguredProfiles(settings), [settings]);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [openMenu]);
+
+  const currentMode: PermissionMode = settings?.permissionMode ?? 'auto_approve';
+  const activePerm =
+    PERMISSION_OPTIONS.find((o) => o.mode === currentMode) ?? PERMISSION_OPTIONS[1];
+  const ActivePermIcon = activePerm.icon;
+
+  const selectProfile = async (p: ModelProfile) => {
+    await onUpdateSettings({
+      modelProfiles: profiles,
+      activeModelProfileId: p.id,
+      provider: p.provider,
+      defaultModel: p.modelId,
+      apiKey: p.apiKey,
+      baseUrl: p.baseUrl,
+    });
+    setOpenMenu(null);
+  };
+
+  const selectPermission = async (mode: PermissionMode) => {
+    await onUpdateSettings({ permissionMode: mode });
+    setOpenMenu(null);
+  };
+
+  return (
+    <div ref={containerRef} className="relative flex items-center gap-1.5">
+      {/* Model Selector Trigger */}
+      <button
+        type="button"
+        onClick={() => setOpenMenu((m) => (m === 'model' ? null : 'model'))}
+        title="切换已配置的执行模型"
+        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+          openMenu === 'model'
+            ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
+            : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
+        }`}
+      >
+        <Sparkles className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.6} />
+        <span className="max-w-[160px] truncate">{shortModelLabel(settings, profiles)}</span>
+        <ChevronDown
+          className={`h-3 w-3 text-zinc-400 transition-transform duration-200 ${
+            openMenu === 'model' ? 'rotate-180' : ''
+          }`}
+          strokeWidth={1.75}
+        />
+      </button>
+
+      {/* Permission Mode Selector Trigger */}
+      <button
+        type="button"
+        onClick={() => setOpenMenu((m) => (m === 'permission' ? null : 'permission'))}
+        title="切换 Agent 执行权限策略"
+        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+          currentMode === 'full_access'
+            ? 'bg-[#f6ede8] text-[#9a411f] ring-1 ring-inset ring-[#c46a45]/25 hover:bg-[#f2e4dc]'
+            : openMenu === 'permission'
+              ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
+              : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
+        }`}
+      >
+        <ActivePermIcon className="h-3.5 w-3.5" strokeWidth={1.6} />
+        <span>{activePerm.title}</span>
+        <ChevronDown
+          className={`h-3 w-3 opacity-60 transition-transform duration-200 ${
+            openMenu === 'permission' ? 'rotate-180' : ''
+          }`}
+          strokeWidth={1.75}
+        />
+      </button>
+
+      {/* Upward Model Selector Popover — ONLY user-configured models */}
+      {openMenu === 'model' && (
+        <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[284px] animate-pop-in rounded-[18px] p-1.5">
+          <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
+            <span className="text-[10.5px] font-semibold tracking-wide text-zinc-400">
+              我的模型
+            </span>
+            <span className="font-mono text-[10px] text-zinc-400">{profiles.length}</span>
+          </div>
+
+          {profiles.length > 0 ? (
+            <div className="max-h-60 space-y-0.5 overflow-y-auto">
+              {profiles.map((p) => {
+                const selected =
+                  settings?.provider !== 'demo' &&
+                  (settings?.activeModelProfileId === p.id ||
+                    (!settings?.activeModelProfileId &&
+                      settings?.provider === p.provider &&
+                      settings?.defaultModel === p.modelId));
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => void selectProfile(p)}
+                    className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                      selected ? 'bg-black/[0.06] text-ink' : 'text-zinc-700 hover:bg-black/[0.035]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate text-[12.5px] font-semibold text-ink">{p.name}</div>
+                      <div className="truncate font-mono text-[10.5px] text-zinc-400">
+                        {p.modelId}
+                      </div>
+                    </div>
+                    {selected && (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-ink" strokeWidth={2} />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="px-3 py-4 text-center text-[12px] text-zinc-400">
+              暂未配置模型，点击下方添加你自己的模型
+            </div>
+          )}
+
+          <div className="mt-1.5 border-t border-black/[0.06] pt-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenFullSettings();
+              }}
+              className="flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[12px] font-medium text-zinc-600 transition hover:bg-black/[0.04] hover:text-ink"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Plus className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>添加 / 管理我的模型</span>
+              </span>
+              <Settings2 className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.6} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Upward Permission Mode Popover */}
+      {openMenu === 'permission' && (
+        <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[348px] animate-pop-in rounded-[20px] p-2">
+          <div className="space-y-1">
+            {PERMISSION_OPTIONS.map((opt) => {
+              const Icon = opt.icon;
+              const selected = currentMode === opt.mode;
+              const isDangerSelected = selected && opt.dangerTone;
+              return (
+                <button
+                  key={opt.mode}
+                  type="button"
+                  onClick={() => void selectPermission(opt.mode)}
+                  className={`flex w-full items-start justify-between gap-3 rounded-[14px] px-3 py-2.5 text-left transition-all duration-150 ${
+                    isDangerSelected
+                      ? 'bg-[#efebe7] text-[#9a411f]'
+                      : selected
+                        ? 'bg-black/[0.05] text-ink'
+                        : 'text-zinc-800 hover:bg-black/[0.035]'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-start gap-2.5">
+                    <Icon
+                      className={`mt-0.5 h-4 w-4 shrink-0 ${
+                        isDangerSelected
+                          ? 'text-[#9a411f]'
+                          : opt.dangerTone
+                            ? 'text-[#9a411f]/75'
+                            : 'text-zinc-500'
+                      }`}
+                      strokeWidth={1.65}
+                    />
+                    <div className="min-w-0">
+                      <div
+                        className={`text-[13px] font-semibold leading-snug ${
+                          isDangerSelected ? 'text-[#9a411f]' : 'text-ink'
+                        }`}
+                      >
+                        {opt.title}
+                      </div>
+                      <div
+                        className={`mt-0.5 text-[11.5px] leading-relaxed ${
+                          isDangerSelected ? 'text-[#9a411f]/85' : 'text-zinc-500'
+                        }`}
+                      >
+                        {opt.description}
+                      </div>
+                    </div>
+                  </div>
+                  {selected && (
+                    <Check
+                      className={`mt-1 h-4 w-4 shrink-0 ${
+                        isDangerSelected ? 'text-[#9a411f]' : 'text-ink'
+                      }`}
+                      strokeWidth={2}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

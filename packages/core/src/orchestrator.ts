@@ -16,12 +16,16 @@ import {
   auditAcEvidenceReadiness,
   canTransitionStage,
   classifyRequirementIntent,
+  matchMentionedActors,
+  nextAcId,
   parseMentionedRole,
   requiresHumanGate,
   STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
-import { appendProjectMemory, loadProjectMemory } from './runtime/skills-memory.js';
+import { appendProjectMemory, listProjectMemoryHeaders } from './runtime/skills-memory.js';
+import { createBoundedRunText } from './runtime/run-text-buffer.js';
+import { boundToolResult } from './runtime/tool-result-bound.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
 import type {
   AcItem,
@@ -33,6 +37,7 @@ import type {
   AgentRuntime,
   AppSettings,
   ClarificationCardPayload,
+  ContextBudgetEstimate,
   ClarificationQuestion,
   DefectSource,
   DerivedWorkflowState,
@@ -86,10 +91,13 @@ export class RelayOrchestrator {
   private planModeRequirements = new Set<string>();
   private steerQueues = new Map<string, string[]>();
   private resumeContexts = new Map<string, string>();
-  private pendingToolApprovals = new Map<
+  private pendingApprovals = new Map<
     string,
-    { requirementId: string; resolve: (res: { approved: boolean; feedback?: string }) => void }
+    { requirementId: string; messageId: string; resolve: (approved: boolean) => void }
   >();
+  // Per-requirement budget of the most recent compiled run. The renderer cannot read `.kite/*`
+  // itself, so this is how the context capsule learns the size of the pinned sections.
+  private lastContextBudgets = new Map<string, ContextBudgetEstimate>();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -98,6 +106,7 @@ export class RelayOrchestrator {
     this.runtimes.set(native.type, native);
     this.runtimes.set('claude_code', new ExternalCliRuntime('claude_code'));
     this.runtimes.set('codex', new ExternalCliRuntime('codex'));
+    this.runtimes.set('qoder', new ExternalCliRuntime('qoder'));
     this.recoverInterruptedRuns();
   }
 
@@ -132,6 +141,33 @@ export class RelayOrchestrator {
 
   setActorPresence(actorId: string, presence: ActorPresence): void {
     this.humanPresenceOverrides.set(actorId, presence);
+  }
+
+  resolveToolApproval(input: {
+    requirementId: string;
+    messageId: string;
+    decision: 'approved' | 'rejected';
+  }): { ok: boolean } {
+    const msg = this.db.getMessage(input.messageId);
+    if (!msg || msg.requirementId !== input.requirementId || msg.msgType !== 'tool_approval_card') {
+      throw new Error(`Tool approval card not found: ${input.messageId}`);
+    }
+    const payload = msg.payload as ToolApprovalCardPayload | null;
+    if (!payload || payload.decision !== 'pending') {
+      return { ok: false };
+    }
+    const updatedPayload: ToolApprovalCardPayload = {
+      ...payload,
+      decision: input.decision,
+      decidedAt: Date.now(),
+    };
+    this.db.updateMessagePayload(msg.id, updatedPayload);
+    const pending = this.pendingApprovals.get(msg.id);
+    if (pending) {
+      this.pendingApprovals.delete(msg.id);
+      pending.resolve(input.decision === 'approved');
+    }
+    return { ok: true };
   }
 
   async getActorsPresence(): Promise<ActorPresenceInfo[]> {
@@ -524,6 +560,29 @@ export class RelayOrchestrator {
     return res;
   }
 
+  async mergeRequirementToMain(
+    requirementId: string
+  ): Promise<{ ok: boolean; message: string }> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    if (!req.branchName) return { ok: false, message: '当前需求尚未创建独立分支' };
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const res = await this.worktreeManager.mergeBranchToDefault(
+      ws.repoPath,
+      req.branchName,
+      ws.defaultBranch || 'main'
+    );
+    if (res.ok) {
+      this.db.appendWorkflowLog(
+        requirementId,
+        '[合并主分支]',
+        `已将 ${req.branchName} 合并回 ${ws.defaultBranch || 'main'}`
+      );
+    }
+    return res;
+  }
+
   async syncPrCommentsToRoom(
     requirementId: string
   ): Promise<{ ok: boolean; syncedCount: number; message: string }> {
@@ -602,28 +661,36 @@ export class RelayOrchestrator {
     autoStartClarify?: boolean;
   }): Promise<Requirement> {
     const kind: WorkItemKind = input.kind ?? 'feature';
+    const isQuickChat = kind === 'chat';
     const autoClassified = classifyRequirementIntent(input.title, input.initialPrompt ?? '');
-    const resolvedTier: WorkflowTier =
-      input.workflowTier && input.workflowTier !== 'auto'
-        ? input.workflowTier
+    const explicitTier = Boolean(input.workflowTier && input.workflowTier !== 'auto');
+    const resolvedTier: WorkflowTier = isQuickChat
+      ? 'lite'
+      : explicitTier
+        ? (input.workflowTier as WorkflowTier)
         : kind === 'bug'
           ? 'lite'
           : autoClassified.tier;
+    const tierReason = explicitTier
+      ? `手动指定为${resolvedTier === 'lite' ? '轻量直通' : '标准全流程'}`
+      : kind === 'bug'
+        ? '缺陷默认走轻量直通'
+        : autoClassified.reason;
 
     let req = this.db.createRequirement({
       workspaceId: input.workspaceId,
-      projectId: input.projectId ?? null,
-      milestoneId: input.milestoneId ?? null,
+      projectId: isQuickChat ? null : (input.projectId ?? null),
+      milestoneId: isQuickChat ? null : (input.milestoneId ?? null),
       kind,
       title: input.title,
       priority: input.priority ?? (kind === 'bug' ? 'p0' : 'p2'),
       workflowTier: resolvedTier,
-      dueDate: input.dueDate ?? null,
+      dueDate: isQuickChat ? null : (input.dueDate ?? null),
       initialStage: resolvedTier === 'lite' ? 'build' : 'clarify',
       initialBatonActorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
     });
 
-    if (resolvedTier === 'lite') {
+    if (resolvedTier === 'lite' && !isQuickChat) {
       req = await this.ensureRequirementWorktree(req.id);
     }
 
@@ -640,40 +707,67 @@ export class RelayOrchestrator {
       this.emit({ type: 'message_created', requirementId: req.id, message: msg });
     }
 
-    // Intent-tier routing notice
-    const tierMsg = this.db.createMessage({
-      requirementId: req.id,
-      actorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
-      msgType: 'text',
-      content:
-        resolvedTier === 'lite'
-          ? `已识别为「轻量直通」需求（${autoClassified.reason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
-          : `已进入「标准全流程」（${autoClassified.reason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
-      syncToIm: false,
-    });
-    this.emit({ type: 'message_created', requirementId: req.id, message: tierMsg });
+    if (!isQuickChat) {
+      // Intent-tier routing notice
+      const tierMsg = this.db.createMessage({
+        requirementId: req.id,
+        actorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
+        msgType: 'text',
+        content:
+          resolvedTier === 'lite'
+            ? `已识别为「轻量直通」需求（${tierReason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
+            : `已进入「标准全流程」（${tierReason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
+        syncToIm: false,
+      });
+      this.emit({ type: 'message_created', requirementId: req.id, message: tierMsg });
 
-    // Cross-Requirement Recall: scan .kite/memory.md & past workspace requirements
-    const ws = this.db.getWorkspace(input.workspaceId);
-    if (ws) {
-      const recalled = this.recallRelatedHistory(ws, req.id, input.title, input.initialPrompt ?? '');
-      if (recalled.length > 0) {
-        const recallMsg = this.db.createMessage({
-          requirementId: req.id,
-          actorId: 'actor_clarifier',
-          msgType: 'text',
-          content: `**关联历史经验召回**：\n${recalled.map((line) => `- ${line}`).join('\n')}`,
-          syncToIm: false,
-        });
-        this.emit({ type: 'message_created', requirementId: req.id, message: recallMsg });
+      // Cross-Requirement Recall: scan .kite/memory.md & past workspace requirements
+      const ws = this.db.getWorkspace(input.workspaceId);
+      if (ws) {
+        const recalled = this.recallRelatedHistory(ws, req.id, input.title, input.initialPrompt ?? '');
+        if (recalled.length > 0) {
+          const recallMsg = this.db.createMessage({
+            requirementId: req.id,
+            actorId: 'actor_clarifier',
+            msgType: 'text',
+            content: `**关联历史经验召回**：\n${recalled.map((line) => `- ${line}`).join('\n')}`,
+            syncToIm: false,
+          });
+          this.emit({ type: 'message_created', requirementId: req.id, message: recallMsg });
+        }
       }
     }
 
-    if (input.autoStartClarify !== false) {
+    if (input.autoStartClarify !== false && (!isQuickChat || Boolean(input.initialPrompt?.trim()))) {
       void this.triggerBatonRun(req.id);
     }
 
     return req;
+  }
+
+  async promoteChatToRequirement(requirementId: string): Promise<Requirement> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    if (req.kind !== 'chat') return req;
+    await this.interruptRun(requirementId);
+    const updated = this.db.updateRequirement(requirementId, {
+      kind: 'feature',
+      stage: 'clarify',
+      workflowTier: 'full',
+      batonActorId: 'actor_clarifier',
+      status: 'idle',
+    });
+    this.db.appendWorkflowLog(requirementId, '[升级需求]', '自由对话已转为正式研发需求');
+    this.emit({ type: 'requirement_updated', requirement: updated });
+    return updated;
+  }
+
+  /**
+   * Budget of the most recent compiled run for a requirement, or `null` when it has not run yet.
+   * In-memory only: it is live telemetry, not a record worth persisting.
+   */
+  getLastContextBudget(requirementId: string): ContextBudgetEstimate | null {
+    return this.lastContextBudgets.get(requirementId) ?? null;
   }
 
   recallRelatedHistory(
@@ -697,32 +791,32 @@ export class RelayOrchestrator {
     }
     const tokens = Array.from(tokenSet);
     const hits: string[] = [];
+    // Relevance, not just "does it match at all": an entry that hits more query tokens is a
+    // better recall than one that only shares a generic word. Ties keep the scan order.
+    const scoreHay = (hay: string) =>
+      tokens.reduce((n, t) => (hay.includes(t) ? n + 1 : n), 0);
 
     // 1. Scan past workspace requirements
     const pastReqs = this.db
       .listRequirements(workspace.id)
-      .filter((r) => r.id !== currentReqId);
-    for (const r of pastReqs) {
-      const hay = r.title.toLowerCase();
-      if (tokens.some((t) => hay.includes(t))) {
-        hits.push(`相似历史需求 ${r.id}「${r.title}」（当前阶段：${STAGE_LABELS[r.stage]}）`);
-      }
-      if (hits.length >= 3) break;
+      .filter((r) => r.id !== currentReqId)
+      .map((r) => ({ r, score: scoreHay(r.title.toLowerCase()) }))
+      .filter((e) => e.score > 0)
+      .sort((a, b) => b.score - a.score);
+    for (const { r } of pastReqs.slice(0, 3)) {
+      hits.push(`相似历史需求 ${r.id}「${r.title}」（当前阶段：${STAGE_LABELS[r.stage]}）`);
     }
 
-    // 2. Scan .kite/memory.md entries
-    const memory = loadProjectMemory(workspace.repoPath);
-    if (memory) {
-      const memHeaders = memory
-        .split('\n')
-        .filter((line) => line.startsWith('## '))
-        .map((line) => line.replace(/^##\s+/, '').trim());
-      for (const h of memHeaders) {
-        if (tokens.length === 0 || tokens.some((t) => h.toLowerCase().includes(t))) {
-          hits.push(`项目经验账本：${h}`);
-        }
-        if (hits.length >= 5) break;
-      }
+    // 2. Scan .kite/memory.md entries. Headers come from the whole file, not from the
+    // prompt-injection window, so an old lesson stays recallable after it stops fitting.
+    // Ranked by matched-token count, then newest first, so a precise match is never squeezed out
+    // by newer entries that only share generic keywords.
+    const memScored = listProjectMemoryHeaders(workspace.repoPath)
+      .map((h, idx) => ({ h, idx, score: scoreHay(h.toLowerCase()) }))
+      .filter((e) => tokens.length === 0 || e.score > 0)
+      .sort((a, b) => b.score - a.score || b.idx - a.idx);
+    for (const { h } of memScored.slice(0, Math.max(0, 5 - hits.length))) {
+      hits.push(`项目经验账本：${h}`);
     }
 
     return hits;
@@ -731,6 +825,7 @@ export class RelayOrchestrator {
   upgradeToFullWorkflow(requirementId: string): Requirement {
     const req = this.db.getRequirement(requirementId);
     if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    this.interruptRun(requirementId);
     const updated = this.db.updateRequirement(requirementId, {
       workflowTier: 'full',
       stage: 'clarify',
@@ -829,6 +924,11 @@ export class RelayOrchestrator {
       stage: RequirementStage;
     }>
   ): Promise<Requirement> {
+    const current = this.db.getRequirement(requirementId);
+    if (!current) throw new Error(`Requirement not found: ${requirementId}`);
+    if (patch.stage && patch.stage !== current.stage) {
+      this.interruptRun(requirementId);
+    }
     let updated = this.db.updateRequirement(requirementId, patch);
     if (patch.stage) {
       const defaultRole = STAGE_DEFAULT_ROLE[patch.stage];
@@ -869,10 +969,13 @@ export class RelayOrchestrator {
     if (!req) throw new Error(`Requirement not found: ${requirementId}`);
     const msg = this.db.getMessage(messageId);
     if (!msg) throw new Error(`Message not found: ${messageId}`);
+    if (msg.requirementId !== requirementId) {
+      throw new Error(`Message does not belong to requirement ${requirementId}: ${messageId}`);
+    }
     const latest = this.db.getLatestSpec(requirementId);
     const existingAc = latest?.acChecklist ?? [];
     const nextAc: AcItem = {
-      id: `AC-${existingAc.length + 1}`,
+      id: nextAcId(existingAc),
       text: msg.content.replace(/\s+/g, ' ').trim().slice(0, 180),
       status: 'todo',
     };
@@ -892,6 +995,9 @@ export class RelayOrchestrator {
     if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
     const msg = this.db.getMessage(messageId);
     if (!msg) throw new Error(`Message not found: ${messageId}`);
+    if (msg.requirementId !== requirementId) {
+      throw new Error(`Message does not belong to requirement ${requirementId}: ${messageId}`);
+    }
     const author = this.db.getActor(msg.actorId)?.name ?? '团队成员';
     const memPath = appendProjectMemory(ws.repoPath, {
       title: `${req.id} ${req.title}`,
@@ -982,19 +1088,15 @@ export class RelayOrchestrator {
     const allRoleActors = this.db
       .listActors()
       .filter((a) => a.id !== 'actor_human_local');
-    const matchedActors = allRoleActors.filter((a) =>
-      input.content.toLowerCase().includes(`@${a.name.replace(/^@/, '').toLowerCase()}`)
-    );
+    const matchedActors = matchMentionedActors(input.content, allRoleActors);
     const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(input.content) : null;
     const explicitRoleActor = mentionedRole ? this.db.getActorByRole(mentionedRole) : null;
 
-    // Mid-run Streaming Steer: if an agent is actively running and human didn't reassign to a different actor,
-    // inject the message live into the running control loop instead of killing the run!
-    const switchingActor =
-      (matchedActors.length > 0 && (matchedActors.length > 1 || matchedActors[0].id !== req.batonActorId)) ||
-      (explicitRoleActor && explicitRoleActor.id !== req.batonActorId);
+    // Mid-run Streaming Steer: if an agent is actively running and human didn't explicitly @mention
+    // an actor to re-dispatch/reassign, inject the message live into the running control loop!
+    const hasExplicitMention = matchedActors.length > 0 || Boolean(explicitRoleActor);
 
-    if (this.hasActiveRun(req.id) && !switchingActor) {
+    if (this.hasActiveRun(req.id) && !hasExplicitMention) {
       const msg = this.db.createMessage({
         requirementId: req.id,
         actorId: input.actorId ?? 'actor_human_local',
@@ -1089,8 +1191,14 @@ export class RelayOrchestrator {
     if (!msg || msg.msgType !== 'clarification_card' || !msg.payload) {
       throw new Error('Clarification card not found');
     }
+    if (msg.requirementId !== input.requirementId) {
+      throw new Error('Clarification card does not belong to this requirement');
+    }
 
     const payload = msg.payload as ClarificationCardPayload;
+    if (payload.answered) {
+      throw new Error('Clarification card already answered');
+    }
     const updatedQuestions = payload.questions.map((q) => ({
       ...q,
       answer: input.answers[q.id] ?? q.answer ?? '',
@@ -1160,8 +1268,14 @@ export class RelayOrchestrator {
     if (!msg || msg.msgType !== 'gate_card' || !msg.payload) {
       throw new Error('Gate card not found');
     }
+    if (msg.requirementId !== input.requirementId) {
+      throw new Error('Gate card does not belong to this requirement');
+    }
 
     const payload = msg.payload as GateCardPayload;
+    if (payload.decision !== 'pending') {
+      throw new Error(`Gate card already resolved: ${payload.decision}`);
+    }
     const updatedPayload: GateCardPayload = {
       ...payload,
       decision: input.decision,
@@ -1308,9 +1422,15 @@ export class RelayOrchestrator {
     const actor = this.db.getActor(actorId);
     const workingDir = currentReq.worktreePath ?? workspace.repoPath;
 
-    const targetStage = canTransitionStage(currentReq.stage, input.toStage)
-      ? input.toStage
-      : currentReq.stage;
+    if (!canTransitionStage(currentReq.stage, input.toStage)) {
+      this.db.appendWorkflowLog(
+        requirementId,
+        '[交接忽略]',
+        `${actor?.name ?? actorId} 请求交棒至 ${STAGE_LABELS[input.toStage]}（${input.toRole}），当前阶段「${STAGE_LABELS[currentReq.stage]}」不允许该流转`
+      );
+      return { ok: false };
+    }
+    const targetStage = input.toStage;
 
     const shouldRunVerification =
       currentReq.stage === 'build' && (targetStage === 'verify' || targetStage === 'done');
@@ -1424,10 +1544,6 @@ export class RelayOrchestrator {
   }
 
   interruptAllRuns(): void {
-    for (const [msgId, pending] of this.pendingToolApprovals.entries()) {
-      pending.resolve({ approved: false, feedback: 'Run interrupted' });
-      this.pendingToolApprovals.delete(msgId);
-    }
     for (const [key, controller] of this.activeControllers.entries()) {
       controller.abort();
       this.activeControllers.delete(key);
@@ -1443,12 +1559,6 @@ export class RelayOrchestrator {
   }
 
   interruptRun(requirementId: string): boolean {
-    for (const [msgId, pending] of this.pendingToolApprovals.entries()) {
-      if (pending.requirementId === requirementId) {
-        pending.resolve({ approved: false, feedback: 'Run interrupted' });
-        this.pendingToolApprovals.delete(msgId);
-      }
-    }
     let interrupted = false;
     for (const [key, controller] of this.activeControllers.entries()) {
       if (key === requirementId || key.startsWith(`${requirementId}:`)) {
@@ -1464,36 +1574,6 @@ export class RelayOrchestrator {
       this.emit({ type: 'requirement_updated', requirement: updated });
     }
     return true;
-  }
-
-  async resolveToolApproval(input: {
-    requirementId: string;
-    messageId: string;
-    approved: boolean;
-    feedback?: string;
-  }): Promise<void> {
-    const msg = this.db.getMessage(input.messageId);
-    if (!msg || msg.msgType !== 'tool_approval_card' || !msg.payload) {
-      throw new Error('Tool approval card not found');
-    }
-    const payload = msg.payload as ToolApprovalCardPayload;
-    const updatedPayload: ToolApprovalCardPayload = {
-      ...payload,
-      decision: input.approved ? 'approved' : 'rejected',
-      decidedBy: 'actor_human_local',
-      decidedAt: Date.now(),
-      feedback: input.feedback,
-    };
-    this.db.updateMessagePayload(msg.id, updatedPayload);
-
-    const runningReq = this.db.updateRequirement(input.requirementId, { status: 'running' });
-    this.emit({ type: 'requirement_updated', requirement: runningReq });
-
-    const pending = this.pendingToolApprovals.get(msg.id);
-    if (pending) {
-      this.pendingToolApprovals.delete(msg.id);
-      pending.resolve({ approved: input.approved, feedback: input.feedback });
-    }
   }
 
   /**
@@ -1568,6 +1648,16 @@ export class RelayOrchestrator {
     const controller = new AbortController();
     this.activeControllers.set(lockKey, controller);
 
+    // A stale run (interrupted/replaced) must not clobber the state owned by a newer run or human gate.
+    const ownsController = () => this.activeControllers.get(lockKey) === controller;
+    const canWriteRequirementStatus = () => {
+      if (ownsController()) return true;
+      const hasActiveRun = Array.from(this.activeControllers.keys()).some((k) =>
+        k.startsWith(`${requirementId}:`)
+      );
+      return !hasActiveRun && this.db.getRequirement(requirementId)?.status === 'running';
+    };
+
     const runningReq = this.db.updateRequirement(requirementId, { status: 'running' });
     this.emit({ type: 'requirement_updated', requirement: runningReq });
 
@@ -1634,8 +1724,14 @@ export class RelayOrchestrator {
       ts: Date.now(),
     });
 
+    if (ctx.budget) this.lastContextBudgets.set(requirementId, ctx.budget);
+
     let waitingHuman = false;
     let autoWakeNextBaton = false;
+
+    const assertRunActive = () => {
+      if (controller.signal.aborted) throw new Error('运行已被中止');
+    };
 
     const callbacks: RuntimeToolCallbacks = {
       updateSpec: async (input: {
@@ -1643,6 +1739,7 @@ export class RelayOrchestrator {
         acChecklist: AcItem[];
         changeSummary: string;
       }) => {
+        assertRunActive();
         const spec = this.db.createSpecVersion({
           requirementId,
           contentMd: input.contentMd,
@@ -1670,6 +1767,7 @@ export class RelayOrchestrator {
       },
 
       askClarification: async (input: { title: string; questions: ClarificationQuestion[] }) => {
+        assertRunActive();
         waitingHuman = true;
         const cardPayload: ClarificationCardPayload = {
           title: input.title,
@@ -1689,6 +1787,7 @@ export class RelayOrchestrator {
       },
 
       checkAcItem: async (input: { acId: string; status: AcStatus; evidence: string }) => {
+        assertRunActive();
         const latest = this.db.getLatestSpec(requirementId);
         if (!latest) return null;
         const updatedAc = latest.acChecklist.map((item) =>
@@ -1704,6 +1803,7 @@ export class RelayOrchestrator {
           changeSummary: `更新 ${input.acId} 状态为 ${input.status}`,
           isLocked: latest.isLocked,
         });
+        this.mirrorSpecToDisk(workspace, spec);
         this.emit({ type: 'spec_updated', requirementId, spec });
         return spec;
       },
@@ -1715,6 +1815,7 @@ export class RelayOrchestrator {
         ownerRole?: RoleKey;
         acIds?: string[];
       }) => {
+        assertRunActive();
         const ownerActor = input.ownerRole ? this.db.getActorByRole(input.ownerRole) : actor;
         return this.db.createSubtask({
           requirementId,
@@ -1731,6 +1832,7 @@ export class RelayOrchestrator {
         status: SubtaskStatus;
         note?: string;
       }) => {
+        assertRunActive();
         const res = this.transitionSubtaskWithGuard(
           requirementId,
           input.subtaskId,
@@ -1745,6 +1847,7 @@ export class RelayOrchestrator {
       },
 
       spawnSubagent: async (input: { roleName: string; task: string; readOnly?: boolean }) => {
+        assertRunActive();
         const nativeRt = this.runtimes.get('native') as NativeRuntime;
         this.db.appendWorkflowLog(
           requirementId,
@@ -1766,6 +1869,7 @@ export class RelayOrchestrator {
         title: string;
         content: string;
       }) => {
+        assertRunActive();
         return this.db.createEvidence({
           requirementId,
           acId: input.acId,
@@ -1777,6 +1881,7 @@ export class RelayOrchestrator {
       },
 
       submitPlan: async (input: { title: string; planMd: string }) => {
+        assertRunActive();
         waitingHuman = true;
         return this.submitExecutionPlan(requirementId, actor.id, input);
       },
@@ -1798,30 +1903,67 @@ export class RelayOrchestrator {
 
       requestToolApproval: async (input: {
         toolName: string;
-        commandOrTarget: string;
-        reason: string;
+        title: string;
+        detail: string;
+        riskLevel?: 'normal' | 'caution';
       }) => {
-        const cardPayload: ToolApprovalCardPayload = {
+        assertRunActive();
+        // Honor live mid-run permission changes immediately (e.g. switching to full_access mid-run)
+        const liveMode = this.db.getSettings().permissionMode ?? 'auto_approve';
+        if (liveMode === 'full_access') return true;
+        if (liveMode === 'auto_approve' && input.riskLevel !== 'caution') return true;
+        const approvalId = `appr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const payload: ToolApprovalCardPayload = {
+          approvalId,
           toolName: input.toolName,
-          commandOrTarget: input.commandOrTarget,
-          reason: input.reason,
+          title: input.title,
+          detail: input.detail,
+          riskLevel: input.riskLevel ?? 'normal',
           decision: 'pending',
         };
-        const approvalMsg = this.db.createMessage({
+        const msg = this.db.createMessage({
           requirementId,
           actorId: actor.id,
           msgType: 'tool_approval_card',
-          content: `请求执行审批：${input.commandOrTarget}`,
-          payload: cardPayload,
+          content: input.title,
+          payload,
           syncToIm: true,
         });
-        const pauseReq = this.db.updateRequirement(requirementId, { status: 'waiting_human' });
-        this.emit({ type: 'requirement_updated', requirement: pauseReq });
-        this.emit({ type: 'message_created', requirementId, message: approvalMsg });
+        this.emit({ type: 'message_created', requirementId, message: msg });
 
-        return new Promise<{ approved: boolean; feedback?: string }>((resolve) => {
-          this.pendingToolApprovals.set(approvalMsg.id, { requirementId, resolve });
+        const waitingReq = this.db.updateRequirement(requirementId, { status: 'waiting_human' });
+        this.emit({ type: 'requirement_updated', requirement: waitingReq });
+
+        const approved = await new Promise<boolean>((resolve) => {
+          const onAbort = () => {
+            this.pendingApprovals.delete(msg.id);
+            this.db.updateMessagePayload(msg.id, {
+              ...payload,
+              decision: 'rejected',
+              decidedAt: Date.now(),
+            });
+            resolve(false);
+          };
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+          this.pendingApprovals.set(msg.id, {
+            requirementId,
+            messageId: msg.id,
+            resolve: (val) => {
+              controller.signal.removeEventListener('abort', onAbort);
+              resolve(val);
+            },
+          });
         });
+
+        if (!controller.signal.aborted && this.activeControllers.get(requirementId) === controller) {
+          const resumedReq = this.db.updateRequirement(requirementId, { status: 'running' });
+          this.emit({ type: 'requirement_updated', requirement: resumedReq });
+        }
+        return approved;
+      },
+
+      reportNotice: async (text: string) => {
+        this.db.appendWorkflowLog(requirementId, '[MCP]', text.slice(0, 300));
       },
 
       handoffBaton: async (input: {
@@ -1831,6 +1973,7 @@ export class RelayOrchestrator {
         artifacts: string[];
         openRisks: string[];
       }) => {
+        assertRunActive();
         const res = await this.attemptVerifiedHandoff(requirementId, actor.id, input);
         if (res.waitingHuman) waitingHuman = true;
         if (res.autoWakeNextBaton) autoWakeNextBaton = true;
@@ -1838,14 +1981,18 @@ export class RelayOrchestrator {
       },
     };
 
-    let accumulatedText = '';
+    const runText = createBoundedRunText();
     let inputTokens = 0;
     let outputTokens = 0;
+    let toolResultCount = 0;
+    const pendingToolArgs = new Map<string, Record<string, unknown>>();
+
+    const UI_CARD_TOOLS = new Set(['update_spec', 'ask_clarification', 'handoff_baton']);
 
     try {
       for await (const chunk of runtime.run(ctx, callbacks, controller.signal)) {
         if (chunk.type === 'text_delta') {
-          accumulatedText += chunk.text;
+          runText.append(chunk.text);
           this.emit({
             type: 'text_delta',
             requirementId,
@@ -1861,6 +2008,9 @@ export class RelayOrchestrator {
             args: chunk.args,
             ts: Date.now(),
           });
+          if (chunk.args && typeof chunk.args === 'object' && !Array.isArray(chunk.args)) {
+            pendingToolArgs.set(chunk.callId, chunk.args as Record<string, unknown>);
+          }
           this.emit({
             type: 'tool_call',
             requirementId,
@@ -1883,6 +2033,12 @@ export class RelayOrchestrator {
             summary: JSON.stringify(chunk.result ?? '').slice(0, 300),
             ts: Date.now(),
           });
+          toolResultCount += 1;
+          const capturedArgs = pendingToolArgs.get(chunk.callId) ?? {};
+          pendingToolArgs.delete(chunk.callId);
+          // Individual tools cap their own output; this is the generic guard so a new tool or a
+          // third-party runtime cannot write a multi-megabyte row or broadcast one huge event.
+          const boundedResult = boundToolResult(chunk.result);
           this.emit({
             type: 'tool_result',
             requirementId,
@@ -1890,47 +2046,93 @@ export class RelayOrchestrator {
             actorId: actor.id,
             callId: chunk.callId,
             toolName: chunk.toolName,
-            result: chunk.result,
+            result: boundedResult,
             isError: chunk.isError,
           });
-          const tracePayload: ToolTracePayload = {
-            callId: chunk.callId,
-            toolName: chunk.toolName,
-            args: {},
-            result: chunk.result,
-            isError: chunk.isError,
-          };
-          const traceMsg = this.db.createMessage({
-            requirementId,
-            actorId: actor.id,
-            msgType: 'tool_trace',
-            content: `调用工具 ${chunk.toolName}`,
-            payload: tracePayload,
-            syncToIm: false,
-          });
-          this.emit({ type: 'message_created', requirementId, message: traceMsg });
+          if (!UI_CARD_TOOLS.has(chunk.toolName)) {
+            const tracePayload: ToolTracePayload = {
+              callId: chunk.callId,
+              toolName: chunk.toolName,
+              args: capturedArgs,
+              result: boundedResult,
+              isError: chunk.isError,
+            };
+            const traceMsg = this.db.createMessage({
+              requirementId,
+              actorId: actor.id,
+              msgType: 'tool_trace',
+              content: `调用工具 ${chunk.toolName}`,
+              payload: tracePayload,
+              syncToIm: false,
+            });
+            this.emit({ type: 'message_created', requirementId, message: traceMsg });
+          }
         } else if (chunk.type === 'usage') {
           inputTokens += chunk.inputTokens;
           outputTokens += chunk.outputTokens;
         }
       }
 
-      if (accumulatedText.trim()) {
+      const finalText = runText.toString().trim();
+      if (finalText) {
         const textMsg = this.db.createMessage({
           requirementId,
           actorId: actor.id,
           msgType: 'text',
-          content: accumulatedText.trim(),
+          content: finalText,
           syncToIm: true,
         });
         this.emit({ type: 'message_created', requirementId, message: textMsg });
+
+        // External CLIs (codex / claude_code) don't invoke native Kite tool callbacks;
+        // detect explicit structured review directives so verify -> build / done relays automatically.
+        if (
+          runtime.type !== 'native' &&
+          !controller.signal.aborted &&
+          !waitingHuman &&
+          !autoWakeNextBaton
+        ) {
+          const latestReq = this.db.getRequirement(requirementId);
+          const trimmed = finalText;
+          if (latestReq?.stage === 'verify') {
+            if (/(?:打回|退回|返工)\s*(?:@?(?:dev|研发)|开发|build)/i.test(trimmed) || /stage:\s*build/i.test(trimmed)) {
+              await callbacks.handoffBaton({
+                toRole: 'dev',
+                toStage: 'build',
+                summary: `${actor.name} 评审发现需修复项，自动打回 @研发 修复`,
+                artifacts: [],
+                openRisks: ['请按上方评审意见修复并重新验证'],
+              });
+            } else if (
+              /(?:结论|评审)[：:]\s*(?:LGTM|通过|核验通过)/i.test(trimmed) ||
+              /推进至\s*`?done`?|触发最终人工验收/i.test(trimmed)
+            ) {
+              await callbacks.handoffBaton({
+                toRole: 'reviewer',
+                toStage: 'done',
+                summary: `${actor.name} 评审核验通过，请人类最终验收放行`,
+                artifacts: [],
+                openRisks: [],
+              });
+            }
+          }
+        }
+      } else if (!controller.signal.aborted && toolResultCount > 0 && !waitingHuman && !autoWakeNextBaton) {
+        const fallbackMsg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'text',
+          content: `已完成 ${toolResultCount} 步工具调用（可展开上方执行轨迹查看详情），但模型未生成文字总结；请再追问或指定下一步指令。`,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: fallbackMsg });
       }
 
       const finalStatus = controller.signal.aborted
         ? 'interrupted'
         : 'completed';
       const costUsd = calculateModelCostUsd(effectiveModelName, inputTokens, outputTokens);
-      const hitBudgetPause = accumulatedText.includes('⏸️ 预算触顶 · 续跑断点');
+      const hitBudgetPause = finalText.includes('⏸️ 预算触顶 · 续跑断点');
       if (hitBudgetPause) {
         waitingHuman = true;
       }
@@ -1938,7 +2140,7 @@ export class RelayOrchestrator {
         type: 'run_end',
         status: finalStatus,
         reason: hitBudgetPause ? 'budget_paused' : undefined,
-        partialText: accumulatedText.slice(-1500),
+        partialText: finalText.slice(-1500),
         inputTokens,
         outputTokens,
         costUsd,
@@ -1953,8 +2155,10 @@ export class RelayOrchestrator {
       this.emit({ type: 'run_finished', run: finishedRun });
 
       const nextReqStatus = waitingHuman ? 'waiting_human' : 'idle';
-      const updatedReq = this.db.updateRequirement(requirementId, { status: nextReqStatus });
-      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      if (canWriteRequirementStatus()) {
+        const updatedReq = this.db.updateRequirement(requirementId, { status: nextReqStatus });
+        this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      }
 
       return finishedRun;
     } catch (err) {
@@ -1978,14 +2182,19 @@ export class RelayOrchestrator {
         this.emit({ type: 'message_created', requirementId, message: errMsg });
       }
 
-      const updatedReq = this.db.updateRequirement(requirementId, {
-        status: controller.signal.aborted ? 'idle' : 'blocked',
-      });
-      this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      if (canWriteRequirementStatus()) {
+        const updatedReq = this.db.updateRequirement(requirementId, {
+          status: controller.signal.aborted ? 'idle' : 'blocked',
+        });
+        this.emit({ type: 'requirement_updated', requirement: updatedReq });
+      }
       return failedRun;
     } finally {
-      this.activeControllers.delete(lockKey);
-      if (autoWakeNextBaton && !controller.signal.aborted) {
+      const stillOwner = ownsController();
+      if (stillOwner) {
+        this.activeControllers.delete(lockKey);
+      }
+      if (autoWakeNextBaton && stillOwner && !controller.signal.aborted) {
         void this.triggerBatonRun(requirementId);
       }
     }
