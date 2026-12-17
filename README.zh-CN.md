@@ -186,6 +186,7 @@ Kite 采用 **Open-Core** 策略：**个人本地使用与开源社区共创完�
 - 请先 Fork 并基于 `main` 创建特性分支；
 - 提交前跑通 `pnpm typecheck && pnpm test && pnpm build`；
 - 如新增模块或修改对外边界，请同步更新 [docs/FEATURE_MAP.md](./docs/FEATURE_MAP.md)（13 模块架构真相源）；
+- 了解 `v0.2 → v1.0` 演进规划请阅读 [docs/ROADMAP.md](./docs/ROADMAP.md)；
 - 提交 Pull Request，待 CI 通过与维护者 Review 后合入。
 
 贡献详情请阅读 [CONTRIBUTING.md](./CONTRIBUTING.md)。
