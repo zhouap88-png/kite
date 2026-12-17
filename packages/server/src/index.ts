@@ -485,7 +485,17 @@ export async function createKiteSyncServer(options?: {
           orchestrator.setActorPresence(actorId, 'online');
           broadcastEvent({ type: 'presence_changed', actorId, presence: 'online' });
         }
-        req.on('close', () => {
+        const keepalive = setInterval(() => {
+          if (!res.writableEnded && !res.destroyed) {
+            res.write(': keepalive\n\n');
+          }
+        }, 25_000);
+        keepalive.unref?.();
+
+        // IMPORTANT: In Node.js 16+, `req` emits 'close' as soon as the GET request body finishes
+        // (within ~1ms), whereas `res` emits 'close' only when the SSE stream actually disconnects!
+        res.on('close', () => {
+          clearInterval(keepalive);
           sseClients.delete(res);
           if (actorId) {
             const set = onlineActors.get(actorId);

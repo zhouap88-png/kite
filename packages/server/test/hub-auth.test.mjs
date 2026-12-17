@@ -78,6 +78,24 @@ test('Enterprise Light Hub: invite code registration, scrypt login, roster @ment
     assert.ok(actors.some((a) => a.id === alice.actor.id && a.name === '张三'));
     assert.ok(actors.some((a) => a.id === bob.actor.id && a.name === '李四'));
 
+    // 5b. Regression: SSE presence stays 'online' after GET request completes (res.on('close'), not req.on('close'))
+    const sseAbort = new AbortController();
+    const sseRes = await fetch(
+      `${base}/api/events?actorId=${encodeURIComponent(bob.actor.id)}&token=${encodeURIComponent(bob.token)}`,
+      { signal: sseAbort.signal }
+    );
+    assert.equal(sseRes.status, 200);
+    await new Promise((r) => setTimeout(r, 80));
+    const presList = await (
+      await fetch(`${base}/api/presence`, {
+        headers: { Authorization: `Bearer ${alice.token}` },
+      })
+    ).json();
+    const bobPres = presList.find((p) => p.actorId === bob.actor.id);
+    assert.equal(bobPres?.presence, 'online', 'Bob must remain online while SSE response is open');
+    sseAbort.abort();
+    await new Promise((r) => setTimeout(r, 50));
+
     // 6. Create shared requirement & send message with @李四 (cannot spoof actorId)
     const wsList = await (
       await fetch(`${base}/api/workspaces`, {
