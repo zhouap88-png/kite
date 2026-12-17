@@ -804,6 +804,11 @@ function registerIpcHandlers(): void {
     async (_e, input: { serverUrl: string; email: string; password: string }) =>
       hubClient.login(input)
   );
+  ipcMain.handle(
+    'relay:hubUpdateTwin',
+    async (_e, input: { twinMode?: 'off' | 'copilot' | 'autopilot'; twinPrompt?: string }) =>
+      hubClient.updateTwin(input)
+  );
   ipcMain.handle('relay:hubLogout', async () => hubClient.logout());
 }
 

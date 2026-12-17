@@ -442,6 +442,31 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      if (req.method === 'PATCH' && pathname === '/api/auth/twin') {
+        if (!auth.user) {
+          throw new HttpError(401, '请先以企业员工身份登录');
+        }
+        const body = await readJsonBody<{
+          twinMode?: 'off' | 'copilot' | 'autopilot';
+          twinPrompt?: string;
+        }>(req);
+        if (
+          body.twinMode !== undefined &&
+          body.twinMode !== 'off' &&
+          body.twinMode !== 'copilot' &&
+          body.twinMode !== 'autopilot'
+        ) {
+          throw new HttpError(400, 'Invalid twinMode: must be off | copilot | autopilot');
+        }
+        const updated = db.updateHubUserTwin(auth.user.id, {
+          twinMode: body.twinMode,
+          twinPrompt: body.twinPrompt,
+        });
+        if (!updated) throw new HttpError(404, 'User not found');
+        sendJson(res, 200, { companyName, user: updated, actor: auth.actor });
+        return;
+      }
+
       // --- Real-time Multi-Client SSE Stream + Live Presence ---
 
       if (req.method === 'GET' && pathname === '/api/events') {

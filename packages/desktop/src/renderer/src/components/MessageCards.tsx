@@ -9,6 +9,7 @@ import type {
   SpecDiffPayload,
   ToolApprovalCardPayload,
   ToolTracePayload,
+  TwinMessagePayload,
 } from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
 import { MarkdownView } from './MarkdownView';
@@ -110,6 +111,57 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             · {payload.summary}
           </span>
         )}
+      </div>
+    );
+  }
+
+  const twinPayload =
+    message.payload &&
+    typeof message.payload === 'object' &&
+    (message.payload as { isTwin?: unknown }).isTwin === true
+      ? (message.payload as TwinMessagePayload)
+      : null;
+
+  if (twinPayload && message.msgType === 'text') {
+    const workflowBadge: Record<TwinMessagePayload['suggestedWorkflow'], string> = {
+      spec_draft: '意图：需求/方案委派',
+      code_build: '意图：研发任务委派',
+      chat_reply: '意图：轻咨询代答',
+      human_gate: '意图：需本人拍板',
+    };
+    return (
+      <div className="group my-3.5 flex animate-msg-in items-start gap-2.5">
+        <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-violet-100 text-violet-700 ring-1 ring-violet-200/80">
+          <SFSparkleIcon className="h-3.5 w-3.5" />
+        </div>
+        <div className="min-w-0 max-w-[82%] flex-1">
+          <div className="mb-1 flex flex-wrap items-center gap-1.5">
+            <span className="text-[12px] font-semibold text-violet-900">
+              {twinPayload.twinOwnerName} · AI分身
+            </span>
+            <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-medium text-violet-700 ring-1 ring-violet-200/70">
+              {workflowBadge[twinPayload.suggestedWorkflow]}
+            </span>
+            <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[9.5px] font-medium text-zinc-600">
+              {twinPayload.twinMode === 'autopilot' ? '自动托管' : '副驾待确认'}
+            </span>
+            <span className="text-[10px] tabular-nums text-zinc-400">
+              {new Date(message.createdAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })}
+            </span>
+          </div>
+          <div className="rounded-[18px] rounded-tl-[6px] bg-gradient-to-br from-violet-50/70 via-white to-white px-4 py-3 text-[13.5px] leading-[1.65] text-zinc-900 shadow-[0_2px_10px_rgba(124,58,237,0.06)] ring-1 ring-violet-200/70">
+            <MarkdownView content={message.content} />
+          </div>
+          <QuickActions
+            promotedLabel={promotedLabel}
+            onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
+            onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
+            onPromoted={setPromotedLabel}
+          />
+        </div>
       </div>
     );
   }

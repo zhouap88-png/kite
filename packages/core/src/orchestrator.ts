@@ -17,6 +17,7 @@ import {
   auditAcEvidenceReadiness,
   canTransitionStage,
   classifyRequirementIntent,
+  classifyTwinIntent,
   matchMentionedActors,
   nextAcId,
   parseMentionedRole,
@@ -46,6 +47,7 @@ import type {
   GateCardPayload,
   GitCheckpoint,
   HandoffCardPayload,
+  HubUser,
   Message,
   Milestone,
   Project,
@@ -64,6 +66,7 @@ import type {
   SubtaskType,
   ToolApprovalCardPayload,
   ToolTracePayload,
+  TwinMessagePayload,
   VerificationEvidence,
   WorkflowLogEntry,
   WorkflowTier,
@@ -1159,6 +1162,13 @@ export class RelayOrchestrator {
             syncToIm: true,
           });
           this.emit({ type: 'message_created', requirementId: req.id, message: noticeMsg });
+
+          // If this enterprise employee has an active AI Digital Twin, let the Twin classify intent & route workflow!
+          const hubUser = this.db.getHubUserByActorId(target.id);
+          if (hubUser && hubUser.twinMode !== 'off') {
+            void this.triggerEmployeeTwin(req.id, target, hubUser, input.content, isOnline);
+          }
+          continue;
         }
         void this.triggerBatonRun(req.id, target.id);
       }
@@ -1180,6 +1190,236 @@ export class RelayOrchestrator {
     }
 
     return msg;
+  }
+
+  /**
+   * Employee AI Digital Twin: when a colleague is @-mentioned, their personal AI Twin
+   * classifies intent first (quick reply / task delegation / human decision) and either
+   * responds/drafts a workflow artifact or explicitly escalates to the human owner.
+   */
+  async triggerEmployeeTwin(
+    requirementId: string,
+    targetActor: Actor,
+    hubUser: HubUser,
+    triggerText: string,
+    isOwnerOnline: boolean
+  ): Promise<Message | null> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) return null;
+    const workspace = this.db.getWorkspace(req.workspaceId);
+    if (!workspace) return null;
+
+    const classification = classifyTwinIntent(triggerText, hubUser.roleTitle);
+    const twinPayload: TwinMessagePayload = {
+      isTwin: true,
+      twinOwnerName: targetActor.name,
+      twinMode: hubUser.twinMode,
+      twinIntent: classification.intent,
+      suggestedWorkflow: classification.suggestedWorkflow,
+      intentReason: classification.reason,
+    };
+
+    const modeHint =
+      hubUser.twinMode === 'copilot'
+        ? `当前为「副驾起草」模式，以上内容待 ${targetActor.name} 本人确认。`
+        : `当前为「自动托管」模式，已按授权自动推进。`;
+
+    // 1) Decisions & approvals NEVER bypass the human owner
+    if (classification.intent === 'human_decision') {
+      const content = [
+        `我已拦截并分析这条 @ 提及：**${classification.reason}**。`,
+        '',
+        `此类业务决策/审批不会由分身越权代答，已整理上下文并强提醒 **${targetActor.name}**（当前${isOwnerOnline ? '在线' : '离线'}）本人拍板。`,
+      ].join('\n');
+      const twinMsg = this.db.createMessage({
+        requirementId,
+        actorId: targetActor.id,
+        msgType: 'text',
+        content,
+        payload: twinPayload,
+        syncToIm: true,
+      });
+      this.emit({ type: 'message_created', requirementId, message: twinMsg });
+      this.db.appendWorkflowLog(
+        requirementId,
+        '[员工分身]',
+        `${targetActor.name} 的 AI 分身识别为「需本人拍板」，已保留等待真人确认`
+      );
+      return twinMsg;
+    }
+
+    // 2) Try real LLM execution via NativeRuntime when a real provider is configured on Hub
+    const settings = this.db.getSettings();
+    const activeProfile = settings.activeModelProfileId
+      ? (settings.modelProfiles ?? []).find((p) => p.id === settings.activeModelProfileId)
+      : undefined;
+    const activeProvider = activeProfile?.provider ?? settings.provider;
+    const activeApiKey = activeProfile?.apiKey || settings.apiKey;
+
+    if (activeProvider !== 'demo' && activeApiKey) {
+      const runtime = this.runtimes.get('native');
+      if (runtime) {
+        const cleanedRequest = triggerText.replace(/@\S+/g, '').trim() || triggerText;
+        const workflowDirective =
+          classification.suggestedWorkflow === 'spec_draft'
+            ? '请先基于当前项目代码现状，直接起草一份结构化的需求方案与可验收 AC 清单草稿。'
+            : classification.suggestedWorkflow === 'code_build'
+              ? '请先检查相关代码文件，给出精准的改动方案、涉及文件清单与验证步骤。'
+              : '请以简洁、礼貌、专业的中文直接回应这条轻咨询，不要启动重型流程。';
+
+        const twinActor: Actor = {
+          ...targetActor,
+          kind: 'agent',
+          name: `${targetActor.name} · AI分身`,
+          runtimeType: 'native',
+          allowedTools:
+            hubUser.twinMode === 'autopilot' && classification.suggestedWorkflow !== 'chat_reply'
+              ? ['list_dir', 'read_file', 'grep_search', 'update_spec', 'git_diff']
+              : ['list_dir', 'read_file', 'grep_search'],
+          systemPrompt: [
+            `你是企业员工「${targetActor.name}」（岗位：${hubUser.roleTitle}）的专属 AI 数字分身。`,
+            hubUser.twinPrompt ? `本人定制指令：${hubUser.twinPrompt}` : '',
+            `本次意图识别结果：${classification.intent} → ${classification.suggestedWorkflow}（${classification.reason}）。`,
+            workflowDirective,
+            `注意：回复末尾用一句话注明「${modeHint}」。`,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+        };
+
+        const actorsById = new Map(this.db.listActors().map((a) => [a.id, a]));
+        const latestSpec = this.db.getLatestSpec(requirementId);
+        const ctx = compileRunContext({
+          requirement: req,
+          workspace,
+          actor: twinActor,
+          latestSpec,
+          allMessages: this.db.listMessages(requirementId),
+          actorsById,
+          worktreeStatusSummary: 'Hub Twin context',
+          settings,
+        });
+
+        const controller = new AbortController();
+        const runText = createBoundedRunText();
+        try {
+          for await (const chunk of runtime.run(
+            ctx,
+            {
+              updateSpec: async (specInput) => {
+                const saved = this.db.createSpecVersion({
+                  requirementId,
+                  contentMd: specInput.contentMd,
+                  acChecklist: specInput.acChecklist,
+                  authorActorId: targetActor.id,
+                  changeSummary: `[${targetActor.name} · AI分身] ${specInput.changeSummary}`,
+                });
+                this.emit({ type: 'spec_updated', requirementId, spec: saved });
+                return saved;
+              },
+              askClarification: async () => {
+                throw new Error('Twin quick run does not emit clarification cards');
+              },
+              handoffBaton: async () => ({ ok: true }),
+              checkAcItem: async () => null,
+              createSubtask: async () => {
+                throw new Error('unused');
+              },
+              updateSubtask: async () => null,
+              spawnSubagent: async () => ({ roleName: 'sub', summary: '' }),
+              attachEvidence: async () => {
+                throw new Error('unused');
+              },
+            },
+            controller.signal
+          )) {
+            if (chunk.type === 'text_delta') {
+              runText.append(chunk.text);
+              this.emit({
+                type: 'text_delta',
+                requirementId,
+                runId: `twin_${Date.now()}`,
+                actorId: targetActor.id,
+                text: chunk.text,
+              });
+            }
+          }
+          const finalContent = runText.toString().trim();
+          if (finalContent) {
+            const twinMsg = this.db.createMessage({
+              requirementId,
+              actorId: targetActor.id,
+              msgType: 'text',
+              content: finalContent,
+              payload: twinPayload,
+              syncToIm: true,
+            });
+            this.emit({ type: 'message_created', requirementId, message: twinMsg });
+            return twinMsg;
+          }
+        } catch (err) {
+          this.db.appendWorkflowLog(
+            requirementId,
+            '[员工分身降级]',
+            `模型调用失败（${err instanceof Error ? err.message : String(err)}），已回退本地意图模板`
+          );
+          // Fall through to deterministic fallback below
+        }
+        void cleanedRequest;
+      }
+    }
+
+    // 3) Deterministic zero-key Twin response (works immediately on fresh Hub before API key is configured)
+    const cleaned = triggerText.replace(/@\S+/g, '').trim() || triggerText;
+    let replyBody: string;
+    if (classification.suggestedWorkflow === 'spec_draft') {
+      replyBody = [
+        `收到！我是 **${targetActor.name}**（${hubUser.roleTitle}）的 AI 分身，已识别为 **需求/方案委派**（${classification.reason}）。`,
+        '',
+        `### 初步需求草案：${cleaned.slice(0, 60)}`,
+        `- **背景目标**：${cleaned}`,
+        `- **建议验收标准 (AC 草案)**：`,
+        `  1. \`AC-1\`：明确入口迁移位置与原有入口的兼容/隐藏策略`,
+        `  2. \`AC-2\`：覆盖核心交互（打开、保存、ESC 关闭）与边界状态`,
+        `  3. \`AC-3\`：通过 \`pnpm typecheck\` 与相关单测回归验证`,
+        '',
+        `> 💡 ${modeHint} 可点击上方「转为正式需求」或继续补充细节，由 **@产品经理 / @研发** 接力落地。`,
+      ].join('\n');
+    } else if (classification.suggestedWorkflow === 'code_build') {
+      replyBody = [
+        `收到！我是 **${targetActor.name}**（${hubUser.roleTitle}）的 AI 分身，已识别为 **研发任务委派**（${classification.reason}）。`,
+        '',
+        `- **待办摘要**：${cleaned}`,
+        `- **建议流转**：先由 **@研发** 在隔离 Worktree 内定位代码并提交修改计划，再由 **@评审** 跑验证门禁。`,
+        '',
+        `> 💡 ${modeHint}`,
+      ].join('\n');
+    } else {
+      replyBody = [
+        `你好！我是 **${targetActor.name}**（${hubUser.roleTitle}）的 AI 分身。`,
+        '',
+        `**${targetActor.name}** 当前状态为 **${isOwnerOnline ? '在线' : '离线'}**，我已将你的消息同步提醒给本人。`,
+        `如果你有明确的需求或开发任务需要我先起草方案/拆解 AC，可以直接描述具体目标，我会自动进入对应工作流。`,
+        '',
+        `> 💡 ${modeHint}`,
+      ].join('\n');
+    }
+
+    const twinMsg = this.db.createMessage({
+      requirementId,
+      actorId: targetActor.id,
+      msgType: 'text',
+      content: replyBody,
+      payload: twinPayload,
+      syncToIm: true,
+    });
+    this.emit({ type: 'message_created', requirementId, message: twinMsg });
+    this.db.appendWorkflowLog(
+      requirementId,
+      '[员工分身]',
+      `${targetActor.name} 的 AI 分身已响应（意图=${classification.intent} → ${classification.suggestedWorkflow}）`
+    );
+    return twinMsg;
   }
 
   async submitClarificationAnswers(input: {

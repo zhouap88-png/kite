@@ -202,6 +202,27 @@ export class DesktopHubClient {
     return status;
   }
 
+  async updateTwin(input: {
+    twinMode?: 'off' | 'copilot' | 'autopilot';
+    twinPrompt?: string;
+  }): Promise<HubConnectionStatus> {
+    if (!this.session) throw new Error('未连接到企业中台');
+    const res = await this.request<{ companyName: string; user: HubUser; actor: Actor | null }>(
+      'PATCH',
+      '/api/auth/twin',
+      input
+    );
+    this.session = {
+      ...this.session,
+      user: res.user,
+      ...(res.actor ? { actor: res.actor } : {}),
+    };
+    this.persistSession(this.session);
+    const status = this.getStatus();
+    this.onStatusChange(status);
+    return status;
+  }
+
   async logout(): Promise<HubConnectionStatus> {
     if (this.session) {
       try {

@@ -116,6 +116,42 @@ test('Enterprise Light Hub: invite code registration, scrypt login, roster @ment
     const msg = await msgRes.json();
     assert.equal(msg.actorId, alice.actor.id);
 
+    // 6b. Verify Bob's AI Digital Twin responds to @李四 with intent routing & can update twin settings
+    const twinPatchRes = await fetch(`${base}/api/auth/twin`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${bob.token}`,
+      },
+      body: JSON.stringify({ twinMode: 'copilot', twinPrompt: '我是前端负责人分身' }),
+    });
+    assert.equal(twinPatchRes.status, 200);
+    const twinPatch = await twinPatchRes.json();
+    assert.equal(twinPatch.user.twinMode, 'copilot');
+    assert.equal(twinPatch.user.twinPrompt, '我是前端负责人分身');
+
+    await fetch(`${base}/api/requirements/${createdReq.id}/messages`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${alice.token}`,
+      },
+      body: JSON.stringify({
+        content: '@李四 帮我写个需求，把自定义角色移动到设置里',
+      }),
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    const detailAfterTwin = await (
+      await fetch(`${base}/api/requirements/${createdReq.id}`, {
+        headers: { Authorization: `Bearer ${alice.token}` },
+      })
+    ).json();
+    const twinReply = detailAfterTwin.messages.find(
+      (m) => m.payload && m.payload.isTwin === true && m.payload.suggestedWorkflow === 'spec_draft'
+    );
+    assert.ok(twinReply, 'Expected Bob AI Twin to auto-draft spec response for task delegation');
+    assert.equal(twinReply.payload.twinOwnerName, '李四');
+
     // 7. Login verifies password hash & rejects wrong password
     const badLogin = await fetch(`${base}/api/auth/login`, {
       method: 'POST',

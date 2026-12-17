@@ -5,6 +5,7 @@ import type {
   RequirementStage,
   RequirementSpec,
   RoleKey,
+  TwinIntent,
   VerificationEvidence,
   WorkflowTier,
 } from '../types.js';
@@ -251,6 +252,113 @@ export function matchMentionedActors<T extends { name: string }>(text: string, a
     }
   }
   return actors.filter((a) => matched.has(a));
+}
+
+export interface TwinIntentClassification {
+  intent: TwinIntent;
+  suggestedWorkflow: 'chat_reply' | 'spec_draft' | 'code_build' | 'human_gate';
+  reason: string;
+}
+
+const TWIN_HUMAN_DECISION_KEYWORDS = [
+  '延期',
+  '排期',
+  '预算',
+  '报价',
+  '审批',
+  '拍板',
+  '同意吗',
+  '确认上线',
+  '确认发版',
+  '能不能放行',
+  '批准',
+  '定个时间',
+  'approve',
+  'deadline',
+  'budget',
+];
+
+const TWIN_SPEC_TASK_KEYWORDS = [
+  '写个需求',
+  '写需求',
+  '写一份需求',
+  '出个方案',
+  '设计方案',
+  '拆解',
+  '写spec',
+  '写prd',
+  '需求文档',
+  '验收标准',
+  '怎么设计',
+  '梳理一下',
+  'spec',
+  'prd',
+];
+
+const TWIN_CODE_TASK_KEYWORDS = [
+  '改一下',
+  '帮我改',
+  '修一下',
+  '修复',
+  '实现',
+  '开发',
+  '重构',
+  '移动到',
+  '加一个',
+  '新增',
+  '排查',
+  'bug',
+  'fix',
+  'implement',
+  'refactor',
+  'review',
+  '评审',
+];
+
+/**
+ * Deterministic intent router for an Employee's AI Digital Twin when @-mentioned.
+ * Distinguishes quick status/Q&A, actionable task delegation (Spec vs Code), and decisions that must wait for the human.
+ */
+export function classifyTwinIntent(
+  messageText: string,
+  roleTitle?: string
+): TwinIntentClassification {
+  const cleaned = messageText.replace(/@\S+/g, '').trim();
+  const lower = cleaned.toLowerCase();
+
+  const decisionHit = TWIN_HUMAN_DECISION_KEYWORDS.find((kw) => lower.includes(kw));
+  if (decisionHit) {
+    return {
+      intent: 'human_decision',
+      suggestedWorkflow: 'human_gate',
+      reason: `命中决策/审批关键词「${decisionHit}」，需本人拍板`,
+    };
+  }
+
+  const specHit = TWIN_SPEC_TASK_KEYWORDS.find((kw) => lower.includes(kw));
+  if (specHit) {
+    return {
+      intent: 'task_delegate',
+      suggestedWorkflow: 'spec_draft',
+      reason: `命中需求/方案委派关键词「${specHit}」，可先起草 Living Spec 与 AC`,
+    };
+  }
+
+  const codeHit = TWIN_CODE_TASK_KEYWORDS.find((kw) => lower.includes(kw));
+  if (codeHit) {
+    const isPm = Boolean(roleTitle && /产品|pm|运营|设计/i.test(roleTitle));
+    return {
+      intent: 'task_delegate',
+      suggestedWorkflow: isPm ? 'spec_draft' : 'code_build',
+      reason: `命中研发任务关键词「${codeHit}」，匹配「${roleTitle || '成员'}」工作流`,
+    };
+  }
+
+  return {
+    intent: 'quick_reply',
+    suggestedWorkflow: 'chat_reply',
+    reason: '轻咨询 / 状态询问，无需启动重型工作流',
+  };
 }
 
 /**
