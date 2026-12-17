@@ -113,7 +113,7 @@ export class ExternalCliRuntime implements AgentRuntime {
 
   async *run(
     ctx: CompiledRunContext,
-    _callbacks: RuntimeToolCallbacks,
+    callbacks: RuntimeToolCallbacks,
     signal: AbortSignal
   ): AsyncGenerator<InternalRuntimeChunk> {
     if (signal.aborted) return;
@@ -141,6 +141,23 @@ export class ExternalCliRuntime implements AgentRuntime {
     });
 
     if (signal.aborted) return;
+
+    const permissionMode = ctx.settings?.permissionMode ?? 'auto_approve';
+    if (permissionMode === 'ask_every_time' && callbacks.requestToolApproval) {
+      const cliFlags = args.slice(0, -1).join(' ');
+      const approved = await callbacks.requestToolApproval({
+        toolName: `${bin}_cli`,
+        title: `启动外部 CLI 引擎 (${bin})`,
+        detail: `工作目录: ${workingDir}\n执行命令: ${bin} ${cliFlags}`,
+        riskLevel: 'caution',
+      });
+      if (!approved) {
+        yield { type: 'text_delta', text: `已按你的选择取消启动外部 ${bin} CLI。` };
+        return;
+      }
+      if (signal.aborted) return;
+    }
+
     const child = spawn(resolved, args, {
       cwd: workingDir,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -154,6 +171,7 @@ export class ExternalCliRuntime implements AgentRuntime {
     if (signal.aborted) onAbort();
 
     const queue: string[] = [];
+    const stderrChunks: string[] = [];
     let ended = false;
     let exitError: Error | null = null;
     let notify: (() => void) | null = null;
@@ -167,7 +185,7 @@ export class ExternalCliRuntime implements AgentRuntime {
     child.stdout.on('data', (buf: Buffer) => pushChunk(buf.toString('utf-8')));
     child.stderr.on('data', (buf: Buffer) => {
       const s = buf.toString('utf-8').trim();
-      if (s) pushChunk(`\n[stderr] ${s}\n`);
+      if (s) stderrChunks.push(s);
     });
     child.on('error', (err) => {
       exitError = err;
@@ -177,7 +195,8 @@ export class ExternalCliRuntime implements AgentRuntime {
     });
     child.on('close', (code) => {
       if (code !== 0 && !signal.aborted) {
-        exitError = new Error(`${bin} CLI 退出码 ${code}`);
+        const tail = stderrChunks.join('\n').slice(-400);
+        exitError = new Error(tail ? `${bin} CLI 退出码 ${code}: ${tail}` : `${bin} CLI 退出码 ${code}`);
       }
       ended = true;
       notify?.();
