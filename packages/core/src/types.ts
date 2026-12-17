@@ -275,12 +275,26 @@ export interface AgentRun {
 
 export type PermissionMode = 'ask_every_time' | 'auto_approve' | 'full_access';
 
+export interface ModelProfile {
+  id: string;
+  name: string;
+  provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
+  modelId: string;
+  apiKey: string;
+  baseUrl: string;
+}
+
 export interface AppSettings {
   provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
   apiKey: string;
   baseUrl: string;
   defaultModel: string;
+  modelProfiles?: ModelProfile[];
+  activeModelProfileId?: string;
   permissionMode?: PermissionMode;
+  sendKey?: 'enter' | 'cmd_enter';
+  notifyOnTurnComplete?: boolean;
+  notifyOnHumanWait?: boolean;
   feishuAppId: string;
   feishuAppSecret: string;
   feishuEnabled: boolean;

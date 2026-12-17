@@ -51,6 +51,14 @@ const PERMISSION_OPTIONS: Array<{
 function shortModelLabel(settings: AppSettings | null): string {
   if (!settings) return '选择模型';
   if (settings.provider === 'demo') return 'Demo 模式';
+  const activeProfile = settings.activeModelProfileId
+    ? (settings.modelProfiles ?? []).find((p) => p.id === settings.activeModelProfileId)
+    : undefined;
+  if (activeProfile?.name) {
+    return activeProfile.name.length > 22
+      ? `${activeProfile.name.slice(0, 22)}…`
+      : activeProfile.name;
+  }
   const raw = settings.defaultModel || 'claude-sonnet-4';
   const preset = MODEL_PRESETS.find((m) => m.id === raw);
   if (preset) return preset.label;
@@ -156,25 +164,71 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
 
       {/* Upward Model Selector Popover */}
       {openMenu === 'model' && (
-        <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[276px] animate-pop-in rounded-[18px] p-1.5">
+        <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[292px] animate-pop-in rounded-[18px] p-1.5">
+          {(settings?.modelProfiles?.length ?? 0) > 0 && (
+            <>
+              <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold tracking-wide text-zinc-400">
+                我的已配置模型
+              </div>
+              <div className="mb-1.5 max-h-48 space-y-0.5 overflow-y-auto">
+                {(settings?.modelProfiles ?? []).map((p) => {
+                  const selected = settings?.activeModelProfileId === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={async () => {
+                        await onUpdateSettings({
+                          activeModelProfileId: p.id,
+                          provider: p.provider,
+                          defaultModel: p.modelId,
+                          apiKey: p.apiKey,
+                          baseUrl: p.baseUrl,
+                        });
+                        setOpenMenu(null);
+                      }}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                        selected
+                          ? 'bg-black/[0.06] text-ink'
+                          : 'text-zinc-700 hover:bg-black/[0.035]'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-[12.5px] font-semibold text-ink">{p.name}</div>
+                        <div className="truncate font-mono text-[10.5px] text-zinc-400">
+                          {p.modelId}
+                        </div>
+                      </div>
+                      {selected && (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-ink" strokeWidth={2} />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="my-1 border-t border-black/[0.06]" />
+            </>
+          )}
+
           <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold tracking-wide text-zinc-400">
-            选择模型 ({settings?.provider ?? 'demo'})
+            快速切换 Model ID ({settings?.provider ?? 'demo'})
           </div>
-          <div className="max-h-60 space-y-0.5 overflow-y-auto">
+          <div className="max-h-44 space-y-0.5 overflow-y-auto">
             {MODEL_PRESETS.map((m) => {
-              const selected = settings?.defaultModel === m.id;
+              const selected =
+                !settings?.activeModelProfileId && settings?.defaultModel === m.id;
               return (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => void selectModel(m.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 text-left transition-colors ${
                     selected ? 'bg-black/[0.05] text-ink' : 'text-zinc-700 hover:bg-black/[0.035]'
                   }`}
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-[12.5px] font-medium text-ink">{m.label}</div>
-                    <div className="truncate text-[10.5px] text-zinc-400">{m.hint}</div>
+                    <div className="truncate text-[12px] font-medium text-ink">{m.label}</div>
+                    <div className="truncate text-[10px] text-zinc-400">{m.hint}</div>
                   </div>
                   {selected && <Check className="h-3.5 w-3.5 shrink-0 text-ink" strokeWidth={2} />}
                 </button>
@@ -194,7 +248,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
                     void selectModel(customModel);
                   }
                 }}
-                placeholder="输入自定义模型 ID 回车..."
+                placeholder="输入自定义 Model ID 回车..."
                 className="input-field min-w-0 flex-1 rounded-lg px-2 py-1 font-mono text-[11px] text-ink outline-none"
               />
             </div>
@@ -207,7 +261,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
               className="mt-1 flex w-full items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-500 transition hover:bg-black/[0.04] hover:text-ink"
             >
               <Settings2 className="h-3.5 w-3.5" strokeWidth={1.6} />
-              <span>配置 Provider / API Key…</span>
+              <span>管理多模型与 API Key…</span>
             </button>
           </div>
         </div>

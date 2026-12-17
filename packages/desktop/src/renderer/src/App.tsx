@@ -46,6 +46,7 @@ import { MessageItem } from './components/MessageCards';
 import { AgentTraceCard } from './components/AgentTraceCard';
 import { ComposerControls } from './components/ComposerControls';
 import { MarkdownView } from './components/MarkdownView';
+import { SettingsView } from './components/SettingsView';
 import { SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
 import { CommandPalette } from './components/CommandPalette';
@@ -54,7 +55,6 @@ import {
   NewProjectModal,
   NewRequirementModal,
   RolesManagerModal,
-  SettingsModal,
 } from './components/Modals';
 import { RoleAvatarBadge, SFSidebarRightIcon } from './components/SFIcons';
 import { PriorityPill, StagePill, StatusDot } from './components/ui';
@@ -95,6 +95,7 @@ export default function App() {
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
 
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -382,13 +383,28 @@ export default function App() {
   }, [messages]);
 
   return (
-    <div className="flex h-screen gap-2.5 p-2.5 text-[#1D1D1F]">
-      {/* Left Sidebar — Floating Apple Liquid Glass Expandable Sidebar */}
-      <aside
-        className={`liquid-glass-sidebar flex shrink-0 flex-col rounded-[22px] transition-[width] duration-300 ease-spring ${
-          sidebarCollapsed ? 'w-[64px]' : 'w-[258px]'
-        }`}
-      >
+    <div className="flex h-screen text-[#1D1D1F]">
+      {settingsOpen && settings ? (
+        <SettingsView
+          settings={settings}
+          actors={actors}
+          activeWorkspace={activeWorkspace}
+          initialTab={settingsTab}
+          onSave={async (partial) => {
+            const saved = await window.relayApi.saveSettings(partial);
+            setSettings(saved);
+          }}
+          onOpenRolesModal={() => setRolesOpen(true)}
+          onBack={() => setSettingsOpen(false)}
+        />
+      ) : (
+        <>
+          {/* Left Sidebar — Flush Native macOS Liquid Glass Expandable Sidebar */}
+          <aside
+            className={`flex h-full shrink-0 flex-col border-r border-black/[0.06] bg-white/44 backdrop-blur-2xl transition-[width] duration-300 ease-spring ${
+              sidebarCollapsed ? 'w-[64px]' : 'w-[254px]'
+            }`}
+          >
         {/* macOS traffic-light drag clearance */}
         <div className="drag-region h-7 shrink-0" />
 
@@ -709,7 +725,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setSettingsOpen(true)}
+                onClick={() => {
+                  setSettingsTab('general');
+                  setSettingsOpen(true);
+                }}
                 title="设置"
                 className={`liquid-glass-hover flex w-full items-center rounded-[14px] py-2 text-[13px] font-medium text-zinc-700 transition-all duration-150 active:scale-[0.98] ${
                   sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
@@ -766,8 +785,8 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Main Content Area — Crisp Elevated Surface */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-[22px] bg-white shadow-[0_1px_3px_rgba(0,0,0,0.04),0_8px_28px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.06]">
+      {/* Main Content Area — Full-Bleed Crisp White Canvas */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
         {mainMode === 'board' ? (
           <div key="board" className="flex min-h-0 flex-1 animate-fade-in flex-col">
             <ProjectBoardView
@@ -1032,7 +1051,11 @@ export default function App() {
                               onBlur={() => setComposerFocused(false)}
                               onChange={(e) => setComposerText(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' && !e.shiftKey) {
+                                const useCmdEnter = settings?.sendKey === 'cmd_enter';
+                                const shouldSend = useCmdEnter
+                                  ? e.key === 'Enter' && (e.metaKey || e.ctrlKey)
+                                  : e.key === 'Enter' && !e.shiftKey;
+                                if (shouldSend) {
                                   e.preventDefault();
                                   void handleSendMessage();
                                 }
@@ -1049,7 +1072,10 @@ export default function App() {
                                 const saved = await window.relayApi.saveSettings(partial);
                                 setSettings(saved);
                               }}
-                              onOpenFullSettings={() => setSettingsOpen(true)}
+                              onOpenFullSettings={() => {
+                                setSettingsTab('models');
+                                setSettingsOpen(true);
+                              }}
                             />
 
                             <div className="flex items-center gap-2">
@@ -1161,6 +1187,8 @@ export default function App() {
           </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Global Cmd+K Command Palette */}
       <CommandPalette
@@ -1183,7 +1211,10 @@ export default function App() {
           if (activeReqId) void window.relayApi.exportDeliveryReport(activeReqId);
         }}
         onOpenRoles={() => setRolesOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsTab('general');
+          setSettingsOpen(true);
+        }}
       />
 
       {/* Modals */}
@@ -1234,17 +1265,6 @@ export default function App() {
           await refreshActors();
         }}
       />
-      {settings && (
-        <SettingsModal
-          open={settingsOpen}
-          settings={settings}
-          onClose={() => setSettingsOpen(false)}
-          onSave={async (patch) => {
-            const updated = await window.relayApi.saveSettings(patch);
-            setSettings(updated);
-          }}
-        />
-      )}
     </div>
   );
 }

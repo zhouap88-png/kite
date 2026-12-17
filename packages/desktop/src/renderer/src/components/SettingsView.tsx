@@ -1,0 +1,933 @@
+import React, { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Bell,
+  Check,
+  Cpu,
+  FolderGit2,
+  Hand,
+  Link2,
+  Pencil,
+  Plus,
+  Search,
+  Shield,
+  ShieldAlert,
+  SlidersHorizontal,
+  Sparkles,
+  Trash2,
+  Users,
+} from 'lucide-react';
+import type {
+  Actor,
+  AppSettings,
+  ModelProfile,
+  PermissionMode,
+  Workspace,
+} from '@relay-space/core/shared';
+import { RoleAvatarBadge } from './SFIcons';
+import { SegmentedControl } from './ui';
+
+type SettingsTab = 'general' | 'models' | 'notifications' | 'agents' | 'integrations' | 'workspace';
+
+interface SettingsViewProps {
+  settings: AppSettings;
+  actors: Actor[];
+  activeWorkspace: Workspace | null;
+  initialTab?: SettingsTab;
+  onSave: (partial: Partial<AppSettings>) => Promise<void>;
+  onOpenRolesModal: () => void;
+  onBack: () => void;
+}
+
+const PROVIDER_LABELS: Record<ModelProfile['provider'], string> = {
+  anthropic: 'Anthropic (Claude)',
+  openai: 'OpenAI',
+  openai_compatible: 'OpenAI 兼容 / 中转 / Ollama',
+  demo: '内置 Demo（零 Key）',
+};
+
+const NAV_GROUPS: Array<{
+  group: string;
+  items: Array<{ id: SettingsTab; label: string; icon: typeof SlidersHorizontal; keywords: string }>;
+}> = [
+  {
+    group: '账户与偏好',
+    items: [
+      { id: 'general', label: '常规', icon: SlidersHorizontal, keywords: '常规 权限 快捷键 用户名 enter' },
+      { id: 'notifications', label: '通知', icon: Bell, keywords: '通知 提醒 桌面' },
+    ],
+  },
+  {
+    group: '核心能力',
+    items: [
+      { id: 'models', label: '模型管理', icon: Cpu, keywords: '模型 api key claude openai deepseek provider' },
+      { id: 'agents', label: '智能体与角色', icon: Users, keywords: '智能体 角色 agent prompt' },
+    ],
+  },
+  {
+    group: '连接与环境',
+    items: [
+      { id: 'integrations', label: '飞书与协同', icon: Link2, keywords: '飞书 同步 sync feishu' },
+      { id: 'workspace', label: '工作区与 Git', icon: FolderGit2, keywords: '工作区 git worktree 分支' },
+    ],
+  },
+];
+
+function makeId() {
+  return `mp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  actors,
+  activeWorkspace,
+  initialTab = 'general',
+  onSave,
+  onOpenRolesModal,
+  onBack,
+}) => {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [query, setQuery] = useState('');
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Derive editable model profiles (auto-include legacy single model if profiles list is empty and apiKey set)
+  const profiles: ModelProfile[] = useMemo(() => {
+    if (settings.modelProfiles && settings.modelProfiles.length > 0) {
+      return settings.modelProfiles;
+    }
+    if (settings.provider !== 'demo' && (settings.apiKey || settings.defaultModel)) {
+      return [
+        {
+          id: 'mp_default_migrated',
+          name: settings.defaultModel || '默认模型',
+          provider: settings.provider,
+          modelId: settings.defaultModel,
+          apiKey: settings.apiKey,
+          baseUrl: settings.baseUrl,
+        },
+      ];
+    }
+    return [];
+  }, [settings]);
+
+  // Model editor form state
+  const [editingProfile, setEditingProfile] = useState<ModelProfile | null>(null);
+  const [isAddingModel, setIsAddingModel] = useState(false);
+
+  // General & integration local fields
+  const [displayName, setDisplayName] = useState(settings.userDisplayName || '我');
+  const [feishuEnabled, setFeishuEnabled] = useState(settings.feishuEnabled);
+  const [feishuAppId, setFeishuAppId] = useState(settings.feishuAppId);
+  const [feishuAppSecret, setFeishuAppSecret] = useState(settings.feishuAppSecret);
+  const [syncServerUrl, setSyncServerUrl] = useState(settings.syncServerUrl);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(null), 2200);
+  };
+
+  const persistPatch = async (patch: Partial<AppSettings>, message?: string) => {
+    await onSave(patch);
+    if (message) showToast(message);
+  };
+
+  const openAddModel = () => {
+    setIsAddingModel(true);
+    setEditingProfile({
+      id: makeId(),
+      name: '',
+      provider: 'anthropic',
+      modelId: 'claude-sonnet-4-20250514',
+      apiKey: '',
+      baseUrl: '',
+    });
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProfile || !editingProfile.modelId.trim()) return;
+    const normalized: ModelProfile = {
+      ...editingProfile,
+      name: editingProfile.name.trim() || editingProfile.modelId.trim(),
+      modelId: editingProfile.modelId.trim(),
+      apiKey: editingProfile.apiKey.trim(),
+      baseUrl: editingProfile.baseUrl.trim(),
+    };
+    const exists = profiles.some((p) => p.id === normalized.id);
+    const nextProfiles = exists
+      ? profiles.map((p) => (p.id === normalized.id ? normalized : p))
+      : [...profiles, normalized];
+    const shouldActivate = !settings.activeModelProfileId || nextProfiles.length === 1 || settings.activeModelProfileId === normalized.id;
+
+    await persistPatch(
+      {
+        modelProfiles: nextProfiles,
+        ...(shouldActivate
+          ? {
+              activeModelProfileId: normalized.id,
+              provider: normalized.provider,
+              defaultModel: normalized.modelId,
+              apiKey: normalized.apiKey,
+              baseUrl: normalized.baseUrl,
+            }
+          : {}),
+      },
+      exists ? `已更新模型「${normalized.name}」` : `已添加模型「${normalized.name}」`
+    );
+    setEditingProfile(null);
+    setIsAddingModel(false);
+  };
+
+  const handleActivateProfile = async (profile: ModelProfile) => {
+    await persistPatch(
+      {
+        modelProfiles: profiles,
+        activeModelProfileId: profile.id,
+        provider: profile.provider,
+        defaultModel: profile.modelId,
+        apiKey: profile.apiKey,
+        baseUrl: profile.baseUrl,
+      },
+      `已切换默认模型为「${profile.name}」`
+    );
+  };
+
+  const handleDeleteProfile = async (id: string) => {
+    const nextProfiles = profiles.filter((p) => p.id !== id);
+    const wasActive = settings.activeModelProfileId === id;
+    const fallback = nextProfiles[0];
+    await persistPatch(
+      {
+        modelProfiles: nextProfiles,
+        ...(wasActive
+          ? fallback
+            ? {
+                activeModelProfileId: fallback.id,
+                provider: fallback.provider,
+                defaultModel: fallback.modelId,
+                apiKey: fallback.apiKey,
+                baseUrl: fallback.baseUrl,
+              }
+            : {
+                activeModelProfileId: '',
+                provider: 'demo',
+              }
+          : {}),
+      },
+      '已删除模型配置'
+    );
+  };
+
+  const filteredGroups = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return NAV_GROUPS;
+    return NAV_GROUPS.map((g) => ({
+      ...g,
+      items: g.items.filter(
+        (item) => item.label.toLowerCase().includes(q) || item.keywords.toLowerCase().includes(q)
+      ),
+    })).filter((g) => g.items.length > 0);
+  }, [query]);
+
+  const currentMode: PermissionMode = settings.permissionMode ?? 'auto_approve';
+
+  return (
+    <div className="flex h-screen w-full text-ink">
+      {/* Left Settings Navigation — Flush macOS Translucent Sidebar */}
+      <aside className="flex w-[240px] shrink-0 flex-col border-r border-black/[0.06] bg-white/45 backdrop-blur-2xl">
+        <div className="drag-region h-9 shrink-0" />
+
+        <div className="px-3 pb-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="no-drag inline-flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-[13px] font-medium text-zinc-600 transition hover:bg-black/[0.05] hover:text-ink active:scale-95"
+          >
+            <ArrowLeft className="h-4 w-4" strokeWidth={1.6} />
+            <span>返回应用</span>
+          </button>
+
+          <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-white/65 px-2.5 py-1.5 ring-1 ring-black/[0.06]">
+            <Search className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.6} />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="搜索设置..."
+              className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ink outline-none placeholder:text-zinc-400"
+            />
+          </div>
+        </div>
+
+        <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-6">
+          {filteredGroups.map((g) => (
+            <div key={g.group}>
+              <div className="px-2.5 pb-1 text-[11px] font-semibold text-zinc-400">{g.group}</div>
+              <div className="space-y-0.5">
+                {g.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = tab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setTab(item.id)}
+                      className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-[13px] transition-all duration-150 ${
+                        active
+                          ? 'bg-white/85 font-semibold text-ink shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.05]'
+                          : 'font-medium text-zinc-600 hover:bg-black/[0.04] hover:text-ink'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        <Icon className="h-4 w-4 shrink-0" strokeWidth={1.55} />
+                        <span>{item.label}</span>
+                      </span>
+                      {item.id === 'models' && (
+                        <span className="rounded-full bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10px] text-zinc-500">
+                          {profiles.length}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </nav>
+      </aside>
+
+      {/* Right Settings Content — Full-Bleed Crisp White Canvas */}
+      <main className="relative flex-1 overflow-y-auto bg-white">
+        <div className="drag-region sticky top-0 z-10 h-9 bg-white/85 backdrop-blur-md" />
+
+        {toast && (
+          <div className="fixed right-6 top-6 z-50 animate-pop-in rounded-full bg-ink px-4 py-2 text-[12px] font-medium text-white shadow-pop">
+            {toast}
+          </div>
+        )}
+
+        <div className="mx-auto max-w-2xl px-8 pb-16 pt-2">
+          {/* ── General ── */}
+          {tab === 'general' && (
+            <div key="general" className="animate-panel-in space-y-6">
+              <div>
+                <h1 className="text-[22px] font-semibold tracking-tight text-ink">常规</h1>
+                <p className="mt-1 text-[13px] text-zinc-500">
+                  配置 Agent 执行权限、消息发送习惯与个人显示信息。
+                </p>
+              </div>
+
+              {/* Permissions Card */}
+              <section className="space-y-2.5">
+                <h2 className="text-[13px] font-semibold text-ink">执行权限</h2>
+                <div className="divide-y divide-black/[0.05] overflow-hidden rounded-[18px] bg-canvas ring-1 ring-black/[0.06]">
+                  {(
+                    [
+                      {
+                        mode: 'ask_every_time' as PermissionMode,
+                        title: '每次询问',
+                        desc: '执行命令、修改 Workspace 文件或高风险操作前，始终询问',
+                        icon: Hand,
+                      },
+                      {
+                        mode: 'auto_approve' as PermissionMode,
+                        title: '自动审批（推荐）',
+                        desc: '工作区读写与安全命令自动放行，仅在检测到潜在风险时询问',
+                        icon: Shield,
+                      },
+                      {
+                        mode: 'full_access' as PermissionMode,
+                        title: '完全访问',
+                        desc: '不再询问，可自由访问你的工作区文件、终端和网络',
+                        icon: ShieldAlert,
+                        danger: true,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = currentMode === opt.mode;
+                    return (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() =>
+                          void persistPatch({ permissionMode: opt.mode }, `权限已切换为「${opt.title}」`)
+                        }
+                        className={`flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition ${
+                          active
+                            ? 'danger' in opt && opt.danger
+                              ? 'bg-[#f6ede8]'
+                              : 'bg-white'
+                            : 'hover:bg-white/60'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <Icon
+                            className={`mt-0.5 h-4 w-4 shrink-0 ${
+                              'danger' in opt && opt.danger ? 'text-[#9a411f]' : 'text-zinc-500'
+                            }`}
+                            strokeWidth={1.6}
+                          />
+                          <div>
+                            <div
+                              className={`text-[13.5px] font-medium ${
+                                active && 'danger' in opt && opt.danger
+                                  ? 'text-[#9a411f]'
+                                  : 'text-ink'
+                              }`}
+                            >
+                              {opt.title}
+                            </div>
+                            <div className="mt-0.5 text-[12px] text-zinc-500">{opt.desc}</div>
+                          </div>
+                        </div>
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
+                            active
+                              ? 'danger' in opt && opt.danger
+                                ? 'border-[#9a411f] bg-[#9a411f] text-white'
+                                : 'border-ink bg-ink text-white'
+                              : 'border-black/15 bg-white'
+                          }`}
+                        >
+                          {active && <Check className="h-3 w-3" strokeWidth={2.5} />}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* Input Box Preferences */}
+              <section className="space-y-2.5">
+                <h2 className="text-[13px] font-semibold text-ink">输入框与个人资料</h2>
+                <div className="divide-y divide-black/[0.05] rounded-[18px] bg-canvas ring-1 ring-black/[0.06]">
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-[13.5px] font-medium text-ink">发送消息快捷键</div>
+                      <div className="mt-0.5 text-[12px] text-zinc-500">
+                        选择群聊输入框中按下哪个按键直接发送消息
+                      </div>
+                    </div>
+                    <div className="w-[180px] shrink-0">
+                      <SegmentedControl
+                        options={[
+                          { key: 'enter', label: 'Enter' },
+                          { key: 'cmd_enter', label: '⌘+Enter' },
+                        ]}
+                        value={settings.sendKey ?? 'enter'}
+                        onChange={(v) =>
+                          void persistPatch({ sendKey: v }, `发送快捷键已设为 ${v === 'enter' ? 'Enter' : '⌘+Enter'}`)
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-[13.5px] font-medium text-ink">我的显示名称</div>
+                      <div className="mt-0.5 text-[12px] text-zinc-500">
+                        在需求群聊与交付报告中展示的署名
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        className="input-field w-40 rounded-xl px-3 py-1.5 text-[13px] text-ink outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void persistPatch({ userDisplayName: displayName.trim() || '我' }, '已保存显示名称')
+                        }
+                        className="btn-primary rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                      >
+                        保存
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* ── Multi-Model Management ── */}
+          {tab === 'models' && (
+            <div key="models" className="animate-panel-in space-y-6">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h1 className="text-[22px] font-semibold tracking-tight text-ink">模型管理</h1>
+                  <p className="mt-1 text-[13px] text-zinc-500">
+                    支持同时配置多个模型与中转端点，在群聊输入框底部随时一键切换。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={openAddModel}
+                  className="btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium"
+                >
+                  <Plus className="h-4 w-4" strokeWidth={1.8} />
+                  <span>添加模型</span>
+                </button>
+              </div>
+
+              {/* Add / Edit Model Form */}
+              {editingProfile && (
+                <form
+                  onSubmit={(e) => void handleSaveProfile(e)}
+                  className="animate-pop-in space-y-3.5 rounded-[20px] bg-canvas p-5 ring-1 ring-black/[0.08]"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[14px] font-semibold text-ink">
+                      {isAddingModel ? '新增模型配置' : `编辑模型：${editingProfile.name}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingProfile(null);
+                        setIsAddingModel(false);
+                      }}
+                      className="text-[12px] text-zinc-400 hover:text-ink"
+                    >
+                      取消
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                        显示名称
+                      </label>
+                      <input
+                        value={editingProfile.name}
+                        onChange={(e) =>
+                          setEditingProfile({ ...editingProfile, name: e.target.value })
+                        }
+                        placeholder="如：Claude Sonnet 主力 / DeepSeek"
+                        className="input-field w-full rounded-xl px-3 py-2 text-[13px] text-ink outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                        模型提供方 (Provider)
+                      </label>
+                      <select
+                        value={editingProfile.provider}
+                        onChange={(e) =>
+                          setEditingProfile({
+                            ...editingProfile,
+                            provider: e.target.value as ModelProfile['provider'],
+                          })
+                        }
+                        className="input-field w-full rounded-xl px-3 py-2 text-[13px] text-ink outline-none"
+                      >
+                        {Object.entries(PROVIDER_LABELS).map(([k, label]) => (
+                          <option key={k} value={k}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                      Model ID *
+                    </label>
+                    <input
+                      required
+                      value={editingProfile.modelId}
+                      onChange={(e) =>
+                        setEditingProfile({ ...editingProfile, modelId: e.target.value })
+                      }
+                      placeholder="claude-sonnet-4-20250514 / gpt-4o / deepseek-chat"
+                      className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
+                    />
+                  </div>
+
+                  {editingProfile.provider !== 'demo' && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                          API Key
+                        </label>
+                        <input
+                          type="password"
+                          value={editingProfile.apiKey}
+                          onChange={(e) =>
+                            setEditingProfile({ ...editingProfile, apiKey: e.target.value })
+                          }
+                          placeholder="sk-..."
+                          className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                          Base URL（中转/本地可选）
+                        </label>
+                        <input
+                          value={editingProfile.baseUrl}
+                          onChange={(e) =>
+                            setEditingProfile({ ...editingProfile, baseUrl: e.target.value })
+                          }
+                          placeholder="https://api.deepseek.com/v1"
+                          className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingProfile(null);
+                        setIsAddingModel(false);
+                      }}
+                      className="btn-soft rounded-full px-4 py-1.5 text-[12px] font-medium"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn-primary rounded-full px-5 py-1.5 text-[12px] font-medium"
+                    >
+                      保存模型
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* Configured Models List */}
+              <div className="space-y-2.5">
+                {profiles.map((p) => {
+                  const isActive =
+                    settings.activeModelProfileId === p.id ||
+                    (!settings.activeModelProfileId &&
+                      settings.provider === p.provider &&
+                      settings.defaultModel === p.modelId);
+                  return (
+                    <div
+                      key={p.id}
+                      className={`flex items-center justify-between gap-4 rounded-[18px] p-4 transition-all ${
+                        isActive
+                          ? 'bg-white shadow-card ring-1 ring-ink/15'
+                          : 'bg-canvas ring-1 ring-black/[0.06] hover:bg-white'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Sparkles className="h-4 w-4 shrink-0 text-accent" strokeWidth={1.6} />
+                          <span className="truncate text-[14px] font-semibold text-ink">
+                            {p.name}
+                          </span>
+                          <span className="rounded-full bg-inset px-2 py-0.5 text-[10.5px] font-medium text-zinc-500">
+                            {PROVIDER_LABELS[p.provider]}
+                          </span>
+                          {isActive && (
+                            <span className="rounded-full bg-success-soft px-2 py-0.5 text-[10.5px] font-medium text-success">
+                              当前默认
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11.5px] text-zinc-500">
+                          <span>{p.modelId}</span>
+                          {p.baseUrl && <span className="truncate text-zinc-400">{p.baseUrl}</span>}
+                          <span>{p.apiKey ? 'Key 已配置' : '未填 Key'}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {!isActive && (
+                          <button
+                            type="button"
+                            onClick={() => void handleActivateProfile(p)}
+                            className="btn-soft rounded-full px-3 py-1 text-[11.5px] font-medium"
+                          >
+                            设为默认
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsAddingModel(false);
+                            setEditingProfile(p);
+                          }}
+                          title="编辑模型"
+                          className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-black/[0.05] hover:text-ink"
+                        >
+                          <Pencil className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteProfile(p.id)}
+                          title="删除模型"
+                          className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-danger-soft hover:text-danger"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Built-in Demo Mode Card */}
+                <div
+                  className={`flex items-center justify-between gap-4 rounded-[18px] p-4 ring-1 ${
+                    settings.provider === 'demo'
+                      ? 'bg-white shadow-card ring-ink/15'
+                      : 'bg-canvas ring-black/[0.06]'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13.5px] font-semibold text-ink">
+                        内置 Demo 模式（零 Key 体验）
+                      </span>
+                      {settings.provider === 'demo' && (
+                        <span className="rounded-full bg-success-soft px-2 py-0.5 text-[10.5px] font-medium text-success">
+                          当前默认
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-zinc-500">
+                      不消耗任何 API 额度，模拟完整的澄清 → 方案 → 研发 → 评审接力流程。
+                    </p>
+                  </div>
+                  {settings.provider !== 'demo' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void persistPatch(
+                          { provider: 'demo', activeModelProfileId: '' },
+                          '已切换为 Demo 模式'
+                        )
+                      }
+                      className="btn-soft shrink-0 rounded-full px-3 py-1 text-[11.5px] font-medium"
+                    >
+                      切换体验
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── Notifications ── */}
+          {tab === 'notifications' && (
+            <div key="notifications" className="animate-panel-in space-y-6">
+              <div>
+                <h1 className="text-[22px] font-semibold tracking-tight text-ink">通知</h1>
+                <p className="mt-1 text-[13px] text-zinc-500">
+                  控制 Agent 完成接力、等待你拍板或真人被 @ 时的系统通知。
+                </p>
+              </div>
+              <div className="divide-y divide-black/[0.05] rounded-[18px] bg-canvas ring-1 ring-black/[0.06]">
+                <label className="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5">
+                  <div>
+                    <div className="text-[13.5px] font-medium text-ink">轮次完成通知</div>
+                    <div className="mt-0.5 text-[12px] text-zinc-500">
+                      Agent 完成一轮接力后通过 macOS 系统通知提醒你
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.notifyOnTurnComplete ?? true}
+                    onChange={(e) =>
+                      void persistPatch(
+                        { notifyOnTurnComplete: e.target.checked },
+                        '已更新通知设置'
+                      )
+                    }
+                    className="h-4 w-4 accent-ink"
+                  />
+                </label>
+                <label className="flex cursor-pointer items-center justify-between gap-4 px-4 py-3.5">
+                  <div>
+                    <div className="text-[13.5px] font-medium text-ink">
+                      等待拍板 / 权限请求通知
+                    </div>
+                    <div className="mt-0.5 text-[12px] text-zinc-500">
+                      当需求卡在澄清卡片、Gate 放行或需要人工确认时弹窗提醒
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={settings.notifyOnHumanWait ?? true}
+                    onChange={(e) =>
+                      void persistPatch({ notifyOnHumanWait: e.target.checked }, '已更新通知设置')
+                    }
+                    className="h-4 w-4 accent-ink"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* ── Agents & Roles ── */}
+          {tab === 'agents' && (
+            <div key="agents" className="animate-panel-in space-y-6">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h1 className="text-[22px] font-semibold tracking-tight text-ink">
+                    智能体与角色
+                  </h1>
+                  <p className="mt-1 text-[13px] text-zinc-500">
+                    管理群聊中的内置智能体、自定义专家角色与真人成员。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenRolesModal}
+                  className="btn-primary rounded-full px-4 py-2 text-[12.5px] font-medium"
+                >
+                  管理与新增角色
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {actors
+                  .filter((a) => a.id !== 'actor_human_local')
+                  .map((a) => (
+                    <div
+                      key={a.id}
+                      className="flex items-center justify-between rounded-[16px] bg-canvas px-4 py-3 ring-1 ring-black/[0.06]"
+                    >
+                      <div className="flex items-center gap-3">
+                        <RoleAvatarBadge avatar={a.avatar} roleKey={a.roleKey} size="md" />
+                        <div>
+                          <div className="text-[13.5px] font-semibold text-ink">@{a.name}</div>
+                          <div className="text-[11.5px] text-zinc-500">
+                            {a.kind === 'agent'
+                              ? `工具权限 ${a.allowedTools.length} 项 · ${a.runtimeType}`
+                              : '真人成员'}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={onOpenRolesModal}
+                        className="btn-soft rounded-full px-3 py-1 text-[11.5px] font-medium"
+                      >
+                        配置
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {/* ── Integrations & Sync ── */}
+          {tab === 'integrations' && (
+            <div key="integrations" className="animate-panel-in space-y-6">
+              <div>
+                <h1 className="text-[22px] font-semibold tracking-tight text-ink">飞书与协同</h1>
+                <p className="mt-1 text-[13px] text-zinc-500">
+                  配置飞书群机器人桥接与多端局域网协同服务。
+                </p>
+              </div>
+
+              <div className="space-y-4 rounded-[18px] bg-canvas p-5 ring-1 ring-black/[0.06]">
+                <label className="flex cursor-pointer items-center justify-between">
+                  <div>
+                    <div className="text-[13.5px] font-medium text-ink">启用飞书群双向同步</div>
+                    <div className="text-[12px] text-zinc-500">
+                      把需求澄清卡与 Gate 放行投影到飞书群，支持群内回复触发接力
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={feishuEnabled}
+                    onChange={(e) => setFeishuEnabled(e.target.checked)}
+                    className="h-4 w-4 accent-ink"
+                  />
+                </label>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    value={feishuAppId}
+                    onChange={(e) => setFeishuAppId(e.target.value)}
+                    placeholder="Feishu App ID"
+                    className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                  />
+                  <input
+                    type="password"
+                    value={feishuAppSecret}
+                    onChange={(e) => setFeishuAppSecret(e.target.value)}
+                    placeholder="Feishu App Secret"
+                    className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                  />
+                </div>
+
+                <div className="border-t border-black/[0.06] pt-4">
+                  <label className="mb-1 block text-[12px] font-medium text-zinc-600">
+                    多端协同 Sync Server URL（可选）
+                  </label>
+                  <input
+                    value={syncServerUrl}
+                    onChange={(e) => setSyncServerUrl(e.target.value)}
+                    placeholder="http://127.0.0.1:4318"
+                    className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
+                  />
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void persistPatch(
+                        {
+                          feishuEnabled,
+                          feishuAppId: feishuAppId.trim(),
+                          feishuAppSecret: feishuAppSecret.trim(),
+                          syncServerUrl: syncServerUrl.trim(),
+                        },
+                        '已保存连接与协同配置'
+                      )
+                    }
+                    className="btn-primary rounded-full px-5 py-1.5 text-[12.5px] font-medium"
+                  >
+                    保存配置
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ── Workspace & Git ── */}
+          {tab === 'workspace' && (
+            <div key="workspace" className="animate-panel-in space-y-6">
+              <div>
+                <h1 className="text-[22px] font-semibold tracking-tight text-ink">
+                  工作区与 Git
+                </h1>
+                <p className="mt-1 text-[13px] text-zinc-500">
+                  Kite 为每个需求自动创建独立 Git Worktree 分支，不污染你的主工作树。
+                </p>
+              </div>
+              <div className="space-y-3 rounded-[18px] bg-canvas p-5 text-[13px] ring-1 ring-black/[0.06]">
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">当前仓库</span>
+                  <span className="font-medium text-ink">{activeWorkspace?.name ?? '未选择'}</span>
+                </div>
+                <div className="flex justify-between gap-4">
+                  <span className="shrink-0 text-zinc-500">本地路径</span>
+                  <span className="truncate font-mono text-[12px] text-zinc-700">
+                    {activeWorkspace?.repoPath ?? '—'}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-zinc-500">默认主干分支</span>
+                  <span className="font-mono text-[12px] text-ink">
+                    {activeWorkspace?.defaultBranch ?? 'main'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </main>
+    </div>
+  );
+};

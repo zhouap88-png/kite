@@ -38,12 +38,25 @@ export class NativeRuntime implements AgentRuntime {
     this.worktreeManager = worktreeManager;
   }
 
+  private resolveActiveSettings(ctx: CompiledRunContext) {
+    const activeProfile = ctx.settings.activeModelProfileId
+      ? (ctx.settings.modelProfiles ?? []).find((p) => p.id === ctx.settings.activeModelProfileId)
+      : undefined;
+    return {
+      provider: ctx.actor.modelConfig?.provider ?? activeProfile?.provider ?? ctx.settings.provider,
+      apiKey: ctx.actor.modelConfig?.apiKey || activeProfile?.apiKey || ctx.settings.apiKey,
+      baseUrl: ctx.actor.modelConfig?.baseUrl || activeProfile?.baseUrl || ctx.settings.baseUrl,
+      modelName:
+        ctx.actor.modelConfig?.model || activeProfile?.modelId || ctx.settings.defaultModel,
+    };
+  }
+
   async *run(
     ctx: CompiledRunContext,
     callbacks: RuntimeToolCallbacks,
     signal: AbortSignal
   ): AsyncGenerator<InternalRuntimeChunk> {
-    const provider = ctx.actor.modelConfig?.provider ?? ctx.settings.provider;
+    const { provider } = this.resolveActiveSettings(ctx);
 
     if (provider === 'demo') {
       yield* this.runDemoRelay(ctx, callbacks, signal);
@@ -162,13 +175,10 @@ export class NativeRuntime implements AgentRuntime {
   }
 
   private resolveModel(ctx: CompiledRunContext): LanguageModel {
-    const provider = ctx.actor.modelConfig?.provider ?? ctx.settings.provider;
-    const apiKey = ctx.actor.modelConfig?.apiKey || ctx.settings.apiKey;
-    const baseUrl = ctx.actor.modelConfig?.baseUrl || ctx.settings.baseUrl;
-    const modelName = ctx.actor.modelConfig?.model || ctx.settings.defaultModel;
+    const { provider, apiKey, baseUrl, modelName } = this.resolveActiveSettings(ctx);
 
     if (!apiKey) {
-      throw new Error(`未配置 ${provider} 的 API Key，请先在右上角「设置」中填写，或切换至 Demo 模式体验。`);
+      throw new Error(`未配置 ${provider} 的 API Key，请先在「设置 → 模型管理」中填写，或切换至 Demo 模式体验。`);
     }
 
     if (provider === 'anthropic') {
@@ -197,7 +207,7 @@ export class NativeRuntime implements AgentRuntime {
     callbacks: RuntimeToolCallbacks,
     signal: AbortSignal
   ): Promise<{ roleName: string; summary: string }> {
-    const provider = parentCtx.actor.modelConfig?.provider ?? parentCtx.settings.provider;
+    const { provider } = this.resolveActiveSettings(parentCtx);
     if (provider === 'demo') {
       return {
         roleName: input.roleName,
