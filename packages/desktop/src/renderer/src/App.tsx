@@ -20,6 +20,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Square,
@@ -102,6 +103,7 @@ export default function App() {
   const [evidences, setEvidences] = useState<VerificationEvidence[]>([]);
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [branchReport, setBranchReport] = useState<BranchReport | null>(null);
+  const [planModeActive, setPlanModeActive] = useState(false);
   // Size of the sections every run injects regardless of the dialogue budget (skills / memory /
   // MCP). Only the Node side can read `.kite/*`, so it comes from the last compiled run.
   const [pinnedChars, setPinnedChars] = useState(0);
@@ -341,6 +343,7 @@ export default function App() {
     setEvidences(detail.evidences);
     setCheckpoints(detail.checkpoints);
     setBranchReport(detail.branchReport ?? null);
+    setPlanModeActive(Boolean(detail.planModeActive));
   };
 
   const reloadContextBudget = async (reqId: string) => {
@@ -359,6 +362,7 @@ export default function App() {
       setEvidences([]);
       setCheckpoints([]);
       setBranchReport(null);
+      setPlanModeActive(false);
       setPinnedChars(0);
       setPinnedKnown(false);
       return;
@@ -1835,6 +1839,31 @@ export default function App() {
                           );
                         })()}
                         {/* Airy Quick-Mention Row above the composer */}
+                        {(() => {
+                          const latestRun = runs[0];
+                          const canResume =
+                            activeReq.status !== 'running' &&
+                            !runs.some((r) => r.status === 'running') &&
+                            latestRun &&
+                            (latestRun.status === 'interrupted' || latestRun.status === 'failed');
+                          if (!canResume) return null;
+                          return (
+                            <div className="mb-2 flex items-center justify-between gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/75 px-3.5 py-2 text-[12px] text-amber-900">
+                              <span className="truncate">
+                                上次执行已{latestRun.status === 'interrupted' ? '暂停/中断' : '异常停止'}
+                                {latestRun.errorMessage ? `：${latestRun.errorMessage}` : ''}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void window.relayApi.resumeLastRun(activeReq.id)}
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-zinc-900 px-3 py-1 text-[11.5px] font-medium text-white shadow-xs transition hover:bg-zinc-800 active:scale-95"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>从检查点续跑</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                         <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
                           {(() => {
                             const isHub = hubStatus?.mode === 'hub';
@@ -2040,6 +2069,18 @@ export default function App() {
                                 setSettingsTab('models');
                                 setSettingsOpen(true);
                               }}
+                              planModeActive={planModeActive}
+                              onTogglePlanMode={
+                                activeReq.kind !== 'chat'
+                                  ? async (next) => {
+                                      const res = await window.relayApi.setPlanMode({
+                                        requirementId: activeReq.id,
+                                        active: next,
+                                      });
+                                      setPlanModeActive(res.planModeActive);
+                                    }
+                                  : undefined
+                              }
                             />
 
                             <div className="flex items-center gap-2">

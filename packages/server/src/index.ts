@@ -935,6 +935,23 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      const planMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/plan-mode$/);
+      if (req.method === 'POST' && planMatch) {
+        const requirementId = requireRequirement(planMatch[1]);
+        const body = await readJsonBody<{ active: boolean }>(req, ['active']);
+        orchestrator.setPlanMode(requirementId, Boolean(body.active));
+        sendJson(res, 200, { ok: true, planModeActive: orchestrator.isPlanModeActive(requirementId) });
+        return;
+      }
+
+      const resumeMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/resume$/);
+      if (req.method === 'POST' && resumeMatch) {
+        const requirementId = requireRequirement(resumeMatch[1]);
+        void orchestrator.resumeLastRun(requirementId);
+        sendJson(res, 202, { ok: true });
+        return;
+      }
+
       const acMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/promote-ac$/);
       if (req.method === 'POST' && acMatch) {
         const requirementId = requireRequirement(acMatch[1]);

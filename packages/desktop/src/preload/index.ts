@@ -158,6 +158,7 @@ export interface RelayDesktopApi {
     evidences: VerificationEvidence[];
     checkpoints: GitCheckpoint[];
     branchReport?: BranchReport | null;
+    planModeActive?: boolean;
     derived: DerivedWorkflowState;
   }>;
   promoteMessageToAc: (requirementId: string, messageId: string) => Promise<RequirementSpec>;
@@ -195,6 +196,11 @@ export interface RelayDesktopApi {
     decision: 'approved' | 'rejected';
   }) => Promise<{ ok: boolean }>;
   interruptRun: (requirementId: string) => Promise<boolean>;
+  setPlanMode: (input: {
+    requirementId: string;
+    active: boolean;
+  }) => Promise<{ ok: boolean; planModeActive: boolean }>;
+  resumeLastRun: (requirementId: string) => Promise<{ ok: boolean }>;
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
   getContextBudget: (requirementId: string) => Promise<ContextBudgetEstimate | null>;
@@ -377,6 +383,8 @@ const api: RelayDesktopApi = {
   resolveGate: (input) => ipcRenderer.invoke('relay:resolveGate', input),
   resolveToolApproval: (input) => ipcRenderer.invoke('relay:resolveToolApproval', input),
   interruptRun: (requirementId) => ipcRenderer.invoke('relay:interruptRun', requirementId),
+  setPlanMode: (input) => ipcRenderer.invoke('relay:setPlanMode', input),
+  resumeLastRun: (requirementId) => ipcRenderer.invoke('relay:resumeLastRun', requirementId),
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),

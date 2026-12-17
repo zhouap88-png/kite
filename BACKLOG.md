@@ -306,9 +306,9 @@
   - **证据**：前端报错/UI 走查最自然的交互是直接截图 `⌘V` 粘进输入框，但 `App.tsx` 的 `textarea` 未处理剪贴板图片，`Message` 与 `NativeRuntime.buildCoreMessages` 也仅发送纯文本，无法将图片传给多模态模型。调研依据 R-U01。
   - **改动与验收**：定义 `ImageAttachment` 与防 XSS 的 `sanitizeImageAttachments` / `readImageAttachments`（仅允许 `data:image/(png|jpeg|webp|gif);base64,...` 且单张 ≤2MB、最多 4 张），支持 `App.tsx` 输入框 `onPaste` 截图预览与纯图发送、气泡内渲染图片、`ContextCompiler` 按固定视觉成本计入对话预算不驱逐历史文本、以及 `buildCoreMessagesForContext` 生成 AI SDK 多模态 `image` 分片；新增 `multimodal-vision.test.ts`（2 项）与 `MessageImageAttachments.test.tsx`（1 项）通过。
 
-- [ ] **[U-05] `[战略演进]` 桌面端透出 Plan-First 只读规划锁开关与异常中断一键 JSONL 断点续跑** — `待处理`
-  - **证据**：`orchestrator.ts` 已实现 `setPlanMode(reqId, enabled)`（锁定写工具直至 `submit_plan`）与 `resumeLastRun(reqId)`（从 `.kite/traces/<runId>.jsonl` 恢复断点），但 `main/index.ts`、`preload/index.ts` 与渲染层零调用，用户无法在界面开启只读规划锁或一键续跑失败/中断的任务。调研依据 R-U01。
-  - **预期改动**：打通 `getPlanMode / setPlanMode / resumeLastRun` IPC，在输入框控制栏加入「规划锁（只读）」胶囊开关，并在最近一次运行处于 `interrupted / failed` 时展示「从检查点续跑」操作按钮 + `core` & `desktop` 单测（<220 行）。
+- [x] **[U-05] `[战略演进]` 桌面端透出 Plan-First 只读规划锁开关与异常中断一键 JSONL 断点续跑** — `已完成`
+  - **证据**：`orchestrator.ts` 已实现 `setPlanMode(reqId, enabled)`（锁定写工具直至 `submit_plan`）与 `resumeLastRun(reqId)`（从 `.kite/traces/<runId>.jsonl` 恢复断点），但 `main/index.ts`、`preload/index.ts`、`server/src/index.ts` 与渲染层零调用，用户无法在界面开启只读规划锁或一键续跑失败/中断的任务。调研依据 R-U01 / R-U04。
+  - **改动与验收**：`getRequirementDetail` 返回 `planModeActive`，补齐 `/plan-mode` 与 `/resume` HTTP 路由及 `relay:setPlanMode` / `relay:resumeLastRun` IPC，在 `ComposerControls` 增加「规划锁 / 规划只读」切换胶囊，并在上次运行 `interrupted / failed` 时在输入框上方展示「从检查点续跑」恢复横幅；新增 `plan-resume-surface.test.ts`（1 项）与 `PlanModeControls.test.tsx`（1 项）通过。
 
 - [ ] **[U-06] `[战略演进]` 交接单醒目渲染宿主实测印章（`harnessAttestation`）与真实美元成本遥测** — `待处理`
   - **证据**：`attemptVerifiedHandoff` 已生成 `HandoffCardPayload.harnessAttestation`（`verifiedByHost`、`commands`、`touchedFiles`、`gitShortStat`），且 `AgentRun` 已计算 `costUsd`，但 `MessageCards.tsx:266-310` 的 `HandoffCard` 与 `AgentTraceCard.tsx` 完全未展示这两项核心信任证据。调研依据 R-U03。

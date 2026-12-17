@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  FileLock2,
   Hand,
   Plus,
   Settings2,
@@ -75,12 +76,16 @@ interface ComposerControlsProps {
   settings: AppSettings | null;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   onOpenFullSettings: () => void;
+  planModeActive?: boolean;
+  onTogglePlanMode?: (next: boolean) => Promise<void>;
 }
 
 export const ComposerControls: React.FC<ComposerControlsProps> = ({
   settings,
   onUpdateSettings,
   onOpenFullSettings,
+  planModeActive = false,
+  onTogglePlanMode,
 }) => {
   const [openMenu, setOpenMenu] = useState<'model' | 'permission' | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -172,6 +177,26 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
           strokeWidth={1.75}
         />
       </button>
+
+      {onTogglePlanMode && (
+        <button
+          type="button"
+          onClick={() => void onTogglePlanMode(!planModeActive)}
+          title={
+            planModeActive
+              ? 'Plan-First 只读规划已开启：Agent 必须先提交执行计划获批后才能修改文件（点击关闭）'
+              : '开启 Plan-First 只读规划锁：先只读探索并提交计划，审批通过后再允许写文件'
+          }
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+            planModeActive
+              ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-300/70 hover:bg-indigo-100/80'
+              : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
+          }`}
+        >
+          <FileLock2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+          <span>{planModeActive ? '规划只读' : '规划锁'}</span>
+        </button>
+      )}
 
       {/* Upward Model Selector Popover — ONLY user-configured models */}
       {openMenu === 'model' && (

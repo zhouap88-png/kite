@@ -1101,6 +1101,36 @@ function registerIpcHandlers(): void {
     return orch.interruptRun(requirementId);
   });
 
+  ipcMain.handle(
+    'relay:setPlanMode',
+    async (_e, input: { requirementId: string; active: boolean }) => {
+      if (hubClient.isActive()) {
+        return hubClient.request<{ ok: boolean; planModeActive: boolean }>(
+          'POST',
+          `/api/requirements/${encodeURIComponent(input.requirementId)}/plan-mode`,
+          { active: input.active }
+        );
+      }
+      const orch = await initOrchestrator();
+      orch.setPlanMode(input.requirementId, input.active);
+      return { ok: true, planModeActive: orch.isPlanModeActive(input.requirementId) };
+    }
+  );
+
+  ipcMain.handle('relay:resumeLastRun', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      await hubClient.request(
+        'POST',
+        `/api/requirements/${encodeURIComponent(requirementId)}/resume`,
+        {}
+      );
+      return { ok: true };
+    }
+    const orch = await initOrchestrator();
+    void orch.resumeLastRun(requirementId);
+    return { ok: true };
+  });
+
   ipcMain.handle('relay:ensureWorktree', async (_e, requirementId: string) => {
     if (hubClient.isActive()) throw new Error(HUB_LOCAL_ONLY);
     const orch = await initOrchestrator();

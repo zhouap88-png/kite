@@ -688,6 +688,7 @@ export class RelayOrchestrator {
     checkpoints: GitCheckpoint[];
     derived: DerivedWorkflowState;
     branchReport: BranchReport | null;
+    planModeActive: boolean;
   } {
     const requirement = this.db.getRequirement(requirementId);
     if (!requirement) {
@@ -706,6 +707,7 @@ export class RelayOrchestrator {
       checkpoints: this.db.listCheckpoints(requirementId),
       derived: deriveRequirementWorkflow(requirement, subtasks),
       branchReport: this.db.getBranchReport(requirementId),
+      planModeActive: this.isPlanModeActive(requirementId),
     };
   }
 
