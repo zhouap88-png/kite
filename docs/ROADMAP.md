@@ -42,8 +42,8 @@
 
 - [x] **轻量 Repo Map（仓库符号骨架索引）**：提取工作区 TS/JS/Python/Go/Rust 导出函数、类、接口签名，按任务相关性排序并在预算内自动注入（`U-07`）。
 - [x] **写盘即诊断（Auto-Diagnostics）**：`edit_file` / `write_file` 执行后自动运行毫秒级语法检查（动态探测 `typescript` `transpileModule` + 打包安全的零依赖括号/引号平衡兜底 + `JSON.parse`），精确行号报错随工具结果喂回 Agent 当步自愈（`U-08`）。
-- [ ] **前端改动自动视觉实证**：`verify` 阶段支持拉起后台 dev server + 无头截图挂载为 AC 的 `screenshot` 证据。
-- [ ] **`@relay-space/eval --live` 真实大模型跑分榜单**：扩展 10 个真实微仓库任务（修 Bug、跨文件重构、补测试），横向量化对比 DeepSeek / Claude / Codex / Qoder 在 Kite 下的**一次通过率、平均步数、Token 与美元成本**。
+- [x] **后台预览服务一键启停与端口自动提取**：右侧代码变更面板内置开发服务启停、ANSI 清洗预览 URL 自动探测、一键打开浏览器与实时日志查看（`U-12`）；无头截图自动挂载 AC 证据留待后续扩展。
+- [x] **`@relay-space/eval --all / --live` 扩展评测与真实大模型跑分器**：扩展至 8 项确定性基准任务，并落地 `--live` 真实微仓库修复跑分器（强制由宿主 `.kite/verify.json` 独立核验，统计一次通过率、工具步数、Token 与美元成本，`U-13`）。
 
 ---
 
@@ -51,7 +51,7 @@
 
 **阶段目标**：研发继续用硬核桌面端，非研发角色零安装无缝参与规格共编与验收拍板。
 
-- [ ] **Web 瘦客户端**：复用 `packages/desktop/src/renderer` 输出 Web 版直接挂在 `kite-server` 上，产品/测试/管理者浏览器打开即可写 Spec、看分支进度、点 Gate 放行。
+- [x] **零安装 Web 协同工作台**：`kite-server` 直接在 `GET /` 与 `GET /app` 提供零外部依赖响应式网页工作台，产品/测试/管理者浏览器打开即可口令登录、写 Spec、看持棒人分支 Diff、回答澄清卡与点 Gate 放行（`U-14`）。
 - [ ] **飞书 / 企微双向交互卡片网关（关闭 `GAP-01`）**：`@真人`、澄清问答、Gate 审批、每日站会直推飞书群，群内点击按钮实时回流 Kite。
 - [ ] **macOS 签名与公证（Apple Notarization）**：接入 Developer ID 证书，彻底消除新电脑首次安装 `.dmg` 执行 `xattr -cr` 的步骤。
 
@@ -65,4 +65,4 @@
   - 飞书 / 企微 / OIDC / LDAP 单点登录（SSO）+ 项目/仓库级 RBAC 权限隔离；
   - 统一 **LLM Gateway**（部门配额限流、敏感代码/密钥脱敏、按项目/人成本账单、合规审计日志）；
   - **可选混合算力池（Hybrid Runner）**：日常走员工本机 Runner，夜间无人值守批量跑任务或政企合规场景可无缝挂载 Docker / K8s 临时沙箱 Runner。
-- [ ] **开箱即用 `.kite/` 工程模板库**：沉淀前端、后端、全栈、代码审计等领域的 `skills + agents + hooks.json + verify.json` 最佳实践包。
+- [x] **开箱即用 `.kite/` 工程模板库**：内置 `fullstack-ts`、`python-service`、`go-rust-service` 三套 `verify.json + hooks.json + skills + agents` 规范套件，支持在设置页「工作区与 Git」一键无损初始化（`U-15`）。

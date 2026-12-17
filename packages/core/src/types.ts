@@ -328,6 +328,24 @@ export interface BackgroundSessionInfo {
   previewUrls?: string[];
 }
 
+export type StarterTemplateId = 'fullstack-ts' | 'python-service' | 'go-rust-service';
+
+export interface StarterTemplateMeta {
+  id: StarterTemplateId;
+  name: string;
+  badge: string;
+  description: string;
+  files: string[];
+}
+
+export interface StarterTemplateApplyResult {
+  ok: boolean;
+  templateId: StarterTemplateId;
+  writtenFiles: string[];
+  skippedFiles: string[];
+  message: string;
+}
+
 export interface Message {
   id: string;
   requirementId: string;

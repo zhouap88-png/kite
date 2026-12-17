@@ -347,3 +347,7 @@
 - [x] **[U-14] `[战略演进]` `kite-server` 内置零安装浏览器 Web 协同工作台（`GET /`）并补齐 Runner 心跳超时清理（关闭 `GAP-04`）** — `已完成`
   - **证据**：① 产品经理、架构师、评审人员及 Windows/移动端同事在未装 macOS 桌面端时无法访问 `http://<hub>:7878` 参与规格共编与门控拍板；② `FEATURE_MAP.md` `GAP-04` 指出 `/api/runners/register` 无心跳超时驱逐。调研依据 R-U06。
   - **改动与验收**：新增零外部依赖单页工作台 `packages/server/src/web-ui.ts`（支持口令注册/登录、SSE 实时消息流、Living Spec 编辑、澄清卡作答、门控审批、宿主实测印章与持棒人分支 Diff 查看），在 `enforceHost` 校验后放行同源 `Origin` 请求并严格拦截跨站 `Origin`（403）；新增 `runnerTtlMs` 与 `pruneStaleRunners()` 关闭 `GAP-04`；新增 `web-and-runners.test.mjs` 2 项集成测试通过（server 20/20 全绿）。
+
+- [x] **[U-15] `[战略演进]` 内置 `.kite/` 工程规范一键初始化模板（`verify.json + hooks.json + skills + agents`）并补齐中台部署文档（关闭 `GAP-08`）** — `已完成`
+  - **证据**：① 新接入仓库需手动创建 `.kite/verify.json`、`.kite/skills/` 与 `.kite/agents/`，上手门槛偏高；② `FEATURE_MAP.md` `GAP-08` 指出 `README*.md` 缺少 `packages/server` 全部 `KITE_*` 环境变量与部署说明。
+  - **改动与验收**：新增 `packages/core/src/runtime/starter-templates.ts`（内置 `fullstack-ts`、`python-service`、`go-rust-service` 三套模板，自动识别仓库包管理器与测试命令，默认无损跳过已存在文件），在 `SettingsView`「工作区与 Git」新增一键写入面板；在 `README.md` 与 `README.zh-CN.md` 完整补齐 13 个 `KITE_*` 环境变量对照表、Web 工作台访问说明与 `--all / --live` 跑分命令（关闭 `GAP-08`）；新增 `starter-templates.test.ts`（2 项）与 `StarterTemplatesSettings.test.tsx`（1 项）通过。

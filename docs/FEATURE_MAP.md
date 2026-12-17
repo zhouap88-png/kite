@@ -29,7 +29,7 @@
 
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（46 个文件 / 236 项）、`packages/server`（10 个文件 / 20 项）与 `packages/eval`（3 项）均有自动化测试；`packages/desktop` 的 `vitest` 现有 10 个组件测试文件（27 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（47 个文件 / 238 项）、`packages/server`（10 个文件 / 20 项）与 `packages/eval`（3 项）均有自动化测试；`packages/desktop` 的 `vitest` 现有 11 个组件测试文件（28 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 | **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
@@ -37,9 +37,10 @@
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
 | **GAP-07** | ③ 反向检查（声明依赖在代码中不存在） | `M-11` / `M-12` 桌面渲染层 | `packages/desktop/package.json:18` 声明了 `"zustand": "^5.0.5"`，但全仓源码零引用。 |
-| **GAP-08** | ② 缺使用文档 | `M-09` 多端实时同步服务端 | `packages/server/src/index.ts` 已实现 `KITE_HOST`、`PORT`、`KITE_SERVER_TOKEN`、`KITE_ALLOWED_ORIGINS`、`KITE_ALLOWED_HOSTS`、`KITE_DB_PATH`、`KITE_DATABASE_URL` / `DATABASE_URL`（PostgreSQL）、`KITE_INVITE_CODE`、`KITE_ALLOWED_EMAIL_DOMAINS`、`KITE_COMPANY_NAME`、`KITE_ADMIN_EMAILS`（Hub 模型设置管理员），但 `README*.md` 尚未记录服务端启动与环境变量说明。 |
 | **GAP-09** | ③ 反向检查（README 提及资源不存在） | 全局工程文档 | `README.zh-CN.md:39-41` 设有「演示视频（30 秒完整闭环）」区块，但 `docs/assets/` 下仅有 `kite-logo.png` 与 `hero-banner.svg`，无视频/动图文件。 |
 | **GAP-10** | ① 代码内 `TODO/FIXME` 扫描基线 | 全仓 | 全仓源码检索 `TODO\|FIXME\|XXX\|HACK` 当前为 **0 条**；仅有 1 处 `// v0.2` 占位注释位于 `channel-adapter.ts:45`（见 **GAP-01**）。 |
+
+> 注：**GAP-08（服务端缺少环境变量与部署说明文档）已关闭**——`README.md` 与 `README.zh-CN.md` 已完整补充 `packages/server` 全部 `KITE_*` 环境变量对照表、PostgreSQL 启动命令、零安装 Web 工作台访问方式及 `@relay-space/eval` CLI 参数。
 
 ---
 
@@ -55,7 +56,7 @@
 | **M-06** | [沙箱工具箱与命令安全策略](#m-06-沙箱工具箱与命令安全策略-core--runtime-tools--command-policy) | 向 Agent 暴露角色白名单受控的文件/Git/Spec/证据工具，按三档权限模式（每次询问/自动审批/完全访问）触发交互审批卡，并通过多段拆解策略拦截高危 Shell。 | `稳定` |
 | **M-07** | [Git Worktree 隔离、快照回滚与 PR 协同](#m-07-git-worktree-隔离快照回滚与-pr-协同-core--worktree-checkpoints--pr-sync) | 管理每需求独立 Git Worktree、防符号链接逃逸与 `.git/` 只读保护、运行前自动 Checkpoint 快照回退、GitHub/零 `glab` GitLab MR 推送与本地合并主分支。 | `稳定` |
 | **M-08** | [外部 IM 渠道投影桥接](#m-08-外部-im-渠道投影桥接-core--external-im-channel-bridge) | 定义桌面群聊与外部 IM（飞书）的双向投影契约与 `tool_trace` 降噪过滤规则。 | `缺口` |
-| **M-09** | [多端实时同步与 Runner 注册服务端](#m-09-多端实时同步与-runner-注册服务端-server--multi-client-sync-hub) | 提供带 Loopback/Origin/Host/Bearer Token 防护的 HTTP REST + SSE 多客户端状态同步与分布式 Runner 注册中心。 | `进行中` |
+| **M-09** | [多端实时同步、零安装网页协同台与 Runner 注册服务端](#m-09-多端实时同步零安装网页协同台与-runner-注册服务端-server--multi-client-sync-hub--web-workbench) | 提供带同源/Origin/Host/Bearer 防护的 HTTP REST + SSE 协同中台、零安装 Web 工作台与带 TTL 清理的 Runner 注册表。 | `稳定` |
 | **M-10** | [macOS 桌面宿主与安全 IPC 桥](#m-10-macos-桌面宿主与安全-ipc-桥-desktop--electron-main--preload-bridge) | 管理 macOS 毛玻璃窗口生命周期、系统原生 `@` 通知、文件导出对话框、优雅退出排空及 `window.relayApi` 类型安全桥。 | `稳定` |
 | **M-11** | [需求作战群与活文档共编工作台](#m-11-需求作战群与活文档共编工作台-desktop--requirement-room--living-spec-ui) | 渲染贴边液态玻璃可折叠侧边栏、顶部阶段进度条、瀑布流 Agent Trace、GFM Markdown 群聊、交互审批/交付卡、双层模型权限输入框、对话刻度尺与三模式 Living Spec 面板。 | `稳定` |
 | **M-12** | [项目管理、全屏设置中心与全局命令面板](#m-12-项目管理全屏设置中心与全局命令面板-desktop--project-board-settings--cmdk) | 提供四视图项目管理与每日站会、全屏分类设置中心（常规/多模型/Skill 技能库/MCP 服务与连通测试/通知/角色/飞书协同/Git）与全局 `⌘K` 命令面板。 | `稳定` |
@@ -114,8 +115,8 @@
 ### M-04 · 上下文编译器、技能记忆与 MCP 连接 (`Core · Context, Memory & MCP Discovery`)
 - **职责**：为每次 Agent 运行构建高信噪比、受字符预算保护的上下文：过滤 `tool_trace` 噪音、按预算从新到旧折叠早期群聊、固定注入当前 Living Spec & AC（`kind: 'chat'` 自由对话自动切换轻量助手提示词）、上一棒交接单、工作区与用户级全局技能目录（`.kite/skills` / `.claude/skills` / `.agents/skills` + `~/.kite/skills` / `~/.claude/skills` / `~/.agents/skills`，支持 `SKILL.md` 目录与扁平 `.md`，只注入索引，正文由 `read_skill` 工具渐进披露）、自定义专家子智能体目录（`.kite/agents/*.md` / `.claude/agents/*.md`）、项目经验账本（`.kite/memory.md`，超预算按条目边界截断）以及工作区 MCP 服务清单（脱敏不泄露环境变量值）；同时提供真实 stdio / HTTP MCP 客户端（JSON-RPC 2.0，支持 HTTP SSE 与 `mcp-session-id`），执行期仅信任 `.kite/mcp.json`（`.mcp.json` 仅发现/展示），先做角色授权预检，已授权 server 并行连接并按白名单生成 `mcp__<server>__<tool>` 工具，失败/跳过记入 `errors` 并通过 `reportNotice` 写入 `[MCP]` 流转日志。
 - **入口文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
-- **关键文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/workspace-files.ts`、`packages/core/src/runtime/repo-map.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
-- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`measurePinnedContextChars(ctx)`、`buildRepoMap(rootDir, queryText?, options?)`（零原生依赖导出符号骨架提取与关键词相关性排序）、`extractFileSliceRefs(text)`、`resolveFileSlices(workingDir, messages, options?)`（自动解析并安全注入群聊 `@path/to/file.ts#L10-50` 精准代码切片）、`listWorkspaceFiles(rootDir, options?)`（跳过符号链接与构建/依赖/traces 目录的有界相对路径索引）、`loadWorkspaceSkills(repoRoot)`、`findWorkspaceSkill(repoRoot, name)`、`readSkillFile(skill, resource?, maxChars?)`、`parseFrontmatter(raw)`、`loadProjectMemory(repoRoot)`、`listProjectMemoryHeaders(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`（脱敏）、`loadWorkspaceMcpConfigs(repoRoot)`（含 env/headers，仅供运行期连接）、`createMcpClient(config, options?)`、`McpStdioClient`、`McpHttpClient`、`buildMcpRuntimeTools(ctx, options?)`、`hasAnyMcpGrant(allowedTools)`、`isMcpServerAllowed(allowedTools, server)`、`isMcpToolAllowed(allowedTools, server, tool)`、`loadCustomAgents(repoRoot)`、`resolveCustomAgent(repoRoot, roleName)`。
+- **关键文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/workspace-files.ts`、`packages/core/src/runtime/repo-map.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/starter-templates.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
+- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`measurePinnedContextChars(ctx)`、`buildRepoMap(rootDir, queryText?, options?)`（零原生依赖导出符号骨架提取与关键词相关性排序）、`extractFileSliceRefs(text)`、`resolveFileSlices(workingDir, messages, options?)`（自动解析并安全注入群聊 `@path/to/file.ts#L10-50` 精准代码切片）、`listWorkspaceFiles(rootDir, options?)`（跳过符号链接与构建/依赖/traces 目录的有界相对路径索引）、`listStarterTemplates()`、`applyStarterTemplate(repoRoot, templateId, options?)`（一键无损初始化 `.kite/verify.json`、`hooks.json`、`skills` 与 `agents` 工程规范套件）、`loadWorkspaceSkills(repoRoot)`、`findWorkspaceSkill(repoRoot, name)`、`readSkillFile(skill, resource?, maxChars?)`、`parseFrontmatter(raw)`、`loadProjectMemory(repoRoot)`、`listProjectMemoryHeaders(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`（脱敏）、`loadWorkspaceMcpConfigs(repoRoot)`（含 env/headers，仅供运行期连接）、`createMcpClient(config, options?)`、`McpStdioClient`、`McpHttpClient`、`buildMcpRuntimeTools(ctx, options?)`、`hasAnyMcpGrant(allowedTools)`、`isMcpServerAllowed(allowedTools, server)`、`isMcpToolAllowed(allowedTools, server, tool)`、`loadCustomAgents(repoRoot)`、`resolveCustomAgent(repoRoot, roleName)`。
 - **依赖**：`M-01`、`M-02`、`M-07`（`resolveSafePath` 用于技能资源与 `@file#L` 切片读取）、Node `node:fs` / `node:path` / `node:child_process`、`ai`（`jsonSchema` / `tool`）。
 - **状态**：`稳定`（由 `runtime.test.ts`、`mcp-client.test.ts`、`mcp-notice.test.ts`、`skills-progressive.test.ts`、`custom-agents.test.ts`、`memory-ledger.test.ts`、`context-budget.test.ts`、`harness-phase2b.test.ts` 覆盖）。
 - **已知缺口**：每次 `run()` 冷启动连接并关闭 MCP Server（未做跨 run 连接池复用）。
@@ -179,9 +180,8 @@
 - **配置**：`createKiteSyncServer({ mirrorsDir })`，默认读 `KITE_MIRRORS_DIR`，未设置时为数据库目录下的 `mirrors`，传 `null` 不建只读镜像。
 - **权限语义**：Hub 的模型设置只由管理员维护（服务令牌、零配置本地，或 `adminEmails` 中的员工）；其他员工 `PATCH /api/settings` 返回 403，`GET` 时 `apiKey` / `feishuAppSecret` / `modelProfiles[].apiKey` 打码为 `********`。`runner-result` 的 `executedBy.ownerActorId / ownerName` 由服务端改写为当前登录员工，`location` 必须以 `host:` 开头，防止冒充。`remote-tool` / `remote-events` 只接受该派发的持棒人（否则 403），`remote-tool` 只允许 `check_ac_item` / `attach_evidence` / `handoff_baton`（否则 400），`remote-events` 丢弃未知事件类型；`branch-report` 只接受最近一次在本机执行该需求的人（否则 403），`ownerName` 由服务端按登录员工填写；派发已在 Hub 上停止或已交结果时，`remote-tool` / `remote-events` / `runner-result` 返回 409。员工 SSE 连接建立时自动开始其排队中的派发。
 - **依赖**：`@relay-space/core` (`M-01`, `M-03`)、Node `node:http` / `node:crypto`、可选 `pg`。
-- **状态**：`进行中`（由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs`、`hub-auth.test.mjs`、`pg-store.test.mjs`、`collab-execution.test.mjs`、`web-and-runners.test.mjs` 共 20 项集成测试覆盖）。
-- **已知缺口**：
-  - **GAP-08**（② 缺配置文档）：环境变量与多端部署启动方式待写入 `README`。
+- **状态**：`稳定`（由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs`、`hub-auth.test.mjs`、`pg-store.test.mjs`、`collab-execution.test.mjs`、`web-and-runners.test.mjs` 共 20 项集成测试覆盖）。
+- **已知缺口**：无。
 - **SSE 投递语义（对外行为约定）**：`GET /api/events` 按单连接 `writableLength` 施加 4 MB 背压上限——超限时先跳过 `text_delta`（非持久状态，完整文本由 `message_created` 送达），仍跟不上则服务端主动关闭该连接，客户端经 REST 重新同步。
 
 ---
@@ -190,7 +190,7 @@
 - **职责**：作为 macOS 桌面应用主进程宿主，配置原生 `vibrancy: 'sidebar'` 浅色毛玻璃窗口与高清 Dock 图标，初始化本地 `~/.relay-space/relay-space.sqlite` 数据库与 `RelayOrchestrator`，在真人被 `@` 时推送 macOS 原生 `Notification`（点击直达对应需求群），提供原生文件夹选择与 Markdown 保存弹窗，处理 `before-quit` 防重入优雅排空关库，并通过 Preload `contextBridge` 向渲染层暴露类型安全的 `window.relayApi`。
 - **入口文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`
 - **关键文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`、`packages/desktop/electron.vite.config.ts`、`packages/desktop/electron-builder.yml`
-- **对外接口**：`window.relayApi`（`RelayDesktopApi` 共 72 个 `relay:*` IPC invoke 方法 + `onEvent` / `onFocusRequirement` / `onHubStatusChanged` 事件订阅），含 `promoteChatToRequirement`、`resolveToolApproval`、`setPlanMode`、`resumeLastRun`、`checkMergeClean`、`mergeToMain`、`getBgSessionState`、`startBgSession`、`readBgSession`、`stopBgSession`、`openExternalUrl`、`getContextBudget`、`listWorkspaceFiles`、`listExternalApps`、`openInExternalApp`、企业 Hub 登录与分身接口（`getHubStatus`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`、`declineDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）。
+- **对外接口**：`window.relayApi`（`RelayDesktopApi` 共 74 个 `relay:*` IPC invoke 方法 + `onEvent` / `onFocusRequirement` / `onHubStatusChanged` 事件订阅），含 `promoteChatToRequirement`、`resolveToolApproval`、`setPlanMode`、`resumeLastRun`、`checkMergeClean`、`mergeToMain`、`getBgSessionState`、`startBgSession`、`readBgSession`、`stopBgSession`、`openExternalUrl`、`getContextBudget`、`listWorkspaceFiles`、`listStarterTemplates`、`applyStarterTemplate`、`listExternalApps`、`openInExternalApp`、企业 Hub 登录与分身接口（`getHubStatus`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`、`declineDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）。
 - **Hub 模式下的本机执行**：收到 `task_dispatch` 后，`executeDispatchedTaskLocally()` 按信封里的 `remoteUrl` 用 `resolveLocalRepoForDispatch()` 匹配本机仓库，找不到弹「克隆到本机 / 选择已有目录 / 拒绝」并记住选择，再用 `prepareDispatchWorktree()` 在 `.relay-worktrees/<id>` 建需求分支 worktree（远程已有则继续），用本机模型配置执行。执行经 `createRemoteDispatchBridge()` 把轨迹合并后发 `remote-events`、把 AC / 证据 / 交棒发 `remote-tool`；交棒前先 `commitAndPush()`，推送失败不交棒；执行结束和之后每 2 分钟 `PUT branch-report`；最终结果经 `runner-result` 回群。Hub 返回 409（已在 Hub 上停止）时本机停止执行、不再上报。信封要求自动开工或本人分身为 `autopilot` 时直接开工，否则先弹确认，拒绝时调 `declineDispatchedTask` 在群里说明。发送含 `@研发` 的消息前，`resolveSendBaseline()` 校验当前分支已推送，未推送则拦截。个人模型配置不再推送到 Hub。Hub 模式下回退快照 / 回滚 / 提 PR / 合并 / 拉评论 / 建工作区 / 取 diff 等本机 git IPC 被 `HUB_LOCAL_ONLY` 拦截。
 - **依赖**：`electron`、`@relay-space/core`。
 - **状态**：`稳定`

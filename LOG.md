@@ -533,3 +533,9 @@
 - **TDD 实现**：先写 `packages/server/test/web-and-runners.test.mjs`（2 用例）并接入 `packages/server/package.json`，首跑 2/2 失败；新增 `packages/server/src/web-ui.ts`（`renderWebWorkbenchHtml`，内置 CSP 头与全量 HTML 转义），在 `packages/server/src/index.ts` 支持 `GET /`、`GET /app`、`GET /api/runners`、同源 `isSameOriginAsHost` 校验与 `runnerTtlMs` 自动过期清理（关闭 `GAP-04`）。
 - **改动文件**：`packages/server/src/web-ui.ts`, `packages/server/src/index.ts`, `packages/server/package.json`, `packages/server/test/web-and-runners.test.mjs`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm --filter @relay-space/server typecheck && pnpm --filter @relay-space/server test`（20/20 全绿）。
+
+## U-Round 15 · [U-15] `[战略演进]` 内置 `.kite/` 工程规范套件一键初始化与企业中台环境变量文档（关闭 GAP-08，分支 `iter/v4-next-wave`，2026-12-17）
+- **问题证据**：新仓库初始化 `.kite/verify.json`、`skills`、`agents` 缺少开箱模板；`README*.md` 未完整列出 `KITE_*` 服务端环境变量（`GAP-08`）。
+- **TDD 实现**：先写 `packages/core/src/__tests__/starter-templates.test.ts`（2 用例）与 `packages/desktop/src/renderer/src/components/__tests__/StarterTemplatesSettings.test.tsx`（1 用例），首跑失败；实现 `listStarterTemplates` 与无损写入的 `applyStarterTemplate`，透出 `relay:listStarterTemplates` / `relay:applyStarterTemplate` IPC 并在 `SettingsView`「工作区与 Git」页渲染一键初始化卡片；同步在 `README.md`、`README.zh-CN.md` 补齐 13 项 `KITE_*` 环境变量文档关闭 `GAP-08`，更新 `docs/ROADMAP.md` 与 `docs/FEATURE_MAP.md`。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/runtime/starter-templates.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/starter-templates.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/SettingsView.tsx`, `packages/desktop/src/renderer/src/components/__tests__/StarterTemplatesSettings.test.tsx`, `README.md`, `README.zh-CN.md`, `docs/ROADMAP.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：全仓 `pnpm build && pnpm typecheck && pnpm test && pnpm eval -- --all` 全绿。

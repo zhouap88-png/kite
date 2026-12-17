@@ -5,12 +5,14 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron';
 import {
+  applyStarterTemplate,
   buildOpenInAppArgs,
   createMcpClient,
   createRemoteDispatchBridge,
   DEFAULT_AGENT_ACTORS,
   detectAvailableExternalApps,
   FORWARDED_RUN_EXCLUDED_TOOLS,
+  listStarterTemplates,
   listWorkspaceFiles,
   loadWorkspaceMcpConfigs,
   loadWorkspaceSkills,
@@ -31,6 +33,7 @@ import {
   type HubConnectionStatus,
   type ImageAttachment,
   type RuntimeEvent,
+  type StarterTemplateId,
   type TaskDispatchEnvelope,
   type Requirement,
   type TwinMessagePayload,
@@ -1389,6 +1392,19 @@ function registerIpcHandlers(): void {
         }
       }
       return loadWorkspaceMcpConfigs(repoPath);
+    }
+  );
+
+  ipcMain.handle('relay:listStarterTemplates', async () => listStarterTemplates());
+
+  ipcMain.handle(
+    'relay:applyStarterTemplate',
+    async (
+      _e,
+      input: { workspaceId: string; templateId: StarterTemplateId; overwrite?: boolean }
+    ) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      return applyStarterTemplate(repoPath, input.templateId, { overwrite: input.overwrite });
     }
   );
 

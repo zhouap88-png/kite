@@ -21,6 +21,9 @@ import type {
   RequirementStage,
   RuntimeEvent,
   StandupSummary,
+  StarterTemplateApplyResult,
+  StarterTemplateId,
+  StarterTemplateMeta,
   Subtask,
   TaskDispatchEnvelope,
   VerificationEvidence,
@@ -262,6 +265,12 @@ export interface RelayDesktopApi {
     workspaceId: string;
     requirementId?: string | null;
   }) => Promise<string[]>;
+  listStarterTemplates: () => Promise<StarterTemplateMeta[]>;
+  applyStarterTemplate: (input: {
+    workspaceId: string;
+    templateId: StarterTemplateId;
+    overwrite?: boolean;
+  }) => Promise<StarterTemplateApplyResult>;
   listWorkspaceSkills: (workspaceId: string) => Promise<
     Array<{
       name: string;
@@ -452,6 +461,8 @@ const api: RelayDesktopApi = {
   openInExternalApp: (input) => ipcRenderer.invoke('relay:openInExternalApp', input),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),
   listWorkspaceFiles: (input) => ipcRenderer.invoke('relay:listWorkspaceFiles', input),
+  listStarterTemplates: () => ipcRenderer.invoke('relay:listStarterTemplates'),
+  applyStarterTemplate: (input) => ipcRenderer.invoke('relay:applyStarterTemplate', input),
   listWorkspaceSkills: (workspaceId) =>
     ipcRenderer.invoke('relay:listWorkspaceSkills', workspaceId),
   saveWorkspaceSkill: (input) => ipcRenderer.invoke('relay:saveWorkspaceSkill', input),

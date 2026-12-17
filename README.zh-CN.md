@@ -118,7 +118,7 @@ pnpm eval        # 运行 Harness 基准评测并输出记分卡
 pnpm dev         # 启动 Kite macOS 桌面端（内置零 Key Demo 模式）
 ```
 
-### 方式三：部署 PostgreSQL 16 企业协同中台（需商业授权）
+### 方式三：部署 PostgreSQL 16 企业协同中台与零安装 Web 工作台（需商业授权）
 ```bash
 docker compose up -d postgres
 KITE_HOST=0.0.0.0 \
@@ -127,6 +127,31 @@ KITE_COMPANY_NAME="Your Team" \
 KITE_INVITE_CODE="TEAM-2026" \
 KITE_DATABASE_URL="postgres://kite:kite_secret_2026@127.0.0.1:5433/kite" \
 pnpm server
+```
+启动后，研发人员通过 **Kite macOS 桌面端** 连入（编码任务严格在持棒人本机隔离 Worktree 执行），产品、架构与评审人员无需安装客户端，浏览器直接打开 **`http://<中台IP>:7878/`** 即可登录参与规格共编、门控拍板与分支 Diff 审阅。
+
+#### 企业协同中台环境变量说明（`@relay-space/server`）
+| 环境变量 | 默认值 | 用途说明 |
+| :--- | :--- | :--- |
+| `KITE_HOST` | `127.0.0.1` | 监听地址（局域网或容器部署请设为 `0.0.0.0`） |
+| `PORT` | `7878` | HTTP API、SSE 实时流（`/api/events`）与网页工作台（`/`）端口 |
+| `KITE_DATABASE_URL` | *(空)* | PostgreSQL 连接串（兼容 `DATABASE_URL`）；未配置时自动降级为本地 SQLite |
+| `KITE_DB_PATH` | `~/.kite-server/kite-hub.sqlite` | 未配置 PostgreSQL 时的本地 SQLite 存储路径 |
+| `KITE_COMPANY_NAME` | `Kite 企业协同空间` | 桌面端与网页端顶部展示的企业空间名称 |
+| `KITE_INVITE_CODE` | *(空)* | 员工首次注册必填的公司邀请口令（`/api/auth/register`） |
+| `KITE_ALLOWED_EMAIL_DOMAINS` | *(空)* | 允许注册的企业邮箱域名白名单，逗号分隔（如 `company.com,corp.cn`） |
+| `KITE_ADMIN_EMAILS` | *(空)* | 允许修改中台公共模型密钥的管理员邮箱列表，逗号分隔 |
+| `KITE_SERVER_TOKEN` | *(空)* | 可选静态服务 Bearer Token（供 CI / 脚本自动化调用） |
+| `KITE_ALLOWED_ORIGINS` | *(空)* | 额外允许跨域访问的浏览器 Origin 列表（同源 Web 工作台默认自动放行） |
+| `KITE_ALLOWED_HOSTS` | 本机回环地址 | 防 DNS Rebinding 的合法 `Host` 请求头白名单 |
+| `KITE_MIRRORS_DIR` | `<dbDir>/mirrors` | 中台只读分支镜像克隆缓存目录 |
+| `KITE_RUNNER_TTL_MS` | `90000` | `/api/runners/register` 算力节点心跳超时驱逐毫秒数 |
+
+#### Harness 回归与真实大模型基准跑分（`@relay-space/eval`）
+```bash
+pnpm eval                 # 运行核心 5 项确定性防线基准
+pnpm eval -- --all        # 运行全量 8 项基准（含 Repo Map、写时诊断、无损合并预检）
+pnpm eval -- --live --provider anthropic --model claude-sonnet-4-20250514
 ```
 
 本地打包 `.app` / `.dmg` / `.zip` 或一键发版到 GitHub Releases（详见 [docs/BUILD_AND_PACKAGE.md](./docs/BUILD_AND_PACKAGE.md)）：

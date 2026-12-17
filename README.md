@@ -118,7 +118,7 @@ pnpm eval        # Run the Harness benchmark scorecard
 pnpm dev         # Launch Kite macOS Desktop App (zero-key Demo mode ready)
 ```
 
-### Option C: Self-Host the PostgreSQL 16 Team Hub (Enterprise License)
+### Option C: Self-Host the PostgreSQL 16 Team Hub & Zero-Install Web Workbench (Enterprise License)
 ```bash
 docker compose up -d postgres
 KITE_HOST=0.0.0.0 \
@@ -127,6 +127,31 @@ KITE_COMPANY_NAME="Your Team" \
 KITE_INVITE_CODE="TEAM-2026" \
 KITE_DATABASE_URL="postgres://kite:kite_secret_2026@127.0.0.1:5433/kite" \
 pnpm server
+```
+Once running, developers connect via the **Kite macOS Desktop App** (code executes locally on the baton holder's machine), while PMs, architects, and reviewers can open **`http://<hub-ip>:7878/`** directly in any browser with zero installation.
+
+#### Team Hub Environment Variables (`@relay-space/server`)
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `KITE_HOST` | `127.0.0.1` | Bind address (`0.0.0.0` for LAN / container access) |
+| `PORT` | `7878` | HTTP, SSE (`/api/events`), and Web Workbench (`/`) port |
+| `KITE_DATABASE_URL` | *(empty)* | PostgreSQL connection URL (`DATABASE_URL` also supported); falls back to SQLite when unset |
+| `KITE_DB_PATH` | `~/.kite-server/kite-hub.sqlite` | Local SQLite file path when PostgreSQL is not configured |
+| `KITE_COMPANY_NAME` | `Kite 企业协同空间` | Organization name displayed in Desktop login & Web Workbench |
+| `KITE_INVITE_CODE` | *(empty)* | Required invite passphrase for employee registration (`/api/auth/register`) |
+| `KITE_ALLOWED_EMAIL_DOMAINS` | *(empty)* | Comma-separated allowed email domains (e.g. `company.com,corp.cn`) |
+| `KITE_ADMIN_EMAILS` | *(empty)* | Comma-separated employee emails permitted to update Hub-wide model settings |
+| `KITE_SERVER_TOKEN` | *(empty)* | Optional static service Bearer token for headless automation |
+| `KITE_ALLOWED_ORIGINS` | *(empty)* | Extra cross-origin browser URLs allowed via CORS (same-origin `/` is permitted automatically) |
+| `KITE_ALLOWED_HOSTS` | Loopback hosts | Allowed `Host` headers when mitigating DNS rebinding |
+| `KITE_MIRRORS_DIR` | `<dbDir>/mirrors` | Directory for read-only bare clones of pushed requirement branches |
+| `KITE_RUNNER_TTL_MS` | `90000` | Heartbeat expiration TTL (ms) for `/api/runners/register` nodes |
+
+#### Benchmark & Live Model Evaluation (`@relay-space/eval`)
+```bash
+pnpm eval                 # Core 5 deterministic Harness tasks
+pnpm eval -- --all        # Extended 8-task suite (+ Repo Map, Auto-Diagnostics, Merge Preflight)
+pnpm eval -- --live --provider anthropic --model claude-sonnet-4-20250514
 ```
 
 To package a macOS `.app` / `.dmg` / `.zip` or publish a GitHub Release (see [docs/BUILD_AND_PACKAGE.md](./docs/BUILD_AND_PACKAGE.md)):
