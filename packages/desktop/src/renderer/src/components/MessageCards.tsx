@@ -459,7 +459,7 @@ const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => 
       <ArrowRight className="h-3.5 w-3.5 text-zinc-400 transition-transform duration-250 ease-spring group-hover/handoff:translate-x-0.5" />
       <span className="rounded-full bg-ink px-2 py-0.5 text-white">{payload.toRole}</span>
     </div>
-    <p className="text-[13px] leading-relaxed text-zinc-700">{payload.summary}</p>
+    <MarkdownView content={payload.summary} />
     {payload.artifacts.length > 0 && (
       <div className="mt-2.5 flex flex-wrap gap-1.5">
         {payload.artifacts.map((art, i) => (
@@ -532,7 +532,9 @@ const GateCard: React.FC<{
           </span>
         )}
       </div>
-      <p className="mb-3.5 text-[12px] leading-relaxed text-zinc-500">{payload.description}</p>
+      <div className="mb-3.5">
+        <MarkdownView content={payload.description} />
+      </div>
 
       {payload.decision === 'pending' && (
         <div className="space-y-3">
