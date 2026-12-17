@@ -22,6 +22,7 @@ const ALL_TOOL_OPTIONS = [
   { key: 'check_ac_item', label: '勾选验收项' },
   { key: 'save_memory', label: '沉淀经验账本' },
   { key: 'spawn_subagent', label: '派生隔离 Subagent' },
+  { key: 'mcp', label: '外部 MCP 工具' },
   { key: 'edit_file', label: '修改代码' },
   { key: 'write_file', label: '新建文件' },
   { key: 'run_command', label: '执行命令' },
@@ -858,6 +859,10 @@ export const SettingsModal: React.FC<{
 }> = ({ open, settings, onClose, onSave }) => {
   const [form, setForm] = useState<AppSettings>(settings);
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (open) setForm(settings);
+  }, [open, settings]);
 
   if (!open) return null;
 

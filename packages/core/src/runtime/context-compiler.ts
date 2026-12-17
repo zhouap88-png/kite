@@ -10,6 +10,9 @@ import type {
 } from '../types.js';
 import { estimateContextBudget, STAGE_LABELS } from '../state-machine/relay-rules.js';
 import {
+  loadCustomAgents,
+} from './agent-profiles.js';
+import {
   loadProjectMemory,
   loadWorkspaceMcpServers,
   loadWorkspaceSkills,
@@ -121,13 +124,35 @@ export function compileRunContext(params: {
 function collectPinnedSections(ctx: CompiledRunContext): string[] {
   const sections: string[] = [];
 
+  // Inject Workspace Skills index (`.kite/skills`, `.claude/skills`, `.agents/skills`)
   const skills = loadWorkspaceSkills(ctx.workspace.repoPath);
   if (skills.length > 0) {
+    const skillLines = skills.map((s) => {
+      const resources = s.resources.length > 0 ? ` · 资源: ${s.resources.slice(0, 8).join(', ')}` : '';
+      return `- \`${s.name}\`（${s.sourceDir}${resources}）：${s.description || '（无描述）'}`;
+    });
     sections.push(
       [
-        '## 团队规范与技能库 (Workspace Skills)',
-        ...skills.map((s) => `### Skill: ${s.name}\n${s.content}`),
-      ].join('\n\n')
+        '## 可用技能目录 (Workspace Skills)',
+        '按需调用只读工具 `read_skill(name, resource?)` 读取完整说明或技能目录下的资源文件；不要凭空假设技能内容。',
+        ...skillLines,
+      ].join('\n')
+    );
+  }
+
+  // Inject Custom Agent roster (`.kite/agents/*.md`, `.claude/agents/*.md`)
+  const customAgents = loadCustomAgents(ctx.workspace.repoPath);
+  if (customAgents.length > 0) {
+    const agentLines = customAgents.map((a) => {
+      const toolsNote = a.tools && a.tools.length > 0 ? `（tools: ${a.tools.join(', ')}）` : '';
+      return `- \`${a.name}\`：${a.description || '（无描述）'}${toolsNote}`;
+    });
+    sections.push(
+      [
+        '## 可派生专家子智能体 (Custom Agents)',
+        '可通过 `spawn_subagent(roleName, task, readOnly)` 派生以下专家，roleName 使用其名称：',
+        ...agentLines,
+      ].join('\n')
     );
   }
 
@@ -233,7 +258,7 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
     );
   }
 
-  // Inject Workspace Skills, Project Memory ledger and auto-detected Workspace MCP servers.
+  // Inject Workspace Skills index, Custom Agents, Project Memory and auto-detected Workspace MCP servers.
   // Sourced from the same helper the budget estimate uses, so the two cannot drift apart.
   sections.push(...collectPinnedSections(ctx));
 

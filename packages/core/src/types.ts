@@ -395,6 +395,7 @@ export interface RuntimeToolCallbacks {
     title: string;
     content: string;
   }) => Promise<VerificationEvidence>;
+  reportNotice?: (text: string) => Promise<void> | void;
 }
 
 export type InternalRuntimeChunk =
