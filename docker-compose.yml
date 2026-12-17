@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: kite-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${KITE_PG_USER:-kite}
+      POSTGRES_PASSWORD: ${KITE_PG_PASSWORD:-kite_secret_2026}
+      POSTGRES_DB: ${KITE_PG_DB:-kite}
+    ports:
+      - "${KITE_PG_PORT:-5433}:5432"
+    volumes:
+      - kite_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${KITE_PG_USER:-kite} -d ${KITE_PG_DB:-kite}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  kite_pg_data:

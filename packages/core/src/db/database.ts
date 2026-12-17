@@ -254,6 +254,7 @@ function safeJsonParse<T>(raw: unknown, fallback: T): T {
 export class RelayDatabase {
   private db: Database;
   private filePath: string | null;
+  private mutationListener: ((sql: string, params: SqlValue[]) => void) | null = null;
 
   private constructor(db: Database, filePath: string | null) {
     this.db = db;
@@ -383,6 +384,37 @@ export class RelayDatabase {
   private exec(sql: string, params: SqlValue[] = []): void {
     this.db.run(sql, params);
     this.persist();
+    this.mutationListener?.(sql, params);
+  }
+
+  /** Attaches an external durable write-through listener (e.g. PostgreSQL store for Enterprise Hub). */
+  setMutationListener(listener: ((sql: string, params: SqlValue[]) => void) | null): void {
+    this.mutationListener = listener;
+  }
+
+  /** Hydrates rows from an external database (e.g. PostgreSQL) into memory without firing mutation listeners. */
+  loadHydratedRows(tableName: string, rows: Array<Record<string, SqlValue>>): void {
+    if (rows.length === 0) return;
+    if (!/^[a-z_]+$/.test(tableName)) {
+      throw new Error(`Invalid table name: ${tableName}`);
+    }
+    for (const row of rows) {
+      const cols = Object.keys(row);
+      const placeholders = cols.map(() => '?').join(', ');
+      const values = cols.map((c) => row[c] ?? null);
+      this.db.run(
+        `INSERT OR REPLACE INTO ${tableName} (${cols.join(', ')}) VALUES (${placeholders})`,
+        values
+      );
+    }
+  }
+
+  /** Exports all rows from a table (used for one-time migration to PostgreSQL). */
+  exportTableRows(tableName: string): Array<Record<string, SqlValue>> {
+    if (!/^[a-z_]+$/.test(tableName)) {
+      throw new Error(`Invalid table name: ${tableName}`);
+    }
+    return this.queryAll(`SELECT * FROM ${tableName}`);
   }
 
   close(): void {

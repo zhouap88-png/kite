@@ -7,14 +7,16 @@
   "scripts": {
     "dev": "tsc -p tsconfig.json && node dist/index.js",
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test test/server.test.mjs test/security.test.mjs test/validation.test.mjs test/encoding.test.mjs test/sse-backpressure.test.mjs test/lifecycle.test.mjs test/hub-auth.test.mjs",
+    "test": "tsc -p tsconfig.json && node --test test/server.test.mjs test/security.test.mjs test/validation.test.mjs test/encoding.test.mjs test/sse-backpressure.test.mjs test/lifecycle.test.mjs test/hub-auth.test.mjs test/pg-store.test.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@relay-space/core": "workspace:*"
+    "@relay-space/core": "workspace:*",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "@types/pg": "^8.23.1",
     "typescript": "^5.8.3"
   }
 }
