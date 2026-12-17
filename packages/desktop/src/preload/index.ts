@@ -177,6 +177,7 @@ export interface RelayDesktopApi {
     messageId: string;
     decision: 'approved' | 'rejected';
     feedback?: string;
+    nextActorId?: string;
   }) => Promise<Requirement>;
   resolveToolApproval: (input: {
     requirementId: string;

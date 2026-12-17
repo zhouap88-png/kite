@@ -2,15 +2,18 @@ import React, { useState } from 'react';
 import { ArrowRight, Check, ChevronRight, ShieldAlert, Terminal, Wrench, X } from 'lucide-react';
 import type {
   Actor,
+  ActorPresenceInfo,
   ClarificationCardPayload,
   GateCardPayload,
   HandoffCardPayload,
   Message,
+  RequirementStage,
   SpecDiffPayload,
   ToolApprovalCardPayload,
   ToolTracePayload,
   TwinMessagePayload,
 } from '@relay-space/core/shared';
+import { STAGE_LABELS } from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
 import { MarkdownView } from './MarkdownView';
 
@@ -18,11 +21,15 @@ interface MessageCardProps {
   message: Message;
   actor?: Actor;
   currentActorId?: string;
+  candidateActors?: Actor[];
+  presenceById?: Map<string, ActorPresenceInfo>;
+  onOpenSpec?: () => void;
   onSubmitClarification: (messageId: string, answers: Record<string, string>) => Promise<void>;
   onResolveGate: (
     messageId: string,
     decision: 'approved' | 'rejected',
-    feedback?: string
+    feedback?: string,
+    nextActorId?: string
   ) => Promise<void>;
   onResolveToolApproval?: (
     messageId: string,
@@ -82,6 +89,9 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   message,
   actor,
   currentActorId = 'actor_human_local',
+  candidateActors = [],
+  presenceById,
+  onOpenSpec,
   onSubmitClarification,
   onResolveGate,
   onResolveToolApproval,
@@ -96,21 +106,37 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   if (message.msgType === 'spec_diff') {
     const payload = message.payload as SpecDiffPayload | null;
     return (
-      <div className="my-2.5 flex max-w-full animate-msg-in items-center gap-2 rounded-2xl bg-inset py-1.5 pl-2 pr-3.5 text-[12px] text-zinc-600 ring-1 ring-inset ring-black/[0.05]">
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
-          <SFDocIcon className="h-3 w-3 text-zinc-500" />
-        </span>
-        <span className="shrink-0 whitespace-nowrap font-medium text-ink">
-          {actor?.name ?? '成员'}
-        </span>
-        <span className="shrink-0 whitespace-nowrap">
-          更新了需求文档 v{payload?.version ?? 1}
-        </span>
-        {payload?.summary && (
-          <span className="min-w-0 truncate text-zinc-400" title={payload.summary}>
-            · {payload.summary}
+      <div className="my-3 flex animate-msg-in justify-start">
+        <button
+          type="button"
+          onClick={onOpenSpec}
+          className="group flex w-full max-w-[460px] items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-left shadow-card ring-1 ring-black/[0.07] transition hover:-translate-y-px hover:shadow-card-hover hover:ring-black/[0.12] active:scale-[0.99]"
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-zinc-100 text-zinc-700 ring-1 ring-black/[0.05]">
+              <SFDocIcon className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] font-semibold text-ink">
+                  Living Spec v{payload?.version ?? 1}
+                </span>
+                {typeof payload?.acCount === 'number' && (
+                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                    {payload.acCount} 条 AC
+                  </span>
+                )}
+              </div>
+              <div className="mt-0.5 truncate text-[11.5px] text-zinc-500">
+                {actor?.name ?? '产品经理'} 更新 · {payload?.summary || '点击查看与编辑文档'}
+              </div>
+            </div>
+          </div>
+          <span className="flex shrink-0 items-center gap-0.5 text-[11.5px] font-medium text-zinc-400 transition group-hover:text-ink">
+            <span>查看</span>
+            <ChevronRight className="h-3.5 w-3.5" />
           </span>
-        )}
+        </button>
       </div>
     );
   }
@@ -300,6 +326,8 @@ export const MessageItem: React.FC<MessageCardProps> = ({
           <GateCard
             messageId={message.id}
             payload={message.payload as GateCardPayload}
+            candidateActors={candidateActors}
+            presenceById={presenceById}
             onResolve={onResolveGate}
           />
         )}
@@ -590,28 +618,91 @@ const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => 
   </div>
 );
 
+function rankHandoffCandidates(
+  toStage: RequirementStage,
+  nextRole: string | null | undefined,
+  candidates: Actor[],
+  presenceById?: Map<string, ActorPresenceInfo>
+): Actor[] {
+  const stageKeywords: Record<RequirementStage, RegExp> = {
+    clarify: /产品|pm|需求/i,
+    design: /架构|arch|设计|方案/i,
+    build: /研发|开发|前端|后端|dev|工程/i,
+    verify: /评审|测试|qa|review/i,
+    done: /$/i,
+    archived: /$/i,
+  };
+  const kw = stageKeywords[toStage];
+  return [...candidates].sort((a, b) => {
+    const score = (x: Actor) => {
+      let s = 0;
+      const online = presenceById?.get(x.id)?.presence === 'online';
+      if (x.kind !== 'agent') s += 20;
+      if (online) s += 15;
+      if (kw.test(x.name)) s += 25;
+      if (nextRole && x.roleKey === nextRole) s += 12;
+      return s;
+    };
+    return score(b) - score(a);
+  });
+}
+
 const GateCard: React.FC<{
   messageId: string;
   payload: GateCardPayload;
+  candidateActors: Actor[];
+  presenceById?: Map<string, ActorPresenceInfo>;
   onResolve: (
     messageId: string,
     decision: 'approved' | 'rejected',
-    feedback?: string
+    feedback?: string,
+    nextActorId?: string
   ) => Promise<void>;
-}> = ({ messageId, payload, onResolve }) => {
+}> = ({ messageId, payload, candidateActors, presenceById, onResolve }) => {
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const ranked = React.useMemo(
+    () =>
+      rankHandoffCandidates(
+        payload.toStage,
+        payload.nextRole,
+        candidateActors,
+        presenceById
+      ),
+    [payload.toStage, payload.nextRole, candidateActors, presenceById]
+  );
+
+  const [selectedActorId, setSelectedActorId] = useState<string | undefined>(
+    ranked[0]?.id
+  );
+
+  React.useEffect(() => {
+    if (!selectedActorId && ranked[0]?.id) {
+      setSelectedActorId(ranked[0].id);
+    }
+  }, [ranked, selectedActorId]);
+
+  const selectedActor = ranked.find((a) => a.id === selectedActorId) ?? ranked[0];
 
   const act = async (decision: 'approved' | 'rejected') => {
     setBusy(true);
     try {
-      await onResolve(messageId, decision, feedback);
+      await onResolve(
+        messageId,
+        decision,
+        feedback,
+        decision === 'approved' && payload.toStage !== 'done' ? selectedActor?.id : undefined
+      );
     } finally {
       setBusy(false);
     }
   };
 
   const decided = payload.decision !== 'pending';
+  const fromLabel = STAGE_LABELS[payload.fromStage] ?? payload.fromStage;
+  const toLabel = STAGE_LABELS[payload.toStage] ?? payload.toStage;
+
   return (
     <div className="mt-2 rounded-[20px] bg-white p-5 shadow-card ring-1 ring-black/[0.07] transition-shadow duration-300 hover:shadow-card-hover">
       <div className="mb-1.5 flex items-center justify-between">
@@ -627,7 +718,14 @@ const GateCard: React.FC<{
           >
             <SFShieldCheckIcon className="h-3.5 w-3.5" />
           </span>
-          <span className="text-[14px] font-semibold text-ink">{payload.gateTitle}</span>
+          <div>
+            <div className="text-[14px] font-semibold text-ink">{payload.gateTitle}</div>
+            {!decided && (
+              <div className="text-[11px] text-amber-700">
+                「{fromLabel}」阶段已完成 · 请确认移交至「{toLabel}」
+              </div>
+            )}
+          </div>
         </div>
         {decided && (
           <span
@@ -637,7 +735,7 @@ const GateCard: React.FC<{
                 : 'bg-inset text-zinc-600'
             }`}
           >
-            {payload.decision === 'approved' ? '已放行' : '继续调整'}
+            {payload.decision === 'approved' ? '已移交' : '继续调整'}
           </span>
         )}
       </div>
@@ -647,11 +745,54 @@ const GateCard: React.FC<{
 
       {payload.decision === 'pending' && (
         <div className="space-y-3">
+          {payload.toStage !== 'done' && ranked.length > 0 && (
+            <div className="rounded-xl bg-zinc-50/90 p-3 ring-1 ring-black/[0.04]">
+              <div className="mb-2 text-[11px] font-medium text-zinc-500">
+                选择下一阶段接收人（自动 @ 并派发上下文）：
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {ranked.slice(0, 6).map((cand, idx) => {
+                  const active = (selectedActor?.id ?? '') === cand.id;
+                  const online = presenceById?.get(cand.id)?.presence === 'online';
+                  return (
+                    <button
+                      key={cand.id}
+                      type="button"
+                      onClick={() => setSelectedActorId(cand.id)}
+                      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition ${
+                        active
+                          ? 'bg-zinc-900 text-white shadow-xs'
+                          : 'bg-white text-zinc-700 ring-1 ring-black/[0.07] hover:bg-zinc-100'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          online ? 'bg-emerald-400' : 'bg-zinc-300'
+                        }`}
+                      />
+                      <span>@{cand.name}</span>
+                      {idx === 0 && (
+                        <span
+                          className={`rounded-full px-1.5 text-[9.5px] ${
+                            active
+                              ? 'bg-white/20 text-white'
+                              : 'bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          推荐
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
           <input
             type="text"
             value={feedback}
             onChange={(e) => setFeedback(e.target.value)}
-            placeholder="如有调整意见可直接写在这里..."
+            placeholder="如有补充要求或调整意见可直接写在这里..."
             className="input-field w-full rounded-xl px-3 py-2 text-[12px] text-zinc-800 outline-none"
           />
           <div className="flex items-center gap-2">
@@ -662,7 +803,13 @@ const GateCard: React.FC<{
               className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 text-[12px] font-medium"
             >
               <Check className="h-3.5 w-3.5" />
-              <span>批准并交棒</span>
+              <span>
+                {payload.toStage === 'done'
+                  ? '批准并确认交付'
+                  : selectedActor
+                    ? `批准并移交给 @${selectedActor.name}`
+                    : '批准并移交'}
+              </span>
             </button>
             <button
               type="button"

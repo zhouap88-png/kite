@@ -716,9 +716,14 @@ export async function createKiteSyncServer(options?: {
           messageId: string;
           decision: 'approved' | 'rejected';
           feedback?: string;
+          nextActorId?: string;
         }>(req, ['messageId', 'decision']);
-        await orchestrator.resolveGate({ requirementId, ...body });
-        sendJson(res, 200, { ok: true });
+        const updatedReq = await orchestrator.resolveGate({
+          requirementId,
+          ...body,
+          decidedBy: auth.actor?.id,
+        });
+        sendJson(res, 200, updatedReq);
         return;
       }
 

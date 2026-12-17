@@ -103,6 +103,9 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [requestedRightTab, setRequestedRightTab] = useState<
+    'overview' | 'spec' | 'tasks' | 'diff' | null
+  >(null);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [newReqOpen, setNewReqOpen] = useState(false);
@@ -451,15 +454,20 @@ export default function App() {
   const handleResolveGate = async (
     messageId: string,
     decision: 'approved' | 'rejected',
-    feedback?: string
+    feedback?: string,
+    nextActorId?: string
   ) => {
     if (!activeReqId) return;
-    await window.relayApi.resolveGate({
+    const updated = await window.relayApi.resolveGate({
       requirementId: activeReqId,
       messageId,
       decision,
       feedback,
+      nextActorId,
     });
+    if (updated && updated.id) {
+      setRequirements((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    }
     await reloadDetail(activeReqId);
   };
 
@@ -1337,6 +1345,12 @@ export default function App() {
                                       ? hubStatus.actor.id
                                       : 'actor_human_local'
                                   }
+                                  candidateActors={agentActors}
+                                  presenceById={presenceById}
+                                  onOpenSpec={() => {
+                                    setRightPanelOpen(true);
+                                    setRequestedRightTab('spec');
+                                  }}
                                   onSubmitClarification={handleSubmitClarification}
                                   onResolveGate={handleResolveGate}
                                   onResolveToolApproval={async (msgId, decision) => {
@@ -1621,6 +1635,44 @@ export default function App() {
                     {/* Bottom 2-Tier Animated AI Chat Composer (Model + Permission + Quick @Mentions) */}
                     <div className="px-8 pb-5 pt-2">
                       <div className="mx-auto max-w-2xl">
+                        {/* Pending Stage-Completion Handoff Banner */}
+                        {(() => {
+                          const pendingGateMsg = [...messages]
+                            .reverse()
+                            .find(
+                              (m) =>
+                                m.msgType === 'gate_card' &&
+                                (m.payload as { decision?: string } | null)?.decision === 'pending'
+                            );
+                          if (!pendingGateMsg) return null;
+                          const gate = pendingGateMsg.payload as {
+                            gateTitle: string;
+                            fromStage: RequirementStage;
+                            toStage: RequirementStage;
+                          };
+                          return (
+                            <div className="mb-2.5 flex items-center justify-between gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/80 px-3.5 py-2 text-[12px] text-amber-950 shadow-xs">
+                              <span className="flex min-w-0 items-center gap-2">
+                                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500 animate-pulse" />
+                                <span className="truncate font-medium">
+                                  「{STAGE_LABELS[gate.fromStage] ?? gate.fromStage}」已完成 · 待确认移交至「
+                                  {STAGE_LABELS[gate.toStage] ?? gate.toStage}」
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  document
+                                    .getElementById(`msg-${pendingGateMsg.id}`)
+                                    ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                }}
+                                className="shrink-0 rounded-full bg-amber-600 px-3 py-1 text-[11px] font-medium text-white transition hover:bg-amber-700"
+                              >
+                                选择接收人并移交
+                              </button>
+                            </div>
+                          );
+                        })()}
                         {/* Airy Quick-Mention Row above the composer */}
                         <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
                           {(() => {
@@ -1934,6 +1986,8 @@ export default function App() {
                   evidences={evidences}
                   checkpoints={checkpoints}
                   actorsById={actorsById}
+                  externalTab={requestedRightTab}
+                  onExternalTabHandled={() => setRequestedRightTab(null)}
                   onSaveSpec={async (input) => {
                     await window.relayApi.saveSpecEdit({
                       requirementId: activeReq.id,
