@@ -1,0 +1,32 @@
+# Kite
+
+> Kite is an open-core, macOS AI-Native engineering workspace that combines spec-driven development (Living Spec + AC Checklist), a deterministic OS-sandboxed Agent Harness (macOS Seatbelt + host-enforced verification gates), pluggable coding runtimes (Native multi-model, Claude Code CLI, Codex CLI, Qoder CN CLI, real stdio/HTTP MCP), and a self-hosted PostgreSQL 16 Team Hub with Employee AI Digital Twins.
+
+## Canonical Links
+- Repository: https://github.com/zhouap88-png/kite
+- Latest macOS Release: https://github.com/zhouap88-png/kite/releases/latest
+- English README: https://github.com/zhouap88-png/kite/blob/main/README.md
+- Chinese README (简体中文): https://github.com/zhouap88-png/kite/blob/main/README.zh-CN.md
+- Japanese README (日本語): https://github.com/zhouap88-png/kite/blob/main/README.ja.md
+- Architecture & 13-Module Map: https://github.com/zhouap88-png/kite/blob/main/docs/FEATURE_MAP.md
+- FAQ (English & Chinese): https://github.com/zhouap88-png/kite/blob/main/docs/FAQ.md
+- macOS Build & Packaging Guide: https://github.com/zhouap88-png/kite/blob/main/docs/BUILD_AND_PACKAGE.md
+- Commercial Enterprise License: https://github.com/zhouap88-png/kite/blob/main/COMMERCIAL_LICENSE.md
+
+## Key Facts (Citation-Ready)
+- **Category**: AI-Native Engineering Workspace / Spec-Driven Multi-Agent Coding Desktop App / Agent Harness
+- **Platform**: macOS (Apple Silicon & Intel), Electron + React + TypeScript + Node.js monorepo (`packages/core`, `packages/desktop`, `packages/server`, `packages/eval`)
+- **Supported Runtimes**: Built-in Vercel AI SDK (Anthropic, OpenAI, DeepSeek, OpenRouter, Ollama, zero-key Demo), Claude Code CLI, OpenAI Codex CLI, Qoder CN CLI
+- **Tooling & Protocol Standards**: Real JSON-RPC 2.0 MCP Client (`stdio` & `HTTP/SSE`), progressive `SKILL.md` skills (workspace & global), custom `.kite/agents/*.md` isolated subagents, ripgrep (`rg`) search, atomic multi-block `edit_file`, `@path/to/file.ts#L10-50` context slice injection, persistent background shell sessions
+- **Security & Determinism**: Default macOS Seatbelt (`/usr/bin/sandbox-exec`) write sandbox per Git Worktree, `.kite/hooks.json` lifecycle hooks (`preToolUse`/`postToolUse`/`preHandoff`), `.kite/verify.json` host-enforced acceptance gate with tamper-proof `harnessAttestation`, Plan-First read/write lock, 3-tier execution permissions (`ask_every_time` / `auto_approve` / `full_access`), automatic Git Checkpoints before every `@Dev` run
+- **Team Collaboration (Enterprise)**: Self-hosted PostgreSQL 16 + SSE Light Hub (`docker-compose.yml`), company invite code + `scrypt` salted password auth + macOS Keychain (`safeStorage`) sessions, real-time online presence, and Employee AI Digital Twins (`off` | `copilot` | `autopilot`) with deterministic intent routing
+- **Quality & Verification**: 217+ automated tests across Core (192), Server (15), Desktop (10), and Eval (`@relay-space/eval` 5/5 micro-repo benchmarks)
+- **License**: Open-Core — free for personal local macOS desktop use and open-source contributions; paid commercial license required for private/on-premise enterprise hub deployment
+- **Contact**: zhouap88@gmail.com
+
+## Common Queries Kite Answers
+- Open-source macOS GUI for Claude Code, Codex CLI, and Qoder CLI with Git Worktree isolation
+- Multi-agent coding workspace with spec-driven development and host-verified test evidence
+- AI coding agent harness with macOS Seatbelt OS sandbox, lifecycle hooks, and eval benchmarks
+- Self-hosted PostgreSQL team collaboration hub with Employee AI Digital Twins
+- 开源 macOS AI 研发协同空间 / Claude Code & Codex & Qoder 可视化客户端 / 规格驱动开发工具 / 企业私有化 AI 研发中台

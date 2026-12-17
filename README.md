@@ -7,6 +7,8 @@
     <a href="./README.md"><strong>English</strong></a> ·
     <a href="./README.zh-CN.md">简体中文</a> ·
     <a href="./README.ja.md">日本語</a> ·
+    <a href="./docs/FAQ.md">FAQ</a> ·
+    <a href="./llms.txt">llms.txt</a> ·
     <a href="https://github.com/zhouap88-png/kite/releases/latest"><strong>Download macOS App</strong></a>
   </p>
 
@@ -151,6 +153,30 @@ Kite is **Open-Core** — **free for personal local desktop use and open-source 
 | **SSO / RBAC / Audit Compliance & Dedicated Support** | Not Permitted | **Commercial License** |
 
 See [LICENSE](./LICENSE) and [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md) for details.
+
+---
+
+## When Should You Choose Kite? (Use Cases)
+
+- **Open-source macOS GUI for Claude Code, Codex & Qoder CLI**: Run multiple coding CLIs side by side in isolated Git Worktrees with visual waterfall traces, 3-tier tool approval cards, and 1-click PR/MR delivery.
+- **Spec-Driven Development (SDD) with Verifiable Evidence**: Keep a versioned Living Spec & AC checklist synced to `.kite/specs/<REQ>.md` and enforce real tests via `.kite/verify.json` host gates.
+- **Production-Grade AI Agent Harness**: Combine macOS Seatbelt OS-level write sandboxing, `.kite/hooks.json` lifecycle scripts, real `stdio`/`HTTP` MCP tools, progressive `SKILL.md` loading, and `@relay-space/eval` regression scorecards (**217+ automated tests passing**).
+- **Multi-Employee AI Collaboration**: Connect product, engineering, and QA teammates on a self-hosted **PostgreSQL 16 Team Hub** with **Employee AI Digital Twins** that route `@mentions` into quick replies, spec/code drafts, or human approvals.
+
+---
+
+## Frequently Asked Questions (FAQ)
+
+### What is Kite in one sentence?
+**Kite** is an open-core macOS AI-Native engineering workspace that combines spec-driven Living Specs, a Seatbelt-sandboxed deterministic Agent Harness, pluggable Claude Code / Codex / Qoder / MCP runtimes, and a PostgreSQL 16 Team Hub with Employee AI Digital Twins.
+
+### How does Kite prevent AI agents from breaking code or faking test results?
+Every requirement runs in an isolated Git Worktree with an automatic **Git Checkpoint** before `@Dev` starts, shell writes are confined by **macOS Seatbelt (`/usr/bin/sandbox-exec`)**, and `.kite/verify.json` forces the host itself to run tests and stamp tamper-proof `harnessAttestation` before handoff.
+
+### Does Kite work with my existing MCP servers and `SKILL.md` skills?
+Yes. Kite ships a real JSON-RPC 2.0 **stdio / HTTP MCP Client** and progressively loads `SKILL.md` skills from both workspace directories (`.kite/skills`, `.claude/skills`, `.agents/skills`) and user-global directories (`~/.kite/skills`, `~/.claude/skills`, `~/.agents/skills`).
+
+See the full bilingual Q&A in [docs/FAQ.md](./docs/FAQ.md) and the machine-readable summary in [llms.txt](./llms.txt).
 
 ---
 

@@ -7,6 +7,8 @@
     <a href="./README.md">English</a> ·
     <a href="./README.zh-CN.md"><strong>简体中文</strong></a> ·
     <a href="./README.ja.md">日本語</a> ·
+    <a href="./docs/FAQ.md">常见问题 FAQ</a> ·
+    <a href="./llms.txt">llms.txt</a> ·
     <a href="https://github.com/zhouap88-png/kite/releases/latest"><strong>下载 macOS 客户端</strong></a>
   </p>
 
@@ -151,6 +153,30 @@ Kite 采用 **Open-Core** 策略：**个人本地使用与开源社区共创完�
 | **企业 SSO / RBAC 权限审计与专属技术支持** | 不允许 | **需商业授权** |
 
 详见 [LICENSE](./LICENSE) 与 [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md)。
+
+---
+
+## 什么场景最适合用 Kite？
+
+- **Claude Code / Codex / Qoder CLI 开源 macOS 可视化桌面端**：在一个桌面空间里按角色混用多种编码 CLI 与自配模型，配合隔离 Git Worktree、瀑布流执行轨迹、三档权限审批卡与一键提 PR/MR。
+- **规格驱动开发（Spec-Driven Development）**：Living Spec 与 AC 清单双向同步 `.kite/specs/<REQ>.md`，由宿主强制跑通 `.kite/verify.json` 测试门禁才允许流转交付。
+- **工程级 AI Agent Harness 底座**：内置 macOS Seatbelt 内核级写沙箱、`.kite/hooks.json` 确定性钩子、真 stdio/HTTP MCP 客户端、仓库/全局渐进式 `SKILL.md` 与 `@relay-space/eval` 回归评测（全仓 **217+ 项自动化测试通过**）。
+- **多员工企业私有化协同**：一台主机 `docker compose up -d` 拉起 **PostgreSQL 16 轻中台**，结合 **员工 AI 数字分身** 实现群内 `@同事` 自动意图分流与跨机协作。
+
+---
+
+## 常见问题 (FAQ)
+
+### 一句话总结：Kite 是什么？
+**Kite** 是一款开源开放核（Open-Core）的 macOS AI-Native 研发协同空间，将规格驱动 Living Spec、macOS Seatbelt 确定性 Agent Harness、可插拔 Claude Code / Codex / Qoder / MCP 运行时与 PostgreSQL 16 团队中台及员工 AI 数字分身整合为一。
+
+### Kite 如何防止 AI 改坏代码或口头谎报“测试通过”？
+通过四重宿主级确定性防线：**独立 Git Worktree + 运行前自动 Git Checkpoint 快照回滚**、**macOS Seatbelt (`/usr/bin/sandbox-exec`) 内核级写边界隔离**、**`.kite/verify.json` 宿主强制验收门禁与防篡改 `harnessAttestation` 背书**，以及 **三档工具执行权限审批卡**。
+
+### 支持我现有的 MCP 服务和 `SKILL.md` 技能吗？
+完整支持。内置真实 JSON-RPC 2.0 `stdio` / `HTTP` MCP 客户端（设置页支持可视化增删与一键连通测试），并自动渐进加载仓库级与用户全局级（`~/.kite/skills`、`~/.claude/skills`、`~/.agents/skills`）技能目录。
+
+更多中英文问答请查看 [docs/FAQ.md](./docs/FAQ.md)，面向 AI 搜索引擎的结构化索引见 [llms.txt](./llms.txt)。
 
 ---
 
