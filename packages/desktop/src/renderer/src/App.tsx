@@ -1007,7 +1007,6 @@ export default function App() {
                       const isRunning =
                         activeReq.status === 'running' ||
                         runs.some((r) => r.status === 'running');
-                      const isWaiting = !isRunning && activeReq.status === 'waiting_human';
                       return (
                         <div className="flex shrink-0 justify-center border-b border-black/[0.04] bg-white/90 px-6 py-2.5">
                           <div className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-1.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.07]">
@@ -1026,45 +1025,27 @@ export default function App() {
                                     />
                                   )}
                                   <div className="inline-flex items-center gap-1.5">
-                                    <span className="relative inline-flex">
-                                      {active && isRunning && (
-                                        <span
-                                          aria-hidden="true"
-                                          className="absolute inset-0 rounded-full bg-accent/35 animate-ping-soft"
-                                        />
+                                    <span
+                                      className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors duration-200 ${
+                                        active
+                                          ? 'bg-ink text-white'
+                                          : completed
+                                            ? 'bg-inset text-ink ring-1 ring-inset ring-black/[0.08]'
+                                            : 'bg-inset/70 text-zinc-400 ring-1 ring-inset ring-black/[0.06]'
+                                      }`}
+                                    >
+                                      {completed ? (
+                                        <Check className="h-3 w-3" strokeWidth={2.4} />
+                                      ) : active && isRunning ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
+                                      ) : (
+                                        idx + 1
                                       )}
-                                      {active && isWaiting && (
-                                        <span
-                                          aria-hidden="true"
-                                          className="absolute -inset-0.5 rounded-full ring-2 ring-amber-400/60 animate-pulse"
-                                        />
-                                      )}
-                                      <span
-                                        className={`relative flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-all duration-200 ${
-                                          active
-                                            ? isRunning
-                                              ? 'bg-ink text-white shadow-[0_0_0_2px_rgba(0,122,255,0.18),0_2px_6px_rgba(0,0,0,0.16)]'
-                                              : 'bg-ink text-white shadow-[0_1px_4px_rgba(0,0,0,0.18)]'
-                                            : completed
-                                              ? 'bg-inset text-ink ring-1 ring-inset ring-black/[0.08]'
-                                              : 'bg-inset/70 text-zinc-400 ring-1 ring-inset ring-black/[0.06]'
-                                        }`}
-                                      >
-                                        {completed ? (
-                                          <Check className="h-3 w-3" strokeWidth={2.4} />
-                                        ) : active && isRunning ? (
-                                          <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2.2} />
-                                        ) : (
-                                          idx + 1
-                                        )}
-                                      </span>
                                     </span>
                                     <span
                                       className={`text-[12px] tracking-tight transition-colors ${
                                         active
-                                          ? isRunning
-                                            ? 'shimmer-text font-semibold'
-                                            : 'font-semibold text-ink'
+                                          ? 'font-semibold text-ink'
                                           : completed
                                             ? 'font-medium text-zinc-600'
                                             : 'font-medium text-zinc-400'
