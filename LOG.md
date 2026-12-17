@@ -477,3 +477,10 @@
 - **TDD 实现**：先写 `packages/core/src/__tests__/plan-resume-surface.test.ts` 与 `packages/desktop/src/renderer/src/components/__tests__/PlanModeControls.test.tsx`，首跑 2/2 失败；在 `getRequirementDetail` 返回 `planModeActive`，补齐服务端 `/plan-mode`、`/resume` 路由与桌面 `relay:setPlanMode`、`relay:resumeLastRun` IPC，在 `ComposerControls` 增加「规划锁 / 规划只读」胶囊，并在 `App.tsx` 为中断/失败运行渲染「从检查点续跑」横幅。
 - **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/plan-resume-surface.test.ts`, `packages/server/src/index.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/ComposerControls.tsx`, `packages/desktop/src/renderer/src/components/__tests__/PlanModeControls.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/RESEARCH.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm typecheck`、`pnpm test`（core 222/222 + server 18/18 + eval 1/1 + desktop 21/21）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 6 · [U-06] `[战略演进]` 交接卡宿主实测印章、计划审批卡专门化与真实美元成本遥测（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U03（宿主验证铁证可视与真实成本透明）+ R-U04（Plan-First 计划审批专属交互）。
+- **问题证据**：`HandoffCardPayload.harnessAttestation` 虽已在内核落库，但前端 `HandoffCard` 完全未渲染；`GateCard` 对 `execution_plan` 误显示阶段移交选人器；会话顶栏缺少累计 Token 与美元成本展示。
+- **TDD 实现**：先写 `packages/desktop/src/renderer/src/components/__tests__/HarnessAttestationAndCost.test.tsx`（3 用例），首跑 3/3 失败；在 `HandoffCard` 渲染「宿主实测通过」徽章、命令 `exit 0` 耗时及 `diffStat`，优化 `GateCard` 的 `execution_plan` 分支，并在 `AgentTraceCard.tsx` 实现 `formatRunTelemetrySummary` 接入 `App.tsx` 顶栏。
+- **改动文件**：`packages/desktop/src/renderer/src/components/MessageCards.tsx`, `packages/desktop/src/renderer/src/components/AgentTraceCard.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `packages/desktop/src/renderer/src/components/__tests__/HarnessAttestationAndCost.test.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 222/222 + server 18/18 + eval 1/1 + desktop 24/24）、`pnpm eval`（5/5）、`pnpm build` 全绿。

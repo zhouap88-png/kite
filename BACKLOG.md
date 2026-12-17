@@ -310,9 +310,9 @@
   - **证据**：`orchestrator.ts` 已实现 `setPlanMode(reqId, enabled)`（锁定写工具直至 `submit_plan`）与 `resumeLastRun(reqId)`（从 `.kite/traces/<runId>.jsonl` 恢复断点），但 `main/index.ts`、`preload/index.ts`、`server/src/index.ts` 与渲染层零调用，用户无法在界面开启只读规划锁或一键续跑失败/中断的任务。调研依据 R-U01 / R-U04。
   - **改动与验收**：`getRequirementDetail` 返回 `planModeActive`，补齐 `/plan-mode` 与 `/resume` HTTP 路由及 `relay:setPlanMode` / `relay:resumeLastRun` IPC，在 `ComposerControls` 增加「规划锁 / 规划只读」切换胶囊，并在上次运行 `interrupted / failed` 时在输入框上方展示「从检查点续跑」恢复横幅；新增 `plan-resume-surface.test.ts`（1 项）与 `PlanModeControls.test.tsx`（1 项）通过。
 
-- [ ] **[U-06] `[战略演进]` 交接单醒目渲染宿主实测印章（`harnessAttestation`）与真实美元成本遥测** — `待处理`
-  - **证据**：`attemptVerifiedHandoff` 已生成 `HandoffCardPayload.harnessAttestation`（`verifiedByHost`、`commands`、`touchedFiles`、`gitShortStat`），且 `AgentRun` 已计算 `costUsd`，但 `MessageCards.tsx:266-310` 的 `HandoffCard` 与 `AgentTraceCard.tsx` 完全未展示这两项核心信任证据。调研依据 R-U03。
-  - **预期改动**：在 `HandoffCard` 渲染宿主实测通过印章、校验命令退出码与改动统计；在 `AgentTraceCard` 与需求顶栏展示真实 Token / USD 成本胶囊 + `desktop` jsdom 单测（<180 行）。
+- [x] **[U-06] `[战略演进]` 交接单醒目渲染宿主实测印章（`harnessAttestation`）、计划审批卡专门化与真实美元成本遥测** — `已完成`
+  - **证据**：`attemptVerifiedHandoff` 已生成 `HandoffCardPayload.harnessAttestation`（`verifiedByHarness`、`verificationRuns`、`touchedFiles`、`diffStat`），且 `AgentRun` 已计算 `costUsd`，但 `MessageCards.tsx` 的 `HandoffCard` 完全未展示宿主实证，且 `execution_plan` 门控卡沿用了阶段交接选人界面。调研依据 R-U03 / R-U04。
+  - **改动与验收**：在 `HandoffCard` 渲染绿底「宿主实测通过」印章、校验命令 `exit 0` 耗时与 `diffStat`；针对 `gateKind === 'execution_plan'` 专门化 `GateCard`（「批准计划并解锁编码」）；导出 `formatRunTelemetrySummary` 并在会话顶栏展示累计 Token 与真实美元成本；新增 `HarnessAttestationAndCost.test.tsx` 3 项 jsdom 单测通过。
 
 - [ ] **[U-07] `[战略演进]` `ContextCompiler` 自动注入相关性排序的轻量级仓库符号地图（Repo Map）** — `待处理`
   - **证据**：`packages/core/src/runtime/context-compiler.ts` 未注入任何仓库目录与导出符号骨架，导致 `NativeRuntime` 开局盲跑多次 `list_dir / grep_search`。调研依据 R-U02。

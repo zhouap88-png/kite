@@ -58,7 +58,7 @@ import {
   type Workspace,
 } from '@relay-space/core/shared';
 import { MessageItem } from './components/MessageCards';
-import { AgentTraceCard } from './components/AgentTraceCard';
+import { AgentTraceCard, formatRunTelemetrySummary } from './components/AgentTraceCard';
 import {
   applyComposerSuggestion,
   buildComposerSuggestions,
@@ -1348,6 +1348,18 @@ export default function App() {
               )}
 
               <div className="no-drag flex shrink-0 items-center gap-2">
+                {(() => {
+                  const telemetry = formatRunTelemetrySummary(runs);
+                  if (!telemetry) return null;
+                  return (
+                    <span
+                      title={`本会话共运行 ${runs.length} 次 · 累计 Token 与估算模型成本`}
+                      className="hidden rounded-full bg-zinc-100/90 px-2.5 py-1 font-mono text-[10.5px] tabular-nums text-zinc-600 ring-1 ring-inset ring-black/[0.05] lg:inline-flex"
+                    >
+                      {telemetry}
+                    </span>
+                  );
+                })()}
                 <button
                   onClick={() => setRolesOpen(true)}
                   title="查看或自定义群成员角色"

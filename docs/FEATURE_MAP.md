@@ -28,7 +28,7 @@
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
 | **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:631` `POST /api/runners/register` 仅将节点信息存入内存 `Map` 并在 `/api/health` 返回，无心跳超时清理。写代码任务已改走 SSE `task_dispatch` 派发到员工本机（`M-03`），不经过 Runner 注册表。 |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（40 个文件 / 222 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 `SettingsModal.esc.test.tsx`、`BranchStatusBoard.test.tsx`、`DirectModeCreation.test.tsx`、`ComposerAutocomplete.test.tsx`、`MessageImageAttachments.test.tsx`、`PlanModeControls.test.tsx` 六个文件（21 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（40 个文件 / 222 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 `SettingsModal.esc.test.tsx`、`BranchStatusBoard.test.tsx`、`DirectModeCreation.test.tsx`、`ComposerAutocomplete.test.tsx`、`MessageImageAttachments.test.tsx`、`PlanModeControls.test.tsx`、`HarnessAttestationAndCost.test.tsx` 七个文件（24 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 | **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
@@ -203,7 +203,7 @@
 - **职责**：实现贴边原生 macOS 液态玻璃可折叠侧边栏与需求作战室主界面：顶部极简阶段进度条（含进行中微转圈与一键「确认交付」）、群聊消息流（GFM Markdown 表格/代码块渲染、合并式瀑布流 `AgentTraceCard`、实时运行中状态胶囊、交互式权限审批卡 `ToolApprovalCard`、澄清卡、交接单、门控卡、群内一键 PR/合并交付行动卡）、右侧对话刻度尺快速跳转与底部悬浮回到底部按钮、双层动效 AI 输入框（快捷 `@` 成员、自配多模型秒切、三档执行权限弹窗、上下文窗口分段明细弹窗），以及右侧 Qoder 风格三模式 Living Spec 编辑器、AC 证据抽屉、子任务与 Git Checkpoint 面板。AI 消息头用 `ExecutedByBadge` 显示「我的 AI / X 的 AI · 模式 · 本机 / Hub」；Hub 模式下 `SpecRightPanel` 的 `codeIsRemote` 隐藏本机 git 按钮，变更页改为 `BranchStatusBoard` 需求分支状态板（步骤条、分支名、持棒人与机器、本机 / 远程 HEAD、未推送与未提交数、上报时间，以及「提交、推送、回退、rebase 和合并都在持棒人本机进行」的说明），下方显示持棒人本机上传的相对分叉点 diff；收到 `branch_report_updated` 时刷新。
 - **入口文件**：`packages/desktop/src/renderer/src/App.tsx`
 - **关键文件**：`packages/desktop/src/renderer/src/App.tsx`、`packages/desktop/src/renderer/src/components/AgentTraceCard.tsx`、`packages/desktop/src/renderer/src/components/ComposerAutocomplete.tsx`、`packages/desktop/src/renderer/src/components/ComposerControls.tsx`、`packages/desktop/src/renderer/src/components/MessageCards.tsx`、`packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`、`packages/desktop/src/renderer/src/components/MarkdownView.tsx`、`packages/desktop/src/renderer/src/components/SFIcons.tsx`
-- **对外接口**：React 根组件 `<App />`、`<AgentTraceCard />`、`<ComposerAutocomplete />`（输入框 `@文件` / `@角色` 模糊补全与 `/技能` 斜杠唤起菜单）、`<ComposerControls />`、`<MessageItem />`、`<SpecRightPanel />`、`<MarkdownView />` 及 SF-Symbols 风格自定义矢量图标集。
+- **对外接口**：React 根组件 `<App />`、`<AgentTraceCard />`、`formatRunTelemetrySummary(runs)`、`<ComposerAutocomplete />`（输入框 `@文件` / `@角色` 模糊补全与 `/技能` 斜杠唤起菜单）、`<ComposerControls />`（含 Plan-First 只读规划锁）、`<MessageItem />`（含宿主实测通过印章 `harnessAttestation` 与 `execution_plan` 计划审批卡）、`<SpecRightPanel />`、`<MarkdownView />` 及 SF-Symbols 风格自定义矢量图标集。
 - **依赖**：`react`、`lucide-react`、`@relay-space/core/shared`（`M-01`, `M-02`）、`window.relayApi`（`M-10`）。
 - **上下文健康度胶囊口径**：`pinnedChars` 取自 `window.relayApi.getContextBudget()`（`M-03` 的 `getLastContextBudget`，Node 侧才读得到 `.kite/*`），在切换需求与 `run_started` 时刷新；点击百分比胶囊向上弹出「上下文窗口」分段明细卡，清晰展示技能/记忆/MCP 清单、Living Spec 与群聊历史各自占比及已自动折叠条数。
 - **状态**：`稳定`
