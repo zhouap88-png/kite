@@ -10,11 +10,48 @@ import {
   RelayOrchestrator,
   resolveSafePath,
   type AppSettings,
+  type HubConnectionStatus,
   type RuntimeEvent,
 } from '@relay-space/core';
+import { DesktopHubClient } from './hub-client';
 
 let mainWindow: BrowserWindow | null = null;
 let orchestrator: RelayOrchestrator | null = null;
+
+function dispatchRuntimeEvent(event: RuntimeEvent, fromHub = false): void {
+  if (event.type === 'human_mentioned' && Notification.isSupported()) {
+    const myActorId = hubClient.getCurrentActorId();
+    // In Hub mode, pop notification when YOU are mentioned (or if no actor filter applies locally)
+    const shouldNotify = !fromHub || !myActorId || event.targetActor.id === myActorId;
+    if (shouldNotify) {
+      const notif = new Notification({
+        title: `Kite · ${event.targetActor.name} 被 @ 提及`,
+        subtitle: `${event.requirementId} ${event.requirementTitle}`,
+        body: event.isOnline ? event.previewText : `（当前离线）${event.previewText}`,
+      });
+      notif.on('click', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.show();
+          mainWindow.focus();
+          mainWindow.webContents.send('relay:focusRequirement', event.requirementId);
+        }
+      });
+      notif.show();
+    }
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('relay:event', event);
+  }
+}
+
+const hubClient = new DesktopHubClient({
+  onEvent: (event) => dispatchRuntimeEvent(event, true),
+  onStatusChange: (status: HubConnectionStatus) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('relay:hubStatus', status);
+    }
+  },
+});
 
 async function initOrchestrator(): Promise<RelayOrchestrator> {
   if (orchestrator) return orchestrator;
@@ -31,25 +68,8 @@ async function initOrchestrator(): Promise<RelayOrchestrator> {
   }
 
   orchestrator.onEvent((event: RuntimeEvent) => {
-    if (event.type === 'human_mentioned' && Notification.isSupported()) {
-      const notif = new Notification({
-        title: `Kite · ${event.targetActor.name} 被 @ 提及`,
-        subtitle: `${event.requirementId} ${event.requirementTitle}`,
-        body: event.isOnline
-          ? event.previewText
-          : `（当前离线）${event.previewText}`,
-      });
-      notif.on('click', () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.show();
-          mainWindow.focus();
-          mainWindow.webContents.send('relay:focusRequirement', event.requirementId);
-        }
-      });
-      notif.show();
-    }
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('relay:event', event);
+    if (!hubClient.isActive()) {
+      dispatchRuntimeEvent(event, false);
     }
   });
 
@@ -100,12 +120,12 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('relay:listWorkspaces', async () => {
+    if (hubClient.isActive()) return hubClient.request('GET', '/api/workspaces');
     const orch = await initOrchestrator();
     return orch.listWorkspaces();
   });
 
   ipcMain.handle('relay:pickAndCreateWorkspace', async () => {
-    const orch = await initOrchestrator();
     const res = await dialog.showOpenDialog({
       properties: ['openDirectory'],
       title: '选择本地 Git 仓库目录',
@@ -113,10 +133,18 @@ function registerIpcHandlers(): void {
     if (res.canceled || res.filePaths.length === 0) return null;
     const repoPath = res.filePaths[0];
     const name = path.basename(repoPath);
+    if (hubClient.isActive()) {
+      return hubClient.request('POST', '/api/workspaces', { name, repoPath });
+    }
+    const orch = await initOrchestrator();
     return orch.createWorkspace({ name, repoPath });
   });
 
   ipcMain.handle('relay:listProjects', async (_e, workspaceId?: string) => {
+    if (hubClient.isActive()) {
+      const q = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
+      return hubClient.request('GET', `/api/projects${q}`);
+    }
     const orch = await initOrchestrator();
     return orch.listProjects(workspaceId);
   });
@@ -132,12 +160,17 @@ function registerIpcHandlers(): void {
         targetDate?: string | null;
       }
     ) => {
+      if (hubClient.isActive()) return hubClient.request('POST', '/api/projects', input);
       const orch = await initOrchestrator();
       return orch.createProject(input);
     }
   );
 
   ipcMain.handle('relay:listMilestones', async (_e, projectId?: string) => {
+    if (hubClient.isActive()) {
+      const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+      return hubClient.request('GET', `/api/milestones${q}`);
+    }
     const orch = await initOrchestrator();
     return orch.listMilestones(projectId);
   });
@@ -145,6 +178,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'relay:createMilestone',
     async (_e, input: { projectId: string; name: string; targetDate?: string | null }) => {
+      if (hubClient.isActive()) return hubClient.request('POST', '/api/milestones', input);
       const orch = await initOrchestrator();
       return orch.createMilestone(input);
     }
@@ -205,6 +239,10 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('relay:generateStandupSummary', async (_e, workspaceId?: string) => {
+    if (hubClient.isActive()) {
+      const q = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
+      return hubClient.request('GET', `/api/standup${q}`);
+    }
     const orch = await initOrchestrator();
     return orch.generateStandupSummary(workspaceId);
   });
@@ -225,6 +263,10 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('relay:listRequirements', async (_e, workspaceId?: string) => {
+    if (hubClient.isActive()) {
+      const q = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
+      return hubClient.request('GET', `/api/requirements${q}`);
+    }
     const orch = await initOrchestrator();
     return orch.listRequirements(workspaceId);
   });
@@ -242,12 +284,16 @@ function registerIpcHandlers(): void {
         stage: 'clarify' | 'design' | 'build' | 'verify' | 'done' | 'archived';
       }>
     ) => {
+      if (hubClient.isActive()) {
+        return hubClient.request('PATCH', `/api/requirements/${encodeURIComponent(requirementId)}`, patch);
+      }
       const orch = await initOrchestrator();
       return orch.updateRequirementMeta(requirementId, patch);
     }
   );
 
   ipcMain.handle('relay:listActors', async () => {
+    if (hubClient.isActive()) return hubClient.request('GET', '/api/actors');
     const orch = await initOrchestrator();
     return orch.listActors();
   });
@@ -258,6 +304,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('relay:getActorsPresence', async () => {
+    if (hubClient.isActive()) return hubClient.request('GET', '/api/presence');
     const orch = await initOrchestrator();
     return orch.getActorsPresence();
   });
@@ -312,7 +359,7 @@ function registerIpcHandlers(): void {
         workspaceId: string;
         projectId?: string | null;
         milestoneId?: string | null;
-        kind?: 'feature' | 'bug' | 'chore';
+        kind?: 'feature' | 'bug' | 'chore' | 'chat';
         title: string;
         priority?: 'p0' | 'p1' | 'p2';
         workflowTier?: 'lite' | 'full' | 'auto';
@@ -320,6 +367,7 @@ function registerIpcHandlers(): void {
         initialPrompt?: string;
       }
     ) => {
+      if (hubClient.isActive()) return hubClient.request('POST', '/api/requirements', input);
       const orch = await initOrchestrator();
       return orch.createRequirement(input);
     }
@@ -373,6 +421,9 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('relay:getRequirementDetail', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      return hubClient.request('GET', `/api/requirements/${encodeURIComponent(requirementId)}`);
+    }
     const orch = await initOrchestrator();
     return orch.getRequirementDetail(requirementId);
   });
@@ -380,6 +431,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'relay:promoteMessageToAc',
     async (_e, requirementId: string, messageId: string) => {
+      if (hubClient.isActive()) {
+        return hubClient.request(
+          'POST',
+          `/api/requirements/${encodeURIComponent(requirementId)}/promote-ac`,
+          { messageId }
+        );
+      }
       const orch = await initOrchestrator();
       return orch.promoteMessageToAc(requirementId, messageId);
     }
@@ -388,6 +446,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'relay:promoteMessageToMemory',
     async (_e, requirementId: string, messageId: string) => {
+      if (hubClient.isActive()) {
+        return hubClient.request(
+          'POST',
+          `/api/requirements/${encodeURIComponent(requirementId)}/promote-memory`,
+          { messageId }
+        );
+      }
       const orch = await initOrchestrator();
       return orch.promoteMessageToMemory(requirementId, messageId);
     }
@@ -404,6 +469,13 @@ function registerIpcHandlers(): void {
         changeSummary?: string;
       }
     ) => {
+      if (hubClient.isActive()) {
+        return hubClient.request(
+          'POST',
+          `/api/requirements/${encodeURIComponent(input.requirementId)}/spec`,
+          input
+        );
+      }
       const orch = await initOrchestrator();
       return orch.saveHumanSpecEdit(input);
     }
@@ -412,6 +484,13 @@ function registerIpcHandlers(): void {
   ipcMain.handle(
     'relay:sendHumanMessage',
     async (_e, input: { requirementId: string; content: string }) => {
+      if (hubClient.isActive()) {
+        return hubClient.request(
+          'POST',
+          `/api/requirements/${encodeURIComponent(input.requirementId)}/messages`,
+          { content: input.content }
+        );
+      }
       const orch = await initOrchestrator();
       return orch.sendHumanMessage(input);
     }
@@ -423,6 +502,13 @@ function registerIpcHandlers(): void {
       _e,
       input: { requirementId: string; messageId: string; answers: Record<string, string> }
     ) => {
+      if (hubClient.isActive()) {
+        return hubClient.request(
+          'POST',
+          `/api/requirements/${encodeURIComponent(input.requirementId)}/clarification`,
+          { messageId: input.messageId, answers: input.answers }
+        );
+      }
       const orch = await initOrchestrator();
       await orch.submitClarificationAnswers(input);
       return { ok: true };
@@ -440,6 +526,13 @@ function registerIpcHandlers(): void {
         feedback?: string;
       }
     ) => {
+      if (hubClient.isActive()) {
+        return hubClient.request(
+          'POST',
+          `/api/requirements/${encodeURIComponent(input.requirementId)}/gate`,
+          { messageId: input.messageId, decision: input.decision, feedback: input.feedback }
+        );
+      }
       const orch = await initOrchestrator();
       return orch.resolveGate(input);
     }
@@ -455,12 +548,27 @@ function registerIpcHandlers(): void {
         decision: 'approved' | 'rejected';
       }
     ) => {
+      if (hubClient.isActive()) {
+        return hubClient.request(
+          'POST',
+          `/api/requirements/${encodeURIComponent(input.requirementId)}/tool-approval`,
+          { messageId: input.messageId, decision: input.decision }
+        );
+      }
       const orch = await initOrchestrator();
       return orch.resolveToolApproval(input);
     }
   );
 
   ipcMain.handle('relay:interruptRun', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      const res = await hubClient.request<{ interrupted: boolean }>(
+        'POST',
+        `/api/requirements/${encodeURIComponent(requirementId)}/interrupt`,
+        {}
+      );
+      return res.interrupted;
+    }
     const orch = await initOrchestrator();
     return orch.interruptRun(requirementId);
   });
@@ -649,15 +757,41 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('relay:getContextBudget', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) return null;
     const orch = await initOrchestrator();
     return orch.getLastContextBudget(requirementId);
   });
+
+  // ── Enterprise Light Hub Auth & Connection IPCs ──
+  ipcMain.handle('relay:getHubStatus', async () => hubClient.getStatus());
+  ipcMain.handle('relay:hubProbe', async (_e, serverUrl: string) => hubClient.probe(serverUrl));
+  ipcMain.handle(
+    'relay:hubRegister',
+    async (
+      _e,
+      input: {
+        serverUrl: string;
+        inviteCode?: string;
+        email: string;
+        name: string;
+        roleTitle?: string;
+        password: string;
+      }
+    ) => hubClient.register(input)
+  );
+  ipcMain.handle(
+    'relay:hubLogin',
+    async (_e, input: { serverUrl: string; email: string; password: string }) =>
+      hubClient.login(input)
+  );
+  ipcMain.handle('relay:hubLogout', async () => hubClient.logout());
 }
 
 app.setName('Kite');
 
 app.whenReady().then(async () => {
   await initOrchestrator();
+  await hubClient.restoreFromDisk();
   registerIpcHandlers();
   createWindow();
 
@@ -677,6 +811,7 @@ app.on('window-all-closed', () => {
 let readyToQuit = false;
 let isQuitting = false;
 app.on('before-quit', (event) => {
+  hubClient.dispose();
   if (readyToQuit || !orchestrator) return;
   event.preventDefault();
   if (isQuitting) return;

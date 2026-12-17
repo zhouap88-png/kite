@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowUp,
   Bug,
+  Building2,
   Check,
   ChevronDown,
   ChevronRight,
@@ -33,6 +34,7 @@ import {
   type AgentRun,
   type AppSettings,
   type GitCheckpoint,
+  type HubConnectionStatus,
   type Message,
   type Milestone,
   type Project,
@@ -55,6 +57,7 @@ import { SettingsView } from './components/SettingsView';
 import { SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
 import { CommandPalette } from './components/CommandPalette';
+import { HubAuthModal } from './components/HubAuthModal';
 import {
   FixForwardBugModal,
   NewProjectModal,
@@ -103,6 +106,8 @@ export default function App() {
   const [newReqOpen, setNewReqOpen] = useState(false);
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
+  const [hubAuthOpen, setHubAuthOpen] = useState(false);
+  const [hubStatus, setHubStatus] = useState<HubConnectionStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
 
@@ -148,24 +153,31 @@ export default function App() {
     [projects, selectedProjectId]
   );
 
+  const reloadBootData = async () => {
+    const [wsList, actorList, appSettings, presence, hub] = await Promise.all([
+      window.relayApi.listWorkspaces(),
+      window.relayApi.listActors(),
+      window.relayApi.getSettings(),
+      window.relayApi.getActorsPresence(),
+      window.relayApi.getHubStatus(),
+    ]);
+    setWorkspaces(wsList);
+    setActors(actorList);
+    setSettings(appSettings);
+    setPresenceList(presence);
+    setHubStatus(hub);
+    setActiveReqId(null);
+    setSelectedProjectId(null);
+    setActiveWorkspaceId(wsList[0]?.id ?? null);
+  };
+
   // Boot
   useEffect(() => {
-    const boot = async () => {
-      const [wsList, actorList, appSettings, presence] = await Promise.all([
-        window.relayApi.listWorkspaces(),
-        window.relayApi.listActors(),
-        window.relayApi.getSettings(),
-        window.relayApi.getActorsPresence(),
-      ]);
-      setWorkspaces(wsList);
-      setActors(actorList);
-      setSettings(appSettings);
-      setPresenceList(presence);
-      if (wsList.length > 0) {
-        setActiveWorkspaceId(wsList[0].id);
-      }
-    };
-    void boot();
+    void reloadBootData();
+
+    const offHub = window.relayApi.onHubStatusChanged((nextStatus) => {
+      setHubStatus(nextStatus);
+    });
 
     const offFocus = window.relayApi.onFocusRequirement((reqId) => {
       setActiveReqId(reqId);
@@ -180,6 +192,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      offHub();
       offFocus();
       window.removeEventListener('keydown', onKeyDown);
     };
@@ -267,6 +280,19 @@ export default function App() {
         setStreamingText(null);
         setRuns((prev) => prev.map((r) => (r.id === event.run.id ? event.run : r)));
         if (activeReqId) void reloadDetail(activeReqId);
+      } else if (event.type === 'actor_joined') {
+        setActors((prev) =>
+          prev.some((a) => a.id === event.actor.id) ? prev : [...prev, event.actor]
+        );
+      } else if (event.type === 'presence_changed') {
+        setPresenceList((prev) => {
+          const exists = prev.some((p) => p.actorId === event.actorId);
+          return exists
+            ? prev.map((p) =>
+                p.actorId === event.actorId ? { ...p, presence: event.presence } : p
+              )
+            : [...prev, { actorId: event.actorId, presence: event.presence }];
+        });
       }
     });
     return unsubscribe;
@@ -823,6 +849,41 @@ export default function App() {
               </div>
             )}
             <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => setHubAuthOpen(true)}
+                title={
+                  hubStatus?.mode === 'hub'
+                    ? `企业中台：${hubStatus.companyName} (${hubStatus.user?.name ?? ''})`
+                    : '连接企业协同中台'
+                }
+                className={`liquid-glass-hover flex w-full items-center rounded-[14px] py-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
+                } ${hubStatus?.mode === 'hub' ? 'text-emerald-700' : 'text-zinc-700'}`}
+              >
+                <span className="relative flex shrink-0 items-center justify-center">
+                  <Building2
+                    className={`h-[17px] w-[17px] ${
+                      hubStatus?.mode === 'hub' ? 'text-emerald-600' : 'text-zinc-600'
+                    }`}
+                    strokeWidth={1.5}
+                  />
+                  {hubStatus?.mode === 'hub' && (
+                    <span
+                      className={`absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full ring-2 ring-white ${
+                        hubStatus.connected ? 'bg-emerald-500' : 'bg-amber-400'
+                      }`}
+                    />
+                  )}
+                </span>
+                {!sidebarCollapsed && (
+                  <span className="truncate">
+                    {hubStatus?.mode === 'hub'
+                      ? `${hubStatus.user?.name ?? '已登录'} · 企业中台`
+                      : '连接企业中台'}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setRolesOpen(true)}
@@ -1852,6 +1913,19 @@ export default function App() {
           }}
         />
       )}
+      <HubAuthModal
+        open={hubAuthOpen}
+        status={hubStatus}
+        onClose={() => setHubAuthOpen(false)}
+        onConnected={async (next) => {
+          setHubStatus(next);
+          await reloadBootData();
+        }}
+        onDisconnected={async (next) => {
+          setHubStatus(next);
+          await reloadBootData();
+        }}
+      />
       <RolesManagerModal
         open={rolesOpen}
         actors={actors}

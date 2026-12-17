@@ -1,8 +1,15 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { RelayDatabase, RelayOrchestrator, type RuntimeEvent } from '@relay-space/core';
+import {
+  RelayDatabase,
+  RelayOrchestrator,
+  type Actor,
+  type HubAuthInfo,
+  type HubUser,
+  type RuntimeEvent,
+} from '@relay-space/core';
 
 export interface RegisteredRunner {
   runnerId: string;
@@ -24,6 +31,46 @@ class HttpError extends Error {
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 // A subscriber that stops reading must not be able to grow the hub without bound.
 const MAX_CLIENT_BUFFER_BYTES = 4 * 1024 * 1024;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+
+function hashToken(rawToken: string): string {
+  return createHash('sha256').update(rawToken).digest('hex');
+}
+
+function hashPassword(password: string): string {
+  const salt = randomBytes(16).toString('hex');
+  const derived = scryptSync(password, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+function verifyPassword(password: string, stored: string): boolean {
+  const parts = stored.split(':');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const [, salt, hashHex] = parts;
+  const expected = Buffer.from(hashHex, 'hex');
+  const actual = scryptSync(password, salt, 64);
+  if (expected.length !== actual.length) return false;
+  return timingSafeEqual(expected, actual);
+}
+
+function safeEqualStrings(a: string, b: string): boolean {
+  const da = createHash('sha256').update(a).digest();
+  const db = createHash('sha256').update(b).digest();
+  return timingSafeEqual(da, db);
+}
+
+function getLanIpAddresses(): string[] {
+  const nets = os.networkInterfaces();
+  const ips: string[] = [];
+  for (const list of Object.values(nets)) {
+    for (const info of list ?? []) {
+      if (info.family === 'IPv4' && !info.internal) {
+        ips.push(info.address);
+      }
+    }
+  }
+  return ips;
+}
 
 async function readJsonBody<T>(req: IncomingMessage, required: string[] = []): Promise<T> {
   const chunks: Buffer[] = [];
@@ -47,7 +94,9 @@ async function readJsonBody<T>(req: IncomingMessage, required: string[] = []): P
     throw new HttpError(400, 'JSON body must be an object');
   }
   const body = parsed as Record<string, unknown>;
-  const missing = required.filter((key) => body[key] === undefined || body[key] === null || body[key] === '');
+  const missing = required.filter(
+    (key) => body[key] === undefined || body[key] === null || body[key] === ''
+  );
   if (missing.length > 0) {
     throw new HttpError(400, `Missing required field(s): ${missing.join(', ')}`);
   }
@@ -63,7 +112,10 @@ const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 const listFromEnv = (value: string | undefined) =>
-  (value ?? '').split(',').map((v) => v.trim()).filter(Boolean);
+  (value ?? '')
+    .split(',')
+    .map((v) => v.trim())
+    .filter(Boolean);
 
 function hostnameOf(hostHeader: string | undefined): string {
   try {
@@ -80,37 +132,125 @@ export async function createKiteSyncServer(options?: {
   allowedOrigins?: string[];
   allowedHosts?: string[];
   authToken?: string;
+  inviteCode?: string;
+  companyName?: string;
+  allowedEmailDomains?: string[];
+  autoSeedWorkspace?: boolean;
 }) {
   const authToken = options?.authToken ?? process.env.KITE_SERVER_TOKEN ?? '';
+  const inviteCode = options?.inviteCode ?? process.env.KITE_INVITE_CODE ?? '';
+  const companyName = options?.companyName ?? process.env.KITE_COMPANY_NAME ?? 'Kite 企业协同空间';
+  const allowedEmailDomains = (
+    options?.allowedEmailDomains ?? listFromEnv(process.env.KITE_ALLOWED_EMAIL_DOMAINS)
+  ).map((d) => d.toLowerCase().replace(/^@/, ''));
+
   const tokenDigest = createHash('sha256').update(authToken).digest();
-  // EventSource cannot send headers, so the SSE stream may pass the token as ?token=.
-  const isAuthorized = (req: IncomingMessage, url: URL): boolean => {
-    if (!authToken) return true;
-    const header = req.headers.authorization ?? '';
-    const presented = header.startsWith('Bearer ')
-      ? header.slice('Bearer '.length)
-      : url.pathname === '/api/events'
-        ? url.searchParams.get('token') ?? ''
-        : '';
-    return timingSafeEqual(createHash('sha256').update(presented).digest(), tokenDigest);
-  };
   const bindHost = options?.host ?? process.env.KITE_HOST ?? '127.0.0.1';
-  const allowedOrigins = new Set(options?.allowedOrigins ?? listFromEnv(process.env.KITE_ALLOWED_ORIGINS));
+  const allowedOrigins = new Set(
+    options?.allowedOrigins ?? listFromEnv(process.env.KITE_ALLOWED_ORIGINS)
+  );
   const allowedHosts = new Set([
     ...LOOPBACK_HOSTNAMES,
     ...(options?.allowedHosts ?? listFromEnv(process.env.KITE_ALLOWED_HOSTS)),
   ]);
   // Host checking defeats DNS rebinding; on a wildcard bind it only applies once hosts are configured.
-  const enforceHost = LOOPBACK_HOSTNAMES.has(bindHost) || allowedHosts.size > LOOPBACK_HOSTNAMES.size;
+  const enforceHost =
+    LOOPBACK_HOSTNAMES.has(bindHost) || allowedHosts.size > LOOPBACK_HOSTNAMES.size;
   const dbPath =
     options?.dbPath !== undefined
       ? options.dbPath
       : process.env.KITE_DB_PATH || path.join(os.homedir(), '.kite-server', 'kite-hub.sqlite');
   const db = await RelayDatabase.open(dbPath);
   const orchestrator = new RelayOrchestrator(db);
+
+  if (options?.autoSeedWorkspace && orchestrator.listWorkspaces().length === 0) {
+    await orchestrator.createWorkspace({
+      name: companyName,
+      repoPath: process.cwd(),
+    });
+  }
+
   const runners = new Map<string, RegisteredRunner>();
   const sseClients = new Set<ServerResponse>();
   const onlineActors = new Map<string, Set<ServerResponse>>();
+
+  const broadcastEvent = (event: RuntimeEvent) => {
+    const payload = `data: ${JSON.stringify(event)}\n\n`;
+    const droppable = event.type === 'text_delta';
+    for (const client of sseClients) {
+      if (client.writableEnded || client.destroyed) {
+        sseClients.delete(client);
+        continue;
+      }
+      if (client.writableLength > MAX_CLIENT_BUFFER_BYTES) {
+        if (droppable) continue;
+        sseClients.delete(client);
+        client.end();
+        continue;
+      }
+      client.write(payload);
+    }
+  };
+
+  orchestrator.onEvent(broadcastEvent);
+
+  const extractPresentedToken = (req: IncomingMessage, url: URL): string => {
+    const header = req.headers.authorization ?? '';
+    if (header.startsWith('Bearer ')) {
+      return header.slice('Bearer '.length).trim();
+    }
+    if (url.pathname === '/api/events') {
+      return (url.searchParams.get('token') ?? '').trim();
+    }
+    return '';
+  };
+
+  interface RequestAuth {
+    authorized: boolean;
+    user: HubUser | null;
+    actor: Actor | null;
+    tokenHash: string | null;
+  }
+
+  const resolveRequestAuth = (req: IncomingMessage, url: URL): RequestAuth => {
+    const presented = extractPresentedToken(req, url);
+
+    // 1) Check user session token first
+    if (presented) {
+      const tHash = hashToken(presented);
+      const session = db.getHubSessionByTokenHash(tHash);
+      if (session) {
+        if (session.expiresAt > Date.now()) {
+          const user = db.getHubUserById(session.userId);
+          if (user) {
+            const actor = db.getActor(user.actorId);
+            return { authorized: true, user, actor, tokenHash: tHash };
+          }
+        } else {
+          db.deleteHubSession(tHash);
+        }
+      }
+    }
+
+    // 2) Check static server service token (if configured)
+    if (authToken) {
+      if (
+        presented &&
+        timingSafeEqual(createHash('sha256').update(presented).digest(), tokenDigest)
+      ) {
+        return { authorized: true, user: null, actor: null, tokenHash: null };
+      }
+      return { authorized: false, user: null, actor: null, tokenHash: null };
+    }
+
+    // 3) If inviteCode is configured or users exist, require a valid session token
+    if (inviteCode || db.countHubUsers() > 0) {
+      return { authorized: false, user: null, actor: null, tokenHash: null };
+    }
+
+    // 4) Zero-config local mode (preserves local dev & existing tests)
+    return { authorized: true, user: null, actor: null, tokenHash: null };
+  };
 
   const requireWorkspace = (workspaceId: string) => {
     if (!orchestrator.listWorkspaces().some((w) => w.id === workspaceId)) {
@@ -122,34 +262,37 @@ export async function createKiteSyncServer(options?: {
     try {
       id = decodeURIComponent(encodedId);
     } catch {
-      // A malformed percent-escape is a bad request, not a server fault; never leak the URIError.
       throw new HttpError(400, 'Malformed percent-encoding in requirement id');
     }
     if (!db.getRequirement(id)) throw new HttpError(404, `Requirement not found: ${id}`);
     return id;
   };
 
-  orchestrator.onEvent((event: RuntimeEvent) => {
-    const payload = `data: ${JSON.stringify(event)}\n\n`;
-    // Token deltas are high frequency and not durable state: the finished text still arrives as a
-    // `message_created` event, so a lagging client can safely miss them.
-    const droppable = event.type === 'text_delta';
-    for (const client of sseClients) {
-      if (client.writableEnded || client.destroyed) {
-        sseClients.delete(client);
-        continue;
-      }
-      if (client.writableLength > MAX_CLIENT_BUFFER_BYTES) {
-        if (droppable) continue;
-        // Skipping state events would leave the client permanently inconsistent, and a client
-        // this far behind cannot catch up. Drop it; it can resync through the REST endpoints.
-        sseClients.delete(client);
-        client.end();
-        continue;
-      }
-      client.write(payload);
-    }
-  });
+  const issueSession = (user: HubUser, deviceName?: string) => {
+    const rawToken = randomBytes(32).toString('hex');
+    const expiresAt = Date.now() + SESSION_TTL_MS;
+    db.createHubSession({
+      tokenHash: hashToken(rawToken),
+      userId: user.id,
+      deviceName: deviceName || 'Kite Desktop',
+      expiresAt,
+    });
+    const actor = db.getActor(user.actorId);
+    return {
+      token: rawToken,
+      expiresAt,
+      companyName,
+      user,
+      actor,
+    };
+  };
+
+  const PUBLIC_AUTH_ROUTES = new Set([
+    '/api/health',
+    '/api/auth/info',
+    '/api/auth/register',
+    '/api/auth/login',
+  ]);
 
   const server = http.createServer(async (req, res) => {
     const origin = req.headers.origin;
@@ -171,24 +314,138 @@ export async function createKiteSyncServer(options?: {
       res.writeHead(204).end();
       return;
     }
-    if (MUTATING_METHODS.has(req.method ?? '') && !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) {
+    if (
+      MUTATING_METHODS.has(req.method ?? '') &&
+      !/^application\/json\b/i.test(req.headers['content-type'] ?? '')
+    ) {
       sendJson(res, 415, { error: 'Content-Type must be application/json' });
       return;
     }
 
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const pathname = url.pathname;
-    const authorized = isAuthorized(req, url);
-    if (!authorized && pathname !== '/api/health') {
+    const auth = resolveRequestAuth(req, url);
+
+    if (!auth.authorized && !PUBLIC_AUTH_ROUTES.has(pathname)) {
       res.setHeader('WWW-Authenticate', 'Bearer');
       sendJson(res, 401, { error: 'Missing or invalid bearer token' });
       return;
     }
 
     try {
-      // Real-time multi-client SSE stream + live online actor presence tracking
+      // --- Auth & Enterprise Member Directory ---
+
+      if (req.method === 'GET' && pathname === '/api/auth/info') {
+        const info: HubAuthInfo = {
+          companyName,
+          inviteRequired: Boolean(inviteCode),
+          allowedEmailDomains,
+        };
+        sendJson(res, 200, info);
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/register') {
+        const body = await readJsonBody<{
+          inviteCode?: string;
+          email: string;
+          name: string;
+          password: string;
+          roleTitle?: string;
+          deviceName?: string;
+        }>(req, ['email', 'name', 'password']);
+
+        if (inviteCode) {
+          if (!body.inviteCode || !safeEqualStrings(body.inviteCode.trim(), inviteCode)) {
+            throw new HttpError(403, '公司邀请口令不正确，请联系管理员获取正确口令');
+          }
+        }
+
+        const email = body.email.trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          throw new HttpError(400, '请输入有效的企业邮箱地址');
+        }
+        if (allowedEmailDomains.length > 0) {
+          const domain = email.split('@')[1] ?? '';
+          if (!allowedEmailDomains.includes(domain)) {
+            throw new HttpError(
+              403,
+              `仅允许以下企业邮箱域名注册：${allowedEmailDomains.join(', ')}`
+            );
+          }
+        }
+        if (body.password.length < 6) {
+          throw new HttpError(400, '密码长度至少为 6 位');
+        }
+        if (db.getHubUserWithHashByEmail(email)) {
+          throw new HttpError(409, '该邮箱已注册，请直接切换到「员工登录」');
+        }
+
+        const displayName = body.name.trim();
+        const roleTitle = (body.roleTitle || '成员').trim();
+        const actor = db.upsertActor({
+          id: `actor_emp_${randomBytes(6).toString('hex')}`,
+          name: displayName,
+          kind: 'human_feishu',
+          roleKey: null,
+          avatar: displayName.slice(0, 2).toUpperCase(),
+          runtimeType: 'native',
+          modelConfig: null,
+          systemPrompt: null,
+          allowedTools: [],
+          skillsPaths: [],
+          externalId: email,
+        });
+        const user = db.createHubUser({
+          email,
+          name: displayName,
+          roleTitle,
+          passwordHash: hashPassword(body.password),
+          actorId: actor.id,
+          authProvider: 'local',
+        });
+
+        // Broadcast new colleague immediately so all connected clients can @mention them
+        broadcastEvent({ type: 'actor_joined', actor, user });
+        sendJson(res, 201, issueSession(user, body.deviceName));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/login') {
+        const body = await readJsonBody<{
+          email: string;
+          password: string;
+          deviceName?: string;
+        }>(req, ['email', 'password']);
+        const record = db.getHubUserWithHashByEmail(body.email);
+        if (!record || !verifyPassword(body.password, record.passwordHash)) {
+          throw new HttpError(401, '邮箱或密码错误');
+        }
+        sendJson(res, 200, issueSession(record.user, body.deviceName));
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/auth/logout') {
+        if (auth.tokenHash) {
+          db.deleteHubSession(auth.tokenHash);
+        }
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/auth/me') {
+        sendJson(res, 200, {
+          companyName,
+          user: auth.user,
+          actor: auth.actor,
+        });
+        return;
+      }
+
+      // --- Real-time Multi-Client SSE Stream + Live Presence ---
+
       if (req.method === 'GET' && pathname === '/api/events') {
-        const actorId = url.searchParams.get('actorId');
+        const actorId = auth.actor?.id ?? url.searchParams.get('actorId');
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache',
@@ -201,6 +458,7 @@ export async function createKiteSyncServer(options?: {
           set.add(res);
           onlineActors.set(actorId, set);
           orchestrator.setActorPresence(actorId, 'online');
+          broadcastEvent({ type: 'presence_changed', actorId, presence: 'online' });
         }
         req.on('close', () => {
           sseClients.delete(res);
@@ -210,6 +468,7 @@ export async function createKiteSyncServer(options?: {
             if (!set || set.size === 0) {
               onlineActors.delete(actorId);
               orchestrator.setActorPresence(actorId, 'offline');
+              broadcastEvent({ type: 'presence_changed', actorId, presence: 'offline' });
             }
           }
         });
@@ -225,8 +484,14 @@ export async function createKiteSyncServer(options?: {
         sendJson(
           res,
           200,
-          authorized
-            ? { ok: true, clients: sseClients.size, runners: Array.from(runners.values()) }
+          auth.authorized
+            ? {
+                ok: true,
+                companyName,
+                clients: sseClients.size,
+                users: db.countHubUsers(),
+                runners: Array.from(runners.values()),
+              }
             : { ok: true }
         );
         return;
@@ -252,13 +517,34 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      // --- Actors & Workspaces & Projects & Milestones ---
+
+      if (req.method === 'GET' && pathname === '/api/actors') {
+        sendJson(res, 200, orchestrator.listActors());
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/workspaces') {
         sendJson(res, 200, orchestrator.listWorkspaces());
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/workspaces') {
+        const body = await readJsonBody<{ name: string; repoPath: string }>(req, [
+          'name',
+          'repoPath',
+        ]);
+        const ws = await orchestrator.createWorkspace(body);
+        sendJson(res, 201, ws);
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/projects') {
-        sendJson(res, 200, orchestrator.listProjects(url.searchParams.get('workspaceId') ?? undefined));
+        sendJson(
+          res,
+          200,
+          orchestrator.listProjects(url.searchParams.get('workspaceId') ?? undefined)
+        );
         return;
       }
 
@@ -274,6 +560,36 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/milestones') {
+        sendJson(
+          res,
+          200,
+          orchestrator.listMilestones(url.searchParams.get('projectId') ?? undefined)
+        );
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/milestones') {
+        const body = await readJsonBody<{
+          projectId: string;
+          name: string;
+          targetDate?: string | null;
+        }>(req, ['projectId', 'name']);
+        sendJson(res, 201, orchestrator.createMilestone(body));
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/standup') {
+        sendJson(
+          res,
+          200,
+          orchestrator.generateStandupSummary(url.searchParams.get('workspaceId') ?? undefined)
+        );
+        return;
+      }
+
+      // --- Requirements & Collaboration ---
+
       if (req.method === 'GET' && pathname === '/api/requirements') {
         sendJson(
           res,
@@ -287,6 +603,9 @@ export async function createKiteSyncServer(options?: {
         const body = await readJsonBody<{
           workspaceId: string;
           projectId?: string | null;
+          milestoneId?: string | null;
+          kind?: 'feature' | 'bug' | 'chore' | 'chat';
+          workflowTier?: 'lite' | 'full';
           title: string;
           priority?: 'p0' | 'p1' | 'p2';
           dueDate?: string | null;
@@ -304,15 +623,29 @@ export async function createKiteSyncServer(options?: {
         sendJson(res, 200, orchestrator.getRequirementDetail(requireRequirement(detailMatch[1])));
         return;
       }
+      if (req.method === 'PATCH' && detailMatch) {
+        const requirementId = requireRequirement(detailMatch[1]);
+        const patch = await readJsonBody<{
+          projectId?: string | null;
+          title?: string;
+          priority?: 'p0' | 'p1' | 'p2';
+          dueDate?: string | null;
+          stage?: 'clarify' | 'design' | 'build' | 'verify' | 'done' | 'archived';
+        }>(req);
+        sendJson(res, 200, orchestrator.updateRequirementMeta(requirementId, patch));
+        return;
+      }
 
       const msgMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/messages$/);
       if (req.method === 'POST' && msgMatch) {
         const requirementId = requireRequirement(msgMatch[1]);
         const body = await readJsonBody<{ content: string; actorId?: string }>(req, ['content']);
+        // Stamp authenticated employee's real actorId so colleagues cannot spoof each other
+        const effectiveActorId = auth.actor?.id ?? body.actorId;
         const msg = await orchestrator.sendHumanMessage({
           requirementId,
           content: body.content,
-          actorId: body.actorId,
+          actorId: effectiveActorId,
         });
         sendJson(res, 201, msg);
         return;
@@ -323,15 +656,90 @@ export async function createKiteSyncServer(options?: {
         const requirementId = requireRequirement(specMatch[1]);
         const body = await readJsonBody<{
           contentMd: string;
-          acChecklist: Array<{ id: string; text: string; status: 'todo' | 'passed' | 'failed'; evidence?: string }>;
+          acChecklist: Array<{
+            id: string;
+            text: string;
+            status: 'todo' | 'passed' | 'failed';
+            evidence?: string;
+          }>;
           changeSummary?: string;
           authorActorId?: string;
         }>(req, ['contentMd', 'acChecklist']);
         const spec = orchestrator.saveHumanSpecEdit({
           requirementId,
           ...body,
+          authorActorId: auth.actor?.id ?? body.authorActorId,
         });
         sendJson(res, 201, spec);
+        return;
+      }
+
+      const gateMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/gate$/);
+      if (req.method === 'POST' && gateMatch) {
+        const requirementId = requireRequirement(gateMatch[1]);
+        const body = await readJsonBody<{
+          messageId: string;
+          decision: 'approved' | 'rejected';
+          feedback?: string;
+        }>(req, ['messageId', 'decision']);
+        await orchestrator.resolveGate({ requirementId, ...body });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      const clarMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/clarification$/);
+      if (req.method === 'POST' && clarMatch) {
+        const requirementId = requireRequirement(clarMatch[1]);
+        const body = await readJsonBody<{
+          messageId: string;
+          answers: Record<string, string>;
+        }>(req, ['messageId', 'answers']);
+        await orchestrator.submitClarificationAnswers({ requirementId, ...body });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      const apprMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/tool-approval$/);
+      if (req.method === 'POST' && apprMatch) {
+        const requirementId = requireRequirement(apprMatch[1]);
+        const body = await readJsonBody<{
+          messageId: string;
+          decision: 'approved' | 'rejected';
+        }>(req, ['messageId', 'decision']);
+        orchestrator.resolveToolApproval({ requirementId, ...body });
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
+      const intMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/interrupt$/);
+      if (req.method === 'POST' && intMatch) {
+        const requirementId = requireRequirement(intMatch[1]);
+        sendJson(res, 200, { interrupted: orchestrator.interruptRun(requirementId) });
+        return;
+      }
+
+      const trigMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/trigger$/);
+      if (req.method === 'POST' && trigMatch) {
+        const requirementId = requireRequirement(trigMatch[1]);
+        const body = await readJsonBody<{ actorId?: string }>(req);
+        void orchestrator.triggerBatonRun(requirementId, body.actorId);
+        sendJson(res, 202, { ok: true });
+        return;
+      }
+
+      const acMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/promote-ac$/);
+      if (req.method === 'POST' && acMatch) {
+        const requirementId = requireRequirement(acMatch[1]);
+        const body = await readJsonBody<{ messageId: string }>(req, ['messageId']);
+        sendJson(res, 200, orchestrator.promoteMessageToAc(requirementId, body.messageId));
+        return;
+      }
+
+      const memMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/promote-memory$/);
+      if (req.method === 'POST' && memMatch) {
+        const requirementId = requireRequirement(memMatch[1]);
+        const body = await readJsonBody<{ messageId: string; title?: string }>(req, ['messageId']);
+        sendJson(res, 200, orchestrator.promoteMessageToMemory(requirementId, body.messageId));
         return;
       }
 
@@ -362,9 +770,20 @@ export async function createKiteSyncServer(options?: {
 
 // Direct CLI entry point
 if (import.meta.url === `file://${process.argv[1]}`) {
-  createKiteSyncServer().then(({ server }) => {
-    const addr = server.address();
-    const where = typeof addr === 'object' && addr ? `${addr.address}:${addr.port}` : String(addr);
-    console.log(`[kite-server] Multi-client Sync Hub listening on http://${where}`);
+  createKiteSyncServer({ autoSeedWorkspace: true }).then(({ port }) => {
+    const host = process.env.KITE_HOST || '127.0.0.1';
+    const lanIps = getLanIpAddresses();
+    const company = process.env.KITE_COMPANY_NAME || 'Kite 企业协同空间';
+    const invite = process.env.KITE_INVITE_CODE || '';
+    console.log(`[kite-server] 「${company}」企业协同中台已启动！`);
+    console.log(`  - 本机地址: http://127.0.0.1:${port}`);
+    if (host === '0.0.0.0' && lanIps.length > 0) {
+      for (const ip of lanIps) {
+        console.log(`  - 局域网地址: http://${ip}:${port}`);
+      }
+    }
+    if (invite) {
+      console.log(`  - 公司邀请口令: ${invite}`);
+    }
   });
 }

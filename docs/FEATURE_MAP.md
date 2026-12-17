@@ -18,8 +18,8 @@
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
 | **GAP-01** | ② 未接入调用 + ① 代码占位 (`// v0.2`) | `M-08` 外部 IM 渠道投影桥接 | `packages/core/src/channels/channel-adapter.ts:23,45` 中 `FeishuChannelBridge.projectMessage()` 仅有 `// v0.2: dispatch Feishu interactive card...` 占位注释；且 `RelayOrchestrator` 未实例化或调用 `FeishuChannelBridge`，设置页填写的飞书 `App ID / Secret` 尚未接入实际收发。 |
-| **GAP-02** | ② 未接入调用 | `M-09` 多端实时同步服务端 ↔ `M-10` 桌面宿主 | `packages/server` 已实现 HTTP + SSE 同步服务，桌面端设置页已持久化 `syncServerUrl`，但 `packages/core/src/orchestrator.ts:150` 仅用 `Boolean(settings.syncServerUrl)` 标记在线状态，桌面端尚未建立 SSE 订阅或向 `syncServerUrl` 读写同步数据。 |
 
+> 注：**GAP-02（桌面端未接入多端 SSE 同步）已关闭**——`packages/server` 新增企业轻中台账号与 Session 鉴权（`hub_users`/`hub_sessions` + `scrypt` 密码哈希 + 公司邀请口令注册/登录 + 员工自动注册为企业成员并实时广播 `actor_joined`/`presence_changed`），桌面端新增 `DesktopHubClient`（`safeStorage` 钥匙串加密保存登录态 + HTTP/SSE 实时代理 + 原生 `@` 通知）与 `HubAuthModal` 登录弹窗，支持在本地单机与企业中台间无缝切换。
 > 注：**GAP-03（MCP 仅探测不接入）已关闭**——`iter/harness-phase1` 新增 stdio / HTTP MCP 客户端（`runtime/mcp-client.ts`）及 `buildMcpRuntimeTools()`，工作区 `.kite/mcp.json` / `.mcp.json` 配置的 MCP Server 会在 NativeRuntime 真实模型运行时连接并按角色白名单注册为 `mcp__<server>__<tool>` 工具；Demo 模式不连接，脱敏边界仍由 `loadWorkspaceMcpServers()` 保持。
 
 ### P1 · 能力半成品或缺少自动化测试防线

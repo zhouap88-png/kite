@@ -11,6 +11,8 @@ import type {
   DefectSource,
   EvidenceKind,
   GitCheckpoint,
+  HubSessionRecord,
+  HubUser,
   Message,
   MessageType,
   Milestone,
@@ -204,10 +206,30 @@ CREATE TABLE IF NOT EXISTS app_settings (
   value TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS hub_users (
+  id TEXT PRIMARY KEY,
+  email TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  role_title TEXT NOT NULL DEFAULT '成员',
+  password_hash TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  auth_provider TEXT NOT NULL DEFAULT 'local',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS hub_sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  device_name TEXT NOT NULL DEFAULT '',
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_requirements_workspace ON requirements(workspace_id);
 CREATE INDEX IF NOT EXISTS idx_specs_requirement ON requirement_specs(requirement_id, version);
 CREATE INDEX IF NOT EXISTS idx_messages_requirement ON messages(requirement_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_runs_requirement ON agent_runs(requirement_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_hub_sessions_user ON hub_sessions(user_id);
 `;
 
 // Titles are rendered as single Markdown list items / headings everywhere.
@@ -1281,6 +1303,118 @@ export class RelayDatabase {
       errorMessage: r.error_message ? String(r.error_message) : undefined,
       startedAt: Number(r.started_at),
       finishedAt: r.finished_at ? Number(r.finished_at) : null,
+    };
+  }
+
+  // --- Enterprise Hub Users & Sessions ---
+
+  createHubUser(input: {
+    email: string;
+    name: string;
+    roleTitle?: string;
+    passwordHash: string;
+    actorId: string;
+    authProvider?: 'local' | 'feishu' | 'oidc';
+  }): HubUser {
+    const normalizedEmail = input.email.trim().toLowerCase();
+    const user: HubUser = {
+      id: `usr_${nanoid(10)}`,
+      email: normalizedEmail,
+      name: singleLine(input.name),
+      roleTitle: singleLine(input.roleTitle || '成员'),
+      actorId: input.actorId,
+      authProvider: input.authProvider ?? 'local',
+      createdAt: Date.now(),
+    };
+    this.exec(
+      `INSERT INTO hub_users (id, email, name, role_title, password_hash, actor_id, auth_provider, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        user.id,
+        user.email,
+        user.name,
+        user.roleTitle,
+        input.passwordHash,
+        user.actorId,
+        user.authProvider,
+        user.createdAt,
+      ]
+    );
+    return user;
+  }
+
+  getHubUserWithHashByEmail(email: string): { user: HubUser; passwordHash: string } | null {
+    const r = this.queryOne('SELECT * FROM hub_users WHERE email = ?', [email.trim().toLowerCase()]);
+    if (!r) return null;
+    return { user: this.mapHubUser(r), passwordHash: String(r.password_hash) };
+  }
+
+  getHubUserById(id: string): HubUser | null {
+    const r = this.queryOne('SELECT * FROM hub_users WHERE id = ?', [id]);
+    return r ? this.mapHubUser(r) : null;
+  }
+
+  listHubUsers(): HubUser[] {
+    return this.queryAll('SELECT * FROM hub_users ORDER BY created_at ASC').map((r) =>
+      this.mapHubUser(r)
+    );
+  }
+
+  countHubUsers(): number {
+    const r = this.queryOne('SELECT COUNT(*) as cnt FROM hub_users');
+    return r ? Number(r.cnt) : 0;
+  }
+
+  createHubSession(input: {
+    tokenHash: string;
+    userId: string;
+    deviceName?: string;
+    expiresAt: number;
+  }): HubSessionRecord {
+    const rec: HubSessionRecord = {
+      tokenHash: input.tokenHash,
+      userId: input.userId,
+      deviceName: input.deviceName ?? '',
+      expiresAt: input.expiresAt,
+      createdAt: Date.now(),
+    };
+    this.exec(
+      `INSERT INTO hub_sessions (token_hash, user_id, device_name, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      [rec.tokenHash, rec.userId, rec.deviceName, rec.expiresAt, rec.createdAt]
+    );
+    return rec;
+  }
+
+  getHubSessionByTokenHash(tokenHash: string): HubSessionRecord | null {
+    const r = this.queryOne('SELECT * FROM hub_sessions WHERE token_hash = ?', [tokenHash]);
+    if (!r) return null;
+    return {
+      tokenHash: String(r.token_hash),
+      userId: String(r.user_id),
+      deviceName: String(r.device_name ?? ''),
+      expiresAt: Number(r.expires_at),
+      createdAt: Number(r.created_at),
+    };
+  }
+
+  deleteHubSession(tokenHash: string): void {
+    this.exec('DELETE FROM hub_sessions WHERE token_hash = ?', [tokenHash]);
+  }
+
+  deleteHubSessionsForUser(userId: string): void {
+    this.exec('DELETE FROM hub_sessions WHERE user_id = ?', [userId]);
+  }
+
+  private mapHubUser(r: Record<string, SqlValue>): HubUser {
+    return {
+      id: String(r.id),
+      email: String(r.email),
+      name: String(r.name),
+      roleTitle: String(r.role_title || '成员'),
+      actorId: String(r.actor_id),
+      authProvider: (String(r.auth_provider || 'local') as HubUser['authProvider']),
+      createdAt: Number(r.created_at),
     };
   }
 }
