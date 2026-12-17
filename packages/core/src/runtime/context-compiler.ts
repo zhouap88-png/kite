@@ -251,6 +251,20 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
 
   sections.push(ctx.actor.systemPrompt ?? `You are ${ctx.actor.name}.`);
 
+  if (ctx.requirement.kind === 'chat') {
+    sections.push(
+      [
+        '## 自由对话模式（快捷助手）',
+        '- 当前是**自由对话**，不是正式研发需求。',
+        '- **不要**调用 `update_spec`、`ask_clarification`、`create_subtask` 或 `handoff_baton`，也不要强行套用需求澄清/验收流程。',
+        '- 直接、高效地帮用户完成手头的事情（如安装全局或仓库级 Skill/MCP、排查问题、回答代码疑问、执行终端操作），并用清晰的中文直接回复结果。',
+        `- 当前工作区目录: ${workingDir}`,
+      ].join('\n')
+    );
+    sections.push(...collectPinnedSections(ctx));
+    return sections.join('\n\n---\n\n');
+  }
+
   sections.push(
     [
       '## 群聊响应与工具使用准则',

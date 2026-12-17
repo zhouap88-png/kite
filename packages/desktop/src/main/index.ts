@@ -330,6 +330,11 @@ function registerIpcHandlers(): void {
     return orch.upgradeToFullWorkflow(requirementId);
   });
 
+  ipcMain.handle('relay:promoteChatToRequirement', async (_e, requirementId: string) => {
+    const orch = await initOrchestrator();
+    return orch.promoteChatToRequirement(requirementId);
+  });
+
   ipcMain.handle('relay:rollbackWorktree', async (_e, requirementId: string) => {
     const orch = await initOrchestrator();
     return orch.rollbackRequirementWorktree(requirementId);
@@ -487,7 +492,13 @@ function registerIpcHandlers(): void {
     'relay:saveWorkspaceSkill',
     async (
       _e,
-      input: { workspaceId: string; name: string; description: string; content: string }
+      input: {
+        workspaceId: string;
+        name: string;
+        description: string;
+        content: string;
+        scope?: 'workspace' | 'global';
+      }
     ) => {
       const repoPath = await resolveWorkspaceRepo(input.workspaceId);
       const slug = input.name
@@ -496,7 +507,8 @@ function registerIpcHandlers(): void {
         .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
         .replace(/^-+|-+$/g, '');
       if (!slug) throw new Error('技能名称不能为空');
-      const target = resolveSafePath(repoPath, path.join('.kite', 'skills', slug, 'SKILL.md'));
+      const baseRoot = input.scope === 'global' ? os.homedir() : repoPath;
+      const target = resolveSafePath(baseRoot, path.join('.kite', 'skills', slug, 'SKILL.md'));
       fs.mkdirSync(path.dirname(target), { recursive: true });
       const frontmatter = [
         '---',
@@ -516,11 +528,15 @@ function registerIpcHandlers(): void {
     'relay:deleteWorkspaceSkill',
     async (_e, input: { workspaceId: string; filePath: string }) => {
       const repoPath = await resolveWorkspaceRepo(input.workspaceId);
-      const skillsRoot = path.resolve(repoPath, '.kite', 'skills');
-      const target = resolveSafePath(repoPath, input.filePath);
-      if (!target.startsWith(`${skillsRoot}${path.sep}`)) {
-        throw new Error('仅支持删除 .kite/skills/ 下的技能文件');
+      const repoSkillsRoot = path.resolve(repoPath, '.kite', 'skills');
+      const globalSkillsRoot = path.resolve(os.homedir(), '.kite', 'skills');
+      const resolved = path.resolve(input.filePath);
+      const inRepo = resolved.startsWith(`${repoSkillsRoot}${path.sep}`);
+      const inGlobal = resolved.startsWith(`${globalSkillsRoot}${path.sep}`);
+      if (!inRepo && !inGlobal) {
+        throw new Error('仅支持删除 .kite/skills/ 或 ~/.kite/skills/ 下的技能文件');
       }
+      const target = resolveSafePath(inGlobal ? os.homedir() : repoPath, resolved);
       if (path.basename(target).toLowerCase() === 'skill.md') {
         fs.rmSync(path.dirname(target), { recursive: true, force: true });
       } else {

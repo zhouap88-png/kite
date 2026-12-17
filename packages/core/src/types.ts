@@ -6,7 +6,7 @@ export type RequirementPriority = 'p0' | 'p1' | 'p2';
 
 export type WorkflowTier = 'lite' | 'full';
 
-export type WorkItemKind = 'feature' | 'bug' | 'chore';
+export type WorkItemKind = 'feature' | 'bug' | 'chore' | 'chat';
 
 export type DefectSource = 'prod' | 'qa' | 'uat' | 'user';
 

@@ -154,6 +154,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     name: string;
     description: string;
     content: string;
+    scope: 'global' | 'workspace';
   } | null>(null);
 
   const [mcpServers, setMcpServers] = useState<McpServerItem[]>([]);
@@ -804,9 +805,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     Skill 技能库
                   </h1>
                   <p className="mt-1 text-[13px] text-zinc-500">
-                    自动发现当前仓库 <code className="font-mono">.kite/skills</code> /{' '}
+                    同时支持<strong>用户级全局</strong>（<code className="font-mono">~/.kite/skills</code>{' '}
+                    / <code className="font-mono">~/.claude/skills</code>）与
+                    <strong>仓库级</strong>（<code className="font-mono">.kite/skills</code> /{' '}
                     <code className="font-mono">.claude/skills</code> /{' '}
-                    <code className="font-mono">.agents/skills</code>，采用渐进式披露按需加载。
+                    <code className="font-mono">.agents/skills</code>），采用渐进式披露按需加载。
                   </p>
                 </div>
                 {activeWorkspace && (
@@ -817,6 +820,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         name: '',
                         description: '',
                         content: '## 适用场景\n\n## 执行规范\n- ',
+                        scope: 'global',
                       })
                     }
                     className="btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium"
@@ -838,19 +842,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     });
                     setSkills(updated);
                     setEditingSkill(null);
-                    showToast(`已保存 Skill「${editingSkill.name.trim()}」到 .kite/skills/`);
+                    showToast(
+                      `已保存 Skill「${editingSkill.name.trim()}」到 ${
+                        editingSkill.scope === 'global' ? '~/.kite/skills/' : '.kite/skills/'
+                      }`
+                    );
                   }}
                   className="animate-pop-in space-y-3 rounded-[20px] bg-canvas p-5 ring-1 ring-black/[0.08]"
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-3">
                     <span className="text-[14px] font-semibold text-ink">编辑 Skill (SKILL.md)</span>
-                    <button
-                      type="button"
-                      onClick={() => setEditingSkill(null)}
-                      className="text-[12px] text-zinc-400 hover:text-ink"
-                    >
-                      取消
-                    </button>
+                    <div className="flex items-center gap-3">
+                      <div className="w-[220px]">
+                        <SegmentedControl
+                          options={[
+                            { key: 'global', label: '全局 (~/.kite)' },
+                            { key: 'workspace', label: '当前仓库' },
+                          ]}
+                          value={editingSkill.scope}
+                          onChange={(scope) => setEditingSkill({ ...editingSkill, scope })}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setEditingSkill(null)}
+                        className="text-[12px] text-zinc-400 hover:text-ink"
+                      >
+                        取消
+                      </button>
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -904,7 +924,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="submit"
                       className="btn-primary rounded-full px-5 py-1.5 text-[12px] font-medium"
                     >
-                      保存到 .kite/skills
+                      {editingSkill.scope === 'global' ? '保存到全局 ~/.kite/skills' : '保存到当前仓库 .kite/skills'}
                     </button>
                   </div>
                 </form>
@@ -917,7 +937,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 ) : (
                   skills.map((s) => {
-                    const isKiteOwned = s.sourceDir === '.kite/skills';
+                    const isKiteOwned =
+                      s.sourceDir === '.kite/skills' || s.sourceDir === '~/.kite/skills';
                     return (
                       <div
                         key={s.filePath}
@@ -951,6 +972,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 name: s.name,
                                 description: s.description,
                                 content: s.content,
+                                scope: s.sourceDir.startsWith('~/') ? 'global' : 'workspace',
                               })
                             }
                             title={isKiteOwned ? '编辑 Skill' : '复制到 .kite/skills 并编辑'}

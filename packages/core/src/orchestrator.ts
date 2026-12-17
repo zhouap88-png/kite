@@ -644,13 +644,16 @@ export class RelayOrchestrator {
     autoStartClarify?: boolean;
   }): Promise<Requirement> {
     const kind: WorkItemKind = input.kind ?? 'feature';
+    const isQuickChat = kind === 'chat';
     const autoClassified = classifyRequirementIntent(input.title, input.initialPrompt ?? '');
     const explicitTier = Boolean(input.workflowTier && input.workflowTier !== 'auto');
-    const resolvedTier: WorkflowTier = explicitTier
-      ? (input.workflowTier as WorkflowTier)
-      : kind === 'bug'
-        ? 'lite'
-        : autoClassified.tier;
+    const resolvedTier: WorkflowTier = isQuickChat
+      ? 'lite'
+      : explicitTier
+        ? (input.workflowTier as WorkflowTier)
+        : kind === 'bug'
+          ? 'lite'
+          : autoClassified.tier;
     const tierReason = explicitTier
       ? `手动指定为${resolvedTier === 'lite' ? '轻量直通' : '标准全流程'}`
       : kind === 'bug'
@@ -659,18 +662,18 @@ export class RelayOrchestrator {
 
     let req = this.db.createRequirement({
       workspaceId: input.workspaceId,
-      projectId: input.projectId ?? null,
-      milestoneId: input.milestoneId ?? null,
+      projectId: isQuickChat ? null : (input.projectId ?? null),
+      milestoneId: isQuickChat ? null : (input.milestoneId ?? null),
       kind,
       title: input.title,
       priority: input.priority ?? (kind === 'bug' ? 'p0' : 'p2'),
       workflowTier: resolvedTier,
-      dueDate: input.dueDate ?? null,
+      dueDate: isQuickChat ? null : (input.dueDate ?? null),
       initialStage: resolvedTier === 'lite' ? 'build' : 'clarify',
       initialBatonActorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
     });
 
-    if (resolvedTier === 'lite') {
+    if (resolvedTier === 'lite' && !isQuickChat) {
       req = await this.ensureRequirementWorktree(req.id);
     }
 
@@ -687,40 +690,59 @@ export class RelayOrchestrator {
       this.emit({ type: 'message_created', requirementId: req.id, message: msg });
     }
 
-    // Intent-tier routing notice
-    const tierMsg = this.db.createMessage({
-      requirementId: req.id,
-      actorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
-      msgType: 'text',
-      content:
-        resolvedTier === 'lite'
-          ? `已识别为「轻量直通」需求（${tierReason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
-          : `已进入「标准全流程」（${tierReason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
-      syncToIm: false,
-    });
-    this.emit({ type: 'message_created', requirementId: req.id, message: tierMsg });
+    if (!isQuickChat) {
+      // Intent-tier routing notice
+      const tierMsg = this.db.createMessage({
+        requirementId: req.id,
+        actorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
+        msgType: 'text',
+        content:
+          resolvedTier === 'lite'
+            ? `已识别为「轻量直通」需求（${tierReason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
+            : `已进入「标准全流程」（${tierReason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
+        syncToIm: false,
+      });
+      this.emit({ type: 'message_created', requirementId: req.id, message: tierMsg });
 
-    // Cross-Requirement Recall: scan .kite/memory.md & past workspace requirements
-    const ws = this.db.getWorkspace(input.workspaceId);
-    if (ws) {
-      const recalled = this.recallRelatedHistory(ws, req.id, input.title, input.initialPrompt ?? '');
-      if (recalled.length > 0) {
-        const recallMsg = this.db.createMessage({
-          requirementId: req.id,
-          actorId: 'actor_clarifier',
-          msgType: 'text',
-          content: `**关联历史经验召回**：\n${recalled.map((line) => `- ${line}`).join('\n')}`,
-          syncToIm: false,
-        });
-        this.emit({ type: 'message_created', requirementId: req.id, message: recallMsg });
+      // Cross-Requirement Recall: scan .kite/memory.md & past workspace requirements
+      const ws = this.db.getWorkspace(input.workspaceId);
+      if (ws) {
+        const recalled = this.recallRelatedHistory(ws, req.id, input.title, input.initialPrompt ?? '');
+        if (recalled.length > 0) {
+          const recallMsg = this.db.createMessage({
+            requirementId: req.id,
+            actorId: 'actor_clarifier',
+            msgType: 'text',
+            content: `**关联历史经验召回**：\n${recalled.map((line) => `- ${line}`).join('\n')}`,
+            syncToIm: false,
+          });
+          this.emit({ type: 'message_created', requirementId: req.id, message: recallMsg });
+        }
       }
     }
 
-    if (input.autoStartClarify !== false) {
+    if (input.autoStartClarify !== false && (!isQuickChat || Boolean(input.initialPrompt?.trim()))) {
       void this.triggerBatonRun(req.id);
     }
 
     return req;
+  }
+
+  async promoteChatToRequirement(requirementId: string): Promise<Requirement> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    if (req.kind !== 'chat') return req;
+    await this.interruptRun(requirementId);
+    const updated = this.db.updateRequirement(requirementId, {
+      kind: 'feature',
+      stage: 'clarify',
+      workflowTier: 'full',
+      batonActorId: 'actor_clarifier',
+      status: 'idle',
+    });
+    this.db.appendWorkflowLog(requirementId, '[升级需求]', '自由对话已转为正式研发需求');
+    this.emit({ type: 'requirement_updated', requirement: updated });
+    return updated;
   }
 
   /**
