@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowUp,
   Bug,
+  Check,
   ChevronDown,
   ChevronRight,
   Folder,
@@ -935,6 +936,84 @@ export default function App() {
               <main className="relative flex min-w-0 flex-1 flex-col bg-white">
                 {activeReq ? (
                   <>
+                    {/* Minimal Horizontal Stage Progress Stepper */}
+                    {(() => {
+                      const steps: Array<{
+                        stage: RequirementStage;
+                        label: string;
+                        activeLabel?: string;
+                      }> =
+                        activeReq.workflowTier === 'lite'
+                          ? [
+                              { stage: 'build', label: '开发', activeLabel: '开发中' },
+                              { stage: 'verify', label: '验收' },
+                              { stage: 'done', label: '交付' },
+                            ]
+                          : [
+                              { stage: 'clarify', label: '澄清' },
+                              { stage: 'design', label: '方案' },
+                              { stage: 'build', label: '开发', activeLabel: '开发中' },
+                              { stage: 'verify', label: '验收' },
+                              { stage: 'done', label: '交付' },
+                            ];
+                      const currentIdx = Math.max(
+                        0,
+                        steps.findIndex((s) => s.stage === activeReq.stage)
+                      );
+                      const isDone = activeReq.stage === 'done';
+                      return (
+                        <div className="flex shrink-0 justify-center border-b border-black/[0.04] bg-white/90 px-6 py-2.5">
+                          <div className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-1.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.07]">
+                            {steps.map((step, idx) => {
+                              const completed = isDone || idx < currentIdx;
+                              const active = !isDone && idx === currentIdx;
+                              const label = active && step.activeLabel ? step.activeLabel : step.label;
+                              return (
+                                <React.Fragment key={step.stage}>
+                                  {idx > 0 && (
+                                    <span
+                                      aria-hidden="true"
+                                      className={`h-px w-5 transition-colors duration-300 ${
+                                        idx <= currentIdx ? 'bg-black/20' : 'bg-black/[0.08]'
+                                      }`}
+                                    />
+                                  )}
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <span
+                                      className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-all duration-200 ${
+                                        active
+                                          ? 'bg-ink text-white shadow-[0_1px_4px_rgba(0,0,0,0.18)]'
+                                          : completed
+                                            ? 'bg-inset text-ink ring-1 ring-inset ring-black/[0.08]'
+                                            : 'bg-inset/70 text-zinc-400 ring-1 ring-inset ring-black/[0.06]'
+                                      }`}
+                                    >
+                                      {completed ? (
+                                        <Check className="h-3 w-3" strokeWidth={2.4} />
+                                      ) : (
+                                        idx + 1
+                                      )}
+                                    </span>
+                                    <span
+                                      className={`text-[12px] tracking-tight transition-colors ${
+                                        active
+                                          ? 'font-semibold text-ink'
+                                          : completed
+                                            ? 'font-medium text-zinc-600'
+                                            : 'font-medium text-zinc-400'
+                                      }`}
+                                    >
+                                      {label}
+                                    </span>
+                                  </div>
+                                </React.Fragment>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
                     <div className="flex-1 overflow-y-auto px-8 py-5">
                       <div className="mx-auto max-w-2xl">
                         {groupedMessages.map((item) =>

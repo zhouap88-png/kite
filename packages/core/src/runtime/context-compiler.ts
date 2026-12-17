@@ -93,6 +93,52 @@ export function compileRunContext(params: {
     compacted.unshift(item);
   }
 
+  // Capture trailing tool_trace actions after the last text message so resuming after a pause
+  // remembers what files/commands were already inspected instead of starting from scratch.
+  const trailingTraces: string[] = [];
+  for (let i = allMessages.length - 1; i >= 0; i--) {
+    const m = allMessages[i];
+    if (m.msgType === 'tool_trace') {
+      const p = (m.payload ?? null) as {
+        toolName?: string;
+        args?: Record<string, unknown>;
+        result?: unknown;
+      } | null;
+      const toolName = p?.toolName ?? m.content;
+      const argHint =
+        p?.args && typeof p.args === 'object'
+          ? String(
+              p.args.filePath ??
+                p.args.dirPath ??
+                p.args.path ??
+                p.args.command ??
+                p.args.query ??
+                ''
+            ).slice(0, 80)
+          : '';
+      const hasErr =
+        p?.result &&
+        typeof p.result === 'object' &&
+        ((p.result as Record<string, unknown>).ok === false ||
+          typeof (p.result as Record<string, unknown>).error === 'string');
+      trailingTraces.unshift(
+        `- ${toolName}${argHint ? `(${argHint})` : ''}${hasErr ? ' [失败/被拒]' : ' [已完成]'}`
+      );
+      if (trailingTraces.length >= 12) break;
+    } else if (m.msgType === 'text' && actorsById.get(m.actorId)?.kind === 'agent') {
+      break;
+    }
+  }
+  if (trailingTraces.length > 0) {
+    compacted.push({
+      actorName: 'System',
+      actorKind: 'agent',
+      msgType: 'text',
+      content: `（上一轮中断/暂停前已执行过的工具操作记录，请直接在此基础上继续推进，无需重复读取已完成步骤：\n${trailingTraces.join('\n')}）`,
+      payload: null,
+    });
+  }
+
   const budget = estimateContextBudget(latestSpec, allMessages, maxDialogueChars, droppedMessages);
 
   return {
