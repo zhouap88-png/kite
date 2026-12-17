@@ -1496,6 +1496,10 @@ export class RelayOrchestrator {
         });
       },
 
+      reportNotice: async (text: string) => {
+        this.db.appendWorkflowLog(requirementId, '[MCP]', text.slice(0, 300));
+      },
+
       handoffBaton: async (input: {
         toRole: RoleKey;
         toStage: RequirementStage;

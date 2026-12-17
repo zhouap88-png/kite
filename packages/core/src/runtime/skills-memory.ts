@@ -1,17 +1,84 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveSafePath } from '../worktree/worktree-manager.js';
 
 export interface LoadedSkill {
   name: string;
+  description: string;
   filePath: string;
   content: string;
+  baseDir: string;
+  sourceDir: string;
+  resources: string[];
 }
 
-const SKILL_DIRS = ['.kite/skills', '.claude/skills'];
+const SKILL_DIRS = ['.kite/skills', '.claude/skills', '.agents/skills'];
 const MEMORY_REL_PATH = '.kite/memory.md';
 
+export function parseFrontmatter(raw: string): { attrs: Record<string, string>; body: string } {
+  const normalized = raw.replace(/\r\n/g, '\n');
+  if (!normalized.startsWith('---\n')) return { attrs: {}, body: raw };
+  const lines = normalized.split('\n');
+  let closing = -1;
+  for (let i = 1; i < lines.length; i++) {
+    if (lines[i].trim() === '---') {
+      closing = i;
+      break;
+    }
+  }
+  if (closing === -1) return { attrs: {}, body: raw };
+  const attrs: Record<string, string> = {};
+  for (const line of lines.slice(1, closing)) {
+    const match = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line.trim());
+    if (!match) continue;
+    let value = match[2].trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    attrs[match[1].toLowerCase()] = value;
+  }
+  return { attrs, body: lines.slice(closing + 1).join('\n').trim() };
+}
+
+function deriveDescription(body: string): string {
+  const line = body
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l && !l.startsWith('#') && !l.startsWith('```'));
+  return (line ?? '').slice(0, 120);
+}
+
+function listSkillResources(dir: string, maxDepth = 2, maxCount = 20): string[] {
+  const out: string[] = [];
+  const walk = (abs: string, rel: string, depth: number) => {
+    if (out.length >= maxCount || depth > maxDepth) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(abs, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (out.length >= maxCount) return;
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        walk(path.join(abs, entry.name), childRel, depth + 1);
+      } else if (entry.isFile() && childRel !== 'SKILL.md') {
+        out.push(childRel);
+      }
+    }
+  };
+  walk(dir, '', 0);
+  return out;
+}
+
 /**
- * Loads workspace-level Markdown skills from `.kite/skills/*.md` (with `.claude/skills` fallback).
+ * Loads workspace-level skills from `.kite/skills`, `.claude/skills` and `.agents/skills`.
+ * Supports both flat `name.md` files and directory skills (`name/SKILL.md` + resources).
  */
 export function loadWorkspaceSkills(repoRoot: string, maxCharsPerSkill = 3000): LoadedSkill[] {
   const results: LoadedSkill[] = [];
@@ -27,35 +94,68 @@ export function loadWorkspaceSkills(repoRoot: string, maxCharsPerSkill = 3000): 
     } catch {
       continue;
     }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
 
     for (const entry of entries) {
+      let skillFilePath: string | null = null;
+      let defaultName = '';
+      let isDirSkill = false;
       if (entry.isFile() && entry.name.endsWith('.md')) {
-        const name = entry.name.replace(/\.md$/, '');
-        if (seen.has(name)) continue;
-        seen.add(name);
-        try {
-          const fullPath = path.join(absDir, entry.name);
-          const content = fs.readFileSync(fullPath, 'utf-8').slice(0, maxCharsPerSkill);
-          results.push({ name, filePath: fullPath, content });
-        } catch {
-          // ignore unreadable files
-        }
+        skillFilePath = path.join(absDir, entry.name);
+        defaultName = entry.name.replace(/\.md$/, '');
       } else if (entry.isDirectory()) {
         const skillMd = path.join(absDir, entry.name, 'SKILL.md');
-        if (fs.existsSync(skillMd) && !seen.has(entry.name)) {
-          seen.add(entry.name);
-          try {
-            const content = fs.readFileSync(skillMd, 'utf-8').slice(0, maxCharsPerSkill);
-            results.push({ name: entry.name, filePath: skillMd, content });
-          } catch {
-            // ignore
-          }
+        if (fs.existsSync(skillMd)) {
+          skillFilePath = skillMd;
+          defaultName = entry.name;
+          isDirSkill = true;
         }
       }
+      if (!skillFilePath) continue;
+
+      let raw: string;
+      try {
+        raw = fs.readFileSync(skillFilePath, 'utf-8');
+      } catch {
+        continue;
+      }
+      const { attrs, body } = parseFrontmatter(raw);
+      const name = (attrs.name || defaultName).trim();
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+
+      const baseDir = isDirSkill ? path.dirname(skillFilePath) : absDir;
+      results.push({
+        name,
+        description: (attrs.description || deriveDescription(body)).slice(0, 200),
+        filePath: skillFilePath,
+        content: raw.slice(0, maxCharsPerSkill),
+        baseDir,
+        sourceDir: relDir,
+        resources: isDirSkill ? listSkillResources(baseDir) : [],
+      });
     }
   }
 
   return results.slice(0, 8);
+}
+
+export function findWorkspaceSkill(repoRoot: string, name: string): LoadedSkill | null {
+  const target = name.trim().replace(/^@/, '').toLowerCase();
+  if (!target) return null;
+  return loadWorkspaceSkills(repoRoot).find((s) => s.name.toLowerCase() === target) ?? null;
+}
+
+export function readSkillFile(skill: LoadedSkill, resource?: string, maxChars = 8000): string {
+  if (!resource || !resource.trim()) {
+    return fs.readFileSync(skill.filePath, 'utf-8').slice(0, maxChars);
+  }
+  const rel = resource.trim();
+  if (path.isAbsolute(rel)) throw new Error(`Skill resource must be relative: ${rel}`);
+  const target = resolveSafePath(skill.baseDir, rel);
+  if (!fs.existsSync(target)) throw new Error(`Skill resource not found: ${rel}`);
+  if (!fs.statSync(target).isFile()) throw new Error(`Skill resource is not a file: ${rel}`);
+  return fs.readFileSync(target, 'utf-8').slice(0, maxChars);
 }
 
 /**
@@ -101,14 +201,28 @@ export interface LoadedMcpServer {
   sourceFile: string;
 }
 
+export interface McpServerConfig extends LoadedMcpServer {
+  env?: Record<string, string>;
+  headers?: Record<string, string>;
+}
+
 const MCP_CONFIG_FILES = ['.kite/mcp.json', '.mcp.json'];
 
+function toStringRecord(input: unknown): Record<string, string> | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (value !== undefined && value !== null) out[key] = String(value);
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /**
- * Auto-detects workspace MCP server configurations from `.kite/mcp.json` (priority)
- * and `.mcp.json` (fallback). Never exposes raw env secret values.
+ * Loads raw workspace MCP configs including env/header values for the runtime client.
+ * Never inject this return value into prompts; use loadWorkspaceMcpServers() for display.
  */
-export function loadWorkspaceMcpServers(repoRoot: string): LoadedMcpServer[] {
-  const results: LoadedMcpServer[] = [];
+export function loadWorkspaceMcpConfigs(repoRoot: string): McpServerConfig[] {
+  const results: McpServerConfig[] = [];
   const seen = new Set<string>();
 
   for (const relPath of MCP_CONFIG_FILES) {
@@ -123,6 +237,7 @@ export function loadWorkspaceMcpServers(repoRoot: string): LoadedMcpServer[] {
             args?: unknown[];
             url?: string;
             env?: Record<string, unknown>;
+            headers?: Record<string, unknown>;
           }
         >;
       };
@@ -134,6 +249,8 @@ export function loadWorkspaceMcpServers(repoRoot: string): LoadedMcpServer[] {
         seen.add(name);
         const envKeys =
           cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env).sort() : [];
+        const env = toStringRecord(cfg.env);
+        const headers = toStringRecord(cfg.headers);
         if (typeof cfg.url === 'string' && cfg.url.trim()) {
           results.push({
             name,
@@ -141,6 +258,8 @@ export function loadWorkspaceMcpServers(repoRoot: string): LoadedMcpServer[] {
             url: cfg.url.trim(),
             envKeys,
             sourceFile: relPath,
+            ...(env ? { env } : {}),
+            ...(headers ? { headers } : {}),
           });
         } else if (typeof cfg.command === 'string' && cfg.command.trim()) {
           results.push({
@@ -150,6 +269,8 @@ export function loadWorkspaceMcpServers(repoRoot: string): LoadedMcpServer[] {
             args: Array.isArray(cfg.args) ? cfg.args.map(String) : [],
             envKeys,
             sourceFile: relPath,
+            ...(env ? { env } : {}),
+            ...(headers ? { headers } : {}),
           });
         }
       }
@@ -159,4 +280,20 @@ export function loadWorkspaceMcpServers(repoRoot: string): LoadedMcpServer[] {
   }
 
   return results.slice(0, 16);
+}
+
+/**
+ * Auto-detects workspace MCP server configs from `.kite/mcp.json` (priority)
+ * and `.mcp.json` (fallback). Never exposes raw env secret values.
+ */
+export function loadWorkspaceMcpServers(repoRoot: string): LoadedMcpServer[] {
+  return loadWorkspaceMcpConfigs(repoRoot).map((cfg) => ({
+    name: cfg.name,
+    transport: cfg.transport,
+    command: cfg.command,
+    args: cfg.args,
+    url: cfg.url,
+    envKeys: cfg.envKeys,
+    sourceFile: cfg.sourceFile,
+  }));
 }
