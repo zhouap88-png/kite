@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { resolveSafePath } from '../worktree/worktree-manager.js';
 
@@ -77,15 +78,35 @@ function listSkillResources(dir: string, maxDepth = 2, maxCount = 20): string[] 
 }
 
 /**
- * Loads workspace-level skills from `.kite/skills`, `.claude/skills` and `.agents/skills`.
- * Supports both flat `name.md` files and directory skills (`name/SKILL.md` + resources).
+ * Loads workspace-level skills (`.kite/skills`, `.claude/skills`, `.agents/skills`)
+ * and user-level global skills (`~/.kite/skills`, `~/.claude/skills`, `~/.agents/skills`).
+ * Workspace skills take precedence over global skills when names collide.
  */
-export function loadWorkspaceSkills(repoRoot: string, maxCharsPerSkill = 3000): LoadedSkill[] {
+export function loadWorkspaceSkills(
+  repoRoot: string,
+  maxCharsPerSkill = 3000,
+  options?: { includeGlobal?: boolean; homeDir?: string }
+): LoadedSkill[] {
   const results: LoadedSkill[] = [];
   const seen = new Set<string>();
+  const includeGlobal = options?.includeGlobal ?? !process.env.VITEST;
+  const homeDir = options?.homeDir ?? os.homedir();
 
-  for (const relDir of SKILL_DIRS) {
-    const absDir = path.join(repoRoot, relDir);
+  const searchRoots: Array<{ absDir: string; label: string }> = SKILL_DIRS.map((relDir) => ({
+    absDir: path.join(repoRoot, relDir),
+    label: relDir,
+  }));
+
+  if (includeGlobal && homeDir) {
+    for (const relDir of SKILL_DIRS) {
+      const absGlobal = path.join(homeDir, relDir);
+      if (path.resolve(absGlobal) !== path.resolve(repoRoot, relDir)) {
+        searchRoots.push({ absDir: absGlobal, label: `~/${relDir}` });
+      }
+    }
+  }
+
+  for (const { absDir, label } of searchRoots) {
     if (!fs.existsSync(absDir)) continue;
 
     let entries: fs.Dirent[];
@@ -131,13 +152,13 @@ export function loadWorkspaceSkills(repoRoot: string, maxCharsPerSkill = 3000): 
         filePath: skillFilePath,
         content: raw.slice(0, maxCharsPerSkill),
         baseDir,
-        sourceDir: relDir,
+        sourceDir: label,
         resources: isDirSkill ? listSkillResources(baseDir) : [],
       });
     }
   }
 
-  return results.slice(0, 8);
+  return results.slice(0, 20);
 }
 
 export function findWorkspaceSkill(repoRoot: string, name: string): LoadedSkill | null {

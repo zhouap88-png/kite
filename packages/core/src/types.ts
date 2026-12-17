@@ -6,7 +6,7 @@ export type RequirementPriority = 'p0' | 'p1' | 'p2';
 
 export type WorkflowTier = 'lite' | 'full';
 
-export type WorkItemKind = 'feature' | 'bug' | 'chore';
+export type WorkItemKind = 'feature' | 'bug' | 'chore' | 'chat';
 
 export type DefectSource = 'prod' | 'qa' | 'uat' | 'user';
 
@@ -108,13 +108,14 @@ export type ActorKind = 'human_local' | 'human_feishu' | 'agent';
 
 export type RoleKey = 'clarifier' | 'arch' | 'dev' | 'reviewer';
 
-export type RuntimeType = 'native' | 'claude_code' | 'codex';
+export type RuntimeType = 'native' | 'claude_code' | 'codex' | 'qoder';
 
 export type MessageType =
   | 'text'
   | 'clarification_card'
   | 'handoff_card'
   | 'gate_card'
+  | 'tool_approval_card'
   | 'tool_trace'
   | 'spec_diff';
 
@@ -173,12 +174,20 @@ export interface RequirementSpec {
   createdAt: number;
 }
 
+export interface RunBudget {
+  maxSteps?: number;
+  maxTokens?: number;
+  maxDurationMs?: number;
+}
+
 export interface ModelConfig {
   provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
   model: string;
+  fallbackModel?: string;
   baseUrl?: string;
   apiKey?: string;
   temperature?: number;
+  budget?: RunBudget;
 }
 
 export interface Actor {
@@ -209,6 +218,21 @@ export interface ClarificationCardPayload {
   answered: boolean;
 }
 
+export interface HarnessCommandRun {
+  command: string;
+  exitCode: number;
+  durationMs: number;
+  outputSnippet: string;
+}
+
+export interface HarnessAttestation {
+  verifiedByHarness: boolean;
+  touchedFiles: string[];
+  diffStat: string;
+  verificationRuns: HarnessCommandRun[];
+  attestedAt: number;
+}
+
 export interface HandoffCardPayload {
   fromRole: string;
   toRole: RoleKey;
@@ -217,6 +241,7 @@ export interface HandoffCardPayload {
   summary: string;
   artifacts: string[];
   openRisks: string[];
+  harnessAttestation?: HarnessAttestation;
 }
 
 export interface GateCardPayload {
@@ -227,9 +252,21 @@ export interface GateCardPayload {
   nextRole: RoleKey | null;
   lockSpecOnApprove: boolean;
   decision: 'pending' | 'approved' | 'rejected';
+  gateKind?: 'stage_transition' | 'escalation' | 'execution_plan';
+  planMd?: string;
   decidedBy?: string;
   decidedAt?: number;
   feedback?: string;
+}
+
+export interface ToolApprovalCardPayload {
+  approvalId: string;
+  toolName: string;
+  title: string;
+  detail: string;
+  riskLevel: 'normal' | 'caution';
+  decision: 'pending' | 'approved' | 'rejected';
+  decidedAt?: number;
 }
 
 export interface ToolTracePayload {
@@ -273,11 +310,28 @@ export interface AgentRun {
   finishedAt: number | null;
 }
 
+export type PermissionMode = 'ask_every_time' | 'auto_approve' | 'full_access';
+
+export interface ModelProfile {
+  id: string;
+  name: string;
+  provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
+  modelId: string;
+  apiKey: string;
+  baseUrl: string;
+}
+
 export interface AppSettings {
   provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
   apiKey: string;
   baseUrl: string;
   defaultModel: string;
+  modelProfiles?: ModelProfile[];
+  activeModelProfileId?: string;
+  permissionMode?: PermissionMode;
+  sendKey?: 'enter' | 'cmd_enter';
+  notifyOnTurnComplete?: boolean;
+  notifyOnHumanWait?: boolean;
   feishuAppId: string;
   feishuAppSecret: string;
   feishuEnabled: boolean;
@@ -313,6 +367,9 @@ export interface CompiledRunContext {
   worktreeStatusSummary: string;
   settings: AppSettings;
   budget?: ContextBudgetEstimate;
+  planMode?: boolean;
+  runBudget?: RunBudget;
+  resumeContext?: string;
 }
 
 export type ActorPresence = 'online' | 'busy' | 'offline';
@@ -366,7 +423,16 @@ export interface RuntimeToolCallbacks {
     summary: string;
     artifacts: string[];
     openRisks: string[];
-  }) => Promise<void>;
+  }) => Promise<{
+    ok: boolean;
+    gateBlocked?: boolean;
+    failedCommand?: string;
+    output?: string;
+    handedOffTo?: RoleKey;
+    nextStage?: RequirementStage;
+  } | void>;
+  submitPlan?: (input: { title: string; planMd: string }) => Promise<Message>;
+  drainSteerMessages?: () => string[];
   checkAcItem: (input: {
     acId: string;
     status: AcStatus;
@@ -395,6 +461,12 @@ export interface RuntimeToolCallbacks {
     title: string;
     content: string;
   }) => Promise<VerificationEvidence>;
+  requestToolApproval?: (input: {
+    toolName: string;
+    title: string;
+    detail: string;
+    riskLevel?: 'normal' | 'caution';
+  }) => Promise<boolean>;
   reportNotice?: (text: string) => Promise<void> | void;
 }
 

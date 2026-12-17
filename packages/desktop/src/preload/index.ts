@@ -67,6 +67,7 @@ export interface RelayDesktopApi {
   createPullRequest: (
     requirementId: string
   ) => Promise<{ ok: boolean; prUrl?: string; message: string }>;
+  mergeToMain: (requirementId: string) => Promise<{ ok: boolean; message: string }>;
   syncPrComments: (
     requirementId: string
   ) => Promise<{ ok: boolean; syncedCount: number; message: string }>;
@@ -83,7 +84,7 @@ export interface RelayDesktopApi {
   ) => Promise<Requirement>;
   listActors: () => Promise<Actor[]>;
   detectRuntimes: () => Promise<
-    Array<{ type: 'native' | 'claude_code' | 'codex'; label: string; available: boolean; binaryPath?: string }>
+    Array<{ type: 'native' | 'claude_code' | 'codex' | 'qoder'; label: string; available: boolean; binaryPath?: string }>
   >;
   getActorsPresence: () => Promise<ActorPresenceInfo[]>;
   createActor: (input: {
@@ -92,7 +93,7 @@ export interface RelayDesktopApi {
     avatar: string;
     systemPrompt: string;
     allowedTools: string[];
-    runtimeType?: 'native' | 'claude_code' | 'codex';
+    runtimeType?: 'native' | 'claude_code' | 'codex' | 'qoder';
   }) => Promise<Actor>;
   updateActor: (
     id: string,
@@ -102,7 +103,7 @@ export interface RelayDesktopApi {
       avatar: string;
       systemPrompt: string;
       allowedTools: string[];
-      runtimeType: 'native' | 'claude_code' | 'codex';
+      runtimeType: 'native' | 'claude_code' | 'codex' | 'qoder';
     }>
   ) => Promise<Actor>;
   deleteActor: (id: string) => Promise<boolean>;
@@ -118,6 +119,7 @@ export interface RelayDesktopApi {
     initialPrompt?: string;
   }) => Promise<Requirement>;
   upgradeToFullWorkflow: (requirementId: string) => Promise<Requirement>;
+  promoteChatToRequirement: (requirementId: string) => Promise<Requirement>;
   rollbackWorktree: (requirementId: string) => Promise<{ ok: boolean; message: string }>;
   exportSpecMarkdown: (requirementId: string) => Promise<{ saved: boolean; filePath?: string }>;
   exportDeliveryReport: (requirementId: string) => Promise<{ saved: boolean; filePath?: string }>;
@@ -153,10 +155,104 @@ export interface RelayDesktopApi {
     decision: 'approved' | 'rejected';
     feedback?: string;
   }) => Promise<Requirement>;
+  resolveToolApproval: (input: {
+    requirementId: string;
+    messageId: string;
+    decision: 'approved' | 'rejected';
+  }) => Promise<{ ok: boolean }>;
   interruptRun: (requirementId: string) => Promise<boolean>;
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
   getContextBudget: (requirementId: string) => Promise<ContextBudgetEstimate | null>;
+  listWorkspaceSkills: (workspaceId: string) => Promise<
+    Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+    }>
+  >;
+  saveWorkspaceSkill: (input: {
+    workspaceId: string;
+    name: string;
+    description: string;
+    content: string;
+    scope?: 'workspace' | 'global';
+  }) => Promise<
+    Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+    }>
+  >;
+  deleteWorkspaceSkill: (input: { workspaceId: string; filePath: string }) => Promise<
+    Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+    }>
+  >;
+  listWorkspaceMcpConfigs: (workspaceId: string) => Promise<
+    Array<{
+      name: string;
+      sourceFile: string;
+      transport: 'stdio' | 'http';
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      url?: string;
+      headers?: Record<string, string>;
+    }>
+  >;
+  saveWorkspaceMcpServer: (input: {
+    workspaceId: string;
+    name: string;
+    transport: 'stdio' | 'http';
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    url?: string;
+    headers?: Record<string, string>;
+  }) => Promise<
+    Array<{
+      name: string;
+      sourceFile: string;
+      transport: 'stdio' | 'http';
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      url?: string;
+      headers?: Record<string, string>;
+    }>
+  >;
+  deleteWorkspaceMcpServer: (input: { workspaceId: string; name: string }) => Promise<
+    Array<{
+      name: string;
+      sourceFile: string;
+      transport: 'stdio' | 'http';
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      url?: string;
+      headers?: Record<string, string>;
+    }>
+  >;
+  testMcpServer: (input: { workspaceId: string; name: string }) => Promise<{
+    ok: boolean;
+    tools: Array<{ name: string; description: string }>;
+    error?: string;
+  }>;
   onEvent: (listener: (event: RuntimeEvent) => void) => () => void;
   onFocusRequirement: (listener: (requirementId: string) => void) => () => void;
 }
@@ -179,6 +275,7 @@ const api: RelayDesktopApi = {
   generateStandupSummary: (workspaceId) =>
     ipcRenderer.invoke('relay:generateStandupSummary', workspaceId),
   createPullRequest: (requirementId) => ipcRenderer.invoke('relay:createPullRequest', requirementId),
+  mergeToMain: (requirementId) => ipcRenderer.invoke('relay:mergeToMain', requirementId),
   syncPrComments: (requirementId) => ipcRenderer.invoke('relay:syncPrComments', requirementId),
   listRequirements: (workspaceId) => ipcRenderer.invoke('relay:listRequirements', workspaceId),
   updateRequirementMeta: (requirementId, patch) =>
@@ -192,6 +289,8 @@ const api: RelayDesktopApi = {
   createRequirement: (input) => ipcRenderer.invoke('relay:createRequirement', input),
   upgradeToFullWorkflow: (requirementId) =>
     ipcRenderer.invoke('relay:upgradeToFullWorkflow', requirementId),
+  promoteChatToRequirement: (requirementId) =>
+    ipcRenderer.invoke('relay:promoteChatToRequirement', requirementId),
   rollbackWorktree: (requirementId) => ipcRenderer.invoke('relay:rollbackWorktree', requirementId),
   exportSpecMarkdown: (requirementId) =>
     ipcRenderer.invoke('relay:exportSpecMarkdown', requirementId),
@@ -208,10 +307,20 @@ const api: RelayDesktopApi = {
   submitClarificationAnswers: (input) =>
     ipcRenderer.invoke('relay:submitClarificationAnswers', input),
   resolveGate: (input) => ipcRenderer.invoke('relay:resolveGate', input),
+  resolveToolApproval: (input) => ipcRenderer.invoke('relay:resolveToolApproval', input),
   interruptRun: (requirementId) => ipcRenderer.invoke('relay:interruptRun', requirementId),
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),
+  listWorkspaceSkills: (workspaceId) =>
+    ipcRenderer.invoke('relay:listWorkspaceSkills', workspaceId),
+  saveWorkspaceSkill: (input) => ipcRenderer.invoke('relay:saveWorkspaceSkill', input),
+  deleteWorkspaceSkill: (input) => ipcRenderer.invoke('relay:deleteWorkspaceSkill', input),
+  listWorkspaceMcpConfigs: (workspaceId) =>
+    ipcRenderer.invoke('relay:listWorkspaceMcpConfigs', workspaceId),
+  saveWorkspaceMcpServer: (input) => ipcRenderer.invoke('relay:saveWorkspaceMcpServer', input),
+  deleteWorkspaceMcpServer: (input) => ipcRenderer.invoke('relay:deleteWorkspaceMcpServer', input),
+  testMcpServer: (input) => ipcRenderer.invoke('relay:testMcpServer', input),
   onEvent: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: RuntimeEvent) => listener(payload);
     ipcRenderer.on('relay:event', wrapped);

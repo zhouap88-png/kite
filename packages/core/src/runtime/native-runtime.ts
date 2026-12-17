@@ -3,6 +3,7 @@ import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, streamText, type CoreMessage, type LanguageModel } from 'ai';
 import { buildSystemPrompt } from './context-compiler.js';
 import { createRuntimeTools } from './tools.js';
+import { isRetryableProviderError, withRetryAndFallback } from './model-pricing.js';
 import { buildMcpRuntimeTools } from './mcp-client.js';
 import { resolveCustomAgent } from './agent-profiles.js';
 import { WorktreeManager } from '../worktree/worktree-manager.js';
@@ -84,69 +85,258 @@ export class NativeRuntime implements AgentRuntime {
     this.worktreeManager = worktreeManager;
   }
 
+  private resolveActiveSettings(ctx: CompiledRunContext) {
+    const activeProfile = ctx.settings.activeModelProfileId
+      ? (ctx.settings.modelProfiles ?? []).find((p) => p.id === ctx.settings.activeModelProfileId)
+      : undefined;
+    return {
+      provider: ctx.actor.modelConfig?.provider ?? activeProfile?.provider ?? ctx.settings.provider,
+      apiKey: ctx.actor.modelConfig?.apiKey || activeProfile?.apiKey || ctx.settings.apiKey,
+      baseUrl: ctx.actor.modelConfig?.baseUrl || activeProfile?.baseUrl || ctx.settings.baseUrl,
+      modelName:
+        ctx.actor.modelConfig?.model || activeProfile?.modelId || ctx.settings.defaultModel,
+    };
+  }
+
   async *run(
     ctx: CompiledRunContext,
     callbacks: RuntimeToolCallbacks,
     signal: AbortSignal
   ): AsyncGenerator<InternalRuntimeChunk> {
-    const provider = ctx.actor.modelConfig?.provider ?? ctx.settings.provider;
+    const { provider } = this.resolveActiveSettings(ctx);
 
     if (provider === 'demo') {
       yield* this.runDemoRelay(ctx, callbacks, signal);
       return;
     }
 
-    const model = this.resolveModel(ctx);
+    const budgetCfg = ctx.runBudget ?? ctx.actor.modelConfig?.budget;
+    const maxSteps = budgetCfg?.maxSteps ?? 40;
+    const maxTokens = budgetCfg?.maxTokens ?? 180_000;
+    const maxDurationMs = budgetCfg?.maxDurationMs ?? 300_000;
+    const startedAt = Date.now();
+
+    let model = this.resolveModel(ctx);
+    const fallbackModelName = ctx.actor.modelConfig?.fallbackModel;
     const system = buildSystemPrompt(ctx);
     const localTools = createRuntimeTools(ctx, callbacks, this.worktreeManager);
-    const messages = this.buildCoreMessages(ctx);
     const mcp = await buildMcpRuntimeTools(ctx);
     for (const error of mcp.errors) {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
     }
+    const tools = { ...localTools, ...mcp.tools };
+    const messages: CoreMessage[] = [...this.buildCoreMessages(ctx)];
+
+    let stepsUsed = 0;
+    let tokensUsed = 0;
+    let emittedText = false;
+    let lastFinishReason = 'stop';
+    let budgetStopReason: string | null = null;
 
     try {
-      const result = streamText({
+      while (!signal.aborted) {
+        const steers = callbacks.drainSteerMessages ? callbacks.drainSteerMessages() : [];
+        for (const steer of steers) {
+          messages.push({
+            role: 'user',
+            content: `[人类实时插话纠偏 / Mid-Run Steer]：${steer}\n请立即吸收上述新约束并调整后续步骤。`,
+          });
+        }
+
+        if (stepsUsed >= maxSteps) {
+          budgetStopReason = `step_budget_exceeded (${stepsUsed}/${maxSteps})`;
+          break;
+        }
+        if (tokensUsed >= maxTokens) {
+          budgetStopReason = `token_budget_exceeded (${tokensUsed}/${maxTokens})`;
+          break;
+        }
+        if (Date.now() - startedAt >= maxDurationMs) {
+          budgetStopReason = `wall_clock_timeout (${maxDurationMs}ms)`;
+          break;
+        }
+
+        const batchMaxSteps = Math.min(6, maxSteps - stepsUsed);
+        let finishReason = 'stop';
+        let batchToolCalls = 0;
+
+        let activeResult;
+        try {
+          activeResult = streamText({
+            model,
+            system,
+            messages,
+            tools,
+            maxSteps: batchMaxSteps,
+            abortSignal: signal,
+          });
+
+          for await (const rawPart of activeResult.fullStream) {
+            if (signal.aborted) break;
+            const part = rawPart as {
+              type: string;
+              textDelta?: string;
+              toolCallId?: string;
+              toolName?: string;
+              args?: unknown;
+              result?: unknown;
+              error?: unknown;
+              finishReason?: string;
+              usage?: { promptTokens?: number; completionTokens?: number };
+            };
+
+            if (part.type === 'text-delta' && part.textDelta) {
+              if (part.textDelta.trim()) emittedText = true;
+              yield { type: 'text_delta', text: part.textDelta };
+            } else if (part.type === 'error') {
+              // fullStream reports provider/network failures as an `error` part instead of throwing.
+              throw normalizeStreamError(part.error);
+            } else if (part.type === 'tool-call' && part.toolCallId && part.toolName) {
+              batchToolCalls += 1;
+              stepsUsed += 1;
+              yield {
+                type: 'tool_call',
+                callId: part.toolCallId,
+                toolName: part.toolName,
+                args: part.args,
+              };
+            } else if (part.type === 'tool-result' && part.toolCallId && part.toolName) {
+              yield {
+                type: 'tool_result',
+                callId: part.toolCallId,
+                toolName: part.toolName,
+                result: part.result,
+              };
+            } else if (part.type === 'finish') {
+              if (part.finishReason) {
+                finishReason = part.finishReason;
+                lastFinishReason = part.finishReason;
+              }
+              if (part.usage) {
+                const inTok = part.usage.promptTokens || 0;
+                const outTok = part.usage.completionTokens || 0;
+                tokensUsed += inTok + outTok;
+                yield {
+                  type: 'usage',
+                  inputTokens: inTok,
+                  outputTokens: outTok,
+                };
+              }
+            }
+          }
+        } catch (err) {
+          if (fallbackModelName && isRetryableProviderError(err) && !signal.aborted) {
+            model = this.resolveModel(ctx, fallbackModelName);
+            continue;
+          }
+          throw err;
+        }
+
+        if (signal.aborted) break;
+
+        try {
+          const resp = await activeResult.response;
+          if (resp && Array.isArray(resp.messages)) {
+            messages.push(...(resp.messages as CoreMessage[]));
+          }
+        } catch {
+          // Response history may be unavailable in mocked streams
+        }
+
+        const postSteers = callbacks.drainSteerMessages ? callbacks.drainSteerMessages() : [];
+        if (postSteers.length > 0) {
+          for (const steer of postSteers) {
+            messages.push({
+              role: 'user',
+              content: `[人类实时插话纠偏 / Mid-Run Steer]：${steer}\n请立即吸收上述新约束并调整后续步骤。`,
+            });
+          }
+          continue;
+        }
+
+        // If the model stopped naturally without hitting batch tool limit, exit loop cleanly
+        if (finishReason !== 'tool-calls' && batchToolCalls < batchMaxSteps) {
+          break;
+        }
+        if (batchToolCalls === 0) {
+          break;
+        }
+      }
+    } finally {
+      await mcp.close();
+    }
+
+    // Graceful degradation synthesis turn when hitting budget ceiling
+    if (budgetStopReason && !signal.aborted) {
+      messages.push({
+        role: 'user',
+        content: `当前运行已触达预算上限（${budgetStopReason}）。请不要再调用工具，直接输出结构化的【预算触顶 · 续跑断点】摘要：1) 已完成改动与文件；2) 当前卡点或未完成项；3) 人类点击「断点续跑」后的下一步行动。`,
+      });
+      const summaryRes = await withRetryAndFallback(
+        () =>
+          generateText({
+            model,
+            system,
+            messages,
+            abortSignal: signal,
+          }),
+        {
+          signal,
+          runFallback: fallbackModelName
+            ? () =>
+                generateText({
+                  model: this.resolveModel(ctx, fallbackModelName),
+                  system,
+                  messages,
+                  abortSignal: signal,
+                })
+            : undefined,
+        }
+      );
+      if (summaryRes.text) {
+        yield {
+          type: 'text_delta',
+          text: `\n\n---\n### ⏸️ 预算触顶 · 续跑断点 (${budgetStopReason})\n${summaryRes.text}`,
+        };
+      }
+      if (summaryRes.usage) {
+        yield {
+          type: 'usage',
+          inputTokens: summaryRes.usage.promptTokens || 0,
+          outputTokens: summaryRes.usage.completionTokens || 0,
+        };
+      }
+      return;
+    }
+
+    // If the model ran tools but emitted zero text or stopped on tool-calls, run one tool-less wrap-up pass
+    if (!signal.aborted && stepsUsed > 0 && (!emittedText || lastFinishReason === 'tool-calls')) {
+      const summaryResult = streamText({
         model,
         system,
-        messages,
-        tools: { ...localTools, ...mcp.tools },
-        maxSteps: 12,
+        messages: [
+          ...messages,
+          {
+            role: 'user',
+            content:
+              '本轮工具调用已结束，请基于已读取到的信息，直接用简洁清晰的中文向群里回复当前进展、结论与下一步建议（不要再调用工具）。',
+          },
+        ],
         abortSignal: signal,
       });
 
-      for await (const rawPart of result.fullStream) {
+      for await (const rawPart of summaryResult.fullStream) {
         if (signal.aborted) break;
         const part = rawPart as {
           type: string;
           textDelta?: string;
-          toolCallId?: string;
-          toolName?: string;
-          args?: unknown;
-          result?: unknown;
           error?: unknown;
           usage?: { promptTokens?: number; completionTokens?: number };
         };
-
         if (part.type === 'text-delta' && part.textDelta) {
           yield { type: 'text_delta', text: part.textDelta };
         } else if (part.type === 'error') {
-          // fullStream reports provider/network failures as an `error` part instead of throwing.
           throw normalizeStreamError(part.error);
-        } else if (part.type === 'tool-call' && part.toolCallId && part.toolName) {
-          yield {
-            type: 'tool_call',
-            callId: part.toolCallId,
-            toolName: part.toolName,
-            args: part.args,
-          };
-        } else if (part.type === 'tool-result' && part.toolCallId && part.toolName) {
-          yield {
-            type: 'tool_result',
-            callId: part.toolCallId,
-            toolName: part.toolName,
-            result: part.result,
-          };
         } else if (part.type === 'finish' && part.usage) {
           yield {
             type: 'usage',
@@ -155,19 +345,16 @@ export class NativeRuntime implements AgentRuntime {
           };
         }
       }
-    } finally {
-      await mcp.close();
     }
   }
 
-  private resolveModel(ctx: CompiledRunContext): LanguageModel {
-    const provider = ctx.actor.modelConfig?.provider ?? ctx.settings.provider;
-    const apiKey = ctx.actor.modelConfig?.apiKey || ctx.settings.apiKey;
-    const baseUrl = ctx.actor.modelConfig?.baseUrl || ctx.settings.baseUrl;
-    const modelName = ctx.actor.modelConfig?.model || ctx.settings.defaultModel;
+  private resolveModel(ctx: CompiledRunContext, overrideModelName?: string): LanguageModel {
+    const resolved = this.resolveActiveSettings(ctx);
+    const { provider, apiKey, baseUrl } = resolved;
+    const modelName = overrideModelName || resolved.modelName;
 
     if (!apiKey) {
-      throw new Error(`未配置 ${provider} 的 API Key，请先在右上角「设置」中填写，或切换至 Demo 模式体验。`);
+      throw new Error(`未配置 ${provider} 的 API Key，请先在「设置 → 模型管理」中填写，或切换至 Demo 模式体验。`);
     }
 
     if (provider === 'anthropic') {
@@ -196,7 +383,7 @@ export class NativeRuntime implements AgentRuntime {
     callbacks: RuntimeToolCallbacks,
     signal: AbortSignal
   ): Promise<{ roleName: string; summary: string }> {
-    const provider = parentCtx.actor.modelConfig?.provider ?? parentCtx.settings.provider;
+    const { provider } = this.resolveActiveSettings(parentCtx);
     if (provider === 'demo') {
       return {
         roleName: input.roleName,
@@ -217,7 +404,7 @@ export class NativeRuntime implements AgentRuntime {
         system: buildSystemPrompt(subCtx),
         prompt: input.task,
         tools: { ...localTools, ...mcp.tools },
-        maxSteps: 6,
+        maxSteps: 16,
         abortSignal: signal,
       });
 

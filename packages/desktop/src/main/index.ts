@@ -3,8 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification } from 'electron';
 import {
+  createMcpClient,
+  loadWorkspaceMcpConfigs,
+  loadWorkspaceSkills,
   RelayDatabase,
   RelayOrchestrator,
+  resolveSafePath,
   type AppSettings,
   type RuntimeEvent,
 } from '@relay-space/core';
@@ -210,6 +214,11 @@ function registerIpcHandlers(): void {
     return orch.createPullRequestForRequirement(requirementId);
   });
 
+  ipcMain.handle('relay:mergeToMain', async (_e, requirementId: string) => {
+    const orch = await initOrchestrator();
+    return orch.mergeRequirementToMain(requirementId);
+  });
+
   ipcMain.handle('relay:syncPrComments', async (_e, requirementId: string) => {
     const orch = await initOrchestrator();
     return orch.syncPrCommentsToRoom(requirementId);
@@ -263,7 +272,7 @@ function registerIpcHandlers(): void {
         avatar: string;
         systemPrompt: string;
         allowedTools: string[];
-        runtimeType?: 'native' | 'claude_code' | 'codex';
+        runtimeType?: 'native' | 'claude_code' | 'codex' | 'qoder';
       }
     ) => {
       const orch = await initOrchestrator();
@@ -282,7 +291,7 @@ function registerIpcHandlers(): void {
         avatar: string;
         systemPrompt: string;
         allowedTools: string[];
-        runtimeType: 'native' | 'claude_code' | 'codex';
+        runtimeType: 'native' | 'claude_code' | 'codex' | 'qoder';
       }>
     ) => {
       const orch = await initOrchestrator();
@@ -319,6 +328,11 @@ function registerIpcHandlers(): void {
   ipcMain.handle('relay:upgradeToFullWorkflow', async (_e, requirementId: string) => {
     const orch = await initOrchestrator();
     return orch.upgradeToFullWorkflow(requirementId);
+  });
+
+  ipcMain.handle('relay:promoteChatToRequirement', async (_e, requirementId: string) => {
+    const orch = await initOrchestrator();
+    return orch.promoteChatToRequirement(requirementId);
   });
 
   ipcMain.handle('relay:rollbackWorktree', async (_e, requirementId: string) => {
@@ -431,6 +445,21 @@ function registerIpcHandlers(): void {
     }
   );
 
+  ipcMain.handle(
+    'relay:resolveToolApproval',
+    async (
+      _e,
+      input: {
+        requirementId: string;
+        messageId: string;
+        decision: 'approved' | 'rejected';
+      }
+    ) => {
+      const orch = await initOrchestrator();
+      return orch.resolveToolApproval(input);
+    }
+  );
+
   ipcMain.handle('relay:interruptRun', async (_e, requirementId: string) => {
     const orch = await initOrchestrator();
     return orch.interruptRun(requirementId);
@@ -445,6 +474,179 @@ function registerIpcHandlers(): void {
     const orch = await initOrchestrator();
     return orch.getWorktreeDiff(requirementId);
   });
+
+  // ── Skills & MCP Workspace Management IPCs ──
+  const resolveWorkspaceRepo = async (workspaceId: string): Promise<string> => {
+    const orch = await initOrchestrator();
+    const ws = orch.listWorkspaces().find((w) => w.id === workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${workspaceId}`);
+    return ws.repoPath;
+  };
+
+  ipcMain.handle('relay:listWorkspaceSkills', async (_e, workspaceId: string) => {
+    const repoPath = await resolveWorkspaceRepo(workspaceId);
+    return loadWorkspaceSkills(repoPath);
+  });
+
+  ipcMain.handle(
+    'relay:saveWorkspaceSkill',
+    async (
+      _e,
+      input: {
+        workspaceId: string;
+        name: string;
+        description: string;
+        content: string;
+        scope?: 'workspace' | 'global';
+      }
+    ) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      const slug = input.name
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+      if (!slug) throw new Error('技能名称不能为空');
+      const baseRoot = input.scope === 'global' ? os.homedir() : repoPath;
+      const target = resolveSafePath(baseRoot, path.join('.kite', 'skills', slug, 'SKILL.md'));
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const frontmatter = [
+        '---',
+        `name: ${input.name.trim()}`,
+        `description: ${input.description.trim().replace(/\r?\n/g, ' ')}`,
+        '---',
+        '',
+        input.content.trim(),
+        '',
+      ].join('\n');
+      fs.writeFileSync(target, frontmatter, 'utf-8');
+      return loadWorkspaceSkills(repoPath);
+    }
+  );
+
+  ipcMain.handle(
+    'relay:deleteWorkspaceSkill',
+    async (_e, input: { workspaceId: string; filePath: string }) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      const repoSkillsRoot = path.resolve(repoPath, '.kite', 'skills');
+      const globalSkillsRoot = path.resolve(os.homedir(), '.kite', 'skills');
+      const resolved = path.resolve(input.filePath);
+      const inRepo = resolved.startsWith(`${repoSkillsRoot}${path.sep}`);
+      const inGlobal = resolved.startsWith(`${globalSkillsRoot}${path.sep}`);
+      if (!inRepo && !inGlobal) {
+        throw new Error('仅支持删除 .kite/skills/ 或 ~/.kite/skills/ 下的技能文件');
+      }
+      const target = resolveSafePath(inGlobal ? os.homedir() : repoPath, resolved);
+      if (path.basename(target).toLowerCase() === 'skill.md') {
+        fs.rmSync(path.dirname(target), { recursive: true, force: true });
+      } else {
+        fs.rmSync(target, { force: true });
+      }
+      return loadWorkspaceSkills(repoPath);
+    }
+  );
+
+  ipcMain.handle('relay:listWorkspaceMcpConfigs', async (_e, workspaceId: string) => {
+    const repoPath = await resolveWorkspaceRepo(workspaceId);
+    return loadWorkspaceMcpConfigs(repoPath);
+  });
+
+  ipcMain.handle(
+    'relay:saveWorkspaceMcpServer',
+    async (
+      _e,
+      input: {
+        workspaceId: string;
+        name: string;
+        transport: 'stdio' | 'http';
+        command?: string;
+        args?: string[];
+        env?: Record<string, string>;
+        url?: string;
+        headers?: Record<string, string>;
+      }
+    ) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      const serverName = input.name.trim();
+      if (!serverName) throw new Error('MCP 服务名称不能为空');
+      const mcpPath = resolveSafePath(repoPath, path.join('.kite', 'mcp.json'));
+      let existing: { mcpServers?: Record<string, unknown> } = { mcpServers: {} };
+      if (fs.existsSync(mcpPath)) {
+        try {
+          existing = JSON.parse(fs.readFileSync(mcpPath, 'utf-8')) as {
+            mcpServers?: Record<string, unknown>;
+          };
+        } catch {
+          existing = { mcpServers: {} };
+        }
+      }
+      const servers = { ...(existing.mcpServers ?? {}) };
+      if (input.transport === 'http') {
+        servers[serverName] = {
+          url: (input.url ?? '').trim(),
+          ...(input.headers && Object.keys(input.headers).length > 0
+            ? { headers: input.headers }
+            : {}),
+        };
+      } else {
+        servers[serverName] = {
+          command: (input.command ?? '').trim(),
+          ...(input.args && input.args.length > 0 ? { args: input.args } : {}),
+          ...(input.env && Object.keys(input.env).length > 0 ? { env: input.env } : {}),
+        };
+      }
+      fs.mkdirSync(path.dirname(mcpPath), { recursive: true });
+      fs.writeFileSync(mcpPath, `${JSON.stringify({ ...existing, mcpServers: servers }, null, 2)}\n`, 'utf-8');
+      return loadWorkspaceMcpConfigs(repoPath);
+    }
+  );
+
+  ipcMain.handle(
+    'relay:deleteWorkspaceMcpServer',
+    async (_e, input: { workspaceId: string; name: string }) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      const mcpPath = resolveSafePath(repoPath, path.join('.kite', 'mcp.json'));
+      if (fs.existsSync(mcpPath)) {
+        const existing = JSON.parse(fs.readFileSync(mcpPath, 'utf-8')) as {
+          mcpServers?: Record<string, unknown>;
+        };
+        if (existing.mcpServers && input.name in existing.mcpServers) {
+          delete existing.mcpServers[input.name];
+          fs.writeFileSync(mcpPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf-8');
+        }
+      }
+      return loadWorkspaceMcpConfigs(repoPath);
+    }
+  );
+
+  ipcMain.handle(
+    'relay:testMcpServer',
+    async (_e, input: { workspaceId: string; name: string }) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      const configs = loadWorkspaceMcpConfigs(repoPath);
+      const target = configs.find((c) => c.name === input.name && c.sourceFile === '.kite/mcp.json');
+      if (!target) {
+        return { ok: false, tools: [], error: '仅支持测试 .kite/mcp.json 中声明的 MCP 服务' };
+      }
+      const client = createMcpClient(target, { cwd: repoPath, timeoutMs: 8000 });
+      try {
+        await client.connect();
+        const tools = await client.listTools();
+        return {
+          ok: true,
+          tools: tools.map((t) => ({ name: t.name, description: t.description ?? '' })),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          tools: [],
+          error: err instanceof Error ? err.message : String(err),
+        };
+      } finally {
+        await client.close().catch(() => {});
+      }
+    }
+  );
 
   ipcMain.handle('relay:getContextBudget', async (_e, requirementId: string) => {
     const orch = await initOrchestrator();

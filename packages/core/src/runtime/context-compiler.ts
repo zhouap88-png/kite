@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import type {
   Actor,
   AppSettings,
@@ -9,6 +10,7 @@ import type {
   Workspace,
 } from '../types.js';
 import { estimateContextBudget, STAGE_LABELS } from '../state-machine/relay-rules.js';
+import { resolveSafePath } from '../worktree/worktree-manager.js';
 import {
   loadCustomAgents,
 } from './agent-profiles.js';
@@ -94,6 +96,52 @@ export function compileRunContext(params: {
     }
     charBudget -= size;
     compacted.unshift(item);
+  }
+
+  // Capture trailing tool_trace actions after the last text message so resuming after a pause
+  // remembers what files/commands were already inspected instead of starting from scratch.
+  const trailingTraces: string[] = [];
+  for (let i = allMessages.length - 1; i >= 0; i--) {
+    const m = allMessages[i];
+    if (m.msgType === 'tool_trace') {
+      const p = (m.payload ?? null) as {
+        toolName?: string;
+        args?: Record<string, unknown>;
+        result?: unknown;
+      } | null;
+      const toolName = p?.toolName ?? m.content;
+      const argHint =
+        p?.args && typeof p.args === 'object'
+          ? String(
+              p.args.filePath ??
+                p.args.dirPath ??
+                p.args.path ??
+                p.args.command ??
+                p.args.query ??
+                ''
+            ).slice(0, 80)
+          : '';
+      const hasErr =
+        p?.result &&
+        typeof p.result === 'object' &&
+        ((p.result as Record<string, unknown>).ok === false ||
+          typeof (p.result as Record<string, unknown>).error === 'string');
+      trailingTraces.unshift(
+        `- ${toolName}${argHint ? `(${argHint})` : ''}${hasErr ? ' [失败/被拒]' : ' [已完成]'}`
+      );
+      if (trailingTraces.length >= 12) break;
+    } else if (m.msgType === 'text' && actorsById.get(m.actorId)?.kind === 'agent') {
+      break;
+    }
+  }
+  if (trailingTraces.length > 0) {
+    compacted.push({
+      actorName: 'System',
+      actorKind: 'agent',
+      msgType: 'text',
+      content: `（上一轮中断/暂停前已执行过的工具操作记录，请直接在此基础上继续推进，无需重复读取已完成步骤：\n${trailingTraces.join('\n')}）`,
+      payload: null,
+    });
   }
 
   const compiled: CompiledRunContext = {
@@ -199,11 +247,131 @@ export function measurePinnedContextChars(ctx: CompiledRunContext): number {
   return chars;
 }
 
+export interface FileSliceRef {
+  filePath: string;
+  startLine?: number;
+  endLine?: number;
+}
+
+const FILE_SLICE_REGEX =
+  /(?:^|[\s(（[【,;，；])@([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)(?:#L(\d+)(?:-L?(\d+))?)?/g;
+
+/**
+ * Extracts `@path/to/file.ts#L10-50` or `@path/to/file.ts` references from message text.
+ * Requires either a path slash or an explicit `#L` line anchor so email-like strings are skipped.
+ */
+export function extractFileSliceRefs(text: string): FileSliceRef[] {
+  const refs: FileSliceRef[] = [];
+  const seen = new Set<string>();
+  FILE_SLICE_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = FILE_SLICE_REGEX.exec(text)) !== null) {
+    const filePath = match[1];
+    const startLine = match[2] ? Number(match[2]) : undefined;
+    const endLine = match[3] ? Number(match[3]) : startLine;
+    if (!filePath.includes('/') && startLine === undefined) continue;
+    const key = `${filePath}#${startLine ?? ''}-${endLine ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    refs.push({ filePath, startLine, endLine });
+  }
+  return refs;
+}
+
+/**
+ * Resolves `@file#L10-50` references from recent messages into a bounded Markdown block
+ * so the model receives exact code slices without spending extra `read_file` turns.
+ */
+export function resolveFileSlices(
+  workingDir: string,
+  messages: Array<{ content: string }>,
+  options?: { maxSlices?: number; maxLinesPerSlice?: number; maxTotalChars?: number }
+): string {
+  const maxSlices = options?.maxSlices ?? 6;
+  const maxLinesPerSlice = options?.maxLinesPerSlice ?? 120;
+  const maxTotalChars = options?.maxTotalChars ?? 12_000;
+
+  const refs: FileSliceRef[] = [];
+  const seen = new Set<string>();
+  for (let i = messages.length - 1; i >= 0 && refs.length < maxSlices; i--) {
+    for (const ref of extractFileSliceRefs(messages[i].content)) {
+      const key = `${ref.filePath}#${ref.startLine ?? ''}-${ref.endLine ?? ''}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      refs.push(ref);
+      if (refs.length >= maxSlices) break;
+    }
+  }
+  if (refs.length === 0) return '';
+
+  const blocks: string[] = [];
+  let totalChars = 0;
+
+  for (const ref of refs) {
+    try {
+      const fullPath = resolveSafePath(workingDir, ref.filePath);
+      if (!fs.existsSync(fullPath)) continue;
+      const stat = fs.statSync(fullPath);
+      if (!stat.isFile() || stat.size > 512 * 1024) continue;
+      const allLines = fs.readFileSync(fullPath, 'utf-8').split('\n');
+      const start = Math.max(1, ref.startLine ?? 1);
+      const rawEnd = ref.endLine ?? Math.min(allLines.length, start + maxLinesPerSlice - 1);
+      const end = Math.min(allLines.length, Math.max(start, Math.min(rawEnd, start + maxLinesPerSlice - 1)));
+      if (start > allLines.length) continue;
+
+      const numbered = allLines
+        .slice(start - 1, end)
+        .map((line, idx) => `${start + idx}: ${line}`)
+        .join('\n');
+      const header = `### @${ref.filePath}#L${start}-${end}`;
+      const block = `${header}\n\`\`\`\n${numbered}\n\`\`\``;
+      if (totalChars + block.length > maxTotalChars) {
+        const remaining = maxTotalChars - totalChars;
+        if (remaining > 200) {
+          blocks.push(block.slice(0, remaining) + '\n…（片段已截断）');
+        }
+        break;
+      }
+      blocks.push(block);
+      totalChars += block.length;
+    } catch {
+      // Ignore path escape or unreadable files safely
+    }
+  }
+
+  if (blocks.length === 0) return '';
+  return ['## 精准文件引用片段 (@file#L)', ...blocks].join('\n\n');
+}
+
 export function buildSystemPrompt(ctx: CompiledRunContext): string {
   const sections: string[] = [];
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
 
   sections.push(ctx.actor.systemPrompt ?? `You are ${ctx.actor.name}.`);
+
+  if (ctx.requirement.kind === 'chat') {
+    sections.push(
+      [
+        '## 自由对话模式（快捷助手）',
+        '- 当前是**自由对话**，不是正式研发需求。',
+        '- **不要**调用 `update_spec`、`ask_clarification`、`create_subtask` 或 `handoff_baton`，也不要强行套用需求澄清/验收流程。',
+        '- 直接、高效地帮用户完成手头的事情（如安装全局或仓库级 Skill/MCP、排查问题、回答代码疑问、执行终端操作），并用清晰的中文直接回复结果。',
+        `- 当前工作区目录: ${workingDir}`,
+      ].join('\n')
+    );
+    sections.push(...collectPinnedSections(ctx));
+    return sections.join('\n\n---\n\n');
+  }
+
+  sections.push(
+    [
+      '## 群聊响应与工具使用准则',
+      '- 先判断人类最新一条消息的真实意图：',
+      '  - 如果只是打招呼（如“你好”）、简单确认、闲聊或询问当前状态/进展，直接结合下方 Living Spec 与群聊上下文用简洁自然的中文回复，**不要调用任何文件扫描或搜索工具**。',
+      '  - 只有在需要核实代码细节、产出/更新方案与代码、推进阶段任务或用户明确要求查代码时，才按需调用工具。',
+      '- 每次回复都要对人类给出清晰、直接的文字答复，不要只调工具不说话。',
+    ].join('\n')
+  );
 
   sections.push(
     [
@@ -261,6 +429,16 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
   // Inject Workspace Skills index, Custom Agents, Project Memory and auto-detected Workspace MCP servers.
   // Sourced from the same helper the budget estimate uses, so the two cannot drift apart.
   sections.push(...collectPinnedSections(ctx));
+
+  // Auto-inject `@path/to/file.ts#L10-50` code slices referenced in recent group messages
+  const fileSlicesSection = resolveFileSlices(workingDir, ctx.recentMessages);
+  if (fileSlicesSection) {
+    sections.push(fileSlicesSection);
+  }
+
+  if (ctx.resumeContext) {
+    sections.push(ctx.resumeContext);
+  }
 
   return sections.join('\n\n---\n\n');
 }
