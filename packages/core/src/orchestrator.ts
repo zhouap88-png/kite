@@ -51,6 +51,7 @@ import type {
   RequirementStage,
   RoleKey,
   RuntimeEvent,
+  ToolApprovalCardPayload,
   RuntimeToolCallbacks,
   SourceChannel,
   SpecDiffPayload,
@@ -84,6 +85,10 @@ export class RelayOrchestrator {
   private activeControllers = new Map<string, AbortController>();
   private inflightRuns = new Set<Promise<AgentRun | null>>();
   private humanPresenceOverrides = new Map<string, ActorPresence>();
+  private pendingApprovals = new Map<
+    string,
+    { requirementId: string; messageId: string; resolve: (approved: boolean) => void }
+  >();
   // Per-requirement budget of the most recent compiled run. The renderer cannot read `.kite/*`
   // itself, so this is how the context capsule learns the size of the pinned sections.
   private lastContextBudgets = new Map<string, ContextBudgetEstimate>();
@@ -95,6 +100,7 @@ export class RelayOrchestrator {
     this.runtimes.set(native.type, native);
     this.runtimes.set('claude_code', new ExternalCliRuntime('claude_code'));
     this.runtimes.set('codex', new ExternalCliRuntime('codex'));
+    this.runtimes.set('qoder', new ExternalCliRuntime('qoder'));
     this.recoverInterruptedRuns();
   }
 
@@ -118,6 +124,33 @@ export class RelayOrchestrator {
 
   setActorPresence(actorId: string, presence: ActorPresence): void {
     this.humanPresenceOverrides.set(actorId, presence);
+  }
+
+  resolveToolApproval(input: {
+    requirementId: string;
+    messageId: string;
+    decision: 'approved' | 'rejected';
+  }): { ok: boolean } {
+    const msg = this.db.getMessage(input.messageId);
+    if (!msg || msg.requirementId !== input.requirementId || msg.msgType !== 'tool_approval_card') {
+      throw new Error(`Tool approval card not found: ${input.messageId}`);
+    }
+    const payload = msg.payload as ToolApprovalCardPayload | null;
+    if (!payload || payload.decision !== 'pending') {
+      return { ok: false };
+    }
+    const updatedPayload: ToolApprovalCardPayload = {
+      ...payload,
+      decision: input.decision,
+      decidedAt: Date.now(),
+    };
+    this.db.updateMessagePayload(msg.id, updatedPayload);
+    const pending = this.pendingApprovals.get(msg.id);
+    if (pending) {
+      this.pendingApprovals.delete(msg.id);
+      pending.resolve(input.decision === 'approved');
+    }
+    return { ok: true };
   }
 
   async getActorsPresence(): Promise<ActorPresenceInfo[]> {
@@ -506,6 +539,29 @@ export class RelayOrchestrator {
       const updated = this.db.updateRequirement(requirementId, { prUrl: res.prUrl });
       this.db.appendWorkflowLog(requirementId, '[PR]', `已创建 PR: ${res.prUrl}`);
       this.emit({ type: 'requirement_updated', requirement: updated });
+    }
+    return res;
+  }
+
+  async mergeRequirementToMain(
+    requirementId: string
+  ): Promise<{ ok: boolean; message: string }> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    if (!req.branchName) return { ok: false, message: '当前需求尚未创建独立分支' };
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const res = await this.worktreeManager.mergeBranchToDefault(
+      ws.repoPath,
+      req.branchName,
+      ws.defaultBranch || 'main'
+    );
+    if (res.ok) {
+      this.db.appendWorkflowLog(
+        requirementId,
+        '[合并主分支]',
+        `已将 ${req.branchName} 合并回 ${ws.defaultBranch || 'main'}`
+      );
     }
     return res;
   }
@@ -1512,6 +1568,67 @@ export class RelayOrchestrator {
         });
       },
 
+      requestToolApproval: async (input: {
+        toolName: string;
+        title: string;
+        detail: string;
+        riskLevel?: 'normal' | 'caution';
+      }) => {
+        assertRunActive();
+        // Honor live mid-run permission changes immediately (e.g. switching to full_access mid-run)
+        const liveMode = this.db.getSettings().permissionMode ?? 'auto_approve';
+        if (liveMode === 'full_access') return true;
+        if (liveMode === 'auto_approve' && input.riskLevel !== 'caution') return true;
+        const approvalId = `appr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        const payload: ToolApprovalCardPayload = {
+          approvalId,
+          toolName: input.toolName,
+          title: input.title,
+          detail: input.detail,
+          riskLevel: input.riskLevel ?? 'normal',
+          decision: 'pending',
+        };
+        const msg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'tool_approval_card',
+          content: input.title,
+          payload,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: msg });
+
+        const waitingReq = this.db.updateRequirement(requirementId, { status: 'waiting_human' });
+        this.emit({ type: 'requirement_updated', requirement: waitingReq });
+
+        const approved = await new Promise<boolean>((resolve) => {
+          const onAbort = () => {
+            this.pendingApprovals.delete(msg.id);
+            this.db.updateMessagePayload(msg.id, {
+              ...payload,
+              decision: 'rejected',
+              decidedAt: Date.now(),
+            });
+            resolve(false);
+          };
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+          this.pendingApprovals.set(msg.id, {
+            requirementId,
+            messageId: msg.id,
+            resolve: (val) => {
+              controller.signal.removeEventListener('abort', onAbort);
+              resolve(val);
+            },
+          });
+        });
+
+        if (!controller.signal.aborted && this.activeControllers.get(requirementId) === controller) {
+          const resumedReq = this.db.updateRequirement(requirementId, { status: 'running' });
+          this.emit({ type: 'requirement_updated', requirement: resumedReq });
+        }
+        return approved;
+      },
+
       reportNotice: async (text: string) => {
         this.db.appendWorkflowLog(requirementId, '[MCP]', text.slice(0, 300));
       },
@@ -1594,6 +1711,10 @@ export class RelayOrchestrator {
     const runText = createBoundedRunText();
     let inputTokens = 0;
     let outputTokens = 0;
+    let toolResultCount = 0;
+    const pendingToolArgs = new Map<string, Record<string, unknown>>();
+
+    const UI_CARD_TOOLS = new Set(['update_spec', 'ask_clarification', 'handoff_baton']);
 
     try {
       for await (const chunk of runtime.run(ctx, callbacks, controller.signal)) {
@@ -1607,6 +1728,9 @@ export class RelayOrchestrator {
             text: chunk.text,
           });
         } else if (chunk.type === 'tool_call') {
+          if (chunk.args && typeof chunk.args === 'object' && !Array.isArray(chunk.args)) {
+            pendingToolArgs.set(chunk.callId, chunk.args as Record<string, unknown>);
+          }
           this.emit({
             type: 'tool_call',
             requirementId,
@@ -1617,6 +1741,9 @@ export class RelayOrchestrator {
             args: chunk.args,
           });
         } else if (chunk.type === 'tool_result') {
+          toolResultCount += 1;
+          const capturedArgs = pendingToolArgs.get(chunk.callId) ?? {};
+          pendingToolArgs.delete(chunk.callId);
           // Individual tools cap their own output; this is the generic guard so a new tool or a
           // third-party runtime cannot write a multi-megabyte row or broadcast one huge event.
           const boundedResult = boundToolResult(chunk.result);
@@ -1630,22 +1757,24 @@ export class RelayOrchestrator {
             result: boundedResult,
             isError: chunk.isError,
           });
-          const tracePayload: ToolTracePayload = {
-            callId: chunk.callId,
-            toolName: chunk.toolName,
-            args: {},
-            result: boundedResult,
-            isError: chunk.isError,
-          };
-          const traceMsg = this.db.createMessage({
-            requirementId,
-            actorId: actor.id,
-            msgType: 'tool_trace',
-            content: `调用工具 ${chunk.toolName}`,
-            payload: tracePayload,
-            syncToIm: false,
-          });
-          this.emit({ type: 'message_created', requirementId, message: traceMsg });
+          if (!UI_CARD_TOOLS.has(chunk.toolName)) {
+            const tracePayload: ToolTracePayload = {
+              callId: chunk.callId,
+              toolName: chunk.toolName,
+              args: capturedArgs,
+              result: boundedResult,
+              isError: chunk.isError,
+            };
+            const traceMsg = this.db.createMessage({
+              requirementId,
+              actorId: actor.id,
+              msgType: 'tool_trace',
+              content: `调用工具 ${chunk.toolName}`,
+              payload: tracePayload,
+              syncToIm: false,
+            });
+            this.emit({ type: 'message_created', requirementId, message: traceMsg });
+          }
         } else if (chunk.type === 'usage') {
           inputTokens += chunk.inputTokens;
           outputTokens += chunk.outputTokens;
@@ -1662,6 +1791,49 @@ export class RelayOrchestrator {
           syncToIm: true,
         });
         this.emit({ type: 'message_created', requirementId, message: textMsg });
+
+        // External CLIs (codex / claude_code) don't invoke native Kite tool callbacks;
+        // detect explicit structured review directives so verify -> build / done relays automatically.
+        if (
+          runtime.type !== 'native' &&
+          !controller.signal.aborted &&
+          !waitingHuman &&
+          !autoWakeNextBaton
+        ) {
+          const latestReq = this.db.getRequirement(requirementId);
+          const trimmed = finalText;
+          if (latestReq?.stage === 'verify') {
+            if (/(?:打回|退回|返工)\s*(?:@?(?:dev|研发)|开发|build)/i.test(trimmed) || /stage:\s*build/i.test(trimmed)) {
+              await callbacks.handoffBaton({
+                toRole: 'dev',
+                toStage: 'build',
+                summary: `${actor.name} 评审发现需修复项，自动打回 @研发 修复`,
+                artifacts: [],
+                openRisks: ['请按上方评审意见修复并重新验证'],
+              });
+            } else if (
+              /(?:结论|评审)[：:]\s*(?:LGTM|通过|核验通过)/i.test(trimmed) ||
+              /推进至\s*`?done`?|触发最终人工验收/i.test(trimmed)
+            ) {
+              await callbacks.handoffBaton({
+                toRole: 'reviewer',
+                toStage: 'done',
+                summary: `${actor.name} 评审核验通过，请人类最终验收放行`,
+                artifacts: [],
+                openRisks: [],
+              });
+            }
+          }
+        }
+      } else if (!controller.signal.aborted && toolResultCount > 0 && !waitingHuman && !autoWakeNextBaton) {
+        const fallbackMsg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'text',
+          content: `已完成 ${toolResultCount} 步工具调用（可展开上方执行轨迹查看详情），但模型未生成文字总结；请再追问或指定下一步指令。`,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: fallbackMsg });
       }
 
       const finalStatus = controller.signal.aborted

@@ -96,6 +96,52 @@ export function compileRunContext(params: {
     compacted.unshift(item);
   }
 
+  // Capture trailing tool_trace actions after the last text message so resuming after a pause
+  // remembers what files/commands were already inspected instead of starting from scratch.
+  const trailingTraces: string[] = [];
+  for (let i = allMessages.length - 1; i >= 0; i--) {
+    const m = allMessages[i];
+    if (m.msgType === 'tool_trace') {
+      const p = (m.payload ?? null) as {
+        toolName?: string;
+        args?: Record<string, unknown>;
+        result?: unknown;
+      } | null;
+      const toolName = p?.toolName ?? m.content;
+      const argHint =
+        p?.args && typeof p.args === 'object'
+          ? String(
+              p.args.filePath ??
+                p.args.dirPath ??
+                p.args.path ??
+                p.args.command ??
+                p.args.query ??
+                ''
+            ).slice(0, 80)
+          : '';
+      const hasErr =
+        p?.result &&
+        typeof p.result === 'object' &&
+        ((p.result as Record<string, unknown>).ok === false ||
+          typeof (p.result as Record<string, unknown>).error === 'string');
+      trailingTraces.unshift(
+        `- ${toolName}${argHint ? `(${argHint})` : ''}${hasErr ? ' [失败/被拒]' : ' [已完成]'}`
+      );
+      if (trailingTraces.length >= 12) break;
+    } else if (m.msgType === 'text' && actorsById.get(m.actorId)?.kind === 'agent') {
+      break;
+    }
+  }
+  if (trailingTraces.length > 0) {
+    compacted.push({
+      actorName: 'System',
+      actorKind: 'agent',
+      msgType: 'text',
+      content: `（上一轮中断/暂停前已执行过的工具操作记录，请直接在此基础上继续推进，无需重复读取已完成步骤：\n${trailingTraces.join('\n')}）`,
+      payload: null,
+    });
+  }
+
   const compiled: CompiledRunContext = {
     requirement,
     workspace,
@@ -204,6 +250,16 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
 
   sections.push(ctx.actor.systemPrompt ?? `You are ${ctx.actor.name}.`);
+
+  sections.push(
+    [
+      '## 群聊响应与工具使用准则',
+      '- 先判断人类最新一条消息的真实意图：',
+      '  - 如果只是打招呼（如“你好”）、简单确认、闲聊或询问当前状态/进展，直接结合下方 Living Spec 与群聊上下文用简洁自然的中文回复，**不要调用任何文件扫描或搜索工具**。',
+      '  - 只有在需要核实代码细节、产出/更新方案与代码、推进阶段任务或用户明确要求查代码时，才按需调用工具。',
+      '- 每次回复都要对人类给出清晰、直接的文字答复，不要只调工具不说话。',
+    ].join('\n')
+  );
 
   sections.push(
     [

@@ -108,13 +108,14 @@ export type ActorKind = 'human_local' | 'human_feishu' | 'agent';
 
 export type RoleKey = 'clarifier' | 'arch' | 'dev' | 'reviewer';
 
-export type RuntimeType = 'native' | 'claude_code' | 'codex';
+export type RuntimeType = 'native' | 'claude_code' | 'codex' | 'qoder';
 
 export type MessageType =
   | 'text'
   | 'clarification_card'
   | 'handoff_card'
   | 'gate_card'
+  | 'tool_approval_card'
   | 'tool_trace'
   | 'spec_diff';
 
@@ -232,6 +233,16 @@ export interface GateCardPayload {
   feedback?: string;
 }
 
+export interface ToolApprovalCardPayload {
+  approvalId: string;
+  toolName: string;
+  title: string;
+  detail: string;
+  riskLevel: 'normal' | 'caution';
+  decision: 'pending' | 'approved' | 'rejected';
+  decidedAt?: number;
+}
+
 export interface ToolTracePayload {
   callId: string;
   toolName: string;
@@ -273,11 +284,28 @@ export interface AgentRun {
   finishedAt: number | null;
 }
 
+export type PermissionMode = 'ask_every_time' | 'auto_approve' | 'full_access';
+
+export interface ModelProfile {
+  id: string;
+  name: string;
+  provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
+  modelId: string;
+  apiKey: string;
+  baseUrl: string;
+}
+
 export interface AppSettings {
   provider: 'demo' | 'anthropic' | 'openai' | 'openai_compatible';
   apiKey: string;
   baseUrl: string;
   defaultModel: string;
+  modelProfiles?: ModelProfile[];
+  activeModelProfileId?: string;
+  permissionMode?: PermissionMode;
+  sendKey?: 'enter' | 'cmd_enter';
+  notifyOnTurnComplete?: boolean;
+  notifyOnHumanWait?: boolean;
   feishuAppId: string;
   feishuAppSecret: string;
   feishuEnabled: boolean;
@@ -395,6 +423,12 @@ export interface RuntimeToolCallbacks {
     title: string;
     content: string;
   }) => Promise<VerificationEvidence>;
+  requestToolApproval?: (input: {
+    toolName: string;
+    title: string;
+    detail: string;
+    riskLevel?: 'normal' | 'caution';
+  }) => Promise<boolean>;
   reportNotice?: (text: string) => Promise<void> | void;
 }
 

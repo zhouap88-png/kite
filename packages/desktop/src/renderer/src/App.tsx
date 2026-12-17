@@ -1,13 +1,25 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowUp,
   Bug,
-  FolderKanban,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Folder,
   FolderOpen,
+  GitMerge,
+  GitPullRequest,
+  Home,
   LayoutGrid,
+  Loader2,
+  MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
-  Settings,
+  Search,
+  SlidersHorizontal,
   Square,
   Users,
 } from 'lucide-react';
@@ -36,6 +48,10 @@ import {
   type Workspace,
 } from '@relay-space/core/shared';
 import { MessageItem } from './components/MessageCards';
+import { AgentTraceCard } from './components/AgentTraceCard';
+import { ComposerControls } from './components/ComposerControls';
+import { MarkdownView } from './components/MarkdownView';
+import { SettingsView } from './components/SettingsView';
 import { SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
 import { CommandPalette } from './components/CommandPalette';
@@ -44,9 +60,9 @@ import {
   NewProjectModal,
   NewRequirementModal,
   RolesManagerModal,
-  SettingsModal,
 } from './components/Modals';
 import { RoleAvatarBadge, SFSidebarRightIcon } from './components/SFIcons';
+import { PriorityPill, StagePill, StatusDot } from './components/ui';
 import kiteLogoPng from './assets/kite-logo.png';
 
 export default function App() {
@@ -76,7 +92,11 @@ export default function App() {
 
   const [streamingText, setStreamingText] = useState<{ actorId: string; text: string } | null>(null);
   const [composerText, setComposerText] = useState('');
+  const [composerFocused, setComposerFocused] = useState(false);
+  const [placeholderIdx, setPlaceholderIdx] = useState(0);
 
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [projectsExpanded, setProjectsExpanded] = useState(true);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
@@ -84,9 +104,31 @@ export default function App() {
   const [bugModalOpen, setBugModalOpen] = useState(false);
   const [rolesOpen, setRolesOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
 
+  const chatScrollRef = useRef<HTMLDivElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [hoveredTurnId, setHoveredTurnId] = useState<string | null>(null);
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const [deliveryActionMsg, setDeliveryActionMsg] = useState<string | null>(null);
+  const [deliveryBusy, setDeliveryBusy] = useState(false);
+
+  const COMPOSER_PLACEHOLDERS = [
+    '输入消息，或点下方成员直接呼唤接力（支持同时 @多位成员并行）...',
+    '试试输入：@产品经理 帮我把这条需求拆解成可验收的 AC 清单...',
+    '试试输入：@研发 基于当前 Spec 实现并附上测试证据...',
+    '按 ⌘K 随时搜索需求、项目或切换工作区...',
+  ];
+
+  useEffect(() => {
+    if (composerText.length > 0 || composerFocused) return;
+    const timer = window.setInterval(() => {
+      setPlaceholderIdx((i) => (i + 1) % COMPOSER_PLACEHOLDERS.length);
+    }, 4200);
+    return () => window.clearInterval(timer);
+  }, [composerText.length, composerFocused]);
 
   const actorsById = useMemo(() => new Map(actors.map((a) => [a.id, a])), [actors]);
   const presenceById = useMemo(
@@ -231,6 +273,13 @@ export default function App() {
   }, [activeReqId]);
 
   useEffect(() => {
+    if (settingsOpen || mainMode !== 'room') return;
+    chatBottomRef.current?.scrollIntoView({ behavior: 'auto' });
+    setShowScrollBottom(false);
+  }, [settingsOpen, mainMode, activeReqId]);
+
+  useEffect(() => {
+    if (settingsOpen || mainMode !== 'room' || showScrollBottom) return;
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, streamingText?.text]);
 
@@ -338,194 +387,490 @@ export default function App() {
   };
 
   const batonActor = activeReq?.batonActorId ? actorsById.get(activeReq.batonActorId) : null;
+  const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0] ?? null;
+
+  // Group consecutive tool_trace messages from the same actor into one Waterfall AgentTraceCard,
+  // suppress redundant traces for UI-card tools, and place same-turn explanation text above its card.
+  const groupedMessages = useMemo(() => {
+    const UI_CARD_TOOLS = new Set(['update_spec', 'ask_clarification', 'handoff_baton']);
+    const groups: Array<
+      | { kind: 'message'; message: Message }
+      | { kind: 'trace_group'; id: string; actorId: string; messages: Message[] }
+    > = [];
+    for (const msg of messages) {
+      if (msg.msgType === 'tool_trace') {
+        const toolName = (msg.payload as { toolName?: string } | null)?.toolName;
+        if (toolName && UI_CARD_TOOLS.has(toolName)) continue;
+        const prev = groups[groups.length - 1];
+        if (prev && prev.kind === 'trace_group' && prev.actorId === msg.actorId) {
+          prev.messages.push(msg);
+        } else {
+          groups.push({
+            kind: 'trace_group',
+            id: `trace_${msg.id}`,
+            actorId: msg.actorId,
+            messages: [msg],
+          });
+        }
+      } else {
+        // If the agent emitted a clarification/gate card during tool execution and then
+        // emitted its text explanation at the end of the same turn, display text ABOVE the card.
+        const prev = groups[groups.length - 1];
+        if (
+          msg.msgType === 'text' &&
+          prev &&
+          prev.kind === 'message' &&
+          prev.message.actorId === msg.actorId &&
+          (prev.message.msgType === 'clarification_card' || prev.message.msgType === 'gate_card')
+        ) {
+          groups.splice(groups.length - 1, 0, { kind: 'message', message: msg });
+        } else {
+          groups.push({ kind: 'message', message: msg });
+        }
+      }
+    }
+    return groups;
+  }, [messages]);
+
+  // Build quick-jump turn index (each human message + the first agent reply after it)
+  const conversationTurns = useMemo(() => {
+    const turns: Array<{ id: string; prompt: string; replyPreview: string }> = [];
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      const sender = actorsById.get(m.actorId);
+      const isHuman = sender?.kind === 'human_local' || sender?.kind === 'human_feishu';
+      if (!isHuman || m.msgType !== 'text') continue;
+      let replyPreview = '';
+      for (let j = i + 1; j < messages.length; j++) {
+        const next = messages[j];
+        const nextSender = actorsById.get(next.actorId);
+        if (nextSender?.kind === 'human_local' || nextSender?.kind === 'human_feishu') break;
+        if (next.msgType === 'text' && next.content.trim()) {
+          replyPreview = next.content.replace(/[#*`>|]/g, '').trim().slice(0, 72);
+          break;
+        }
+        if (next.msgType === 'clarification_card' || next.msgType === 'gate_card') {
+          replyPreview = next.content;
+          break;
+        }
+      }
+      turns.push({
+        id: m.id,
+        prompt: m.content.trim().slice(0, 48),
+        replyPreview: replyPreview || '等待成员回复…',
+      });
+    }
+    return turns;
+  }, [messages, actorsById]);
 
   return (
     <div className="flex h-screen text-[#1D1D1F]">
-      {/* Left Sidebar — macOS Native Translucent Vibrancy */}
-      <aside className="flex w-[252px] shrink-0 flex-col border-r border-black/[0.06] bg-white/25">
-        {/* Traffic-light drag header with High-Fidelity Kite App Icon */}
-        <div className="drag-region flex h-12 items-center justify-between pl-20 pr-3">
-          <div className="flex items-center gap-2 text-[13px] font-semibold tracking-tight text-[#1D1D1F]">
-            <img
-              src={kiteLogoPng}
-              alt="Kite"
-              className="h-5 w-5 rounded-[6px] shadow-[0_1px_3px_rgba(0,0,0,0.18)]"
-            />
-            <span>Kite</span>
-          </div>
-          <div className="no-drag flex items-center gap-1.5">
-            <button
-              onClick={() => setCmdOpen(true)}
-              title="全局命令面板 (⌘K)"
-              className="rounded-full bg-white/80 px-2 py-0.5 font-mono text-[10px] text-zinc-400 ring-1 ring-black/[0.05] transition hover:text-[#1D1D1F]"
-            >
-              ⌘K
-            </button>
-            <button
-              onClick={() => setNewReqOpen(true)}
-              title="新建需求"
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-white text-zinc-700 shadow-[0_1px_3px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.04] transition-all duration-150 hover:bg-[#1D1D1F] hover:text-white active:scale-95"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
-          </div>
-        </div>
+      {settingsOpen && settings ? (
+        <SettingsView
+          settings={settings}
+          actors={actors}
+          activeWorkspace={activeWorkspace}
+          initialTab={settingsTab}
+          onSave={async (partial) => {
+            const saved = await window.relayApi.saveSettings(partial);
+            setSettings(saved);
+          }}
+          onOpenRolesModal={() => setRolesOpen(true)}
+          onBack={() => setSettingsOpen(false)}
+        />
+      ) : (
+        <>
+          {/* Left Sidebar — Flush Native macOS Liquid Glass Expandable Sidebar */}
+          <aside
+            className={`flex h-full shrink-0 flex-col border-r border-black/[0.06] bg-white/44 backdrop-blur-2xl transition-[width] duration-300 ease-spring ${
+              sidebarCollapsed ? 'w-[64px]' : 'w-[254px]'
+            }`}
+          >
+        {/* macOS traffic-light drag clearance */}
+        <div className="drag-region h-10 shrink-0" />
 
-        {/* Workspace Picker */}
-        <div className="px-3 pb-3">
-          <div className="flex items-center gap-1.5 rounded-xl bg-white/85 px-2.5 py-1.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)] ring-1 ring-black/[0.06]">
-            <select
-              value={activeWorkspaceId}
-              onChange={(e) => setActiveWorkspaceId(e.target.value)}
-              className="min-w-0 flex-1 bg-transparent text-[12px] font-medium text-[#1D1D1F] outline-none"
-            >
-              {workspaces.map((ws) => (
-                <option key={ws.id} value={ws.id}>
-                  {ws.name}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={handlePickWorkspace}
-              title="打开本地仓库"
-              className="rounded-lg p-1 text-zinc-400 transition hover:bg-black/[0.05] hover:text-zinc-800 active:scale-95"
-            >
-              <FolderOpen className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Sidebar Scroll Area: Projects + Recent Requirement Rooms */}
-        <div className="flex-1 overflow-y-auto px-2.5 pb-4">
-          {/* Projects Section */}
-          <div className="mb-4">
-            <div className="flex items-center justify-between px-2.5 pb-1.5">
-              <span className="text-[11px] font-medium text-zinc-400">项目管理</span>
-              <button
-                onClick={() => setNewProjectOpen(true)}
-                title="新建项目"
-                className="rounded p-0.5 text-zinc-400 transition hover:bg-black/[0.06] hover:text-[#1D1D1F]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-              </button>
+        {/* Workspace Brand Header + Collapse Toggle (|←) */}
+        <div
+          className={`flex items-center px-3 pb-2.5 ${
+            sidebarCollapsed ? 'justify-center' : 'justify-between'
+          }`}
+        >
+          {!sidebarCollapsed && (
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-white/75 shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_3px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.06]">
+                <img
+                  src={kiteLogoPng}
+                  alt="Kite"
+                  className="h-5 w-5 rounded-[5px]"
+                />
+              </div>
+              <span className="truncate text-[14px] font-semibold tracking-tight text-ink">
+                Kite
+              </span>
             </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((v) => !v)}
+            title={sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}
+            className="no-drag flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-all duration-150 hover:bg-white/60 hover:text-ink active:scale-90"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" strokeWidth={1.5} />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" strokeWidth={1.5} />
+            )}
+          </button>
+        </div>
+
+        {/* Liquid Glass Search Pill ("Find a page") */}
+        <div className="px-3 pb-3">
+          {sidebarCollapsed ? (
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              title="搜索需求与页面 (⌘K)"
+              className="liquid-glass-search mx-auto flex h-9 w-9 items-center justify-center rounded-xl text-zinc-600 active:scale-95"
+            >
+              <Search className="h-4 w-4" strokeWidth={1.5} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setCmdOpen(true)}
+              className="liquid-glass-search flex w-full items-center justify-between rounded-[14px] px-3 py-2 text-[13px] text-zinc-500 active:scale-[0.985]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Search className="h-4 w-4 text-zinc-500" strokeWidth={1.5} />
+                <span>搜索需求或项目</span>
+              </span>
+              <span className="rounded-md bg-white/70 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 ring-1 ring-black/[0.05]">
+                ⌘K
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Sidebar Scroll Area */}
+        <div className="flex-1 overflow-y-auto px-2.5 pb-3">
+          {/* Workspace Section */}
+          <div className="mb-3.5">
+            {!sidebarCollapsed && (
+              <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-tight text-zinc-500/90">
+                工作区
+              </div>
+            )}
             <div className="space-y-0.5">
+              {/* Home / All Requirements */}
               <button
+                type="button"
                 onClick={() => {
                   setSelectedProjectId(null);
                   setMainMode('board');
                 }}
-                className={`flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12px] font-medium transition active:scale-[0.985] ${
+                title="全部需求"
+                className={`flex w-full items-center rounded-[14px] py-2 text-[13px] transition-all duration-200 ease-spring active:scale-[0.98] ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+                } ${
                   mainMode === 'board' && selectedProjectId === null
-                    ? 'bg-white text-[#1D1D1F] shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04]'
-                    : 'text-zinc-600 hover:bg-black/[0.04]'
+                    ? 'liquid-glass-pill font-semibold text-ink'
+                    : 'liquid-glass-hover font-medium text-zinc-700'
                 }`}
               >
-                <span className="inline-flex items-center gap-2">
-                  <LayoutGrid className="h-3.5 w-3.5 text-zinc-400" />
-                  <span>全部需求</span>
+                <span className="inline-flex items-center gap-2.5">
+                  <Home
+                    className={`h-[17px] w-[17px] shrink-0 ${
+                      mainMode === 'board' && selectedProjectId === null
+                        ? 'text-ink'
+                        : 'text-zinc-600'
+                    }`}
+                    strokeWidth={1.5}
+                  />
+                  {!sidebarCollapsed && <span>首页看板</span>}
                 </span>
-                <span className="text-[11px] text-zinc-400">{requirements.length}</span>
+                {!sidebarCollapsed &&
+                  (mainMode === 'board' && selectedProjectId === null ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-ink" />
+                  ) : (
+                    <span className="text-[11px] tabular-nums text-zinc-400">
+                      {requirements.length}
+                    </span>
+                  ))}
               </button>
 
-              {projects.map((proj) => {
-                const projReqs = requirements.filter((r) => r.projectId === proj.id);
-                const done = projReqs.filter((r) => r.stage === 'done').length;
-                const active = mainMode === 'board' && selectedProjectId === proj.id;
-                return (
-                  <button
-                    key={proj.id}
-                    onClick={() => {
-                      setSelectedProjectId(proj.id);
-                      setMainMode('board');
-                    }}
-                    className={`flex w-full items-center justify-between rounded-[10px] px-2.5 py-2 text-[12px] font-medium transition active:scale-[0.985] ${
-                      active
-                        ? 'bg-white text-[#1D1D1F] shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04]'
-                        : 'text-zinc-600 hover:bg-black/[0.04]'
-                    }`}
-                  >
-                    <span className="inline-flex min-w-0 items-center gap-2">
-                      <FolderKanban className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      <span className="truncate">{proj.name}</span>
-                    </span>
-                    <span className="shrink-0 font-mono text-[10px] text-zinc-400">
-                      {done}/{projReqs.length}
-                    </span>
-                  </button>
-                );
-              })}
+              {/* Collapsible Projects Tree */}
+              {!sidebarCollapsed ? (
+                <div>
+                  <div className="flex items-center justify-between rounded-[14px] px-3 py-2 text-[13px] font-medium text-zinc-700 transition-colors hover:bg-white/35">
+                    <button
+                      type="button"
+                      onClick={() => setProjectsExpanded((v) => !v)}
+                      className="inline-flex flex-1 items-center gap-2.5 text-left"
+                    >
+                      <Folder className="h-[17px] w-[17px] text-zinc-600" strokeWidth={1.5} />
+                      <span>项目</span>
+                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setNewProjectOpen(true)}
+                        title="新建项目"
+                        className="rounded-md p-0.5 text-zinc-400 transition hover:bg-white/70 hover:text-ink"
+                      >
+                        <Plus className="h-3.5 w-3.5" strokeWidth={1.5} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProjectsExpanded((v) => !v)}
+                        className="rounded-md p-0.5 text-zinc-400 transition hover:bg-white/70 hover:text-ink"
+                      >
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition-transform duration-200 ease-spring ${
+                            projectsExpanded ? '' : '-rotate-90'
+                          }`}
+                          strokeWidth={1.5}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className={`collapse-grid ${projectsExpanded ? 'open' : ''}`}>
+                    <div className="collapse-inner">
+                      <div className="ml-[21px] mt-0.5 space-y-0.5 border-l border-black/[0.08] pl-2.5">
+                        {projects.map((proj) => {
+                          const projReqs = requirements.filter((r) => r.projectId === proj.id);
+                          const done = projReqs.filter((r) => r.stage === 'done').length;
+                          const active = mainMode === 'board' && selectedProjectId === proj.id;
+                          return (
+                            <button
+                              key={proj.id}
+                              type="button"
+                              onClick={() => {
+                                setSelectedProjectId(proj.id);
+                                setMainMode('board');
+                              }}
+                              className={`flex w-full items-center justify-between rounded-[14px] px-2.5 py-2 text-[13px] transition-all duration-200 ease-spring active:scale-[0.98] ${
+                                active
+                                  ? 'liquid-glass-pill font-semibold text-ink'
+                                  : 'liquid-glass-hover font-medium text-zinc-600'
+                              }`}
+                            >
+                              <span className="inline-flex min-w-0 items-center gap-2">
+                                <LayoutGrid
+                                  className={`h-4 w-4 shrink-0 ${
+                                    active ? 'text-ink' : 'text-zinc-500'
+                                  }`}
+                                  strokeWidth={1.5}
+                                />
+                                <span className="truncate">{proj.name}</span>
+                              </span>
+                              {active ? (
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ink" />
+                              ) : (
+                                <span className="shrink-0 font-mono text-[10px] tabular-nums text-zinc-400">
+                                  {done}/{projReqs.length}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                        {projects.length === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setNewProjectOpen(true)}
+                            className="w-full rounded-xl px-2.5 py-1.5 text-left text-[12px] text-zinc-400 transition hover:bg-white/40 hover:text-zinc-700"
+                          >
+                            + 创建第一个项目
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSidebarCollapsed(false);
+                    setProjectsExpanded(true);
+                  }}
+                  title="项目列表"
+                  className="liquid-glass-hover flex w-full items-center justify-center rounded-[14px] py-2 text-zinc-600 transition active:scale-95"
+                >
+                  <Folder className="h-[17px] w-[17px]" strokeWidth={1.5} />
+                </button>
+              )}
+
+              {/* Quick Create Requirement (matches "+ Create") */}
+              <button
+                type="button"
+                onClick={() => setNewReqOpen(true)}
+                title="新建需求"
+                className={`liquid-glass-hover flex w-full items-center rounded-[14px] py-2 text-[13px] font-medium text-zinc-700 transition-all duration-150 active:scale-[0.98] ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
+                }`}
+              >
+                <Plus className="h-[17px] w-[17px] text-zinc-600" strokeWidth={1.5} />
+                {!sidebarCollapsed && <span>新建需求</span>}
+              </button>
             </div>
           </div>
 
           {/* Recent Requirement Rooms */}
-          <div>
-            <div className="px-2.5 pb-1.5 text-[11px] font-medium text-zinc-400">最近作战群</div>
-            <div className="space-y-1">
-              {requirements.slice(0, 12).map((req) => {
+          <div className="mb-3.5 border-t border-black/[0.06] pt-3">
+            {!sidebarCollapsed && (
+              <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-tight text-zinc-500/90">
+                作战群
+              </div>
+            )}
+            <div className="space-y-0.5">
+              {requirements.slice(0, sidebarCollapsed ? 6 : 12).map((req) => {
                 const holder = req.batonActorId ? actorsById.get(req.batonActorId) : null;
                 const selected = mainMode === 'room' && req.id === activeReqId;
+                const tone =
+                  req.status === 'running'
+                    ? 'running'
+                    : req.status === 'waiting_human'
+                      ? 'waiting'
+                      : req.status === 'blocked'
+                        ? 'blocked'
+                        : req.stage === 'done'
+                          ? 'done'
+                          : 'idle';
                 return (
                   <button
                     key={req.id}
+                    type="button"
+                    title={`${req.title} · ${STAGE_LABELS[req.stage]}`}
                     onClick={() => {
                       setActiveReqId(req.id);
                       setMainMode('room');
                     }}
-                    className={`w-full rounded-[12px] px-2.5 py-2 text-left transition-all duration-150 active:scale-[0.985] ${
+                    className={`w-full rounded-[14px] text-left transition-all duration-200 ease-spring active:scale-[0.98] ${
+                      sidebarCollapsed ? 'flex justify-center py-2' : 'px-3 py-2'
+                    } ${
                       selected
-                        ? 'bg-white text-[#1D1D1F] shadow-[0_1px_4px_rgba(0,0,0,0.07)] ring-1 ring-black/[0.04]'
-                        : 'text-zinc-600 hover:bg-black/[0.04]'
+                        ? 'liquid-glass-pill text-ink'
+                        : 'liquid-glass-hover text-zinc-700'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-[12px] font-medium">{req.title}</span>
-                      <span
-                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                          req.status === 'running'
-                            ? 'animate-pulse bg-[#1D1D1F]'
-                            : req.status === 'waiting_human'
-                              ? 'bg-amber-500'
-                              : req.stage === 'done'
-                                ? 'bg-emerald-500'
-                                : 'bg-zinc-300'
-                        }`}
-                      />
-                    </div>
-                    <div className="mt-1 flex items-center justify-between text-[10px] text-zinc-400">
-                      <span>{holder ? holder.name : '已完成'}</span>
-                      <span>{STAGE_LABELS[req.stage]}</span>
-                    </div>
+                    {sidebarCollapsed ? (
+                      <div className="relative flex h-6 w-6 items-center justify-center rounded-lg bg-white/70 text-[11px] font-semibold text-ink shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
+                        <MessageSquare className="h-3.5 w-3.5 text-zinc-600" strokeWidth={1.5} />
+                        <span className="absolute -right-0.5 -top-0.5">
+                          <StatusDot tone={tone} size="sm" />
+                        </span>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`truncate text-[12.5px] ${
+                              selected ? 'font-semibold text-ink' : 'font-medium text-zinc-700'
+                            }`}
+                          >
+                            {req.title}
+                          </span>
+                          <StatusDot tone={tone} size="sm" />
+                        </div>
+                        <div className="mt-0.5 flex items-center justify-between text-[10.5px] text-zinc-400">
+                          <span className="truncate">{holder ? holder.name : '已完成'}</span>
+                          <span className="shrink-0">{STAGE_LABELS[req.stage]}</span>
+                        </div>
+                      </>
+                    )}
                   </button>
                 );
               })}
             </div>
           </div>
+
+          {/* More Section (matches "More: Calendar / Settings") */}
+          <div className="border-t border-black/[0.06] pt-3">
+            {!sidebarCollapsed && (
+              <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-tight text-zinc-500/90">
+                更多
+              </div>
+            )}
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                onClick={() => setRolesOpen(true)}
+                title="自定义角色"
+                className={`liquid-glass-hover flex w-full items-center rounded-[14px] py-2 text-[13px] font-medium text-zinc-700 transition-all duration-150 active:scale-[0.98] ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
+                }`}
+              >
+                <Users className="h-[17px] w-[17px] text-zinc-600" strokeWidth={1.5} />
+                {!sidebarCollapsed && <span>自定义角色</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsTab('general');
+                  setSettingsOpen(true);
+                }}
+                title="设置"
+                className={`liquid-glass-hover flex w-full items-center rounded-[14px] py-2 text-[13px] font-medium text-zinc-700 transition-all duration-150 active:scale-[0.98] ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
+                }`}
+              >
+                <SlidersHorizontal className="h-[17px] w-[17px] text-zinc-600" strokeWidth={1.5} />
+                {!sidebarCollapsed && <span>设置</span>}
+              </button>
+            </div>
+          </div>
         </div>
 
-        {/* Sidebar Footer */}
-        <div className="flex items-center justify-between border-t border-black/[0.06] px-3 py-2.5">
-          <button
-            onClick={() => setRolesOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12px] font-medium text-zinc-600 transition hover:bg-black/[0.05] hover:text-[#1D1D1F] active:scale-95"
-          >
-            <Users className="h-3.5 w-3.5" />
-            <span>自定义角色</span>
-          </button>
-          <button
-            onClick={() => setSettingsOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[12px] text-zinc-500 transition hover:bg-black/[0.05] hover:text-[#1D1D1F] active:scale-95"
-          >
-            <Settings className="h-3.5 w-3.5" />
-            <span>设置</span>
-          </button>
+        {/* Bottom Workspace Switcher Footer (matches "SM Studio Member >") */}
+        <div className="border-t border-black/[0.06] p-2.5">
+          {sidebarCollapsed ? (
+            <button
+              type="button"
+              onClick={handlePickWorkspace}
+              title={`切换工作区 (${activeWorkspace?.name ?? '本地仓库'})`}
+              className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-white/75 text-[12px] font-semibold text-ink shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06] transition hover:bg-white active:scale-95"
+            >
+              {(activeWorkspace?.name ?? 'K').slice(0, 2).toUpperCase()}
+            </button>
+          ) : (
+            <div className="flex items-center gap-2 rounded-[14px] px-2 py-1.5 transition hover:bg-white/45">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/80 text-[11px] font-semibold text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06]">
+                {(activeWorkspace?.name ?? 'KW').slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <select
+                  value={activeWorkspaceId}
+                  onChange={(e) => setActiveWorkspaceId(e.target.value)}
+                  className="w-full cursor-pointer truncate bg-transparent text-[12.5px] font-semibold text-ink outline-none"
+                >
+                  {workspaces.map((ws) => (
+                    <option key={ws.id} value={ws.id}>
+                      {ws.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="truncate text-[10.5px] text-zinc-500">本地仓库工作区</div>
+              </div>
+              <button
+                type="button"
+                onClick={handlePickWorkspace}
+                title="打开其他本地仓库"
+                className="rounded-lg p-1 text-zinc-400 transition hover:bg-white/75 hover:text-ink active:scale-90"
+              >
+                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.5} />
+              </button>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.5} />
+            </div>
+          )}
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col bg-white">
+      {/* Main Content Area — Full-Bleed Crisp White Canvas */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
         {mainMode === 'board' ? (
-          <ProjectBoardView
+          <div key="board" className="flex min-h-0 flex-1 animate-fade-in flex-col">
+            <ProjectBoardView
             workspaceId={activeWorkspaceId}
             project={activeProject}
             projects={projects}
@@ -548,24 +893,25 @@ export default function App() {
             onGenerateStandup={() => window.relayApi.generateStandupSummary(activeWorkspaceId)}
             onUpdateRequirement={handleUpdateRequirementMeta}
           />
+          </div>
         ) : (
-          <>
+          <div key="room" className="flex min-h-0 flex-1 animate-fade-in flex-col">
             {/* Minimal macOS Room Top Header */}
             <header className="drag-region flex h-12 shrink-0 items-center justify-between border-b border-black/[0.05] px-5">
               {activeReq ? (
                 <div className="no-drag flex min-w-0 items-center gap-2.5">
                   <button
                     onClick={() => setMainMode('board')}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-2.5 py-1 text-[11px] font-medium text-zinc-600 transition hover:bg-zinc-200/70 hover:text-[#1D1D1F] active:scale-95"
+                    className="btn-soft inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
                   >
                     <ArrowLeft className="h-3 w-3" />
                     <span>看板</span>
                   </button>
-                  <h1 className="truncate text-[14px] font-semibold text-[#1D1D1F]">
+                  <h1 className="truncate text-[14px] font-semibold tracking-tight text-ink">
                     {activeReq.title}
                   </h1>
-                  <button
-                    type="button"
+                  <PriorityPill
+                    priority={activeReq.priority}
                     title="点击切换优先级 (P0 / P1 / P2)"
                     onClick={async () => {
                       const next = cyclePriority(activeReq.priority);
@@ -574,24 +920,13 @@ export default function App() {
                       });
                       await reloadDetail(activeReq.id);
                     }}
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase transition active:scale-95 ${
-                      activeReq.priority === 'p0'
-                        ? 'bg-rose-50 text-rose-600 hover:bg-rose-100'
-                        : activeReq.priority === 'p1'
-                          ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
-                          : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200/80'
-                    }`}
-                  >
-                    {activeReq.priority.toUpperCase()}
-                  </button>
-                  <span className="rounded-full bg-[#F5F5F7] px-2.5 py-0.5 text-[11px] font-medium text-zinc-600">
-                    {STAGE_LABELS[activeReq.stage]}
-                  </span>
+                  />
+                  <StagePill stage={activeReq.stage} />
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                       activeReq.workflowTier === 'lite'
-                        ? 'bg-sky-50 text-sky-700'
-                        : 'bg-zinc-100 text-zinc-500'
+                        ? 'bg-info-soft text-info'
+                        : 'bg-inset text-zinc-500'
                     }`}
                   >
                     {WORKFLOW_TIER_LABELS[activeReq.workflowTier]}
@@ -602,7 +937,7 @@ export default function App() {
                         await window.relayApi.upgradeToFullWorkflow(activeReq.id);
                         await reloadDetail(activeReq.id);
                       }}
-                      className="rounded-full border border-black/10 px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition hover:bg-[#1D1D1F] hover:text-white"
+                      className="rounded-full border border-black/10 px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition-all duration-150 hover:border-ink hover:bg-ink hover:text-white active:scale-95"
                     >
                       升级全流程
                     </button>
@@ -611,7 +946,7 @@ export default function App() {
                     <button
                       onClick={() => setBugModalOpen(true)}
                       title="上线后发现缺陷，拉起修复前滚热修单"
-                      className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] font-medium text-rose-600 transition hover:bg-rose-100 active:scale-95"
+                      className="inline-flex items-center gap-1 rounded-full bg-danger-soft px-2.5 py-0.5 text-[10px] font-medium text-danger transition-all duration-150 hover:bg-rose-100 active:scale-95"
                     >
                       <Bug className="h-3 w-3" />
                       <span>报线上 Bug</span>
@@ -631,14 +966,14 @@ export default function App() {
                 <button
                   onClick={() => setRolesOpen(true)}
                   title="查看或自定义群成员角色"
-                  className="flex items-center -space-x-1 rounded-full px-1.5 py-1 transition hover:bg-[#F5F5F7] active:scale-95"
+                  className="flex items-center -space-x-1 rounded-full px-1.5 py-1 transition-all duration-150 hover:bg-inset active:scale-95"
                 >
                   {agentActors.slice(0, 5).map((a) => (
-                    <span key={a.id} title={a.name} className="rounded-lg ring-2 ring-white">
+                    <span key={a.id} title={a.name} className="rounded-[8px] ring-2 ring-white">
                       <RoleAvatarBadge avatar={a.avatar} roleKey={a.roleKey} size="xs" />
                     </span>
                   ))}
-                  <span className="ml-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-[#1D1D1F] text-[11px] text-white">
+                  <span className="ml-1.5 flex h-5 w-5 items-center justify-center rounded-md bg-ink text-[11px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
                     +
                   </span>
                 </button>
@@ -647,10 +982,10 @@ export default function App() {
                   <button
                     onClick={() => setRightPanelOpen(!rightPanelOpen)}
                     title={rightPanelOpen ? '收起需求文档' : '展开需求文档'}
-                    className={`rounded-lg p-1.5 transition active:scale-95 ${
+                    className={`rounded-lg p-1.5 transition-all duration-150 active:scale-90 ${
                       rightPanelOpen
-                        ? 'bg-[#F5F5F7] text-[#1D1D1F]'
-                        : 'text-zinc-400 hover:bg-[#F5F5F7] hover:text-zinc-700'
+                        ? 'bg-inset text-ink'
+                        : 'text-zinc-400 hover:bg-inset hover:text-zinc-700'
                     }`}
                   >
                     <SFSidebarRightIcon className="h-4 w-4" />
@@ -664,64 +999,417 @@ export default function App() {
               <main className="relative flex min-w-0 flex-1 flex-col bg-white">
                 {activeReq ? (
                   <>
-                    <div className="flex-1 overflow-y-auto px-8 py-5">
-                      <div className="mx-auto max-w-2xl">
-                        {messages.map((msg) => (
-                          <MessageItem
-                            key={msg.id}
-                            message={msg}
-                            actor={actorsById.get(msg.actorId)}
-                            onSubmitClarification={handleSubmitClarification}
-                            onResolveGate={handleResolveGate}
-                            onPromoteToAc={async (msgId) => {
-                              await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
-                              await reloadDetail(activeReq.id);
-                            }}
-                            onPromoteToMemory={async (msgId) => {
-                              await window.relayApi.promoteMessageToMemory(activeReq.id, msgId);
-                              await reloadDetail(activeReq.id);
-                            }}
-                          />
-                        ))}
+                    {/* Minimal Horizontal Stage Progress Stepper */}
+                    {(() => {
+                      const steps: Array<{
+                        stage: RequirementStage;
+                        label: string;
+                        activeLabel?: string;
+                      }> =
+                        activeReq.workflowTier === 'lite'
+                          ? [
+                              { stage: 'build', label: '开发', activeLabel: '开发中' },
+                              { stage: 'verify', label: '验收' },
+                              { stage: 'done', label: '交付' },
+                            ]
+                          : [
+                              { stage: 'clarify', label: '澄清' },
+                              { stage: 'design', label: '方案' },
+                              { stage: 'build', label: '开发', activeLabel: '开发中' },
+                              { stage: 'verify', label: '验收' },
+                              { stage: 'done', label: '交付' },
+                            ];
+                      const currentIdx = Math.max(
+                        0,
+                        steps.findIndex((s) => s.stage === activeReq.stage)
+                      );
+                      const isDone = activeReq.stage === 'done';
+                      const isRunning =
+                        activeReq.status === 'running' ||
+                        runs.some((r) => r.status === 'running');
+                      return (
+                        <div className="flex shrink-0 justify-center border-b border-black/[0.04] bg-white/90 px-6 py-2.5">
+                          <div className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-1.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.07]">
+                            {steps.map((step, idx) => {
+                              const completed = isDone || idx < currentIdx;
+                              const active = !isDone && idx === currentIdx;
+                              const label = active && step.activeLabel ? step.activeLabel : step.label;
+                              return (
+                                <React.Fragment key={step.stage}>
+                                  {idx > 0 && (
+                                    <span
+                                      aria-hidden="true"
+                                      className={`h-px w-5 transition-colors duration-300 ${
+                                        idx <= currentIdx ? 'bg-black/20' : 'bg-black/[0.08]'
+                                      }`}
+                                    />
+                                  )}
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <span
+                                      className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold transition-colors duration-200 ${
+                                        active
+                                          ? 'bg-ink text-white'
+                                          : completed
+                                            ? 'bg-inset text-ink ring-1 ring-inset ring-black/[0.08]'
+                                            : 'bg-inset/70 text-zinc-400 ring-1 ring-inset ring-black/[0.06]'
+                                      }`}
+                                    >
+                                      {completed ? (
+                                        <Check className="h-3 w-3" strokeWidth={2.4} />
+                                      ) : active && isRunning ? (
+                                        <Loader2 className="h-3 w-3 animate-spin" strokeWidth={2} />
+                                      ) : (
+                                        idx + 1
+                                      )}
+                                    </span>
+                                    <span
+                                      className={`text-[12px] tracking-tight transition-colors ${
+                                        active
+                                          ? 'font-semibold text-ink'
+                                          : completed
+                                            ? 'font-medium text-zinc-600'
+                                            : 'font-medium text-zinc-400'
+                                      }`}
+                                    >
+                                      {label}
+                                    </span>
+                                  </div>
+                                </React.Fragment>
+                              );
+                            })}
+                          </div>
+                          {!isDone && activeReq.stage !== 'archived' && (
+                            <button
+                              type="button"
+                              title="人工确认验收通过，将需求标记为已交付 (done)"
+                              onClick={async () => {
+                                await handleUpdateRequirementMeta(activeReq.id, { stage: 'done' });
+                                await reloadDetail(activeReq.id);
+                              }}
+                              className="btn-primary ml-2.5 inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11.5px] font-medium"
+                            >
+                              <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                              <span>确认交付</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })()}
 
-                        {streamingText && (
-                          <div className="my-4 flex items-start gap-3">
-                            <RoleAvatarBadge
-                              avatar={actorsById.get(streamingText.actorId)?.avatar}
-                              roleKey={actorsById.get(streamingText.actorId)?.roleKey}
-                              size="md"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="mb-1 flex items-center gap-2">
-                                <span className="text-[13px] font-semibold text-[#1D1D1F]">
-                                  {actorsById.get(streamingText.actorId)?.name}
-                                </span>
-                                <span className="animate-pulse text-[11px] text-zinc-400">
-                                  正在思考...
-                                </span>
+                    <div className="relative flex min-h-0 flex-1">
+                      <div
+                        ref={chatScrollRef}
+                        onScroll={(e) => {
+                          const el = e.currentTarget;
+                          const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                          setShowScrollBottom(distFromBottom > 120);
+                        }}
+                        className="flex-1 overflow-y-auto px-8 py-5"
+                      >
+                        <div className="mx-auto max-w-2xl">
+                          {groupedMessages.map((item) =>
+                            item.kind === 'trace_group' ? (
+                              <AgentTraceCard
+                                key={item.id}
+                                messages={item.messages}
+                                actor={actorsById.get(item.actorId)}
+                              />
+                            ) : (
+                              <div key={item.message.id} id={`msg-${item.message.id}`}>
+                                <MessageItem
+                                  message={item.message}
+                                  actor={actorsById.get(item.message.actorId)}
+                                  onSubmitClarification={handleSubmitClarification}
+                                  onResolveGate={handleResolveGate}
+                                  onResolveToolApproval={async (msgId, decision) => {
+                                    await window.relayApi.resolveToolApproval({
+                                      requirementId: activeReq.id,
+                                      messageId: msgId,
+                                      decision,
+                                    });
+                                    await reloadDetail(activeReq.id);
+                                  }}
+                                  onPromoteToAc={async (msgId) => {
+                                    await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
+                                    await reloadDetail(activeReq.id);
+                                  }}
+                                  onPromoteToMemory={async (msgId) => {
+                                    await window.relayApi.promoteMessageToMemory(
+                                      activeReq.id,
+                                      msgId
+                                    );
+                                    await reloadDetail(activeReq.id);
+                                  }}
+                                />
                               </div>
-                              <div className="whitespace-pre-wrap text-[14px] leading-[1.65] text-zinc-700">
-                                {streamingText.text}
+                            )
+                          )}
+
+                          {streamingText ? (
+                            <div className="my-4 flex animate-msg-in items-start gap-3">
+                              <RoleAvatarBadge
+                                avatar={actorsById.get(streamingText.actorId)?.avatar}
+                                roleKey={actorsById.get(streamingText.actorId)?.roleKey}
+                                size="md"
+                                halo
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="mb-1 flex items-center gap-2">
+                                  <span className="text-[13px] font-semibold text-ink">
+                                    {actorsById.get(streamingText.actorId)?.name}
+                                  </span>
+                                  <span className="shimmer-text text-[11px] font-medium">
+                                    正在输出
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5">
+                                    {[0, 1, 2].map((i) => (
+                                      <span
+                                        key={i}
+                                        className="h-1 w-1 animate-typing-dot rounded-full bg-zinc-400"
+                                        style={{ animationDelay: `${i * 0.18}s` }}
+                                      />
+                                    ))}
+                                  </span>
+                                </div>
+                                <MarkdownView content={streamingText.text} />
                               </div>
                             </div>
-                          </div>
-                        )}
-                        <div ref={chatBottomRef} />
+                          ) : (
+                            activeReq.status === 'running' &&
+                            (() => {
+                              const runningRun = runs.find((r) => r.status === 'running');
+                              const activeActor =
+                                (runningRun ? actorsById.get(runningRun.actorId) : null) ??
+                                batonActor;
+                              if (!activeActor) return null;
+                              return (
+                                <div className="my-4 flex animate-msg-in items-center gap-3">
+                                  <RoleAvatarBadge
+                                    avatar={activeActor.avatar}
+                                    roleKey={activeActor.roleKey}
+                                    size="md"
+                                    halo
+                                  />
+                                  <div className="inline-flex items-center gap-2 rounded-full bg-inset px-3 py-1.5 text-[12px] text-zinc-600 ring-1 ring-inset ring-black/[0.05]">
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500" />
+                                    <span className="font-medium text-ink">{activeActor.name}</span>
+                                    <span className="text-zinc-500">
+                                      {activeActor.runtimeType === 'native'
+                                        ? '正在思考与调用工具'
+                                        : `正在通过 ${activeActor.runtimeType} 审查执行`}
+                                    </span>
+                                    <span className="inline-flex items-center gap-0.5">
+                                      {[0, 1, 2].map((i) => (
+                                        <span
+                                          key={i}
+                                          className="h-1 w-1 animate-typing-dot rounded-full bg-zinc-400"
+                                          style={{ animationDelay: `${i * 0.18}s` }}
+                                        />
+                                      ))}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })()
+                          )}
+
+                          {/* In-Chat Delivery & One-Click PR/MR Card when in verify / done */}
+                          {(activeReq.stage === 'verify' || activeReq.stage === 'done') &&
+                            activeReq.status !== 'running' &&
+                            !streamingText &&
+                            activeReq.branchName && (
+                              <div className="my-4 animate-msg-in rounded-[20px] bg-white p-4 shadow-card ring-1 ring-black/[0.07]">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div>
+                                    <div className="text-[13.5px] font-semibold text-ink">
+                                      {activeReq.stage === 'done'
+                                        ? '需求已交付 · 可直接提 PR / 合并代码'
+                                        : '进入验收阶段 · 随时一键提 PR 或确认交付'}
+                                    </div>
+                                    <div className="mt-0.5 font-mono text-[11px] text-zinc-400">
+                                      分支：{activeReq.branchName}
+                                      {activeReq.prUrl && (
+                                        <>
+                                          {' · '}
+                                          <a
+                                            href={activeReq.prUrl}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="text-info underline decoration-info/40 hover:decoration-info"
+                                          >
+                                            查看 PR/MR
+                                          </a>
+                                        </>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    {activeReq.prUrl ? (
+                                      <a
+                                        href={activeReq.prUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                                      >
+                                        <GitPullRequest className="h-3.5 w-3.5" />
+                                        <span>打开已创建的 PR / MR</span>
+                                      </a>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        disabled={deliveryBusy}
+                                        onClick={async () => {
+                                          setDeliveryBusy(true);
+                                          setDeliveryActionMsg(null);
+                                          try {
+                                            const res = await window.relayApi.createPullRequest(
+                                              activeReq.id
+                                            );
+                                            setDeliveryActionMsg(res.message);
+                                            await reloadDetail(activeReq.id);
+                                          } finally {
+                                            setDeliveryBusy(false);
+                                          }
+                                        }}
+                                        className="btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                                      >
+                                        <GitPullRequest className="h-3.5 w-3.5" />
+                                        <span>{deliveryBusy ? '处理中...' : '一键提 PR / MR'}</span>
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      disabled={deliveryBusy}
+                                      onClick={async () => {
+                                        setDeliveryBusy(true);
+                                        setDeliveryActionMsg(null);
+                                        try {
+                                          const res = await window.relayApi.mergeToMain(
+                                            activeReq.id
+                                          );
+                                          setDeliveryActionMsg(res.message);
+                                          await reloadDetail(activeReq.id);
+                                        } finally {
+                                          setDeliveryBusy(false);
+                                        }
+                                      }}
+                                      className="btn-soft inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                                    >
+                                      <GitMerge className="h-3.5 w-3.5" />
+                                      <span>合并主分支</span>
+                                    </button>
+                                    {activeReq.stage !== 'done' && (
+                                      <button
+                                        type="button"
+                                        disabled={deliveryBusy}
+                                        onClick={async () => {
+                                          await handleUpdateRequirementMeta(activeReq.id, {
+                                            stage: 'done',
+                                          });
+                                          await reloadDetail(activeReq.id);
+                                        }}
+                                        className="btn-soft inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-medium text-success"
+                                      >
+                                        <Check className="h-3.5 w-3.5" />
+                                        <span>确认交付</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                {deliveryActionMsg && (
+                                  <div className="mt-2.5 rounded-xl bg-inset px-3 py-2 text-[11.5px] text-zinc-600 ring-1 ring-inset ring-black/[0.04]">
+                                    {deliveryActionMsg}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                          <div ref={chatBottomRef} />
+                        </div>
                       </div>
+
+                      {/* Right-Edge Conversation Turn Minimap (quick jump to any prompt) */}
+                      {conversationTurns.length > 1 && (
+                        <div
+                          className="absolute right-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-end gap-2 py-2"
+                          onMouseLeave={() => setHoveredTurnId(null)}
+                        >
+                          {conversationTurns.map((turn, idx) => {
+                            const isHovered = hoveredTurnId === turn.id;
+                            const isLatest = idx === conversationTurns.length - 1;
+                            return (
+                              <div key={turn.id} className="relative flex items-center">
+                                {isHovered && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      document
+                                        .getElementById(`msg-${turn.id}`)
+                                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                    }}
+                                    className="glass-pop absolute right-7 z-30 w-[264px] animate-pop-in rounded-[16px] px-3.5 py-2.5 text-left"
+                                  >
+                                    <div className="truncate text-[13px] font-semibold text-ink">
+                                      {turn.prompt}
+                                    </div>
+                                    <div className="mt-1 line-clamp-2 text-[11.5px] leading-relaxed text-zinc-500">
+                                      {turn.replyPreview}
+                                    </div>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label={`跳转到：${turn.prompt}`}
+                                  onMouseEnter={() => setHoveredTurnId(turn.id)}
+                                  onClick={() => {
+                                    document
+                                      .getElementById(`msg-${turn.id}`)
+                                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                  }}
+                                  className="group flex h-3 items-center justify-end pl-3"
+                                >
+                                  <span
+                                    className={`block h-[2px] rounded-full transition-all duration-200 ${
+                                      isHovered
+                                        ? 'w-5 bg-ink'
+                                        : isLatest
+                                          ? 'w-3.5 bg-zinc-400 group-hover:w-5 group-hover:bg-ink'
+                                          : 'w-2.5 bg-zinc-300 group-hover:w-5 group-hover:bg-ink'
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Floating Scroll-to-Bottom Button (jump to latest message) */}
+                      {showScrollBottom && (
+                        <button
+                          type="button"
+                          title="回到底部最新消息"
+                          onClick={() => {
+                            chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+                            setShowScrollBottom(false);
+                          }}
+                          className="glass-pop absolute bottom-3 left-1/2 z-20 flex h-9 w-9 -translate-x-1/2 animate-pop-in items-center justify-center rounded-[12px] text-ink transition-transform hover:scale-105 active:scale-95"
+                        >
+                          <ArrowDown className="h-4 w-4" strokeWidth={1.85} />
+                        </button>
+                      )}
                     </div>
 
-                    {/* Bottom Composer with Always-Visible Muse Quick-Mention Bar */}
+                    {/* Bottom 2-Tier Animated AI Chat Composer (Model + Permission + Quick @Mentions) */}
                     <div className="px-8 pb-5 pt-2">
                       <div className="mx-auto max-w-2xl">
-                        <div className="mb-2.5 flex flex-wrap items-center gap-1.5">
-                          <span className="mr-0.5 text-[11px] font-medium text-zinc-400">
-                            呼唤成员：
-                          </span>
+                        {/* Airy Quick-Mention Row above the composer */}
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
                           {agentActors.map((a) => {
                             const pres = presenceById.get(a.id);
                             const dotColor =
                               pres?.presence === 'online'
-                                ? 'bg-emerald-500'
+                                ? 'bg-success'
                                 : pres?.presence === 'busy'
                                   ? 'bg-amber-500 animate-pulse'
                                   : 'bg-zinc-300';
@@ -731,18 +1419,22 @@ export default function App() {
                                 type="button"
                                 title={pres?.reason ?? '在线'}
                                 onClick={() => insertMention(a.name)}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F5F7] py-1 pl-1.5 pr-2.5 text-[12px] font-medium text-zinc-700 ring-1 ring-black/[0.04] transition-all duration-150 hover:bg-zinc-200/75 hover:text-[#1D1D1F] active:scale-[0.97]"
+                                className="inline-flex items-center gap-1.5 rounded-full bg-inset/90 py-1 pl-1.5 pr-2.5 text-[11.5px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.05] transition-all duration-200 ease-spring hover:-translate-y-px hover:bg-white hover:text-ink hover:shadow-[0_2px_8px_rgba(0,0,0,0.07)] active:scale-[0.96]"
                               >
                                 <span className="relative inline-flex">
-                                  <RoleAvatarBadge avatar={a.avatar} roleKey={a.roleKey} size="xs" />
+                                  <RoleAvatarBadge
+                                    avatar={a.avatar}
+                                    roleKey={a.roleKey}
+                                    size="xs"
+                                  />
                                   <span
-                                    className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-1 ring-white ${dotColor}`}
+                                    className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-[1.5px] ring-white ${dotColor}`}
                                   />
                                 </span>
                                 <span>@{a.name}</span>
                                 {a.kind !== 'agent' && (
                                   <span className="rounded-full bg-white px-1.5 text-[9px] text-zinc-500">
-                                    {pres?.presence === 'online' ? '真人·在线' : '真人·离线'}
+                                    {pres?.presence === 'online' ? '在线' : '离线'}
                                   </span>
                                 )}
                               </button>
@@ -751,86 +1443,227 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setRolesOpen(true)}
-                            className="inline-flex items-center gap-1 rounded-full border border-dashed border-black/15 px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition hover:border-black/30 hover:text-[#1D1D1F] active:scale-95"
+                            title="自定义成员角色"
+                            className="inline-flex items-center gap-1 rounded-full border border-dashed border-black/15 px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition-all duration-150 hover:border-accent/50 hover:bg-white hover:text-accent active:scale-95"
                           >
-                            <Plus className="h-3 w-3" />
-                            <span>自定义</span>
+                            <Plus className="h-3 w-3" strokeWidth={1.75} />
+                            <span>角色</span>
                           </button>
                         </div>
 
-                        <div className="flex items-end gap-2 rounded-[20px] bg-white p-2.5 shadow-[0_2px_10px_rgba(0,0,0,0.04),0_8px_28px_rgba(0,0,0,0.05)] ring-1 ring-black/[0.08] transition focus-within:ring-black/20">
-                          <textarea
-                            ref={textareaRef}
-                            rows={2}
-                            value={composerText}
-                            onChange={(e) => setComposerText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !e.shiftKey) {
-                                e.preventDefault();
-                                void handleSendMessage();
-                              }
-                            }}
-                            placeholder="输入消息，或点上方成员直接呼唤接力（支持同时 @多位成员并行）..."
-                            className="max-h-36 flex-1 resize-none bg-transparent px-2.5 py-1 text-[14px] text-[#1D1D1F] outline-none placeholder:text-zinc-400"
-                          />
+                        <div className="ai-composer-shell rounded-[24px]">
+                          {/* Top Tier: Input area with animated cycling placeholder */}
+                          <div className="relative px-4 pb-2 pt-3.5">
+                            {!composerText && (
+                              <span
+                                key={placeholderIdx}
+                                aria-hidden="true"
+                                className="pointer-events-none absolute left-4 right-4 top-3.5 truncate text-[14px] text-zinc-400 animate-placeholder-in"
+                              >
+                                {COMPOSER_PLACEHOLDERS[placeholderIdx]}
+                              </span>
+                            )}
+                            <textarea
+                              ref={textareaRef}
+                              rows={2}
+                              value={composerText}
+                              onFocus={() => setComposerFocused(true)}
+                              onBlur={() => setComposerFocused(false)}
+                              onChange={(e) => setComposerText(e.target.value)}
+                              onKeyDown={(e) => {
+                                const useCmdEnter = settings?.sendKey === 'cmd_enter';
+                                const shouldSend = useCmdEnter
+                                  ? e.key === 'Enter' && (e.metaKey || e.ctrlKey)
+                                  : e.key === 'Enter' && !e.shiftKey;
+                                if (shouldSend) {
+                                  e.preventDefault();
+                                  void handleSendMessage();
+                                }
+                              }}
+                              className="relative z-10 max-h-36 w-full resize-none bg-transparent text-[14px] leading-relaxed text-ink outline-none"
+                            />
+                          </div>
 
-                          <div className="flex items-center gap-2 pb-0.5 pr-0.5">
-                            {(() => {
-                              const budget = estimateContextBudget(
-                                specs[0] ?? null,
-                                messages,
-                                undefined,
-                                undefined,
-                                pinnedChars
-                              );
-                              const pct = Math.round(budget.usageRatio * 100);
-                              const dotClass =
-                                budget.level === 'compact_recommended'
-                                  ? 'bg-rose-500'
-                                  : budget.level === 'caution'
-                                    ? 'bg-amber-500'
-                                    : 'bg-emerald-500';
-                              const pinnedNote = pinnedKnown
-                                ? `固定注入段落（技能库 / 经验账本 / MCP 清单）${budget.pinnedChars} 字符，取自最近一次 Agent 运行。`
-                                : '该需求尚未运行过，固定注入段落（技能库 / 经验账本 / MCP 清单）暂无数据，暂按 0 计。';
-                              return (
-                                <span
-                                  title={`Living Spec ${budget.specChars} 字符 · 实际送入模型的群聊 ${budget.historyChars} 字符 · 预算 ${budget.maxBudgetChars} 字符（超出阈值时 ContextCompiler 会自动折叠旧消息）。${pinnedNote}`}
-                                  className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1.5 text-[11px] text-zinc-400"
+                          {/* Bottom Tier: Model Selector + Permission Mode + Context Meter + Send */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[24px] border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2">
+                            <ComposerControls
+                              settings={settings}
+                              onUpdateSettings={async (partial) => {
+                                const saved = await window.relayApi.saveSettings(partial);
+                                setSettings(saved);
+                              }}
+                              onOpenFullSettings={() => {
+                                setSettingsTab('models');
+                                setSettingsOpen(true);
+                              }}
+                            />
+
+                            <div className="flex items-center gap-2">
+                              {(() => {
+                                const budget = estimateContextBudget(
+                                  specs[0] ?? null,
+                                  messages,
+                                  undefined,
+                                  undefined,
+                                  pinnedChars
+                                );
+                                const pct = Math.min(100, Math.round(budget.usageRatio * 100));
+                                const pinnedPct =
+                                  budget.maxBudgetChars > 0
+                                    ? Math.min(
+                                        100,
+                                        Math.round((budget.pinnedChars / budget.maxBudgetChars) * 100)
+                                      )
+                                    : 0;
+                                const specPct =
+                                  budget.maxBudgetChars > 0
+                                    ? Math.min(
+                                        100 - pinnedPct,
+                                        Math.round((budget.specChars / budget.maxBudgetChars) * 100)
+                                      )
+                                    : 0;
+                                const histPct =
+                                  budget.maxBudgetChars > 0
+                                    ? Math.min(
+                                        100 - pinnedPct - specPct,
+                                        Math.round(
+                                          (budget.historyChars / budget.maxBudgetChars) * 100
+                                        )
+                                      )
+                                    : 0;
+                                const tone =
+                                  budget.level === 'compact_recommended'
+                                    ? 'blocked'
+                                    : budget.level === 'caution'
+                                      ? 'waiting'
+                                      : 'done';
+                                return (
+                                  <div className="relative">
+                                    <button
+                                      type="button"
+                                      onClick={() => setContextPopoverOpen((v) => !v)}
+                                      title="查看上下文窗口占用明细"
+                                      className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-2.5 py-1 text-[11px] tabular-nums text-zinc-500 ring-1 ring-inset ring-black/[0.06] transition hover:text-ink active:scale-95"
+                                    >
+                                      <StatusDot tone={tone} size="sm" />
+                                      <span>{pct}%</span>
+                                    </button>
+
+                                    {contextPopoverOpen && (
+                                      <div className="glass-pop absolute bottom-full right-0 z-40 mb-2 w-[312px] animate-pop-in rounded-[20px] p-4">
+                                        <div className="flex items-center justify-between">
+                                          <span className="text-[14px] font-semibold text-ink">
+                                            上下文窗口
+                                          </span>
+                                          <span className="font-mono text-[13px] font-medium tabular-nums text-zinc-600">
+                                            {pct}%
+                                          </span>
+                                        </div>
+                                        <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-500">
+                                          展示当前需求群的上下文占用；超阈值时 ContextCompiler
+                                          会自动折叠早期消息，始终锚定 Living Spec。
+                                        </p>
+
+                                        {/* Segmented usage bar */}
+                                        <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-black/[0.06]">
+                                          {pinnedPct > 0 && (
+                                            <div
+                                              className="h-full bg-[#8f3818]"
+                                              style={{ width: `${pinnedPct}%` }}
+                                            />
+                                          )}
+                                          <div
+                                            className="h-full bg-[#b8532a]"
+                                            style={{ width: `${Math.max(specPct, 2)}%` }}
+                                          />
+                                          <div
+                                            className="h-full bg-[#e6a488]"
+                                            style={{ width: `${histPct}%` }}
+                                          />
+                                        </div>
+
+                                        <div className="mt-3 space-y-1.5 text-[12px]">
+                                          <div className="flex items-center justify-between">
+                                            <span className="inline-flex items-center gap-2 text-zinc-700">
+                                              <span className="h-2 w-2 rounded-full bg-[#8f3818]" />
+                                              技能 / 记忆 / MCP 清单
+                                            </span>
+                                            <span className="font-mono text-[11.5px] tabular-nums text-zinc-500">
+                                              {pinnedKnown ? `${pinnedPct}% (${budget.pinnedChars} 字)` : '未运行'}
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center justify-between">
+                                            <span className="inline-flex items-center gap-2 text-zinc-700">
+                                              <span className="h-2 w-2 rounded-full bg-[#b8532a]" />
+                                              Living Spec 活文档
+                                            </span>
+                                            <span className="font-mono text-[11.5px] tabular-nums text-zinc-500">
+                                              {specPct}% ({budget.specChars} 字)
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center justify-between">
+                                            <span className="inline-flex items-center gap-2 text-zinc-700">
+                                              <span className="h-2 w-2 rounded-full bg-[#e6a488]" />
+                                              群聊对话历史
+                                            </span>
+                                            <span className="font-mono text-[11.5px] tabular-nums text-zinc-500">
+                                              {histPct}% ({budget.historyChars} 字)
+                                            </span>
+                                          </div>
+                                          <div className="flex items-center justify-between">
+                                            <span className="inline-flex items-center gap-2 text-zinc-500">
+                                              <span className="h-2 w-2 rounded-full bg-zinc-300" />
+                                              已自动折叠消息
+                                            </span>
+                                            <span className="font-mono text-[11.5px] tabular-nums text-zinc-400">
+                                              {budget.droppedMessages} 条
+                                            </span>
+                                          </div>
+                                        </div>
+
+                                        <button
+                                          type="button"
+                                          onClick={() => setContextPopoverOpen(false)}
+                                          className="btn-soft mt-3.5 w-full rounded-xl py-2 text-[12px] font-medium"
+                                        >
+                                          知道了
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                              {(activeReq.status === 'running' ||
+                                runs.some((r) => r.status === 'running')) && (
+                                <button
+                                  type="button"
+                                  onClick={() => void window.relayApi.interruptRun(activeReq.id)}
+                                  className="btn-soft inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11.5px] font-medium"
                                 >
-                                  <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
-                                  <span>{pct}%</span>
-                                </span>
-                              );
-                            })()}
-                            {activeReq.status === 'running' && (
+                                  <Square className="h-3 w-3 fill-current" />
+                                  <span>暂停</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => void window.relayApi.interruptRun(activeReq.id)}
-                                className="inline-flex items-center gap-1 rounded-full bg-[#F5F5F7] px-3 py-1.5 text-[12px] font-medium text-zinc-700 transition hover:bg-zinc-200/80 active:scale-95"
+                                onClick={() => void handleSendMessage()}
+                                disabled={!composerText.trim()}
+                                title="发送 (Enter)"
+                                className="btn-primary flex h-8 w-8 items-center justify-center rounded-full"
                               >
-                                <Square className="h-3 w-3 fill-current" />
-                                <span>暂停</span>
+                                <ArrowUp className="h-4 w-4" strokeWidth={1.75} />
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => void handleSendMessage()}
-                              disabled={!composerText.trim()}
-                              className="flex h-8 w-8 items-center justify-center rounded-full bg-[#1D1D1F] text-white transition-all duration-150 hover:bg-zinc-800 active:scale-95 disabled:opacity-25"
-                            >
-                              <ArrowUp className="h-4 w-4" />
-                            </button>
+                            </div>
                           </div>
                         </div>
                       </div>
                     </div>
                   </>
                 ) : (
-                  <div className="flex flex-1 flex-col items-center justify-center px-6 text-center">
+                  <div className="flex flex-1 animate-fade-in flex-col items-center justify-center px-6 text-center">
                     <button
                       onClick={() => setMainMode('board')}
-                      className="rounded-full bg-[#1D1D1F] px-5 py-2 text-[12px] font-medium text-white"
+                      className="btn-primary rounded-full px-5 py-2 text-[12px] font-medium"
                     >
                       返回项目看板
                     </button>
@@ -876,6 +1709,11 @@ export default function App() {
                     await reloadDetail(activeReq.id);
                     return res;
                   }}
+                  onMergeToMain={async () => {
+                    const res = await window.relayApi.mergeToMain(activeReq.id);
+                    await reloadDetail(activeReq.id);
+                    return res;
+                  }}
                   onSyncPrComments={async () => {
                     const res = await window.relayApi.syncPrComments(activeReq.id);
                     await reloadDetail(activeReq.id);
@@ -887,9 +1725,11 @@ export default function App() {
                 />
               )}
             </div>
-          </>
+          </div>
         )}
       </div>
+        </>
+      )}
 
       {/* Global Cmd+K Command Palette */}
       <CommandPalette
@@ -912,7 +1752,10 @@ export default function App() {
           if (activeReqId) void window.relayApi.exportDeliveryReport(activeReqId);
         }}
         onOpenRoles={() => setRolesOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsTab('general');
+          setSettingsOpen(true);
+        }}
       />
 
       {/* Modals */}
@@ -963,17 +1806,6 @@ export default function App() {
           await refreshActors();
         }}
       />
-      {settings && (
-        <SettingsModal
-          open={settingsOpen}
-          settings={settings}
-          onClose={() => setSettingsOpen(false)}
-          onSave={async (patch) => {
-            const updated = await window.relayApi.saveSettings(patch);
-            setSettings(updated);
-          }}
-        />
-      )}
     </div>
   );
 }

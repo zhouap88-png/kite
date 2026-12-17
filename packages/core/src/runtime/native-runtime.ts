@@ -84,12 +84,25 @@ export class NativeRuntime implements AgentRuntime {
     this.worktreeManager = worktreeManager;
   }
 
+  private resolveActiveSettings(ctx: CompiledRunContext) {
+    const activeProfile = ctx.settings.activeModelProfileId
+      ? (ctx.settings.modelProfiles ?? []).find((p) => p.id === ctx.settings.activeModelProfileId)
+      : undefined;
+    return {
+      provider: ctx.actor.modelConfig?.provider ?? activeProfile?.provider ?? ctx.settings.provider,
+      apiKey: ctx.actor.modelConfig?.apiKey || activeProfile?.apiKey || ctx.settings.apiKey,
+      baseUrl: ctx.actor.modelConfig?.baseUrl || activeProfile?.baseUrl || ctx.settings.baseUrl,
+      modelName:
+        ctx.actor.modelConfig?.model || activeProfile?.modelId || ctx.settings.defaultModel,
+    };
+  }
+
   async *run(
     ctx: CompiledRunContext,
     callbacks: RuntimeToolCallbacks,
     signal: AbortSignal
   ): AsyncGenerator<InternalRuntimeChunk> {
-    const provider = ctx.actor.modelConfig?.provider ?? ctx.settings.provider;
+    const { provider } = this.resolveActiveSettings(ctx);
 
     if (provider === 'demo') {
       yield* this.runDemoRelay(ctx, callbacks, signal);
@@ -105,13 +118,17 @@ export class NativeRuntime implements AgentRuntime {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
     }
 
+    let emittedText = false;
+    let toolCallCount = 0;
+    let result: ReturnType<typeof streamText> | null = null;
+
     try {
-      const result = streamText({
+      result = streamText({
         model,
         system,
         messages,
         tools: { ...localTools, ...mcp.tools },
-        maxSteps: 12,
+        maxSteps: 24,
         abortSignal: signal,
       });
 
@@ -129,11 +146,13 @@ export class NativeRuntime implements AgentRuntime {
         };
 
         if (part.type === 'text-delta' && part.textDelta) {
+          if (part.textDelta.trim()) emittedText = true;
           yield { type: 'text_delta', text: part.textDelta };
         } else if (part.type === 'error') {
           // fullStream reports provider/network failures as an `error` part instead of throwing.
           throw normalizeStreamError(part.error);
         } else if (part.type === 'tool-call' && part.toolCallId && part.toolName) {
+          toolCallCount += 1;
           yield {
             type: 'tool_call',
             callId: part.toolCallId,
@@ -158,16 +177,63 @@ export class NativeRuntime implements AgentRuntime {
     } finally {
       await mcp.close();
     }
+
+    // If the model spent all steps calling tools and emitted zero text, run one final
+    // tool-less synthesis pass so the user always receives a clear reply in the room.
+    if (!signal.aborted && !emittedText && toolCallCount > 0 && result) {
+      let responseMessages: CoreMessage[] = [];
+      try {
+        const resp = await result.response;
+        if (resp && Array.isArray(resp.messages)) {
+          responseMessages = resp.messages as CoreMessage[];
+        }
+      } catch {
+        // Fallback: synthesize using original messages if response history unavailable
+      }
+
+      const summaryResult = streamText({
+        model,
+        system,
+        messages: [
+          ...messages,
+          ...responseMessages,
+          {
+            role: 'user',
+            content:
+              '本轮工具调用已结束，请基于已读取到的信息，直接用简洁清晰的中文向群里回复当前进展、结论与下一步建议（不要再调用工具）。',
+          },
+        ],
+        abortSignal: signal,
+      });
+
+      for await (const rawPart of summaryResult.fullStream) {
+        if (signal.aborted) break;
+        const part = rawPart as {
+          type: string;
+          textDelta?: string;
+          error?: unknown;
+          usage?: { promptTokens?: number; completionTokens?: number };
+        };
+        if (part.type === 'text-delta' && part.textDelta) {
+          yield { type: 'text_delta', text: part.textDelta };
+        } else if (part.type === 'error') {
+          throw normalizeStreamError(part.error);
+        } else if (part.type === 'finish' && part.usage) {
+          yield {
+            type: 'usage',
+            inputTokens: part.usage.promptTokens || 0,
+            outputTokens: part.usage.completionTokens || 0,
+          };
+        }
+      }
+    }
   }
 
   private resolveModel(ctx: CompiledRunContext): LanguageModel {
-    const provider = ctx.actor.modelConfig?.provider ?? ctx.settings.provider;
-    const apiKey = ctx.actor.modelConfig?.apiKey || ctx.settings.apiKey;
-    const baseUrl = ctx.actor.modelConfig?.baseUrl || ctx.settings.baseUrl;
-    const modelName = ctx.actor.modelConfig?.model || ctx.settings.defaultModel;
+    const { provider, apiKey, baseUrl, modelName } = this.resolveActiveSettings(ctx);
 
     if (!apiKey) {
-      throw new Error(`未配置 ${provider} 的 API Key，请先在右上角「设置」中填写，或切换至 Demo 模式体验。`);
+      throw new Error(`未配置 ${provider} 的 API Key，请先在「设置 → 模型管理」中填写，或切换至 Demo 模式体验。`);
     }
 
     if (provider === 'anthropic') {
@@ -196,7 +262,7 @@ export class NativeRuntime implements AgentRuntime {
     callbacks: RuntimeToolCallbacks,
     signal: AbortSignal
   ): Promise<{ roleName: string; summary: string }> {
-    const provider = parentCtx.actor.modelConfig?.provider ?? parentCtx.settings.provider;
+    const { provider } = this.resolveActiveSettings(parentCtx);
     if (provider === 'demo') {
       return {
         roleName: input.roleName,
