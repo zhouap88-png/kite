@@ -2038,6 +2038,7 @@ export default function App() {
                   onExportSpec={() => window.relayApi.exportSpecMarkdown(activeReq.id)}
                   onExportReport={() => window.relayApi.exportDeliveryReport(activeReq.id)}
                   onFetchDiff={() => window.relayApi.getWorktreeDiff(activeReq.id)}
+                  codeIsRemote={hubStatus?.mode === 'hub'}
                 />
               )}
             </div>

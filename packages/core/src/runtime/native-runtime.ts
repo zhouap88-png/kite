@@ -2,7 +2,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, streamText, type CoreMessage, type LanguageModel } from 'ai';
 import { buildSystemPrompt } from './context-compiler.js';
-import { createRuntimeTools } from './tools.js';
+import { createRuntimeTools, tolerateInvalidToolArgs } from './tools.js';
 import { isRetryableProviderError, withRetryAndFallback } from './model-pricing.js';
 import { buildMcpRuntimeTools } from './mcp-client.js';
 import { resolveCustomAgent } from './agent-profiles.js';
@@ -124,7 +124,7 @@ export class NativeRuntime implements AgentRuntime {
     for (const error of mcp.errors) {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
     }
-    const tools = { ...localTools, ...mcp.tools };
+    const tools = tolerateInvalidToolArgs({ ...localTools, ...mcp.tools });
     const messages: CoreMessage[] = [...this.buildCoreMessages(ctx)];
 
     let stepsUsed = 0;
@@ -403,7 +403,7 @@ export class NativeRuntime implements AgentRuntime {
         model,
         system: buildSystemPrompt(subCtx),
         prompt: input.task,
-        tools: { ...localTools, ...mcp.tools },
+        tools: tolerateInvalidToolArgs({ ...localTools, ...mcp.tools }),
         maxSteps: 16,
         abortSignal: signal,
       });

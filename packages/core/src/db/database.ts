@@ -59,6 +59,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
   name TEXT NOT NULL,
   repo_path TEXT NOT NULL,
   default_branch TEXT NOT NULL DEFAULT 'main',
+  remote_url TEXT,
   created_at INTEGER NOT NULL
 );
 
@@ -312,6 +313,12 @@ export class RelayDatabase {
     if (!cols.includes('pr_url')) {
       this.db.run('ALTER TABLE requirements ADD COLUMN pr_url TEXT');
     }
+    const workspaceCols = this.queryAll<{ name: string }>('PRAGMA table_info(workspaces)').map((c) =>
+      String(c.name)
+    );
+    if (!workspaceCols.includes('remote_url')) {
+      this.db.run('ALTER TABLE workspaces ADD COLUMN remote_url TEXT');
+    }
     const hubUserCols = this.queryAll<{ name: string }>('PRAGMA table_info(hub_users)').map((c) =>
       String(c.name)
     );
@@ -451,40 +458,49 @@ export class RelayDatabase {
   listWorkspaces(): Workspace[] {
     return this.queryAll(
       'SELECT * FROM workspaces ORDER BY created_at DESC'
-    ).map((r) => ({
-      id: String(r.id),
-      name: String(r.name),
-      repoPath: String(r.repo_path),
-      defaultBranch: String(r.default_branch),
-      createdAt: Number(r.created_at),
-    }));
+    ).map((r) => this.mapWorkspace(r));
   }
 
   getWorkspace(id: string): Workspace | null {
     const r = this.queryOne('SELECT * FROM workspaces WHERE id = ?', [id]);
-    if (!r) return null;
+    return r ? this.mapWorkspace(r) : null;
+  }
+
+  private mapWorkspace(r: Record<string, SqlValue>): Workspace {
     return {
       id: String(r.id),
       name: String(r.name),
       repoPath: String(r.repo_path),
       defaultBranch: String(r.default_branch),
+      remoteUrl: r.remote_url ? String(r.remote_url) : null,
       createdAt: Number(r.created_at),
     };
   }
 
-  createWorkspace(input: { name: string; repoPath: string; defaultBranch?: string }): Workspace {
+  createWorkspace(input: {
+    name: string;
+    repoPath: string;
+    defaultBranch?: string;
+    remoteUrl?: string | null;
+  }): Workspace {
     const ws: Workspace = {
       id: `ws_${nanoid(8)}`,
       name: input.name,
       repoPath: input.repoPath,
       defaultBranch: input.defaultBranch ?? 'main',
+      remoteUrl: input.remoteUrl ?? null,
       createdAt: Date.now(),
     };
     this.exec(
-      'INSERT INTO workspaces (id, name, repo_path, default_branch, created_at) VALUES (?, ?, ?, ?, ?)',
-      [ws.id, ws.name, ws.repoPath, ws.defaultBranch, ws.createdAt]
+      'INSERT INTO workspaces (id, name, repo_path, default_branch, remote_url, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      [ws.id, ws.name, ws.repoPath, ws.defaultBranch, ws.remoteUrl, ws.createdAt]
     );
     return ws;
+  }
+
+  setWorkspaceRemoteUrl(id: string, remoteUrl: string | null): Workspace | null {
+    this.exec('UPDATE workspaces SET remote_url = ? WHERE id = ?', [remoteUrl, id]);
+    return this.getWorkspace(id);
   }
 
   // --- Actors ---

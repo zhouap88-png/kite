@@ -78,7 +78,8 @@ test('W-06 a stalled SSE subscriber cannot make the hub buffer without bound', a
     })();
 
     await new Promise((r) => setTimeout(r, 150));
-    await hub.orchestrator.sendHumanMessage({ requirementId: req.id, content: '@研发 写一大段' });
+    // A read-only mode: the Hub hands code-writing modes to the owner's machine instead of running them.
+    await hub.orchestrator.sendHumanMessage({ requirementId: req.id, content: '@架构师 写一大段' });
     await new Promise((r) => setTimeout(r, 5000));
 
     // The server must have given up on the stalled subscriber instead of queueing forever.

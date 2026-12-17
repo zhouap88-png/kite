@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createRuntimeTools } from '../runtime/tools.js';
+import type { Schema } from 'ai';
+import { createRuntimeTools, tolerateInvalidToolArgs } from '../runtime/tools.js';
 import {
   buildSystemPrompt,
   extractFileSliceRefs,
@@ -43,6 +44,7 @@ function makeTestCtx(repoDir: string, extra?: Partial<CompiledRunContext>): Comp
       name: 'test-ws',
       repoPath: repoDir,
       defaultBranch: 'main',
+      remoteUrl: null,
       createdAt: now,
     },
     actor: {
@@ -124,6 +126,49 @@ describe('Harness Phase 2B — Tool Kernel Upgrade', () => {
       expect(res.truncated).toBe(true);
       expect(res.matches[0].file).toBe(path.join('src', 'alpha.ts'));
       expect(res.matches[0].text).toContain('tokenA');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('grep_search clamps out-of-range contextLines and accepts a single file as subdir', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-2b-grep-file-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'src/orchestrator.ts'), 'const a = 1;\nsyncToIm: true,\nconst b = 2;\n', 'utf-8');
+      fs.writeFileSync(path.join(dir, 'src/other.ts'), 'syncToIm: true,\n', 'utf-8');
+
+      const tools = tolerateInvalidToolArgs(
+        createRuntimeTools(makeTestCtx(dir), dummyCallbacks, new WorktreeManager())
+      );
+      const args = { query: 'syncToIm: true', subdir: 'src/orchestrator.ts', isRegex: false, contextLines: 6, maxMatches: 5 };
+      const parsed = (tools.grep_search.parameters as Schema<unknown>).validate!(args);
+      expect(parsed.success).toBe(true);
+
+      const res = (await tools.grep_search.execute!(args, { toolCallId: 'c1', messages: [] })) as {
+        matches: Array<{ file: string; line: number }>;
+      };
+      expect(res.matches.length).toBeGreaterThan(0);
+      expect(res.matches.every((m) => m.file === path.join('src', 'orchestrator.ts'))).toBe(true);
+      expect(res.matches.some((m) => m.line === 2)).toBe(true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('invalid tool arguments come back as a tool result instead of throwing', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-2b-invalid-'));
+    try {
+      const tools = tolerateInvalidToolArgs(
+        createRuntimeTools(makeTestCtx(dir), dummyCallbacks, new WorktreeManager())
+      );
+      const res = (await tools.grep_search.execute!({ query: '' }, { toolCallId: 'c1', messages: [] })) as {
+        ok: boolean;
+        invalidArguments: boolean;
+        error: string;
+      };
+      expect(res).toMatchObject({ ok: false, invalidArguments: true });
+      expect(res.error).toContain('query');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

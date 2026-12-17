@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { tool, type CoreTool } from 'ai';
+import { jsonSchema, tool, zodSchema, type CoreTool, type Schema } from 'ai';
 import { z } from 'zod';
 import { isProtectedWritePath, resolveSafePath, WorktreeManager } from '../worktree/worktree-manager.js';
 import { evaluateCommandPolicy } from './tool-policy.js';
@@ -41,6 +41,51 @@ const protectedPathBlocked = (filePath: string) => ({
 export const MAX_READ_FILE_LINES = 2000;
 export const MAX_READ_FILE_LINE_CHARS = 2000;
 export const MAX_READ_FILE_CHARS = 100_000;
+
+function formatValidationError(error: unknown): string {
+  if (error instanceof z.ZodError) {
+    return error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ');
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
+// The AI SDK treats a schema-invalid tool call as a fatal stream error, so one bad argument from the
+// model (e.g. contextLines=6) killed the whole run. Validation is moved into execute instead, and the
+// failure is returned as a tool result so the model can correct itself on the next step.
+export function tolerateInvalidToolArgs(tools: Record<string, CoreTool>): Record<string, CoreTool> {
+  const wrapped: Record<string, CoreTool> = {};
+  for (const [name, original] of Object.entries(tools)) {
+    const execute = original.execute;
+    if (!execute) {
+      wrapped[name] = original;
+      continue;
+    }
+    const schema: Schema<unknown> =
+      original.parameters instanceof z.ZodType
+        ? zodSchema(original.parameters)
+        : (original.parameters as Schema<unknown>);
+    wrapped[name] = {
+      ...original,
+      parameters: jsonSchema(schema.jsonSchema, { validate: (value) => ({ success: true, value }) }),
+      execute: async (args: unknown, options) => {
+        let parsed = args;
+        if (schema.validate) {
+          const res = schema.validate(args);
+          if (!res.success) {
+            return {
+              ok: false,
+              invalidArguments: true,
+              error: `工具 ${name} 参数校验失败：${formatValidationError(res.error)}。请按参数说明修正后重试。`,
+            };
+          }
+          parsed = res.value;
+        }
+        return execute(parsed as never, options);
+      },
+    } as CoreTool;
+  }
+  return wrapped;
+}
 
 export function createRuntimeTools(
   ctx: CompiledRunContext,
@@ -278,29 +323,30 @@ export function createRuntimeTools(
         '在工作区代码中高性能搜索关键词或正则（优先使用 ripgrep / git grep，支持 glob 过滤、正则、上下文行与安全截断，只读）。',
       parameters: z.object({
         query: z.string().min(1),
-        subdir: z.string().default('.'),
+        subdir: z.string().default('.').describe('搜索范围：相对工作区的目录或单个文件路径'),
         isRegex: z.boolean().optional().default(false).describe('是否按正则表达式匹配'),
         glob: z.string().optional().describe('可选文件 glob 过滤，如 *.ts 或 src/**/*.tsx'),
+        // Out-of-range values are clamped in execute rather than rejected: models routinely ask for
+        // e.g. contextLines=6, and a schema rejection used to abort the whole run.
         contextLines: z
           .number()
           .int()
-          .min(0)
-          .max(5)
           .optional()
           .default(0)
-          .describe('每个命中前后附带的上下文行数 (0-5)'),
+          .describe('每个命中前后附带的上下文行数 (0-5，超出按 5 处理)'),
         maxMatches: z
           .number()
           .int()
-          .min(1)
-          .max(100)
           .optional()
           .default(50)
-          .describe('最多返回命中条数'),
+          .describe('最多返回命中条数 (1-100，超出按 100 处理)'),
       }),
       execute: async ({ query, subdir, isRegex, glob, contextLines, maxMatches }) => {
         try {
-          const target = resolveSafePath(workingDir, subdir);
+          const resolved = resolveSafePath(workingDir, subdir);
+          const isFileTarget = fs.statSync(resolved).isFile();
+          const target = isFileTarget ? path.dirname(resolved) : resolved;
+          const searchPath = isFileTarget ? path.basename(resolved) : '.';
           const cap = Math.max(1, Math.min(maxMatches ?? 50, 100));
           const ctxLines = Math.max(0, Math.min(contextLines ?? 0, 5));
 
@@ -308,6 +354,7 @@ export function createRuntimeTools(
           try {
             const rgArgs = [
               '--line-number',
+              '--with-filename',
               '--no-heading',
               '--color',
               'never',
@@ -327,7 +374,7 @@ export function createRuntimeTools(
             if (!isRegex) rgArgs.push('-F');
             if (glob) rgArgs.push('--glob', glob);
             if (ctxLines > 0) rgArgs.push('-C', String(ctxLines));
-            rgArgs.push('--', query, '.');
+            rgArgs.push('--', query, searchPath);
 
             let stdout = '';
             try {
@@ -393,6 +440,38 @@ export function createRuntimeTools(
 
           const matches: Array<{ file: string; line: number; text: string }> = [];
           let truncated = false;
+          const scanFile = (full: string) => {
+            const rel = path.relative(workingDir, full);
+            if (glob && !matchesSimpleGlob(rel, glob)) return;
+            try {
+              const stat = fs.statSync(full);
+              if (stat.size > 512 * 1024) return;
+              const lines = fs.readFileSync(full, 'utf-8').split('\n');
+              for (let idx = 0; idx < lines.length; idx++) {
+                const line = lines[idx];
+                const hit = regex ? regex.test(line) : line.includes(query);
+                if (hit) {
+                  if (matches.length >= cap) {
+                    truncated = true;
+                    return;
+                  }
+                  const sliceStart = Math.max(0, idx - ctxLines);
+                  const sliceEnd = Math.min(lines.length - 1, idx + ctxLines);
+                  const snippet =
+                    ctxLines > 0
+                      ? lines.slice(sliceStart, sliceEnd + 1).join('\n').slice(0, 320)
+                      : line.trim().slice(0, 200);
+                  matches.push({
+                    file: rel,
+                    line: idx + 1,
+                    text: snippet,
+                  });
+                }
+              }
+            } catch {
+              // ignore unreadable binary files
+            }
+          };
           const walk = (dir: string, depth: number) => {
             if (depth > 8 || matches.length >= cap) return;
             let entries: fs.Dirent[];
@@ -402,6 +481,7 @@ export function createRuntimeTools(
               return;
             }
             for (const entry of entries) {
+              if (truncated) return;
               if (['node_modules', '.git', 'dist', 'out', '.relay-worktrees'].includes(entry.name)) {
                 continue;
               }
@@ -409,40 +489,12 @@ export function createRuntimeTools(
               if (entry.isDirectory()) {
                 walk(full, depth + 1);
               } else if (entry.isFile()) {
-                const rel = path.relative(workingDir, full);
-                if (glob && !matchesSimpleGlob(rel, glob)) continue;
-                try {
-                  const stat = fs.statSync(full);
-                  if (stat.size > 512 * 1024) continue;
-                  const lines = fs.readFileSync(full, 'utf-8').split('\n');
-                  for (let idx = 0; idx < lines.length; idx++) {
-                    const line = lines[idx];
-                    const hit = regex ? regex.test(line) : line.includes(query);
-                    if (hit) {
-                      if (matches.length >= cap) {
-                        truncated = true;
-                        return;
-                      }
-                      const sliceStart = Math.max(0, idx - ctxLines);
-                      const sliceEnd = Math.min(lines.length - 1, idx + ctxLines);
-                      const snippet =
-                        ctxLines > 0
-                          ? lines.slice(sliceStart, sliceEnd + 1).join('\n').slice(0, 320)
-                          : line.trim().slice(0, 200);
-                      matches.push({
-                        file: rel,
-                        line: idx + 1,
-                        text: snippet,
-                      });
-                    }
-                  }
-                } catch {
-                  // ignore unreadable binary files
-                }
+                scanFile(full);
               }
             }
           };
-          walk(target, 0);
+          if (isFileTarget) scanFile(resolved);
+          else walk(target, 0);
           return { query, engine: 'walk', matchCount: matches.length, truncated, matches };
         } catch (err) {
           return {

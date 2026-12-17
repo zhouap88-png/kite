@@ -1,24 +1,33 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron';
 import {
   createMcpClient,
+  DEFAULT_AGENT_ACTORS,
   loadWorkspaceMcpConfigs,
   loadWorkspaceSkills,
+  MODE_LABELS,
   NativeRuntime,
+  normalizeRemoteUrl,
   RelayDatabase,
   RelayOrchestrator,
   resolveSafePath,
+  sameRemote,
   WorktreeManager,
   type AcItem,
   type Actor,
   type AppSettings,
   type CompiledRunContext,
+  type ExecutedBy,
   type HubConnectionStatus,
   type RuntimeEvent,
   type TaskDispatchEnvelope,
+  type Requirement,
   type TwinMessagePayload,
+  type Workspace,
 } from '@relay-space/core';
 import { DesktopHubClient } from './hub-client';
 import { KiteUpdater, type UpdateState } from './updater';
@@ -32,6 +41,105 @@ const updater = new KiteUpdater((state: UpdateState) => {
   }
 });
 
+const execFileAsync = promisify(execFile);
+
+/** Finds this machine's copy of the dispatched repo by its git remote, asking the owner when there is none. */
+async function resolveLocalRepoForDispatch(
+  localOrch: RelayOrchestrator,
+  envelope: TaskDispatchEnvelope
+): Promise<{ workspace: Workspace } | { error: string }> {
+  const wm = new WorktreeManager();
+  const remote = envelope.repoRemoteUrl ?? null;
+  if (remote) {
+    for (const ws of localOrch.listWorkspaces()) {
+      if (sameRemote(ws.remoteUrl ?? (await wm.getRemoteUrl(ws.repoPath)), remote)) return { workspace: ws };
+    }
+  }
+
+  const repoLabel = normalizeRemoteUrl(remote) ?? envelope.workspaceName ?? '该仓库';
+  const choice = await dialog.showMessageBox({
+    type: 'question',
+    title: 'Kite · 本机没有这个仓库',
+    message: `「${envelope.fromActorName}」把需求 ${envelope.requirementId} 交给你在本机写代码，但本机还没有 ${repoLabel}。`,
+    detail: remote
+      ? `远程地址：${remote}\n克隆会使用你自己的 Git 账号权限。`
+      : 'Hub 上的工作区没有记录远程地址，只能选择本机已有目录。',
+    buttons: remote ? ['克隆到本机', '选择已有目录', '拒绝并退回'] : ['选择已有目录', '拒绝并退回'],
+    defaultId: 0,
+    cancelId: remote ? 2 : 1,
+  });
+  const action = remote ? ['clone', 'pick', 'reject'][choice.response] : ['pick', 'reject'][choice.response];
+  if (action === 'reject') return { error: `${hubClient.getStatus().user?.name ?? '对方'} 拒绝了本机执行：本机没有 ${repoLabel}` };
+
+  let repoPath: string;
+  if (action === 'clone' && remote) {
+    const parent = await dialog.showOpenDialog({
+      title: '选择克隆到哪个目录',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (parent.canceled || parent.filePaths.length === 0) return { error: '已取消克隆，本机没有可用仓库' };
+    const repoName = (normalizeRemoteUrl(remote) ?? 'repo').split('/').pop() || 'repo';
+    repoPath = path.join(parent.filePaths[0], repoName);
+    if (fs.existsSync(repoPath)) return { error: `克隆失败：目录 ${repoPath} 已存在，请改用「选择已有目录」` };
+    try {
+      await execFileAsync('git', ['clone', remote, repoPath], { timeout: 10 * 60_000 });
+    } catch (err) {
+      return { error: `克隆 ${remote} 失败：${err instanceof Error ? err.message : String(err)}` };
+    }
+  } else {
+    const picked = await dialog.showOpenDialog({ title: `选择本机的 ${repoLabel} 目录`, properties: ['openDirectory'] });
+    if (picked.canceled || picked.filePaths.length === 0) return { error: '已取消选择，本机没有可用仓库' };
+    repoPath = picked.filePaths[0];
+    const localRemote = await wm.getRemoteUrl(repoPath);
+    if (remote && !sameRemote(localRemote, remote)) {
+      return { error: `所选目录的远程是 ${localRemote ?? '（无）'}，与需求仓库 ${remote} 不一致` };
+    }
+  }
+
+  const workspace = await localOrch.createWorkspace({
+    name: envelope.workspaceName ?? path.basename(repoPath),
+    repoPath,
+    ...(remote ? { remoteUrl: remote } : {}),
+  });
+  return { workspace };
+}
+
+function buildDispatchActor(envelope: TaskDispatchEnvelope, hostname: string, repoPath: string): Actor {
+  const preset = envelope.mode ? DEFAULT_AGENT_ACTORS.find((a) => a.roleKey === envelope.mode) : undefined;
+  const isCodeWorkflow = envelope.mode === 'dev' || envelope.suggestedWorkflow === 'code_build';
+  // Hub-side tools (baton, AC, MCP) are not wired on this machine yet; the owner hands off in Kite.
+  const localOnly = new Set(['handoff_baton', 'check_ac_item', 'mcp']);
+  const allowedTools = preset
+    ? preset.allowedTools.filter((t) => !localOnly.has(t))
+    : isCodeWorkflow
+      ? ['list_dir', 'read_file', 'grep_search', 'write_file', 'edit_file', 'run_command', 'git_diff']
+      : ['list_dir', 'read_file', 'grep_search', 'update_spec'];
+  return {
+    id: envelope.targetActorId,
+    name: preset ? `${envelope.targetActorName} 的 AI · ${MODE_LABELS[preset.roleKey!]}` : `${envelope.targetActorName} · 本机分身`,
+    kind: 'agent',
+    roleKey: preset?.roleKey ?? (isCodeWorkflow ? 'dev' : 'clarifier'),
+    avatar: envelope.targetActorName.slice(0, 2),
+    runtimeType: 'native',
+    modelConfig: null,
+    skillsPaths: [],
+    externalId: null,
+    allowedTools,
+    systemPrompt: [
+      preset?.systemPrompt ?? '',
+      `你运行在「${envelope.targetActorName}」（岗位：${envelope.targetRoleTitle}）自己的电脑上（${hostname}，工作目录：${repoPath}）。`,
+      envelope.twinPrompt ? `本人定制指令：${envelope.twinPrompt}` : '',
+      `同事「${envelope.fromActorName}」在需求 ${envelope.requirementId}「${envelope.requirementTitle}」中发起了任务。`,
+      `触发指令：${envelope.triggerText}`,
+      isCodeWorkflow
+        ? '按 Living Spec 与 AC 修改代码并运行验证命令，最后用简洁中文汇报改动文件、验证结果与下一步建议；交棒由本人在 Kite 中操作，不要调用交棒工具。'
+        : '请结合本地仓库现状，调用 update_spec 或直接输出结构化的需求规格草案与可验收 AC 清单。',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+}
+
 async function executeDispatchedTaskLocally(
   envelope: TaskDispatchEnvelope
 ): Promise<{ ok: boolean; message?: string; error?: string }> {
@@ -40,10 +148,15 @@ async function executeDispatchedTaskLocally(
   }
   const localOrch = await initOrchestrator();
   const localSettings = localOrch.getSettings();
-  const localWs = localOrch.listWorkspaces()[0];
-  const localRepoPath = localWs?.repoPath ?? process.cwd();
   const hostname = os.hostname();
-
+  const isCodeWorkflow = envelope.mode === 'dev' || envelope.suggestedWorkflow === 'code_build';
+  const myStatus = hubClient.getStatus();
+  const executedBy: ExecutedBy = {
+    ownerActorId: myStatus.actor?.id ?? envelope.targetActorId,
+    ownerName: myStatus.user?.name ?? envelope.targetActorName,
+    mode: envelope.mode ?? (isCodeWorkflow ? 'dev' : null),
+    location: `host:${hostname}`,
+  };
   const twinPayload: TwinMessagePayload = {
     isTwin: true,
     twinOwnerName: envelope.targetActorName,
@@ -53,6 +166,52 @@ async function executeDispatchedTaskLocally(
     intentReason: envelope.intentReason,
     executedOnHost: hostname,
   };
+  const report = (body: Record<string, unknown>) =>
+    hubClient.request('POST', `/api/requirements/${encodeURIComponent(envelope.requirementId)}/runner-result`, {
+      twinPayload,
+      executedBy,
+      ...body,
+    });
+
+  let localWs: Workspace | undefined;
+  let workDir: string;
+  let branchName: string | null = null;
+  if (isCodeWorkflow) {
+    const resolved = await resolveLocalRepoForDispatch(localOrch, envelope);
+    if ('error' in resolved) {
+      await report({ content: `未能在本机（${hostname}）开工：${resolved.error}` });
+      return { ok: false, error: resolved.error };
+    }
+    localWs = resolved.workspace;
+    try {
+      const wt = await new WorktreeManager().prepareDispatchWorktree({
+        repoPath: localWs.repoPath,
+        requirementId: envelope.requirementId,
+        title: envelope.requirementTitle,
+        baseBranch: envelope.baseBranch ?? localWs.defaultBranch,
+        baseCommit: envelope.baseCommit ?? null,
+      });
+      workDir = wt.worktreePath;
+      branchName = wt.branchName;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      await report({ content: `未能在本机（${hostname}）建立独立工作区：${reason}` });
+      return { ok: false, error: reason };
+    }
+  } else {
+    const wm = new WorktreeManager();
+    const all = localOrch.listWorkspaces();
+    localWs = all[0];
+    if (envelope.repoRemoteUrl) {
+      for (const ws of all) {
+        if (sameRemote(ws.remoteUrl ?? (await wm.getRemoteUrl(ws.repoPath)), envelope.repoRemoteUrl)) {
+          localWs = ws;
+          break;
+        }
+      }
+    }
+    workDir = localWs?.repoPath ?? process.cwd();
+  }
 
   const activeProfile = localSettings.activeModelProfileId
     ? (localSettings.modelProfiles ?? []).find((p) => p.id === localSettings.activeModelProfileId)
@@ -66,33 +225,7 @@ async function executeDispatchedTaskLocally(
   let finalText = '';
 
   if (activeProvider !== 'demo' && activeApiKey) {
-    const isCodeWorkflow = envelope.suggestedWorkflow === 'code_build';
-    const localTwinActor: Actor = {
-      id: envelope.targetActorId,
-      name: `${envelope.targetActorName} · 本机分身`,
-      kind: 'agent',
-      roleKey: isCodeWorkflow ? 'dev' : 'clarifier',
-      avatar: envelope.targetActorName.slice(0, 2),
-      runtimeType: 'native',
-      modelConfig: null,
-      skillsPaths: [],
-      externalId: null,
-      allowedTools: isCodeWorkflow
-        ? ['list_dir', 'read_file', 'grep_search', 'write_file', 'edit_file', 'run_command', 'git_diff']
-        : ['list_dir', 'read_file', 'grep_search', 'update_spec'],
-      systemPrompt: [
-        `你是「${envelope.targetActorName}」（岗位：${envelope.targetRoleTitle}）运行在本机（${hostname}，仓库：${localRepoPath}）的专属 AI 分身。`,
-        envelope.twinPrompt ? `本人定制指令：${envelope.twinPrompt}` : '',
-        `同事「${envelope.fromActorName}」在需求 ${envelope.requirementId}「${envelope.requirementTitle}」中向你移交了任务。`,
-        `触发指令：${envelope.triggerText}`,
-        isCodeWorkflow
-          ? '请先在本地仓库检查相关代码，按 Living Spec 与 AC 实施修改并运行验证命令，最后用简洁中文汇报改动文件、验证结果与下一步建议。'
-          : '请结合本地仓库现状，调用 update_spec 或直接输出结构化的需求规格草案与可验收 AC 清单。',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    };
-
+    const localActor = buildDispatchActor(envelope, hostname, workDir);
     const now = Date.now();
     const ctx: CompiledRunContext = {
       requirement: {
@@ -111,8 +244,8 @@ async function executeDispatchedTaskLocally(
         stage: envelope.stage,
         batonActorId: envelope.targetActorId,
         status: 'running',
-        worktreePath: localRepoPath,
-        branchName: null,
+        worktreePath: workDir,
+        branchName,
         prUrl: null,
         feishuChatId: null,
         createdAt: now,
@@ -120,12 +253,13 @@ async function executeDispatchedTaskLocally(
       },
       workspace: localWs ?? {
         id: 'ws_local',
-        name: path.basename(localRepoPath),
-        repoPath: localRepoPath,
+        name: path.basename(workDir),
+        repoPath: workDir,
         defaultBranch: 'main',
+        remoteUrl: null,
         createdAt: now,
       },
-      actor: localTwinActor,
+      actor: localActor,
       latestSpec: envelope.specMd
         ? {
             id: 'spec_envelope',
@@ -147,7 +281,9 @@ async function executeDispatchedTaskLocally(
         content: m.content,
         payload: null,
       })),
-      worktreeStatusSummary: `Local Runner (${hostname}): ${localRepoPath}`,
+      worktreeStatusSummary: branchName
+        ? `本机独立工作区（${hostname}）：${workDir}，分支 ${branchName}`
+        : `Local Runner (${hostname}): ${workDir}`,
       settings: localSettings,
     };
 
@@ -196,33 +332,31 @@ async function executeDispatchedTaskLocally(
       }
       finalText = chunks.join('').trim();
     } catch (err) {
-      finalText = `本机分身（${hostname}）执行模型调用失败：${err instanceof Error ? err.message : String(err)}`;
+      finalText = `本机（${hostname}）执行模型调用失败：${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
   if (!finalText) {
-    const workflowLabel =
-      envelope.suggestedWorkflow === 'code_build' ? '研发编码 (Dev)' : '需求方案起草 (Spec)';
+    const workflowLabel = isCodeWorkflow ? '研发编码' : '需求方案起草';
     finalText = [
-      `已在 **${envelope.targetActorName}** 本机（\`${hostname}\` · 仓库 \`${path.basename(localRepoPath)}\`）接收并处理「${workflowLabel}」任务：`,
+      `已在 **${envelope.targetActorName}** 本机（\`${hostname}\`）接收「${workflowLabel}」任务：`,
       '',
-      `- **移交来源**：${envelope.fromActorName}`,
+      `- **发起人**：${envelope.fromActorName}`,
       `- **任务指令**：${envelope.triggerText.replace(/@\S+/g, '').trim()}`,
       `- **已注入上下文**：${envelope.specMd ? `Living Spec（${envelope.specMd.length} 字）+ ${envelope.acChecklist.length} 条 AC` : '最近对话上下文'}`,
       '',
-      `> 💡 当前本机模型处于 Demo 模式；在「设置 → 模型管理」配置个人 API Key 后，本机分身将直接调用真实模型读写代码、运行单测并回传 Diff 与证据。`,
+      '> 本机还没有配置个人模型；在「设置 → 模型管理」配置个人 API Key 后，会用你自己的模型在本机读写代码并回传结果。',
     ].join('\n');
   }
+  if (branchName) {
+    finalText += `\n\n— 本机独立工作区：\`${workDir}\`，分支 \`${branchName}\`（基线 ${envelope.baseCommit?.slice(0, 8) ?? envelope.baseBranch ?? '默认分支'}）。改动尚未推送。`;
+  }
 
-  await hubClient.request(
-    'POST',
-    `/api/requirements/${encodeURIComponent(envelope.requirementId)}/runner-result`,
-    {
-      content: finalText,
-      twinPayload,
-      ...(updatedSpecMd ? { updatedSpecMd, updatedAcChecklist, changeSummary } : {}),
-    }
-  );
+  await report({
+    content: finalText,
+    ...(branchName ? { branchName } : {}),
+    ...(updatedSpecMd ? { updatedSpecMd, updatedAcChecklist, changeSummary } : {}),
+  });
   return { ok: true, message: finalText };
 }
 
@@ -234,7 +368,7 @@ function dispatchRuntimeEvent(event: RuntimeEvent, fromHub = false): void {
         app.dock?.bounce('informational');
       }
       shell.beep();
-      if (event.envelope.twinMode === 'autopilot') {
+      if (event.envelope.autoStart || event.envelope.twinMode === 'autopilot') {
         void executeDispatchedTaskLocally(event.envelope);
       }
     }
@@ -267,6 +401,53 @@ function dispatchRuntimeEvent(event: RuntimeEvent, fromHub = false): void {
   }
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('relay:event', event);
+  }
+}
+
+const CODE_MODE_MENTION = /@(研发|dev)(?![\w\u4e00-\u9fa5])/i;
+
+/**
+ * Pins what code a colleague should start from: the sender's requirement branch if it exists, else the
+ * default branch, and only once it is on the remote. Messages without a local repo go through unpinned.
+ */
+async function resolveSendBaseline(input: {
+  requirementId: string;
+  content: string;
+}): Promise<{ branch: string; commit: string } | { blocked: string } | null> {
+  try {
+    const detail = await hubClient.request<{ requirement: Requirement }>(
+      'GET',
+      `/api/requirements/${encodeURIComponent(input.requirementId)}`
+    );
+    const workspaces = await hubClient.request<Workspace[]>('GET', '/api/workspaces');
+    const hubWs = workspaces.find((w) => w.id === detail.requirement.workspaceId);
+    if (!hubWs?.remoteUrl) return null;
+    const wm = new WorktreeManager();
+    const localOrch = await initOrchestrator();
+    let localRepo: string | null = null;
+    for (const ws of localOrch.listWorkspaces()) {
+      if (sameRemote(ws.remoteUrl ?? (await wm.getRemoteUrl(ws.repoPath)), hubWs.remoteUrl)) {
+        localRepo = ws.repoPath;
+        break;
+      }
+    }
+    if (!localRepo) return null;
+
+    const reqBranch =
+      detail.requirement.branchName ?? wm.requirementBranchName(detail.requirement.id, detail.requirement.title);
+    let check = await wm.checkBranchPushed(localRepo, reqBranch);
+    let branch = reqBranch;
+    if (!check.pushed && check.commit === null) {
+      branch = hubWs.defaultBranch || 'main';
+      check = await wm.checkBranchPushed(localRepo, branch);
+    }
+    if (check.pushed && check.commit) return { branch, commit: check.commit };
+    if (CODE_MODE_MENTION.test(input.content)) {
+      return { blocked: `同事拿不到你本机的代码：${check.reason ?? '分支未推送'}。请先推送再 @研发。` };
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -334,43 +515,6 @@ function createWindow(): void {
   }
 }
 
-async function syncLocalModelToHubIfNeeded(): Promise<void> {
-  if (!hubClient.isActive()) return;
-  try {
-    const orch = await initOrchestrator();
-    const local = orch.getSettings();
-    const hasLocalRealModel =
-      (local.provider !== 'demo' && Boolean(local.apiKey)) ||
-      Boolean(
-        local.modelProfiles?.some(
-          (p) => p.id === local.activeModelProfileId && p.provider !== 'demo' && p.apiKey
-        )
-      );
-    if (!hasLocalRealModel) return;
-    const hubSettings = await hubClient.request<AppSettings>('GET', '/api/settings');
-    const hubHasRealModel =
-      (hubSettings.provider !== 'demo' && Boolean(hubSettings.apiKey)) ||
-      Boolean(
-        hubSettings.modelProfiles?.some(
-          (p) => p.id === hubSettings.activeModelProfileId && p.provider !== 'demo' && p.apiKey
-        )
-      );
-    if (!hubHasRealModel) {
-      await hubClient.request('PATCH', '/api/settings', {
-        provider: local.provider,
-        apiKey: local.apiKey,
-        baseUrl: local.baseUrl,
-        defaultModel: local.defaultModel,
-        modelProfiles: local.modelProfiles,
-        activeModelProfileId: local.activeModelProfileId,
-        permissionMode: local.permissionMode,
-      });
-    }
-  } catch {
-    // non-fatal
-  }
-}
-
 function registerIpcHandlers(): void {
   ipcMain.handle('relay:getSettings', async () => {
     const orch = await initOrchestrator();
@@ -379,21 +523,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('relay:saveSettings', async (_e, patch: Partial<AppSettings>) => {
     const orch = await initOrchestrator();
-    const saved = orch.saveSettings(patch);
-    if (hubClient.isActive()) {
-      void hubClient
-        .request('PATCH', '/api/settings', {
-          provider: saved.provider,
-          apiKey: saved.apiKey,
-          baseUrl: saved.baseUrl,
-          defaultModel: saved.defaultModel,
-          modelProfiles: saved.modelProfiles,
-          activeModelProfileId: saved.activeModelProfileId,
-          permissionMode: saved.permissionMode,
-        })
-        .catch(() => {});
-    }
-    return saved;
+    // Personal model keys stay on this machine; the Hub key is managed by the Hub admin.
+    return orch.saveSettings(patch);
   });
 
   ipcMain.handle('relay:listWorkspaces', async () => {
@@ -411,7 +542,8 @@ function registerIpcHandlers(): void {
     const repoPath = res.filePaths[0];
     const name = path.basename(repoPath);
     if (hubClient.isActive()) {
-      return hubClient.request('POST', '/api/workspaces', { name, repoPath });
+      const remoteUrl = await new WorktreeManager().getRemoteUrl(repoPath);
+      return hubClient.request('POST', '/api/workspaces', { name, repoPath, remoteUrl });
     }
     const orch = await initOrchestrator();
     return orch.createWorkspace({ name, repoPath });
@@ -507,9 +639,12 @@ function registerIpcHandlers(): void {
     }
   );
 
+  const HUB_LOCAL_ONLY =
+    '企业协同模式下，代码在持棒人自己的电脑上，这里的按钮不会操作 Hub 或同事机器上的代码；请在持棒人本机的独立工作区里操作并推送分支。';
   ipcMain.handle(
     'relay:restoreCheckpoint',
     async (_e, requirementId: string, checkpointId: string) => {
+      if (hubClient.isActive()) return { ok: false, message: HUB_LOCAL_ONLY };
       const orch = await initOrchestrator();
       return orch.restoreCheckpoint(requirementId, checkpointId);
     }
@@ -525,16 +660,19 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('relay:createPullRequest', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) return { ok: false, message: HUB_LOCAL_ONLY };
     const orch = await initOrchestrator();
     return orch.createPullRequestForRequirement(requirementId);
   });
 
   ipcMain.handle('relay:mergeToMain', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) return { ok: false, message: HUB_LOCAL_ONLY };
     const orch = await initOrchestrator();
     return orch.mergeRequirementToMain(requirementId);
   });
 
   ipcMain.handle('relay:syncPrComments', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) return { ok: false, syncedCount: 0, message: HUB_LOCAL_ONLY };
     const orch = await initOrchestrator();
     return orch.syncPrCommentsToRoom(requirementId);
   });
@@ -675,6 +813,7 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('relay:rollbackWorktree', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) return { ok: false, message: HUB_LOCAL_ONLY };
     const orch = await initOrchestrator();
     return orch.rollbackRequirementWorktree(requirementId);
   });
@@ -776,10 +915,12 @@ function registerIpcHandlers(): void {
     'relay:sendHumanMessage',
     async (_e, input: { requirementId: string; content: string }) => {
       if (hubClient.isActive()) {
+        const baseline = input.content.includes('@') ? await resolveSendBaseline(input) : null;
+        if (baseline && 'blocked' in baseline) throw new Error(baseline.blocked);
         return hubClient.request(
           'POST',
           `/api/requirements/${encodeURIComponent(input.requirementId)}/messages`,
-          { content: input.content }
+          { content: input.content, ...(baseline ? { baseline } : {}) }
         );
       }
       const orch = await initOrchestrator();
@@ -871,11 +1012,13 @@ function registerIpcHandlers(): void {
   });
 
   ipcMain.handle('relay:ensureWorktree', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) throw new Error(HUB_LOCAL_ONLY);
     const orch = await initOrchestrator();
     return orch.ensureRequirementWorktree(requirementId);
   });
 
   ipcMain.handle('relay:getWorktreeDiff', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) return HUB_LOCAL_ONLY;
     const orch = await initOrchestrator();
     return orch.getWorktreeDiff(requirementId);
   });
@@ -1076,7 +1219,6 @@ function registerIpcHandlers(): void {
       }
     ) => {
       const status = await hubClient.register(input);
-      void syncLocalModelToHubIfNeeded();
       return status;
     }
   );
@@ -1084,7 +1226,6 @@ function registerIpcHandlers(): void {
     'relay:hubLogin',
     async (_e, input: { serverUrl: string; email: string; password: string }) => {
       const status = await hubClient.login(input);
-      void syncLocalModelToHubIfNeeded();
       return status;
     }
   );
@@ -1111,7 +1252,6 @@ app.setName('Kite');
 app.whenReady().then(async () => {
   await initOrchestrator();
   await hubClient.restoreFromDisk();
-  void syncLocalModelToHubIfNeeded();
   registerIpcHandlers();
   createWindow();
 

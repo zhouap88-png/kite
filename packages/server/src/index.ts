@@ -9,9 +9,15 @@ import {
   type HubAuthInfo,
   type HubUser,
   type RuntimeEvent,
+  type RoleKey,
 } from '@relay-space/core';
 import { PgHubStore } from './pg-store.js';
 export { PgHubStore, translateSqliteToPg } from './pg-store.js';
+
+const ROLE_KEYS: readonly RoleKey[] = ['clarifier', 'arch', 'dev', 'reviewer'];
+function isRoleKey(value: unknown): value is RoleKey {
+  return typeof value === 'string' && (ROLE_KEYS as readonly string[]).includes(value);
+}
 
 export interface RegisteredRunner {
   runnerId: string;
@@ -138,6 +144,8 @@ export async function createKiteSyncServer(options?: {
   inviteCode?: string;
   companyName?: string;
   allowedEmailDomains?: string[];
+  /** Employees allowed to change Hub-wide settings such as the company model key. */
+  adminEmails?: string[];
   autoSeedWorkspace?: boolean;
 }) {
   const authToken = options?.authToken ?? process.env.KITE_SERVER_TOKEN ?? '';
@@ -150,6 +158,9 @@ export async function createKiteSyncServer(options?: {
   const allowedEmailDomains = (
     options?.allowedEmailDomains ?? listFromEnv(process.env.KITE_ALLOWED_EMAIL_DOMAINS)
   ).map((d) => d.toLowerCase().replace(/^@/, ''));
+  const adminEmails = new Set(
+    (options?.adminEmails ?? listFromEnv(process.env.KITE_ADMIN_EMAILS)).map((e) => e.toLowerCase())
+  );
 
   const tokenDigest = createHash('sha256').update(authToken).digest();
   const bindHost = options?.host ?? process.env.KITE_HOST ?? '127.0.0.1';
@@ -186,6 +197,7 @@ export async function createKiteSyncServer(options?: {
 
   const storageEngine: 'postgresql' | 'sqlite' = pgStore ? 'postgresql' : 'sqlite';
   const orchestrator = new RelayOrchestrator(db);
+  orchestrator.setExecutionLocation('hub');
 
   if (options?.autoSeedWorkspace && orchestrator.listWorkspaces().length === 0) {
     await orchestrator.createWorkspace({
@@ -298,6 +310,23 @@ export async function createKiteSyncServer(options?: {
 
     // 4) Zero-config local mode (preserves local dev & existing tests)
     return { authorized: true, user: null, actor: null, tokenHash: null };
+  };
+
+  // Service token / zero-config callers have no user; employees need to be listed in adminEmails.
+  const isHubAdmin = (auth: RequestAuth): boolean =>
+    auth.authorized && (auth.user === null || adminEmails.has(auth.user.email.toLowerCase()));
+
+  const maskSecret = (value: string | undefined): string => (value ? '********' : '');
+
+  const settingsForCaller = (auth: RequestAuth) => {
+    const settings = orchestrator.getSettings();
+    if (isHubAdmin(auth)) return settings;
+    return {
+      ...settings,
+      apiKey: maskSecret(settings.apiKey),
+      feishuAppSecret: maskSecret(settings.feishuAppSecret),
+      modelProfiles: settings.modelProfiles?.map((p) => ({ ...p, apiKey: maskSecret(p.apiKey) })),
+    };
   };
 
   const requireWorkspace = (workspaceId: string) => {
@@ -626,13 +655,17 @@ export async function createKiteSyncServer(options?: {
       }
 
       if (req.method === 'GET' && pathname === '/api/settings') {
-        sendJson(res, 200, orchestrator.getSettings());
+        sendJson(res, 200, settingsForCaller(auth));
         return;
       }
 
       if (req.method === 'PATCH' && pathname === '/api/settings') {
+        if (!isHubAdmin(auth)) {
+          throw new HttpError(403, 'Hub 的模型与密钥只能由管理员修改；个人模型设置只保存在你自己的电脑上');
+        }
         const patch = await readJsonBody<Record<string, unknown>>(req);
-        sendJson(res, 200, orchestrator.saveSettings(patch));
+        orchestrator.saveSettings(patch);
+        sendJson(res, 200, settingsForCaller(auth));
         return;
       }
 
@@ -642,7 +675,7 @@ export async function createKiteSyncServer(options?: {
       }
 
       if (req.method === 'POST' && pathname === '/api/workspaces') {
-        const body = await readJsonBody<{ name: string; repoPath: string }>(req, [
+        const body = await readJsonBody<{ name: string; repoPath: string; remoteUrl?: string | null }>(req, [
           'name',
           'repoPath',
         ]);
@@ -751,13 +784,22 @@ export async function createKiteSyncServer(options?: {
       const msgMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/messages$/);
       if (req.method === 'POST' && msgMatch) {
         const requirementId = requireRequirement(msgMatch[1]);
-        const body = await readJsonBody<{ content: string; actorId?: string }>(req, ['content']);
+        const body = await readJsonBody<{
+          content: string;
+          actorId?: string;
+          baseline?: { branch?: unknown; commit?: unknown };
+        }>(req, ['content']);
         // Stamp authenticated employee's real actorId so colleagues cannot spoof each other
         const effectiveActorId = auth.actor?.id ?? body.actorId;
+        const baseline =
+          typeof body.baseline?.branch === 'string' && typeof body.baseline?.commit === 'string'
+            ? { branch: body.baseline.branch, commit: body.baseline.commit }
+            : undefined;
         const msg = await orchestrator.sendHumanMessage({
           requirementId,
           content: body.content,
           actorId: effectiveActorId,
+          baseline,
         });
         sendJson(res, 201, msg);
         return;
@@ -898,12 +940,28 @@ export async function createKiteSyncServer(options?: {
             evidence?: string;
           }>;
           changeSummary?: string;
+          executedBy?: { mode?: unknown; location?: unknown };
+          branchName?: unknown;
         }>(req, ['content', 'twinPayload']);
         const actorId = auth.actor?.id;
         if (!actorId) throw new HttpError(401, '需要企业员工登录态才可回传本机执行结果');
+        const { executedBy: reportedBy, branchName: reportedBranch, ...rest } = body;
+        const location = reportedBy?.location;
+        const mode = reportedBy?.mode;
+        const executedBy =
+          typeof location === 'string' && location.startsWith('host:')
+            ? {
+                ownerActorId: actorId,
+                ownerName: auth.user?.name ?? auth.actor?.name ?? '同事',
+                mode: isRoleKey(mode) ? mode : null,
+                location: location as `host:${string}`,
+              }
+            : undefined;
         const msg = orchestrator.recordRemoteRunnerResult(requirementId, {
           actorId,
-          ...body,
+          ...rest,
+          executedBy,
+          branchName: typeof reportedBranch === 'string' && reportedBranch ? reportedBranch : undefined,
         });
         sendJson(res, 201, msg);
         return;

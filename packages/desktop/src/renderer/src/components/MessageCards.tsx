@@ -13,7 +13,7 @@ import type {
   ToolTracePayload,
   TwinMessagePayload,
 } from '@relay-space/core/shared';
-import { STAGE_LABELS } from '@relay-space/core/shared';
+import { formatExecutedBy, readExecutedBy, STAGE_LABELS } from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
 import { MarkdownView } from './MarkdownView';
 
@@ -38,6 +38,22 @@ interface MessageCardProps {
   onPromoteToAc?: (messageId: string) => Promise<void>;
   onPromoteToMemory?: (messageId: string) => Promise<void>;
 }
+
+const ExecutedByBadge: React.FC<{ payload: unknown; currentActorId: string }> = ({ payload, currentActorId }) => {
+  const executedBy = readExecutedBy(payload);
+  if (!executedBy) return null;
+  const label = formatExecutedBy(
+    executedBy.ownerActorId === currentActorId ? { ...executedBy, ownerName: '我' } : executedBy
+  );
+  return (
+    <span
+      title="谁的 AI · 工作模式 · 在哪台机器上执行"
+      className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600"
+    >
+      {label}
+    </span>
+  );
+};
 
 const QuickActions: React.FC<{
   promotedLabel: string | null;
@@ -168,6 +184,7 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-medium text-violet-700 ring-1 ring-violet-200/70">
               {workflowBadge[twinPayload.suggestedWorkflow]}
             </span>
+            <ExecutedByBadge payload={message.payload} currentActorId={currentActorId} />
             <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[9.5px] font-medium text-zinc-600">
               {twinPayload.executedOnHost
                 ? `本机执行 · ${twinPayload.executedOnHost}`
@@ -288,6 +305,7 @@ export const MessageItem: React.FC<MessageCardProps> = ({
               飞书
             </span>
           )}
+          <ExecutedByBadge payload={message.payload} currentActorId={currentActorId} />
           <span className="text-[11px] tabular-nums text-zinc-400">
             {new Date(message.createdAt).toLocaleTimeString([], {
               hour: '2-digit',
