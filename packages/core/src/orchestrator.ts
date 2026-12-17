@@ -1787,7 +1787,10 @@ export class RelayOrchestrator {
                 artifacts: [],
                 openRisks: ['请按上方评审意见修复并重新验证'],
               });
-            } else if (/(?:结论|评审)[：:]\s*(?:LGTM|通过|核验通过)/i.test(trimmed)) {
+            } else if (
+              /(?:结论|评审)[：:]\s*(?:LGTM|通过|核验通过)/i.test(trimmed) ||
+              /推进至\s*`?done`?|触发最终人工验收/i.test(trimmed)
+            ) {
               await callbacks.handoffBaton({
                 toRole: 'reviewer',
                 toStage: 'done',
