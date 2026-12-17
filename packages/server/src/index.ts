@@ -10,6 +10,8 @@ import {
   type HubUser,
   type RuntimeEvent,
 } from '@relay-space/core';
+import { PgHubStore } from './pg-store.js';
+export { PgHubStore, translateSqliteToPg } from './pg-store.js';
 
 export interface RegisteredRunner {
   runnerId: string;
@@ -127,6 +129,7 @@ function hostnameOf(hostHeader: string | undefined): string {
 
 export async function createKiteSyncServer(options?: {
   dbPath?: string | null;
+  databaseUrl?: string;
   port?: number;
   host?: string;
   allowedOrigins?: string[];
@@ -140,6 +143,10 @@ export async function createKiteSyncServer(options?: {
   const authToken = options?.authToken ?? process.env.KITE_SERVER_TOKEN ?? '';
   const inviteCode = options?.inviteCode ?? process.env.KITE_INVITE_CODE ?? '';
   const companyName = options?.companyName ?? process.env.KITE_COMPANY_NAME ?? 'Kite 企业协同空间';
+  const databaseUrl =
+    options?.databaseUrl !== undefined
+      ? options.databaseUrl
+      : process.env.KITE_DATABASE_URL || process.env.DATABASE_URL || '';
   const allowedEmailDomains = (
     options?.allowedEmailDomains ?? listFromEnv(process.env.KITE_ALLOWED_EMAIL_DOMAINS)
   ).map((d) => d.toLowerCase().replace(/^@/, ''));
@@ -156,11 +163,28 @@ export async function createKiteSyncServer(options?: {
   // Host checking defeats DNS rebinding; on a wildcard bind it only applies once hosts are configured.
   const enforceHost =
     LOOPBACK_HOSTNAMES.has(bindHost) || allowedHosts.size > LOOPBACK_HOSTNAMES.size;
-  const dbPath =
-    options?.dbPath !== undefined
-      ? options.dbPath
-      : process.env.KITE_DB_PATH || path.join(os.homedir(), '.kite-server', 'kite-hub.sqlite');
-  const db = await RelayDatabase.open(dbPath);
+
+  const defaultSqlitePath =
+    process.env.KITE_DB_PATH || path.join(os.homedir(), '.kite-server', 'kite-hub.sqlite');
+  let pgStore: PgHubStore | null = null;
+  let db: RelayDatabase;
+  let migratedFromSqlite = 0;
+
+  if (databaseUrl) {
+    pgStore = new PgHubStore(databaseUrl);
+    await pgStore.initSchema();
+    if (options?.dbPath === undefined) {
+      migratedFromSqlite = await pgStore.migrateFromSqliteIfEmpty(defaultSqlitePath);
+    }
+    db = await RelayDatabase.open(null);
+    await pgStore.hydrateInto(db);
+    pgStore.attachWriteThrough(db);
+  } else {
+    const dbPath = options?.dbPath !== undefined ? options.dbPath : defaultSqlitePath;
+    db = await RelayDatabase.open(dbPath);
+  }
+
+  const storageEngine: 'postgresql' | 'sqlite' = pgStore ? 'postgresql' : 'sqlite';
   const orchestrator = new RelayOrchestrator(db);
 
   if (options?.autoSeedWorkspace && orchestrator.listWorkspaces().length === 0) {
@@ -168,6 +192,7 @@ export async function createKiteSyncServer(options?: {
       name: companyName,
       repoPath: process.cwd(),
     });
+    if (pgStore) await pgStore.flush();
   }
 
   const runners = new Map<string, RegisteredRunner>();
@@ -523,11 +548,12 @@ export async function createKiteSyncServer(options?: {
             ? {
                 ok: true,
                 companyName,
+                storageEngine,
                 clients: sseClients.size,
                 users: db.countHubUsers(),
                 runners: Array.from(runners.values()),
               }
-            : { ok: true }
+            : { ok: true, storageEngine }
         );
         return;
       }
@@ -837,6 +863,10 @@ export async function createKiteSyncServer(options?: {
       sendJson(res, err instanceof HttpError ? err.status : 500, {
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      if (pgStore && MUTATING_METHODS.has(req.method ?? '')) {
+        await pgStore.flush().catch(() => {});
+      }
     }
   });
 
@@ -848,10 +878,19 @@ export async function createKiteSyncServer(options?: {
     server,
     orchestrator,
     port: actualPort,
+    storageEngine,
+    migratedFromSqlite,
+    flushStorage: async () => {
+      if (pgStore) await pgStore.flush();
+    },
     close: async () => {
       for (const client of sseClients) client.end();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await orchestrator.interruptAllRunsAndWait();
+      if (pgStore) {
+        await pgStore.flush().catch(() => {});
+        await pgStore.close();
+      }
       db.close();
     },
   };
@@ -859,12 +898,16 @@ export async function createKiteSyncServer(options?: {
 
 // Direct CLI entry point
 if (import.meta.url === `file://${process.argv[1]}`) {
-  createKiteSyncServer({ autoSeedWorkspace: true }).then(({ port }) => {
+  createKiteSyncServer({ autoSeedWorkspace: true }).then(({ port, storageEngine, migratedFromSqlite }) => {
     const host = process.env.KITE_HOST || '127.0.0.1';
     const lanIps = getLanIpAddresses();
     const company = process.env.KITE_COMPANY_NAME || 'Kite 企业协同空间';
     const invite = process.env.KITE_INVITE_CODE || '';
     console.log(`[kite-server] 「${company}」企业协同中台已启动！`);
+    console.log(`  - 存储引擎: ${storageEngine === 'postgresql' ? 'PostgreSQL (已连接)' : 'SQLite (本地文件)'}`);
+    if (migratedFromSqlite > 0) {
+      console.log(`  - 已自动从旧 SQLite 迁移 ${migratedFromSqlite} 条历史记录到 PostgreSQL`);
+    }
     console.log(`  - 本机地址: http://127.0.0.1:${port}`);
     if (host === '0.0.0.0' && lanIps.length > 0) {
       for (const ip of lanIps) {
