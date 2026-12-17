@@ -198,6 +198,29 @@ export async function createKiteSyncServer(options?: {
   const runners = new Map<string, RegisteredRunner>();
   const sseClients = new Set<ServerResponse>();
   const onlineActors = new Map<string, Set<ServerResponse>>();
+  const activeActorHeartbeats = new Map<string, number>();
+
+  const markActorActive = (actorId: string) => {
+    const wasOnline = onlineActors.has(actorId) || activeActorHeartbeats.has(actorId);
+    activeActorHeartbeats.set(actorId, Date.now());
+    orchestrator.setActorPresence(actorId, 'online');
+    if (!wasOnline) {
+      broadcastEvent({ type: 'presence_changed', actorId, presence: 'online' });
+    }
+  };
+
+  // Sweep stale HTTP-only heartbeats after 2.5 minutes if the actor has no open SSE stream
+  const presenceSweep = setInterval(() => {
+    const cutoff = Date.now() - 150_000;
+    for (const [actorId, lastSeen] of activeActorHeartbeats.entries()) {
+      if (lastSeen < cutoff && !onlineActors.has(actorId)) {
+        activeActorHeartbeats.delete(actorId);
+        orchestrator.setActorPresence(actorId, 'offline');
+        broadcastEvent({ type: 'presence_changed', actorId, presence: 'offline' });
+      }
+    }
+  }, 30_000);
+  presenceSweep.unref?.();
 
   const broadcastEvent = (event: RuntimeEvent) => {
     const payload = `data: ${JSON.stringify(event)}\n\n`;
@@ -357,6 +380,11 @@ export async function createKiteSyncServer(options?: {
       return;
     }
 
+    // Any authenticated API activity from a logged-in employee marks them online immediately
+    if (auth.actor && pathname !== '/api/auth/logout') {
+      markActorActive(auth.actor.id);
+    }
+
     try {
       // --- Auth & Enterprise Member Directory ---
 
@@ -507,8 +535,19 @@ export async function createKiteSyncServer(options?: {
           const set = onlineActors.get(actorId) ?? new Set();
           set.add(res);
           onlineActors.set(actorId, set);
+          activeActorHeartbeats.set(actorId, Date.now());
           orchestrator.setActorPresence(actorId, 'online');
           broadcastEvent({ type: 'presence_changed', actorId, presence: 'online' });
+        }
+        // Immediately sync all other currently online actors to this newly connected client
+        const allOnline = new Set<string>([
+          ...onlineActors.keys(),
+          ...activeActorHeartbeats.keys(),
+        ]);
+        for (const onlineId of allOnline) {
+          res.write(
+            `data: ${JSON.stringify({ type: 'presence_changed', actorId: onlineId, presence: 'online' })}\n\n`
+          );
         }
         const keepalive = setInterval(() => {
           if (!res.writableEnded && !res.destroyed) {
@@ -527,6 +566,7 @@ export async function createKiteSyncServer(options?: {
             set?.delete(res);
             if (!set || set.size === 0) {
               onlineActors.delete(actorId);
+              activeActorHeartbeats.delete(actorId);
               orchestrator.setActorPresence(actorId, 'offline');
               broadcastEvent({ type: 'presence_changed', actorId, presence: 'offline' });
             }
@@ -884,6 +924,7 @@ export async function createKiteSyncServer(options?: {
       if (pgStore) await pgStore.flush();
     },
     close: async () => {
+      clearInterval(presenceSweep);
       for (const client of sseClients) client.end();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await orchestrator.interruptAllRunsAndWait();

@@ -196,6 +196,15 @@ export default function App() {
 
     const offHub = window.relayApi.onHubStatusChanged((nextStatus) => {
       setHubStatus(nextStatus);
+      if (nextStatus.mode === 'hub' && nextStatus.connected) {
+        void Promise.all([
+          window.relayApi.listActors(),
+          window.relayApi.getActorsPresence(),
+        ]).then(([actorList, presence]) => {
+          setActors(actorList);
+          setPresenceList(presence);
+        });
+      }
     });
     const offUpdate = window.relayApi.onUpdateStateChanged((nextUpdate) => {
       setUpdateState(nextUpdate);

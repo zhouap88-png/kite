@@ -384,11 +384,14 @@ export class DesktopHubClient {
             }
           }
         });
-        res.on('end', () => {
+        const onDisconnect = () => {
+          if (!this.sseConnected) return;
           this.sseConnected = false;
           this.onStatusChange(this.getStatus());
           this.scheduleReconnect();
-        });
+        };
+        res.on('end', onDisconnect);
+        res.on('close', onDisconnect);
       }
     );
 
