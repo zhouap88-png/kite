@@ -483,10 +483,10 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
               {toastMsg}
             </div>
           )}
-          {tab === 'spec' && <div key="spec" className="animate-fade-in">{renderSpecBody(false)}</div>}
+          {tab === 'spec' && <div key="spec" className="animate-panel-in">{renderSpecBody(false)}</div>}
 
           {tab === 'diff' && (
-            <div key="diff" className="animate-fade-in space-y-3">
+            <div key="diff" className="animate-panel-in space-y-3">
               <div className="rounded-[18px] bg-white p-3.5 text-[12px] shadow-card ring-1 ring-black/[0.05]">
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 font-medium text-ink">
@@ -608,7 +608,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
           )}
 
           {tab === 'tasks' && (
-            <div key="tasks" className="animate-fade-in space-y-4">
+            <div key="tasks" className="animate-panel-in space-y-4">
               <div className="space-y-2">
                 <div className="px-1 text-[11px] font-semibold text-zinc-500">
                   拆分任务包 ({subtasks.filter((s) => s.status === 'done').length}/{subtasks.length})
