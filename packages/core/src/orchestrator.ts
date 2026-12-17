@@ -1766,6 +1766,37 @@ export class RelayOrchestrator {
           syncToIm: true,
         });
         this.emit({ type: 'message_created', requirementId, message: textMsg });
+
+        // External CLIs (codex / claude_code) don't invoke native Kite tool callbacks;
+        // detect explicit structured review directives so verify -> build / done relays automatically.
+        if (
+          runtime.type !== 'native' &&
+          !controller.signal.aborted &&
+          !waitingHuman &&
+          !autoWakeNextBaton
+        ) {
+          const latestReq = this.db.getRequirement(requirementId);
+          const trimmed = accumulatedText.trim();
+          if (latestReq?.stage === 'verify') {
+            if (/(?:打回|退回|返工)\s*(?:@?(?:dev|研发)|开发|build)/i.test(trimmed) || /stage:\s*build/i.test(trimmed)) {
+              await callbacks.handoffBaton({
+                toRole: 'dev',
+                toStage: 'build',
+                summary: `${actor.name} 评审发现需修复项，自动打回 @研发 修复`,
+                artifacts: [],
+                openRisks: ['请按上方评审意见修复并重新验证'],
+              });
+            } else if (/(?:结论|评审)[：:]\s*(?:LGTM|通过|核验通过)/i.test(trimmed)) {
+              await callbacks.handoffBaton({
+                toRole: 'reviewer',
+                toStage: 'done',
+                summary: `${actor.name} 评审核验通过，请人类最终验收放行`,
+                artifacts: [],
+                openRisks: [],
+              });
+            }
+          }
+        }
       } else if (!controller.signal.aborted && toolResultCount > 0 && !waitingHuman && !autoWakeNextBaton) {
         const fallbackMsg = this.db.createMessage({
           requirementId,
