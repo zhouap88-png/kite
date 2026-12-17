@@ -519,6 +519,7 @@ export const RolesManagerModal: React.FC<{
     { type: 'native', label: 'Kite 内置原生 Runtime（推荐）', available: true },
     { type: 'claude_code', label: 'Claude Code CLI', available: false },
     { type: 'codex', label: 'Codex CLI', available: false },
+    { type: 'qoder', label: 'Qoder CN CLI', available: false },
   ]);
 
   const selected = selectedId === 'new' ? null : agents.find((a) => a.id === selectedId) ?? null;

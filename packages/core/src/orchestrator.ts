@@ -94,6 +94,7 @@ export class RelayOrchestrator {
     this.runtimes.set(native.type, native);
     this.runtimes.set('claude_code', new ExternalCliRuntime('claude_code'));
     this.runtimes.set('codex', new ExternalCliRuntime('codex'));
+    this.runtimes.set('qoder', new ExternalCliRuntime('qoder'));
     this.recoverInterruptedRuns();
   }
 

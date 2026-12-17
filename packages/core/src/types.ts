@@ -108,7 +108,7 @@ export type ActorKind = 'human_local' | 'human_feishu' | 'agent';
 
 export type RoleKey = 'clarifier' | 'arch' | 'dev' | 'reviewer';
 
-export type RuntimeType = 'native' | 'claude_code' | 'codex';
+export type RuntimeType = 'native' | 'claude_code' | 'codex' | 'qoder';
 
 export type MessageType =
   | 'text'

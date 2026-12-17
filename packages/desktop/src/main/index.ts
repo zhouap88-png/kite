@@ -268,7 +268,7 @@ function registerIpcHandlers(): void {
         avatar: string;
         systemPrompt: string;
         allowedTools: string[];
-        runtimeType?: 'native' | 'claude_code' | 'codex';
+        runtimeType?: 'native' | 'claude_code' | 'codex' | 'qoder';
       }
     ) => {
       const orch = await initOrchestrator();
@@ -287,7 +287,7 @@ function registerIpcHandlers(): void {
         avatar: string;
         systemPrompt: string;
         allowedTools: string[];
-        runtimeType: 'native' | 'claude_code' | 'codex';
+        runtimeType: 'native' | 'claude_code' | 'codex' | 'qoder';
       }>
     ) => {
       const orch = await initOrchestrator();

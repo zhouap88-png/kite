@@ -1,4 +1,7 @@
 import { execFile, spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 import { buildSystemPrompt } from './context-compiler.js';
 import type {
@@ -28,6 +31,33 @@ async function whichBinary(bin: string): Promise<string | null> {
   }
 }
 
+async function resolveQoderBinary(): Promise<string | null> {
+  for (const name of ['qodercli', 'qoderclicn']) {
+    const found = await whichBinary(name);
+    if (found) return found;
+  }
+  const home = os.homedir();
+  const candidates = [
+    path.join(home, '.qoderwake-cn', 'bin', 'qodercli-cn-wake'),
+    path.join(home, '.qoderwake-cn', 'qodercli', 'qodercli-cn-wake'),
+    path.join(home, '.qoderwake', 'bin', 'qodercli-wake'),
+  ];
+  for (const candidate of candidates) {
+    try {
+      fs.accessSync(candidate, fs.constants.X_OK);
+      return candidate;
+    } catch {
+      // continue checking next path
+    }
+  }
+  return null;
+}
+
+function resolveQoderConfigDir(): string | null {
+  const cnDir = path.join(os.homedir(), '.qoder-cn');
+  return fs.existsSync(cnDir) ? cnDir : null;
+}
+
 const WRITE_TOOLS = ['write_file', 'edit_file'];
 const SAFE_CLI_BASH_PATTERNS = [
   'Bash(pnpm test:*)',
@@ -43,9 +73,9 @@ const SAFE_CLI_BASH_PATTERNS = [
 
 // Headless CLIs deny anything that would need a prompt, so the role's intent must be passed explicitly.
 export function buildExternalCliArgs(
-  type: 'claude_code' | 'codex',
+  type: 'claude_code' | 'codex' | 'qoder',
   prompt: string,
-  options: { canWrite: boolean; isGitRepo: boolean; canRunShell?: boolean }
+  options: { canWrite: boolean; isGitRepo: boolean; canRunShell?: boolean; workingDir?: string }
 ): string[] {
   if (type === 'claude_code') {
     const base = ['-p', prompt, '--permission-mode', options.canWrite ? 'acceptEdits' : 'plan'];
@@ -53,6 +83,17 @@ export function buildExternalCliArgs(
       base.push('--allowedTools', ...SAFE_CLI_BASH_PATTERNS);
     }
     return base;
+  }
+  if (type === 'qoder') {
+    const configDir = resolveQoderConfigDir();
+    return [
+      '-p',
+      prompt,
+      ...(options.workingDir ? ['-w', options.workingDir] : []),
+      ...(configDir ? ['--config-dir', configDir] : []),
+      '--permission-mode',
+      options.canWrite || options.canRunShell ? 'accept_edits' : 'default',
+    ];
   }
   return [
     'exec',
@@ -73,9 +114,10 @@ async function isGitRepo(dir: string): Promise<boolean> {
 }
 
 export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> {
-  const [claudePath, codexPath] = await Promise.all([
+  const [claudePath, codexPath, qoderPath] = await Promise.all([
     whichBinary('claude'),
     whichBinary('codex'),
+    resolveQoderBinary(),
   ]);
 
   return [
@@ -96,18 +138,24 @@ export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> 
       available: Boolean(codexPath),
       binaryPath: codexPath ?? undefined,
     },
+    {
+      type: 'qoder',
+      label: 'Qoder CN CLI',
+      available: Boolean(qoderPath),
+      binaryPath: qoderPath ?? undefined,
+    },
   ];
 }
 
 /**
- * Pluggable External CLI Runtime Adapter for Claude Code and Codex CLI.
+ * Pluggable External CLI Runtime Adapter for Claude Code, Codex CLI, and Qoder CN CLI.
  * Runs in the requirement's isolated Git Worktree, streams stdout live,
  * and respects AbortSignal interruption.
  */
 export class ExternalCliRuntime implements AgentRuntime {
-  readonly type: 'claude_code' | 'codex';
+  readonly type: 'claude_code' | 'codex' | 'qoder';
 
-  constructor(type: 'claude_code' | 'codex') {
+  constructor(type: 'claude_code' | 'codex' | 'qoder') {
     this.type = type;
   }
 
@@ -117,8 +165,14 @@ export class ExternalCliRuntime implements AgentRuntime {
     signal: AbortSignal
   ): AsyncGenerator<InternalRuntimeChunk> {
     if (signal.aborted) return;
-    const bin = this.type === 'claude_code' ? 'claude' : 'codex';
-    const resolved = await whichBinary(bin);
+    const bin =
+      this.type === 'claude_code'
+        ? 'claude'
+        : this.type === 'qoder'
+          ? 'qodercli'
+          : 'codex';
+    const resolved =
+      this.type === 'qoder' ? await resolveQoderBinary() : await whichBinary(bin);
     if (!resolved) {
       throw new Error(
         `本机未检测到 ${bin} CLI。请先安装 ${bin}，或在「自定义角色」中将该角色的运行引擎切回「Kite 内置原生 Runtime」。`
@@ -138,6 +192,7 @@ export class ExternalCliRuntime implements AgentRuntime {
       canWrite: ctx.actor.allowedTools.some((t) => WRITE_TOOLS.includes(t)),
       canRunShell: ctx.actor.allowedTools.includes('run_command'),
       isGitRepo: await isGitRepo(workingDir),
+      workingDir,
     });
 
     if (signal.aborted) return;
