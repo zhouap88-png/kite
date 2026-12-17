@@ -222,7 +222,8 @@ describe('H1-1 MCP stdio client', () => {
       'utf-8'
     );
     const config = loadWorkspaceMcpConfigs(tmpDir)[0];
-    const client = createMcpClient(config, { timeoutMs: 150 });
+    // Allow enough headroom for Node to boot and write server.pid under parallel Vitest load
+    const client = createMcpClient(config, { timeoutMs: 800 });
     try {
       await expect(client.connect()).rejects.toThrow(/timed out/);
       const pid = Number(fs.readFileSync(pidFile, 'utf-8'));
