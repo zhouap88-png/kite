@@ -35,6 +35,7 @@ export class DesktopHubClient {
   private session: PersistedHubSession | null = null;
   private sseConnected = false;
   private sseReq: http.ClientRequest | null = null;
+  private sseReadyResolvers: Array<() => void> = [];
   private reconnectTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private lastError: string | null = null;
@@ -104,6 +105,7 @@ export class DesktopHubClient {
         this.persistSession(this.session);
         this.lastError = null;
         this.startSseAndHeartbeat();
+        await this.waitForSseReady(1500);
       } else {
         this.session = null;
         this.clearPersistedSession();
@@ -159,6 +161,7 @@ export class DesktopHubClient {
     this.lastError = null;
     this.persistSession(this.session);
     this.startSseAndHeartbeat();
+    await this.waitForSseReady(2000);
     const status = this.getStatus();
     this.onStatusChange(status);
     return status;
@@ -193,6 +196,7 @@ export class DesktopHubClient {
     this.lastError = null;
     this.persistSession(this.session);
     this.startSseAndHeartbeat();
+    await this.waitForSseReady(2000);
     const status = this.getStatus();
     this.onStatusChange(status);
     return status;
@@ -262,6 +266,24 @@ export class DesktopHubClient {
     return parsed as T;
   }
 
+  private waitForSseReady(timeoutMs: number): Promise<void> {
+    if (this.sseConnected) return Promise.resolve();
+    return new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(done, timeoutMs);
+      timer.unref?.();
+      this.sseReadyResolvers.push(done);
+    });
+  }
+
+  private flushSseReady(): void {
+    const resolvers = this.sseReadyResolvers.splice(0, this.sseReadyResolvers.length);
+    for (const r of resolvers) r();
+  }
+
   private startSseAndHeartbeat(): void {
     this.disconnectStreams();
     if (!this.session) return;
@@ -316,6 +338,7 @@ export class DesktopHubClient {
         }
         this.sseConnected = true;
         this.lastError = null;
+        this.flushSseReady();
         this.onStatusChange(this.getStatus());
 
         let buffer = '';
