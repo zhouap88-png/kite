@@ -108,6 +108,14 @@ export default function App() {
   const [rolesOpen, setRolesOpen] = useState(false);
   const [hubAuthOpen, setHubAuthOpen] = useState(false);
   const [hubStatus, setHubStatus] = useState<HubConnectionStatus | null>(null);
+  const [mentionToast, setMentionToast] = useState<{
+    id: string;
+    requirementId: string;
+    requirementTitle: string;
+    targetName: string;
+    previewText: string;
+  } | null>(null);
+  const [unreadReqIds, setUnreadReqIds] = useState<Set<string>>(() => new Set());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
 
@@ -293,10 +301,24 @@ export default function App() {
               )
             : [...prev, { actorId: event.actorId, presence: event.presence }];
         });
+      } else if (event.type === 'human_mentioned') {
+        const myActorId = hubStatus?.mode === 'hub' ? hubStatus.actor?.id : null;
+        if (!myActorId || event.targetActor.id === myActorId) {
+          setMentionToast({
+            id: `${Date.now()}`,
+            requirementId: event.requirementId,
+            requirementTitle: event.requirementTitle,
+            targetName: event.targetActor.name,
+            previewText: event.previewText,
+          });
+          if (event.requirementId !== activeReqId) {
+            setUnreadReqIds((prev) => new Set(prev).add(event.requirementId));
+          }
+        }
       }
     });
     return unsubscribe;
-  }, [activeReqId]);
+  }, [activeReqId, hubStatus?.mode, hubStatus?.actor?.id]);
 
   useEffect(() => {
     if (settingsOpen || mainMode !== 'room') return;
@@ -1246,6 +1268,11 @@ export default function App() {
                                 <MessageItem
                                   message={item.message}
                                   actor={actorsById.get(item.message.actorId)}
+                                  currentActorId={
+                                    hubStatus?.mode === 'hub' && hubStatus.actor
+                                      ? hubStatus.actor.id
+                                      : 'actor_human_local'
+                                  }
                                   onSubmitClarification={handleSubmitClarification}
                                   onResolveGate={handleResolveGate}
                                   onResolveToolApproval={async (msgId, decision) => {
@@ -1915,6 +1942,47 @@ export default function App() {
             setMainMode('room');
           }}
         />
+      )}
+      {mentionToast && (
+        <div className="fixed right-5 top-12 z-50 flex max-w-[360px] animate-pop-in items-start gap-3 rounded-2xl bg-zinc-900/95 px-4 py-3 text-white shadow-[0_14px_40px_rgba(0,0,0,0.28)] ring-1 ring-white/10 backdrop-blur-md">
+          <span className="mt-0.5 flex h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+          <div className="min-w-0 flex-1">
+            <div className="text-[12px] font-semibold">
+              有人在 {mentionToast.requirementId} 中 @ 了你
+            </div>
+            <div className="mt-0.5 truncate text-[11px] text-white/70">
+              {mentionToast.requirementTitle}
+            </div>
+            <div className="mt-1 line-clamp-2 text-[12px] text-white/90">
+              {mentionToast.previewText}
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveReqId(mentionToast.requirementId);
+                  setMainMode('room');
+                  setUnreadReqIds((prev) => {
+                    const next = new Set(prev);
+                    next.delete(mentionToast.requirementId);
+                    return next;
+                  });
+                  setMentionToast(null);
+                }}
+                className="rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-900 transition hover:bg-zinc-100"
+              >
+                立即查看
+              </button>
+              <button
+                type="button"
+                onClick={() => setMentionToast(null)}
+                className="rounded-lg px-2 py-1 text-[11px] text-white/60 hover:text-white"
+              >
+                忽略
+              </button>
+            </div>
+          </div>
+        </div>
       )}
       <HubAuthModal
         open={hubAuthOpen}

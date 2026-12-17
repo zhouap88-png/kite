@@ -743,6 +743,22 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      const promoteChatMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/promote-chat$/);
+      if (req.method === 'POST' && promoteChatMatch) {
+        const requirementId = requireRequirement(promoteChatMatch[1]);
+        const updated = await orchestrator.promoteChatToRequirement(requirementId);
+        sendJson(res, 200, updated);
+        return;
+      }
+
+      const upgradeWfMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/upgrade-workflow$/);
+      if (req.method === 'POST' && upgradeWfMatch) {
+        const requirementId = requireRequirement(upgradeWfMatch[1]);
+        const updated = await orchestrator.upgradeToFullWorkflow(requirementId);
+        sendJson(res, 200, updated);
+        return;
+      }
+
       sendJson(res, 404, { error: `Route not found: ${req.method} ${pathname}` });
     } catch (err) {
       sendJson(res, err instanceof HttpError ? err.status : 500, {
