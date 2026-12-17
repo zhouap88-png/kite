@@ -412,6 +412,21 @@ export default function App() {
     window.setTimeout(() => textareaRef.current?.focus(), 60);
   };
 
+  const handleQuickCreateLiteRequirement = async (rawTitle: string) => {
+    const clean = rawTitle.trim();
+    if (!clean || !activeWorkspaceId) return;
+    await handleCreateRequirement({
+      title: clean,
+      kind: 'feature',
+      initialPrompt: clean,
+      projectId: selectedProjectId,
+      milestoneId: null,
+      priority: 'p1',
+      workflowTier: 'lite',
+      dueDate: null,
+    });
+  };
+
   const handleCreateRequirement = async (input: {
     title: string;
     kind: WorkItemKind;
@@ -2072,6 +2087,9 @@ export default function App() {
           setMainMode('board');
         }}
         onNewRequirement={() => setNewReqOpen(true)}
+        onQuickCreateRequirement={(title) => {
+          void handleQuickCreateLiteRequirement(title);
+        }}
         onNewProject={() => setNewProjectOpen(true)}
         onExportReport={() => {
           if (activeReqId) void window.relayApi.exportDeliveryReport(activeReqId);

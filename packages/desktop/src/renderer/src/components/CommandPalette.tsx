@@ -6,6 +6,7 @@ import {
   Search,
   Settings,
   Users,
+  Zap,
 } from 'lucide-react';
 import {
   STAGE_LABELS,
@@ -23,6 +24,7 @@ interface CommandPaletteProps {
   onSelectRequirement: (reqId: string) => void;
   onSelectProject: (projectId: string | null) => void;
   onNewRequirement: () => void;
+  onQuickCreateRequirement?: (title: string) => void;
   onNewProject: () => void;
   onExportReport: () => void;
   onOpenRoles: () => void;
@@ -47,6 +49,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onSelectRequirement,
   onSelectProject,
   onNewRequirement,
+  onQuickCreateRequirement,
   onNewProject,
   onExportReport,
   onOpenRoles,
@@ -79,8 +82,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   );
 
   const sections = useMemo(() => {
+    const trimmed = query.trim();
     const quick: PaletteItem[] = [
-      { key: 'new-req', icon: Plus, label: '新建需求', run: onNewRequirement },
+      ...(trimmed && onQuickCreateRequirement
+        ? [
+            {
+              key: 'quick-lite-req',
+              icon: Zap,
+              label: `极速直出：「${trimmed}」（隔离分支立即开工）`,
+              run: () => onQuickCreateRequirement(trimmed),
+            } as PaletteItem,
+          ]
+        : []),
+      { key: 'new-req', icon: Plus, label: '新建需求（完整表单）', run: onNewRequirement },
       { key: 'new-proj', icon: FolderKanban, label: '新建项目', run: onNewProject },
       ...(activeReqId
         ? [
@@ -109,15 +123,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       run: () => onSelectProject(p.id),
     }));
     return [
-      { title: '快捷操作', items: quick },
       ...(reqItems.length > 0 ? [{ title: '需求列表', items: reqItems }] : []),
+      { title: '快捷操作', items: quick },
       ...(projItems.length > 0 ? [{ title: '项目', items: projItems }] : []),
     ];
   }, [
+    query,
     matchedReqs,
     matchedProjects,
     activeReqId,
     onNewRequirement,
+    onQuickCreateRequirement,
     onNewProject,
     onExportReport,
     onOpenRoles,
@@ -182,7 +198,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="搜索需求、项目或输入操作命令..."
+            placeholder="搜索需求、项目，或输入一句话回车极速直出..."
             className="flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-zinc-400"
           />
           <Kbd>ESC</Kbd>

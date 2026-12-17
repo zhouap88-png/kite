@@ -28,7 +28,7 @@
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
 | **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:631` `POST /api/runners/register` 仅将节点信息存入内存 `Map` 并在 `/api/health` 返回，无心跳超时清理。写代码任务已改走 SSE `task_dispatch` 派发到员工本机（`M-03`），不经过 Runner 注册表。 |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（36 个文件 / 215 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 只有 `SettingsModal.esc.test.tsx` 与 `BranchStatusBoard.test.tsx` 两个文件。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（37 个文件 / 217 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 `SettingsModal.esc.test.tsx`、`BranchStatusBoard.test.tsx`、`DirectModeCreation.test.tsx` 三个文件（16 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 | **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
@@ -214,7 +214,7 @@
 ---
 
 ### M-12 · 项目管理、全屏设置中心与全局命令面板 (`Desktop · Project Board, Settings & Cmd+K`)
-- **职责**：提供轻量但闭环的多项目管理工作台（`聚焦视图` 按 `focusGroupOf` 聚合球在谁手里、`阶段看板` 拖拽流转、`版本里程碑` 进度追踪与一键导出 Release Notes、`概览与站会` 成员负载及主动型每日站会摘要）、全局 `⌘K` 键盘命令面板、全屏分类设置中心（`SettingsView`：常规权限与快捷键、多模型配置中心、Skill 技能库可视化 CRUD、MCP 服务管理与实时连通性测试、通知、智能体角色、飞书协同与工作区 Git 信息），以及新建项目/需求、报线上 Bug（Fix-Forward）、自定义人机角色模态弹窗。
+- **职责**：提供轻量但闭环的多项目管理工作台（`聚焦视图` 按 `focusGroupOf` 聚合球在谁手里、`阶段看板` 拖拽流转、`版本里程碑` 进度追踪与一键导出 Release Notes、`概览与站会` 成员负载及主动型每日站会摘要）、全局 `⌘K` 键盘命令面板（支持搜索跳转与输入一句话回车「极速直出」隔离分支开工）、全屏分类设置中心（`SettingsView`：常规权限与快捷键、多模型配置中心、Skill 技能库可视化 CRUD、MCP 服务管理与实时连通性测试、通知、智能体角色、飞书协同与工作区 Git 信息），以及默认「极速直出 (`lite`)」的新建需求弹窗、新建项目、报线上 Bug（Fix-Forward）、自定义人机角色模态弹窗。
 - **入口文件**：`packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`、`packages/desktop/src/renderer/src/components/SettingsView.tsx`、`packages/desktop/src/renderer/src/components/CommandPalette.tsx`、`packages/desktop/src/renderer/src/components/Modals.tsx`
 - **关键文件**：`packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`、`packages/desktop/src/renderer/src/components/SettingsView.tsx`、`packages/desktop/src/renderer/src/components/CommandPalette.tsx`、`packages/desktop/src/renderer/src/components/Modals.tsx`
 - **对外接口**：`<ProjectBoardView />`、`<SettingsView />`、`<CommandPalette />`、`<NewProjectModal />`、`<NewRequirementModal />`、`<FixForwardBugModal />`、`<RolesManagerModal />`。

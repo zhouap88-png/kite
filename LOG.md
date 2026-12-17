@@ -449,3 +449,10 @@
 - **TDD 实现**：先写 `packages/core/src/__tests__/worktree-hygiene.test.ts`（2 用例），首跑 2/2 按预期失败；在 `.gitignore` 追加 `.kite/traces/`，在 `ensureWorktree` 增加 `excludeFromStatus(repoPath, '.kite/traces/')` 与 `git worktree prune`。
 - **改动文件**：`.gitignore`, `packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/worktree-hygiene.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `BLOCKED.md`, `LOG.md`。
 - **验证**：`pnpm typecheck`、`pnpm test`（core 217/217 + server 18/18 + eval 1/1 + desktop 13/13）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 2 · [U-02] `[可用性跃迁]` 默认极速直出（Direct Mode）与 `⌘K` 一句话极速开工（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U01（国内主流 Harness 默认入口均为单主 Agent 极速直出，规格流为复杂需求 Opt-in）。
+- **问题证据**：`Modals.tsx:292` 默认 `workflowTier = 'auto'` 把普通研发需求推入 4 角色全流程，且 `prompt` 留空提交时未落库人类首条消息；缺少免填表的一句话极速开工入口。
+- **TDD 实现**：先写 `packages/desktop/src/renderer/src/components/__tests__/DirectModeCreation.test.tsx`（3 用例），首跑 3/3 按预期失败；修改 `NewRequirementModal` 默认选中 `'lite'`（极速直出）、留空描述自动以标题作为 `initialPrompt`，并在 `CommandPalette`（`⌘K`）加入 `onQuickCreateRequirement` 输入一句话回车即建隔离 Worktree 编码任务。
+- **改动文件**：`packages/desktop/src/renderer/src/components/Modals.tsx`, `packages/desktop/src/renderer/src/components/CommandPalette.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `packages/desktop/src/renderer/src/components/__tests__/DirectModeCreation.test.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 217/217 + server 18/18 + eval 1/1 + desktop 16/16）、`pnpm eval`（5/5）、`pnpm build` 全绿。

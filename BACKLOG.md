@@ -294,9 +294,9 @@
   - **证据**：① `WorktreeManager.ensureWorktree`（`packages/core/src/worktree/worktree-manager.ts:76-93`）未执行 `git worktree prune`，当旧工作树目录被外力删除后重建同分支抛 `fatal: 'req/...' is already used by worktree`；② `.gitignore` 与 `excludeFromStatus` 仅排除了 `.relay-worktrees/`，未排除 `.kite/traces/`，导致 `RunTraceRecorder` 落盘的 `run_*.jsonl` 出现在仓库 `git status` 中甚至被 `commitAndPush`（`git add -A`）提交。调研依据 R-U03。
   - **改动与验收**：`.gitignore` 与 `ensureWorktree` 的 `excludeFromStatus` 同步排除 `.kite/traces/`，并在 `git worktree add` 前执行 `git worktree prune`；新增 `worktree-hygiene.test.ts` 2 项集成测试通过。
 
-- [ ] **[U-02] `[可用性跃迁]` 新建需求默认切换为「极速直出 (`lite`)」并提供侧边栏一键极速建任务入口** — `待处理`
-  - **证据**：`packages/desktop/src/renderer/src/components/Modals.tsx:292` 默认 `workflowTier = 'auto'`，常规开发标题经常进入 4 角色全流程（澄清 → G1 → 方案 → G2 → 开发 → 验收 → G3），首分钟无法直接改代码；侧边栏新建任务必须填完完整弹窗。调研依据 R-U01。
-  - **预期改动**：将 `NewRequirementModal` 默认档位改为 `'lite'`（极速直出，直达 `@研发`），重塑三档卡片文案，并在侧边栏/命令面板支持回车极速直达编码 + `desktop` jsdom 单测（<150 行）。
+- [x] **[U-02] `[可用性跃迁]` 新建需求默认切换为「极速直出 (`lite`)」并提供 `⌘K` 一句话极速建任务入口** — `已完成`
+  - **证据**：`packages/desktop/src/renderer/src/components/Modals.tsx:292` 默认 `workflowTier = 'auto'`，常规开发标题经常进入 4 角色全流程（澄清 → G1 → 方案 → G2 → 开发 → 验收 → G3），首分钟无法直接改代码；且留空描述提交时未生成初始人类消息。调研依据 R-U01。
+  - **改动与验收**：将 `NewRequirementModal` 默认档位改为 `'lite'`（极速直出，直达 `@研发`），重塑三档卡片（`极速直出 / 规格接力 / 自动分级`）并在描述留空时自动回填标题作为首条人类消息；在 `CommandPalette`（`⌘K`）支持输入任意一句话回车一键创建隔离 Worktree 极速直出任务；新增 `DirectModeCreation.test.tsx` 3 项 jsdom 单测通过。
 
 - [ ] **[U-03] `[可用性跃迁]` 输入框 `@文件` 模糊搜索自动补全与 `/技能` 斜杠菜单** — `待处理`
   - **证据**：`context-compiler.ts` 已支持解析 `@path/to/file.ts#L10-50` 代码切片且工作区已加载 `Skill`，但 `App.tsx:1774-1820` 输入框仅能点按钮 `@角色`，无法输入 `@` 搜索仓库文件或输入 `/` 唤起已装技能，用户必须手敲完整相对路径。调研依据 R-U01。
