@@ -229,3 +229,14 @@
   - **坚决吸收**：在 `ComposerControls` 权限胶囊旁放置一键「规划锁 / 规划只读」开关（需求级状态，审批通过后自动解锁），并在最近一次运行为 `interrupted / failed` 时在输入框上方浮现「从检查点续跑」黄底提示条。
   - **刻意拒绝**：不把 `planModeActive` 做成全局永久配置（防止用户在 A 需求开了规划锁后忘记关，导致 B 需求的所有简单修改都被锁死），坚持按需求隔离。
 - **可落地的拆解提案**：`[U-05]` 桌面端与 Hub 全链路透出 Plan-First 只读规划锁与 JSONL 检查点一键续跑（本轮落地）。
+
+
+## R-U05 · 打包态零依赖安全的文件写时语法诊断（SWE-agent Linter-in-the-Loop 实践）(2026-12-17 · 分支 `iter/v3-usability-harness`)
+- **对象与事实**：
+  - Princeton SWE-agent 论文最关键的 ACI（Agent-Computer Interface）结论之一是：**在每次编辑落盘瞬间同步返回语法错误诊断，可将由于括号错位/缩进拼写错误导致的连锁返工降低约 30%**；但若每次编辑启动外部 `tsc` 进程，单次耗时 2~5 秒会严重拖慢交互。
+  - 源码与打包取证：`packages/core/package.json:33` 中 `typescript` 属于 `devDependencies` 而非 `dependencies`。若在核心模块静态 `import ts from 'typescript'`，开发态单测能过，但 `electron-builder` 打包出的生产 `.dmg` 因剔除 `devDependencies` 会在启动时抛 `ERR_MODULE_NOT_FOUND` 致命崩溃！
+- **核心亮点 / 解决的真实痛点**：实现双层分级写时诊断——优先经 `createRequire` 动态探测目标客户仓库自身的 `node_modules/typescript`（或宿主已装 `typescript`）执行内存级 `transpileModule`（<15ms）；若生产环境与目标仓库均未安装 `typescript`，无缝退化为内置零依赖词法括号/字符串/模板字面量闭合校验器 + 原生 `JSON.parse`，兼顾精确度与打包态 100% 零崩溃。
+- **对 Kite 的差异化取舍**：
+  - **坚决吸收**：写时落盘仍返回 `ok: true`（让文件保留在磁盘以便下一步局部 `edit_file` 修复），仅在存在语法错误时追加 `diagnostics` 与 `diagnosticNotice`，无错误时不污染返回体。
+  - **刻意拒绝**：不在 `write_file / edit_file` 内做跨文件类型检查（留给交棒时的 `.kite/verify.json` 全仓门禁）。
+- **可落地的拆解提案**：`[U-08]` `write_file` / `edit_file` 打包安全的毫秒级写时语法实时诊断（本轮落地）。

@@ -28,7 +28,7 @@
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
 | **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:631` `POST /api/runners/register` 仅将节点信息存入内存 `Map` 并在 `/api/health` 返回，无心跳超时清理。写代码任务已改走 SSE `task_dispatch` 派发到员工本机（`M-03`），不经过 Runner 注册表。 |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（41 个文件 / 224 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 `SettingsModal.esc.test.tsx`、`BranchStatusBoard.test.tsx`、`DirectModeCreation.test.tsx`、`ComposerAutocomplete.test.tsx`、`MessageImageAttachments.test.tsx`、`PlanModeControls.test.tsx`、`HarnessAttestationAndCost.test.tsx` 七个文件（24 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（42 个文件 / 227 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 现有 `SettingsModal.esc.test.tsx`、`BranchStatusBoard.test.tsx`、`DirectModeCreation.test.tsx`、`ComposerAutocomplete.test.tsx`、`MessageImageAttachments.test.tsx`、`PlanModeControls.test.tsx`、`HarnessAttestationAndCost.test.tsx` 七个文件（24 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 | **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
@@ -135,8 +135,8 @@
 ### M-06 · 沙箱工具箱、生命周期钩子与后台会话 (`Core · Runtime Tools, Sandbox & Command Policy`)
 - **职责**：按当前角色 `allowedTools` 白名单构造 Agent 可调用工具集（含 `submit_plan` Plan-First 写锁、`read_skill` 恒暴露只读、优先 `rg` 支持正则/glob/上下文行的 `grep_search`、支持多块原子回滚的 `edit_file`、`start_bg_session`/`read_bg_session`/`stop_bg_session` 长驻后台进程工具），通过 `evaluateCommandPolicy()` 拦截高危 Shell，通过 `execInSeatbeltSandbox()` 在 macOS 上实施 `/usr/bin/sandbox-exec` 内核级写边界隔离，并支持 `.kite/hooks.json` 的 `preToolUse`/`postToolUse`/`preHandoff` 确定性钩子。
 - **入口文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`、`packages/core/src/runtime/seatbelt-sandbox.ts`、`packages/core/src/runtime/hooks-runner.ts`、`packages/core/src/runtime/background-sessions.ts`
-- **关键文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`、`packages/core/src/runtime/seatbelt-sandbox.ts`、`packages/core/src/runtime/hooks-runner.ts`、`packages/core/src/runtime/background-sessions.ts`
-- **对外接口**：`createRuntimeTools(ctx, callbacks, worktreeManager)`、`evaluateCommandPolicy(command)`、`execInSeatbeltSandbox(command, options)`、`runLifecycleHooks(input)`、`BackgroundSessionManager`、`backgroundSessionManager`。
+- **关键文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/diagnostics.ts`、`packages/core/src/runtime/tool-policy.ts`、`packages/core/src/runtime/seatbelt-sandbox.ts`、`packages/core/src/runtime/hooks-runner.ts`、`packages/core/src/runtime/background-sessions.ts`
+- **对外接口**：`createRuntimeTools(ctx, callbacks, worktreeManager)`、`checkWrittenFileDiagnostics(filePath, content, options?)`（`write_file`/`edit_file` 毫秒级语法诊断反馈）、`evaluateCommandPolicy(command)`、`execInSeatbeltSandbox(command, options)`、`runLifecycleHooks(input)`、`BackgroundSessionManager`、`backgroundSessionManager`。
 - **工具返回体积契约**：`read_file` 返回 `{ filePath, totalLines, startLine, endLine, content, truncated, nextStartLine, note? }`，受三重上限约束 —— `MAX_READ_FILE_LINES = 2000`、`MAX_READ_FILE_LINE_CHARS = 2000`、`MAX_READ_FILE_CHARS = 100000`。其余工具各自设限（`run_command` stdout 8000 / stderr 4000、`git_diff` 12000、`list_dir` 100 条、`grep_search` 默认 50 条上限 100 条、`read_bg_session` 默认 6000 字符上限 16000 字符）。
 - **依赖**：`ai`、`zod`、`M-04`、`M-07`、Node `node:fs` / `node:child_process`。
 - **状态**：`稳定`（由 `sandbox-safety.test.ts`、`read-file-bounds.test.ts`、`skills-progressive.test.ts`、`harness-phase1.test.ts`、`harness-phase2b.test.ts` 覆盖）。

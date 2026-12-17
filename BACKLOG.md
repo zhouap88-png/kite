@@ -318,9 +318,9 @@
   - **证据**：`packages/core/src/runtime/context-compiler.ts` 未注入任何仓库目录与导出符号骨架，导致 `NativeRuntime` 开局盲跑多次 `list_dir / grep_search`。调研依据 R-U02。
   - **改动与验收**：新增 `packages/core/src/runtime/repo-map.ts`（`buildRepoMap` 提取 TS/JS/Py/Go/Rust 导出函数、类与接口签名，按需求标题与近期消息关键词打分并在字符预算内输出），接入 `collectPinnedSections` 与 `measurePinnedContextChars` 共享统计；新增 `repo-map.test.ts` 2 项集成测试通过。
 
-- [ ] **[U-08] `[战略演进]` `write_file` / `edit_file` 落盘后毫秒级内存语法实时诊断（Auto-Diagnostics）** — `待处理`
-  - **证据**：`packages/core/src/runtime/tools.ts` 中 `write_file` 与 `edit_file` 写入 TS/JS/JSON 文件后不检查语法错误，Agent 改漏括号或写坏 JSON 需等到后续跑命令才暴露。调研依据 R-U02。
-  - **预期改动**：新增 `packages/core/src/runtime/diagnostics.ts`，对 `.ts/.tsx/.js/.jsx/.mjs/.cjs` 使用内存级 `ts.transpileModule` 提取语法诊断、对 `.json` 校验 `JSON.parse`，在写工具结果中返回 `diagnostics` 提示 Agent 当场自愈 + 单测（<160 行）。
+- [x] **[U-08] `[战略演进]` `write_file` / `edit_file` 落盘后毫秒级内存语法实时诊断（Auto-Diagnostics）** — `已完成`
+  - **证据**：`packages/core/src/runtime/tools.ts` 中 `write_file` 与 `edit_file` 写入 TS/JS/JSON 文件后不检查语法错误，Agent 改漏括号或写坏 JSON 需等到后续跑命令才暴露；且 `typescript` 属于 `devDependencies`，静态引用会导致生产 `.dmg` 缺包崩溃。调研依据 R-U02 / R-U05。
+  - **改动与验收**：新增 `packages/core/src/runtime/diagnostics.ts`（动态安全加载工作区/宿主 `typescript` 执行 `transpileModule` 语法检查，缺失时降级为零依赖词法括号/字符串平衡检查 + `JSON.parse`），在 `write_file` / `edit_file` 出现语法错误时附带 `diagnostics` 与 `diagnosticNotice`；新增 `write-diagnostics.test.ts` 3 项单测通过。
 
 - [ ] **[U-09] `[可用性跃迁]` 右侧面板支持一键在本地 IDE（Qoder / Trae / Cursor / VS Code）或终端打开隔离 Worktree** — `待处理`
   - **证据**：本机 `/Applications` 实测装有 `Qoder`、`Trae CN`、`Xcode` 等应用但未配置 CLI `PATH`；`SpecRightPanel.tsx:738-785` 仅显示分支名与回滚按钮，用户想在熟悉编辑器或终端查看当前需求独立 `.relay-worktrees/<req>` 目录时无处可点。调研依据 R-U01。

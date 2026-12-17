@@ -491,3 +491,9 @@
 - **TDD 实现**：先写 `packages/core/src/__tests__/repo-map.test.ts`（2 用例），首跑失败；实现 `packages/core/src/runtime/repo-map.ts`（`buildRepoMap` 复用安全文件索引，读取头部 24KB 提取 TS/JS/Python/Go/Rust 顶层导出符号，按与需求标题及最近 3 条消息的词频相关性排序并严格控制在 2200 字符预算内），接入 `collectPinnedSections` 与 `measurePinnedContextChars` 同源统计。
 - **改动文件**：`packages/core/src/runtime/repo-map.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/repo-map.test.ts`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：`pnpm typecheck`、`pnpm test`（core 224/224 + server 18/18 + eval 1/1 + desktop 24/24）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 8 · [U-08] `[战略演进]` + 调研飞轮 R-U05：打包安全的 `write_file / edit_file` 毫秒级语法诊断（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研飞轮 R-U05**：总结 SWE-agent 写时诊断回路价值，并识别出 `packages/core` 中 `typescript` 位于 `devDependencies` 若静态导入会导致生产 `.dmg` 崩溃的关键打包隐患，记录至 `docs/RESEARCH.md`。
+- **TDD 实现**：先写 `packages/core/src/__tests__/write-diagnostics.test.ts`（3 用例），首跑失败；实现 `packages/core/src/runtime/diagnostics.ts`（`checkWrittenFileDiagnostics` 支持 JSON 精确行号报错、动态探测 `typescript` `transpileModule` AST 语法报错、以及无 TS 时的零依赖词法括号/引号闭合兜底），接入 `tools.ts` 的 `write_file` 与 `edit_file`。
+- **改动文件**：`packages/core/src/runtime/diagnostics.ts`, `packages/core/src/runtime/tools.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/write-diagnostics.test.ts`, `docs/RESEARCH.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 227/227 + server 18/18 + eval 1/1 + desktop 24/24）、`pnpm eval`（5/5）、`pnpm build` 全绿。
