@@ -1574,6 +1574,8 @@ export class RelayOrchestrator {
     let accumulatedText = '';
     let inputTokens = 0;
     let outputTokens = 0;
+    let toolResultCount = 0;
+    const pendingToolArgs = new Map<string, Record<string, unknown>>();
 
     try {
       for await (const chunk of runtime.run(ctx, callbacks, controller.signal)) {
@@ -1587,6 +1589,9 @@ export class RelayOrchestrator {
             text: chunk.text,
           });
         } else if (chunk.type === 'tool_call') {
+          if (chunk.args && typeof chunk.args === 'object' && !Array.isArray(chunk.args)) {
+            pendingToolArgs.set(chunk.callId, chunk.args as Record<string, unknown>);
+          }
           this.emit({
             type: 'tool_call',
             requirementId,
@@ -1597,6 +1602,9 @@ export class RelayOrchestrator {
             args: chunk.args,
           });
         } else if (chunk.type === 'tool_result') {
+          toolResultCount += 1;
+          const capturedArgs = pendingToolArgs.get(chunk.callId) ?? {};
+          pendingToolArgs.delete(chunk.callId);
           this.emit({
             type: 'tool_result',
             requirementId,
@@ -1610,7 +1618,7 @@ export class RelayOrchestrator {
           const tracePayload: ToolTracePayload = {
             callId: chunk.callId,
             toolName: chunk.toolName,
-            args: {},
+            args: capturedArgs,
             result: chunk.result,
             isError: chunk.isError,
           };
@@ -1638,6 +1646,15 @@ export class RelayOrchestrator {
           syncToIm: true,
         });
         this.emit({ type: 'message_created', requirementId, message: textMsg });
+      } else if (!controller.signal.aborted && toolResultCount > 0 && !waitingHuman && !autoWakeNextBaton) {
+        const fallbackMsg = this.db.createMessage({
+          requirementId,
+          actorId: actor.id,
+          msgType: 'text',
+          content: `已完成 ${toolResultCount} 步工具调用（可展开上方执行轨迹查看详情），但模型未生成文字总结；请再追问或指定下一步指令。`,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId, message: fallbackMsg });
       }
 
       const finalStatus = controller.signal.aborted

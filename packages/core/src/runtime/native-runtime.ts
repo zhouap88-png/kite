@@ -60,9 +60,12 @@ export class NativeRuntime implements AgentRuntime {
       system,
       messages,
       tools,
-      maxSteps: 12,
+      maxSteps: 24,
       abortSignal: signal,
     });
+
+    let emittedText = false;
+    let toolCallCount = 0;
 
     for await (const rawPart of result.fullStream) {
       if (signal.aborted) break;
@@ -78,11 +81,13 @@ export class NativeRuntime implements AgentRuntime {
       };
 
       if (part.type === 'text-delta' && part.textDelta) {
+        if (part.textDelta.trim()) emittedText = true;
         yield { type: 'text_delta', text: part.textDelta };
       } else if (part.type === 'error') {
         // fullStream reports provider/network failures as an `error` part instead of throwing.
         throw normalizeStreamError(part.error);
       } else if (part.type === 'tool-call' && part.toolCallId && part.toolName) {
+        toolCallCount += 1;
         yield {
           type: 'tool_call',
           callId: part.toolCallId,
@@ -102,6 +107,56 @@ export class NativeRuntime implements AgentRuntime {
           inputTokens: part.usage.promptTokens || 0,
           outputTokens: part.usage.completionTokens || 0,
         };
+      }
+    }
+
+    // If the model spent all steps calling tools and emitted zero text, run one final
+    // tool-less synthesis pass so the user always receives a clear reply in the room.
+    if (!signal.aborted && !emittedText && toolCallCount > 0) {
+      let responseMessages: CoreMessage[] = [];
+      try {
+        const resp = await result.response;
+        if (resp && Array.isArray(resp.messages)) {
+          responseMessages = resp.messages as CoreMessage[];
+        }
+      } catch {
+        // Fallback: synthesize using original messages if response history unavailable
+      }
+
+      const summaryResult = streamText({
+        model,
+        system,
+        messages: [
+          ...messages,
+          ...responseMessages,
+          {
+            role: 'user',
+            content:
+              '本轮工具调用已结束，请基于已读取到的信息，直接用简洁清晰的中文向群里回复当前进展、结论与下一步建议（不要再调用工具）。',
+          },
+        ],
+        abortSignal: signal,
+      });
+
+      for await (const rawPart of summaryResult.fullStream) {
+        if (signal.aborted) break;
+        const part = rawPart as {
+          type: string;
+          textDelta?: string;
+          error?: unknown;
+          usage?: { promptTokens?: number; completionTokens?: number };
+        };
+        if (part.type === 'text-delta' && part.textDelta) {
+          yield { type: 'text_delta', text: part.textDelta };
+        } else if (part.type === 'error') {
+          throw normalizeStreamError(part.error);
+        } else if (part.type === 'finish' && part.usage) {
+          yield {
+            type: 'usage',
+            inputTokens: part.usage.promptTokens || 0,
+            outputTokens: part.usage.completionTokens || 0,
+          };
+        }
       }
     }
   }
