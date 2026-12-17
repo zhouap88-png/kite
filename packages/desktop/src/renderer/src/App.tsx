@@ -1058,6 +1058,20 @@ export default function App() {
                               );
                             })}
                           </div>
+                          {!isDone && activeReq.stage !== 'archived' && (
+                            <button
+                              type="button"
+                              title="人工确认验收通过，将需求标记为已交付 (done)"
+                              onClick={async () => {
+                                await handleUpdateRequirementMeta(activeReq.id, { stage: 'done' });
+                                await reloadDetail(activeReq.id);
+                              }}
+                              className="btn-primary ml-2.5 inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11.5px] font-medium"
+                            >
+                              <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
+                              <span>确认交付</span>
+                            </button>
+                          )}
                         </div>
                       );
                     })()}
