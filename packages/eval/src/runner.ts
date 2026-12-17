@@ -1,11 +1,13 @@
-import { BUILTIN_EVAL_TASKS } from './tasks.js';
+import { ALL_EVAL_TASKS, BUILTIN_EVAL_TASKS } from './tasks.js';
 import type { EvalScorecard, EvalTask, EvalTaskResult } from './types.js';
 
 export async function runEvalSuite(options?: {
   tasks?: EvalTask[];
   filterIds?: string[];
+  suite?: 'core' | 'all';
 }): Promise<EvalScorecard> {
-  const allTasks = options?.tasks ?? BUILTIN_EVAL_TASKS;
+  const defaultPool = options?.suite === 'all' ? ALL_EVAL_TASKS : BUILTIN_EVAL_TASKS;
+  const allTasks = options?.tasks ?? defaultPool;
   const selected =
     options?.filterIds && options.filterIds.length > 0
       ? allTasks.filter((t) => options.filterIds!.includes(t.id))

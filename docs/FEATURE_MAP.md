@@ -225,11 +225,11 @@
 
 ---
 
-### M-13 · Harness 内部回归评测套件 (`Eval · Benchmark Scorecard`)
-- **职责**：提供独立可复现的微仓库基准评测套件（`@relay-space/eval`），定量回归验证 Kite Harness 核心防线（Seatbelt OS 级写边界防逃逸、`.kite/verify.json` 宿主验收门禁、多块原子 `edit_file` 回滚、`@file#L` 精准上下文切片注入、JSONL Trace 断点续跑与真实成本核算），并输出 Markdown / JSON 记分卡。
+### M-13 · Harness 内部回归评测与真实模型基准套件 (`Eval · Benchmark Scorecard & Live Runner`)
+- **职责**：提供双层可复现的微仓库基准评测套件（`@relay-space/eval`）：(1) 离线确定性回归套件（默认 5 项核心防线，`--all` 全量 8 项，覆盖 Seatbelt OS 级写边界防逃逸、`.kite/verify.json` 宿主验收门禁、多块原子 `edit_file` 回滚、`@file#L` 精准上下文切片注入、JSONL Trace 断点续跑与成本核算、Repo Map 符号预算排序、写时即时语法诊断与 `git merge-tree` 无损冲突预检）；(2) 在线真实模型微仓库修复跑分器（`--live`，驱动 `NativeRuntime` 修复真实越界/引用污染缺陷并强制经宿主 `.kite/verify.json` 独立核验，汇总步数、Token、成本与耗时），输出 Markdown / JSON 记分卡。
 - **入口文件**：`packages/eval/src/index.ts`、`packages/eval/src/cli.ts`
-- **关键文件**：`packages/eval/src/tasks.ts`、`packages/eval/src/runner.ts`、`packages/eval/src/types.ts`、`packages/eval/test/eval.test.mjs`
-- **对外接口**：`BUILTIN_EVAL_TASKS`、`runEvalSuite(options?)`、`formatScorecardMarkdown(card)`、CLI `pnpm eval [--json] [--out <path>]`。
+- **关键文件**：`packages/eval/src/tasks.ts`、`packages/eval/src/live-bench.ts`、`packages/eval/src/runner.ts`、`packages/eval/src/types.ts`、`packages/eval/test/eval.test.mjs`
+- **对外接口**：`BUILTIN_EVAL_TASKS`、`EXTENDED_EVAL_TASKS`、`ALL_EVAL_TASKS`、`LIVE_BENCH_TASKS`、`runEvalSuite(options?)`、`runLiveModelEval(options?)`、`formatScorecardMarkdown(card)`、`formatLiveScorecardMarkdown(card)`、CLI `pnpm eval [--all] [--live] [--provider <p>] [--model <m>] [--filter <ids>] [--json] [--out <path>]`。
 - **依赖**：`@relay-space/core`（`M-03`, `M-04`, `M-05`, `M-06`, `M-07`）、Node `node:fs` / `node:os` / `node:child_process`。
-- **状态**：`稳定`（由 `packages/eval/test/eval.test.mjs` 纳入根 `pnpm test` 回归防线，5/5 基准任务 100% 通过）。
+- **状态**：`稳定`（由 `packages/eval/test/eval.test.mjs` 3 组测试纳入根 `pnpm test` 与 CI `verify` 门禁，8/8 扩展任务与 Live Runner 宿主核验 100% 通过）。
 - **已知缺口**：无。

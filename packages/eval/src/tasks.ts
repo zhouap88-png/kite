@@ -6,6 +6,7 @@ import {
   RelayDatabase,
   RelayOrchestrator,
   WorktreeManager,
+  buildRepoMap,
   buildSystemPrompt,
   calculateModelCostUsd,
   createRuntimeTools,
@@ -355,3 +356,177 @@ export const BUILTIN_EVAL_TASKS: EvalTask[] = [
     },
   },
 ];
+
+export const EXTENDED_EVAL_TASKS: EvalTask[] = [
+  {
+    id: 'eval-06-repo-map-ranking',
+    name: 'Repo Map 符号地图预算约束与关键词相关性排序',
+    category: 'context',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-eval-repomap-'));
+      const db = await RelayDatabase.open(null);
+      const orch = new RelayOrchestrator(db);
+      try {
+        fs.mkdirSync(path.join(dir, 'src/billing'), { recursive: true });
+        fs.mkdirSync(path.join(dir, 'src/theme'), { recursive: true });
+        fs.writeFileSync(
+          path.join(dir, 'src/billing/invoice.ts'),
+          'export function calculateInvoiceTax(amount: number) {\n  return amount * 0.06;\n}\n',
+          'utf-8'
+        );
+        fs.writeFileSync(
+          path.join(dir, 'src/theme/colors.ts'),
+          'export const DARK_PALETTE = { bg: "#111" };\n',
+          'utf-8'
+        );
+
+        const repoMap = buildRepoMap(dir, '修复 invoice 税率计算 calculateInvoiceTax', {
+          maxChars: 800,
+        });
+        const ws = await orch.createWorkspace({ name: 'eval-repomap-ws', repoPath: dir });
+        const req = await orch.createRequirement({
+          workspaceId: ws.id,
+          title: '修复 invoice 税率计算',
+          workflowTier: 'lite',
+          autoStartClarify: false,
+        });
+        const actor = db.getActor('actor_dev')!;
+        const prompt = buildSystemPrompt({
+          requirement: { ...req, worktreePath: dir },
+          workspace: ws,
+          actor,
+          latestSpec: null,
+          lastHandoff: null,
+          recentMessages: [],
+          worktreeStatusSummary: 'clean',
+          settings: db.getSettings(),
+        });
+
+        const invoicePos = repoMap.indexOf('src/billing/invoice.ts');
+        const themePos = repoMap.indexOf('src/theme/colors.ts');
+        const rankedFirst = invoicePos > 0 && (themePos === -1 || invoicePos < themePos);
+        const withinBudget = repoMap.length <= 800;
+        const injected = prompt.includes('calculateInvoiceTax');
+
+        return {
+          passed: rankedFirst && withinBudget && injected,
+          steps: 2,
+          summary: `目标符号首位=${rankedFirst}，预算内(${repoMap.length}<=800)=${withinBudget}，系统提示词注入=${injected}`,
+        };
+      } finally {
+        db.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    id: 'eval-07-write-time-diagnostics',
+    name: '写入时即时语法诊断 (write_file / edit_file) 错误拦截与干净放行',
+    category: 'tool-kernel',
+    async run() {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-eval-diag-'));
+      const db = await RelayDatabase.open(null);
+      const orch = new RelayOrchestrator(db);
+      try {
+        const ws = await orch.createWorkspace({ name: 'eval-diag-ws', repoPath: dir });
+        const req = await orch.createRequirement({
+          workspaceId: ws.id,
+          title: '写时诊断评测',
+          workflowTier: 'lite',
+          autoStartClarify: false,
+        });
+        const actor = db.getActor('actor_dev')!;
+        const ctx: CompiledRunContext = {
+          requirement: { ...req, worktreePath: dir },
+          workspace: ws,
+          actor,
+          latestSpec: null,
+          lastHandoff: null,
+          recentMessages: [],
+          worktreeStatusSummary: 'clean',
+          settings: { ...db.getSettings(), permissionMode: 'full_access' },
+        };
+        const tools = createRuntimeTools(ctx, noopCallbacks, new WorktreeManager());
+
+        const brokenJson = (await tools.write_file.execute!(
+          { filePath: 'config.json', content: '{ "port": }' },
+          { toolCallId: 'd1', messages: [] }
+        )) as { ok: boolean; diagnostics?: string[] };
+
+        const brokenTs = (await tools.write_file.execute!(
+          { filePath: 'handler.ts', content: 'export function broken(x: number {\n  return x;\n}\n' },
+          { toolCallId: 'd2', messages: [] }
+        )) as { ok: boolean; diagnostics?: string[] };
+
+        const fixedTs = (await tools.edit_file.execute!(
+          {
+            filePath: 'handler.ts',
+            target: 'export function broken(x: number {',
+            replacement: 'export function broken(x: number) {',
+          },
+          { toolCallId: 'd3', messages: [] }
+        )) as { ok: boolean; diagnostics?: string[] };
+
+        const jsonCaught = (brokenJson.diagnostics?.length ?? 0) > 0;
+        const tsCaught = (brokenTs.diagnostics?.length ?? 0) > 0;
+        const cleanPass = fixedTs.ok === true && (fixedTs.diagnostics?.length ?? 0) === 0;
+
+        return {
+          passed: jsonCaught && tsCaught && cleanPass,
+          steps: 3,
+          summary: `JSON语法报错=${jsonCaught}，TS括号诊断=${tsCaught}，修复后清零=${cleanPass}`,
+        };
+      } finally {
+        db.close();
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  },
+  {
+    id: 'eval-08-merge-conflict-preflight',
+    name: '多路并行 Worktree 无损三方合并冲突预检 (git merge-tree)',
+    category: 'verification',
+    async run() {
+      const repoDir = initMicroRepo('kite-eval-merge-');
+      const wm = new WorktreeManager();
+      try {
+        fs.writeFileSync(path.join(repoDir, 'shared.ts'), 'export const LIMIT = 10;\n', 'utf-8');
+        execSync('git add . && git commit -m "add shared"', { cwd: repoDir, stdio: 'ignore' });
+
+        execSync('git checkout -b req/clean', { cwd: repoDir, stdio: 'ignore' });
+        fs.writeFileSync(path.join(repoDir, 'extra.ts'), 'export const EXTRA = true;\n', 'utf-8');
+        execSync('git add . && git commit -m "add extra"', { cwd: repoDir, stdio: 'ignore' });
+
+        execSync('git checkout main', { cwd: repoDir, stdio: 'ignore' });
+        execSync('git checkout -b req/conflict', { cwd: repoDir, stdio: 'ignore' });
+        fs.writeFileSync(path.join(repoDir, 'shared.ts'), 'export const LIMIT = 99;\n', 'utf-8');
+        execSync('git add . && git commit -m "conflict branch change"', { cwd: repoDir, stdio: 'ignore' });
+
+        execSync('git checkout main', { cwd: repoDir, stdio: 'ignore' });
+        fs.writeFileSync(path.join(repoDir, 'shared.ts'), 'export const LIMIT = 20;\n', 'utf-8');
+        execSync('git add . && git commit -m "main advance"', { cwd: repoDir, stdio: 'ignore' });
+
+        const cleanCheck = await wm.checkMergeClean(repoDir, 'req/clean', 'main');
+        const conflictCheck = await wm.checkMergeClean(repoDir, 'req/conflict', 'main');
+        const mainUntouched = fs.readFileSync(path.join(repoDir, 'shared.ts'), 'utf-8').includes('20');
+
+        const ok =
+          cleanCheck.ok &&
+          cleanCheck.clean === true &&
+          conflictCheck.ok &&
+          conflictCheck.clean === false &&
+          mainUntouched;
+
+        return {
+          passed: ok,
+          steps: 2,
+          summary: `干净分支通过=${cleanCheck.clean}，冲突分支检出=${!conflictCheck.clean}，主分支零污染=${mainUntouched}`,
+        };
+      } finally {
+        fs.rmSync(repoDir, { recursive: true, force: true });
+      }
+    },
+  },
+];
+
+export const ALL_EVAL_TASKS: EvalTask[] = [...BUILTIN_EVAL_TASKS, ...EXTENDED_EVAL_TASKS];

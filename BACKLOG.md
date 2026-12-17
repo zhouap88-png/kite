@@ -339,3 +339,7 @@
 - [x] **[U-12] `[可用性跃迁]` 右侧面板打通后台预览进程一键启停、ANSI 清洗端口探测与实时日志查看** — `已完成`
   - **证据**：`background-sessions.ts` 仅向 Agent 暴露后台进程工具，桌面端用户无法查看 Agent 拉起的开发服务，也无法一键启动 `pnpm dev` 并点击预览链接。调研依据 R-U06。
   - **改动与验收**：实现 `stripAnsiCodes`、`extractPreviewUrls`（自动将 `0.0.0.0` 归一化为 `localhost`）与 `detectDefaultDevCommand`；在 `orchestrator.ts` 增加带 `evaluateCommandPolicy` 安全校验的后台会话管理接口并透出 IPC；在 `SpecRightPanel.tsx` 增加后台预览进程卡片（命令启动、预览 URL 一键打开浏览器、实时日志展开与停止）；新增 `background-preview.test.ts`（3 项）与 `BackgroundSessionPanel.test.tsx`（1 项）通过。
+
+- [x] **[U-13] `[战略演进]` 扩展 `@relay-space/eval` 至 8 项回归基准 + `--live` 真实模型微仓库修复跑分器，并修复 CI `macos-latest` 排队超时饥饿** — `已完成`
+  - **证据**：① `@relay-space/eval` 原仅有 5 项离线基准，尚未覆盖 Repo Map 预算排序、写时语法诊断与 `git merge-tree` 冲突预检，且缺乏针对真实 LLM（Claude / DeepSeek / Qwen / GPT）的端到端微仓库修复跑分入口；② GitHub Actions `.github/workflows/ci.yml` 使用 `macos-latest`，触发 15 分钟队列超时被取消（`steps: []`, `runner_name: ""`）。调研依据 R-U06。
+  - **改动与验收**：在保持默认 `runEvalSuite()` 5 项兼容原测试不变的前提下，新增 `EXTENDED_EVAL_TASKS`（`eval-06..08`，`--all` 共 8/8 通过）与 `live-bench.ts`（`runLiveModelEval` + `LIVE_BENCH_TASKS`，强制以宿主 `.kite/verify.json` 独立核验防模型虚报完成）；将 `ci.yml` 切换至秒级启动的 `ubuntu-latest` 并纳入 `pnpm eval -- --all`；新增 `eval.test.mjs` 3 组断言通过。
