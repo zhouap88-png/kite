@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import {
   cyclePriority,
+  deriveParallelMissionBadge,
   estimateContextBudget,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_DATA_URL_CHARS,
@@ -43,6 +44,7 @@ import {
   type GitCheckpoint,
   type HubConnectionStatus,
   type ImageAttachment,
+  type MergePreflightResult,
   type Message,
   type Milestone,
   type Project,
@@ -104,6 +106,7 @@ export default function App() {
   const [evidences, setEvidences] = useState<VerificationEvidence[]>([]);
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [branchReport, setBranchReport] = useState<BranchReport | null>(null);
+  const [mergePreflight, setMergePreflight] = useState<MergePreflightResult | null>(null);
   const [planModeActive, setPlanModeActive] = useState(false);
   // Size of the sections every run injects regardless of the dialogue budget (skills / memory /
   // MCP). Only the Node side can read `.kite/*`, so it comes from the last compiled run.
@@ -347,6 +350,14 @@ export default function App() {
     setCheckpoints(detail.checkpoints);
     setBranchReport(detail.branchReport ?? null);
     setPlanModeActive(Boolean(detail.planModeActive));
+    if (detail.requirement.branchName && detail.requirement.kind !== 'chat') {
+      void window.relayApi
+        .checkMergeClean(reqId)
+        .then(setMergePreflight)
+        .catch(() => setMergePreflight(null));
+    } else {
+      setMergePreflight(null);
+    }
   };
 
   const reloadContextBudget = async (reqId: string) => {
@@ -365,6 +376,7 @@ export default function App() {
       setEvidences([]);
       setCheckpoints([]);
       setBranchReport(null);
+      setMergePreflight(null);
       setPlanModeActive(false);
       setPinnedChars(0);
       setPinnedKnown(false);
@@ -994,14 +1006,28 @@ export default function App() {
           {/* Recent Requirement Rooms */}
           <div className="mb-3.5 border-t border-black/[0.06] pt-3">
             {!sidebarCollapsed && (
-              <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-tight text-zinc-500/90">
-                需求列表
+              <div className="flex items-center justify-between px-2.5 pb-1.5 text-[11px] font-semibold tracking-tight text-zinc-500/90">
+                <span>需求列表</span>
+                {(() => {
+                  const parallelCount = requirements.filter(
+                    (r) =>
+                      r.kind !== 'chat' &&
+                      (r.status === 'running' || r.status === 'waiting_human')
+                  ).length;
+                  if (parallelCount <= 0) return null;
+                  return (
+                    <span className="rounded-full bg-zinc-900/90 px-2 py-0.5 font-mono text-[9.5px] font-medium text-white">
+                      {parallelCount} 活跃
+                    </span>
+                  );
+                })()}
               </div>
             )}
             <div className="space-y-0.5">
               {requirements.slice(0, sidebarCollapsed ? 6 : 12).map((req) => {
                 const holder = req.batonActorId ? actorsById.get(req.batonActorId) : null;
                 const selected = mainMode === 'room' && req.id === activeReqId;
+                const parallelBadge = deriveParallelMissionBadge(req);
                 const tone =
                   req.status === 'running'
                     ? 'running'
@@ -1048,9 +1074,26 @@ export default function App() {
                           </span>
                           <StatusDot tone={tone} size="sm" />
                         </div>
-                        <div className="mt-0.5 flex items-center justify-between text-[10.5px] text-zinc-400">
+                        <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[10.5px] text-zinc-400">
                           <span className="truncate">{holder ? holder.name : '已完成'}</span>
-                          <span className="shrink-0">{STAGE_LABELS[req.stage]}</span>
+                          <span className="inline-flex shrink-0 items-center gap-1">
+                            {parallelBadge && (
+                              <span
+                                className={`rounded-full px-1.5 py-px text-[9.5px] font-medium ${
+                                  parallelBadge.tone === 'warning'
+                                    ? 'bg-amber-100/90 text-amber-800'
+                                    : parallelBadge.tone === 'danger'
+                                      ? 'bg-rose-100/90 text-rose-700'
+                                      : parallelBadge.tone === 'running'
+                                        ? 'bg-sky-100/90 text-sky-700'
+                                        : 'bg-emerald-100/90 text-emerald-700'
+                                }`}
+                              >
+                                {parallelBadge.label}
+                              </span>
+                            )}
+                            <span>{STAGE_LABELS[req.stage]}</span>
+                          </span>
                         </div>
                       </>
                     )}
@@ -2281,6 +2324,7 @@ export default function App() {
                   evidences={evidences}
                   checkpoints={checkpoints}
                   branchReport={branchReport}
+                  mergePreflight={mergePreflight}
                   myActorId={hubStatus?.mode === 'hub' ? (hubStatus.actor?.id ?? null) : null}
                   actorsById={actorsById}
                   externalTab={requestedRightTab}

@@ -55,6 +55,7 @@ import type {
   DefectSource,
   DerivedWorkflowState,
   ImageAttachment,
+  MergePreflightResult,
   DispatchBaseline,
   ExecutedBy,
   EvidenceKind,
@@ -617,6 +618,21 @@ export class RelayOrchestrator {
       this.emit({ type: 'requirement_updated', requirement: updated });
     }
     return res;
+  }
+
+  async checkRequirementMergeClean(requirementId: string): Promise<MergePreflightResult> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    if (!req.branchName || req.branchName === 'local') {
+      return { ok: false, clean: false, conflictingFiles: [], message: '尚未创建独立需求分支' };
+    }
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    return this.worktreeManager.checkMergeClean(
+      ws.repoPath,
+      req.branchName,
+      ws.defaultBranch || 'main'
+    );
   }
 
   async mergeRequirementToMain(

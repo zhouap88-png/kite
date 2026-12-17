@@ -326,6 +326,6 @@
   - **证据**：本机 `/Applications` 实测装有 `Qoder CN IDE`、`Trae CN` 等应用但未配置 CLI `PATH`；`SpecRightPanel.tsx:738-785` 仅显示分支名与回滚按钮，用户想在熟悉编辑器或终端查看当前需求独立 `.relay-worktrees/<req>` 目录时无处可点。调研依据 R-U01。
   - **改动与验收**：新增 `packages/core/src/runtime/external-editors.ts`（`detectAvailableExternalApps` 自动识别 macOS `/Applications` 中含国内版名称的 `Qoder / Trae / Cursor / VS Code / iTerm / Warp / 终端 / 访达`，`buildOpenInAppArgs` 构造零 Shell 注入的 `open -a` 参数），新增 `relay:listExternalApps`、`relay:openInExternalApp` IPC 与 `SpecRightPanel`「本地打开」快捷栏；新增 `external-editors.test.ts`（2 项）与 `WorktreeQuickOpen.test.tsx`（1 项）通过。
 
-- [ ] **[U-10] `[战略演进]` 多 Worktree 并行调度状态微徽章与 `git merge-tree` 零破坏合并冲突预检** — `待处理`
-  - **证据**：① 侧边栏需求列表仅有一个纯色小圆点，并行跑多个需求时看不出哪个需求卡在「待批命令」或「待过门控」；② `mergeBranchToDefault` 直接在主工作区执行 `git merge`，用户在点「合并主分支」前无法预知是否存在冲突文件。调研依据 R-U03。
-  - **预期改动**：`WorktreeManager` 新增 `checkMergeClean(repoPath, branchName, baseBranch)`（基于 `git merge-tree --write-tree` 零破坏检测冲突文件列表），经 IPC 在右侧代码变更/交付面板展示「可无冲突合并 / 存在 N 个冲突文件」预检徽章；侧边栏需求项补齐并行状态微胶囊 + `core` & `desktop` 单测（<240 行）。
+- [x] **[U-10] `[战略演进]` 多 Worktree 并行调度状态微徽章与 `git merge-tree` 零破坏合并冲突预检** — `已完成`
+  - **证据**：① 侧边栏需求列表仅有一个纯色小圆点，并行跑多个需求时看不出哪个需求卡在「待拍板」或「运行中」；② `mergeBranchToDefault` 直接在主工作区执行 `git merge`，用户在点「合并主分支」前无法预知是否存在冲突文件。调研依据 R-U03。
+  - **改动与验收**：`WorktreeManager` 新增 `checkMergeClean(repoPath, branchName, defaultBranch)`（基于 `git merge-tree --write-tree --name-only` 内存三方合并零破坏检测冲突文件列表，低版本 Git 自动降级三参数 `merge-tree`），经 `relay:checkMergeClean` IPC 在右侧变更面板展示合并预检徽章；`brigade-workflow.ts` 新增 `deriveParallelMissionBadge` 接入侧边栏需求列表与活跃并行计数胶囊；新增 `merge-preflight.test.ts`（2 项）与 `MergePreflightPanel.test.tsx`（1 项）通过。

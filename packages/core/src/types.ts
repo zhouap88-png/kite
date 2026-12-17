@@ -307,6 +307,14 @@ export interface ExternalAppOption {
   kind: 'ide' | 'terminal' | 'file_manager';
 }
 
+export interface MergePreflightResult {
+  ok: boolean;
+  clean: boolean;
+  alreadyMerged?: boolean;
+  conflictingFiles: string[];
+  message?: string;
+}
+
 export interface Message {
   id: string;
   requirementId: string;

@@ -38,6 +38,7 @@ import {
   type ExternalAppId,
   type ExternalAppOption,
   type GitCheckpoint,
+  type MergePreflightResult,
   type Requirement,
   type RequirementSpec,
   type Subtask,
@@ -82,6 +83,7 @@ interface SpecRightPanelProps {
   onFetchDiff: () => Promise<string>;
   availableApps?: ExternalAppOption[];
   onOpenInApp?: (appId: ExternalAppId) => Promise<{ ok: boolean; message: string }>;
+  mergePreflight?: MergePreflightResult | null;
   /** Hub mode: the code lives on the baton holder's machine, so local git actions do not apply here. */
   codeIsRemote?: boolean;
   externalTab?: 'overview' | 'spec' | 'tasks' | 'diff' | null;
@@ -184,6 +186,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onFetchDiff,
   availableApps = [],
   onOpenInApp,
+  mergePreflight = null,
   codeIsRemote = false,
   externalTab,
   onExternalTabHandled,
@@ -804,6 +807,31 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                         <span>{appItem.label}</span>
                       </button>
                     ))}
+                  </div>
+                )}
+
+                {!codeIsRemote && mergePreflight?.ok && (
+                  <div
+                    className={`mt-2.5 rounded-xl px-2.5 py-2 text-[11px] ring-1 ring-inset ${
+                      mergePreflight.clean
+                        ? 'bg-emerald-50/80 text-emerald-800 ring-emerald-600/20'
+                        : 'bg-amber-50/90 text-amber-900 ring-amber-600/25'
+                    }`}
+                  >
+                    <div className="font-medium">
+                      {mergePreflight.clean
+                        ? mergePreflight.message || '合并预检通过 · 与主分支无冲突'
+                        : mergePreflight.message ||
+                          `检测到 ${mergePreflight.conflictingFiles.length} 个合并冲突文件`}
+                    </div>
+                    {!mergePreflight.clean && mergePreflight.conflictingFiles.length > 0 && (
+                      <div className="mt-1 font-mono text-[10.5px] text-amber-800/90">
+                        {mergePreflight.conflictingFiles.slice(0, 5).join(', ')}
+                        {mergePreflight.conflictingFiles.length > 5
+                          ? ` 等 ${mergePreflight.conflictingFiles.length} 个文件`
+                          : ''}
+                      </div>
+                    )}
                   </div>
                 )}
 

@@ -203,6 +203,13 @@ export interface RelayDesktopApi {
   resumeLastRun: (requirementId: string) => Promise<{ ok: boolean }>;
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
+  checkMergeClean: (requirementId: string) => Promise<{
+    ok: boolean;
+    clean: boolean;
+    alreadyMerged?: boolean;
+    conflictingFiles: string[];
+    message?: string;
+  }>;
   listExternalApps: () => Promise<
     Array<{
       id: 'cursor' | 'vscode' | 'qoder' | 'trae' | 'iterm' | 'warp' | 'terminal' | 'finder';
@@ -399,6 +406,7 @@ const api: RelayDesktopApi = {
   resumeLastRun: (requirementId) => ipcRenderer.invoke('relay:resumeLastRun', requirementId),
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
+  checkMergeClean: (requirementId) => ipcRenderer.invoke('relay:checkMergeClean', requirementId),
   listExternalApps: () => ipcRenderer.invoke('relay:listExternalApps'),
   openInExternalApp: (input) => ipcRenderer.invoke('relay:openInExternalApp', input),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),

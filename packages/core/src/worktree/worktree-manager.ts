@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import type { MergePreflightResult } from '../types.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -574,6 +575,107 @@ export class WorktreeManager {
           message: `推送并创建 GitLab MR 失败：${err instanceof Error ? err.message : String(err)}`,
         };
       }
+    }
+  }
+
+  async checkMergeClean(
+    repoPath: string,
+    branchName: string,
+    defaultBranch: string
+  ): Promise<MergePreflightResult> {
+    const isGit = await this.isGitRepo(repoPath);
+    if (!isGit) {
+      return { ok: false, clean: false, conflictingFiles: [], message: '不是有效的 Git 仓库' };
+    }
+    if (!(await this.refExists(repoPath, `refs/heads/${branchName}`))) {
+      return { ok: false, clean: false, conflictingFiles: [], message: `分支 ${branchName} 不存在` };
+    }
+
+    try {
+      await execFileAsync('git', ['merge-base', '--is-ancestor', branchName, defaultBranch], {
+        cwd: repoPath,
+      });
+      return {
+        ok: true,
+        clean: true,
+        alreadyMerged: true,
+        conflictingFiles: [],
+        message: '已包含在主分支中（无未合入变更）',
+      };
+    } catch {
+      // Not yet merged — proceed with 3-way merge-tree simulation
+    }
+
+    // Modern Git (>= 2.38): in-memory 3-way merge without touching index or working tree
+    try {
+      await execFileAsync(
+        'git',
+        ['merge-tree', '--write-tree', '--name-only', defaultBranch, branchName],
+        { cwd: repoPath }
+      );
+      return {
+        ok: true,
+        clean: true,
+        conflictingFiles: [],
+        message: `合并预检通过 · 可无冲突合入 ${defaultBranch}`,
+      };
+    } catch (err) {
+      const stdout = (err as { stdout?: string } | null)?.stdout ?? '';
+      const stderr = (err as { stderr?: string } | null)?.stderr ?? '';
+      if (!/unknown option.*write-tree/i.test(stderr)) {
+        const files = new Set<string>();
+        const lines = stdout.split(/\r?\n/);
+        // In `--write-tree --name-only`, line 0 is tree OID; lines before the first blank line are conflicted paths
+        for (let i = 1; i < lines.length; i++) {
+          const line = lines[i]!.trim();
+          if (!line) break;
+          if (!line.startsWith('CONFLICT ') && !line.startsWith('Auto-merging ')) {
+            files.add(line);
+          }
+        }
+        for (const line of lines) {
+          const m = /Merge conflict in (.+)$/.exec(line.trim());
+          if (m?.[1]) files.add(m[1].trim());
+        }
+        const conflictingFiles = Array.from(files);
+        return {
+          ok: true,
+          clean: false,
+          conflictingFiles,
+          message:
+            conflictingFiles.length > 0
+              ? `存在 ${conflictingFiles.length} 个合并冲突文件`
+              : '存在合并冲突',
+        };
+      }
+    }
+
+    // Fallback for older Git (< 2.38): 3-argument merge-tree
+    try {
+      const { stdout: baseOut } = await execFileAsync(
+        'git',
+        ['merge-base', defaultBranch, branchName],
+        { cwd: repoPath }
+      );
+      const { stdout: treeOut } = await execFileAsync(
+        'git',
+        ['merge-tree', baseOut.trim(), defaultBranch, branchName],
+        { cwd: repoPath, maxBuffer: 5 * 1024 * 1024 }
+      );
+      const hasConflict = treeOut.includes('<<<<<<<') || /^changed in both$/m.test(treeOut);
+      return {
+        ok: true,
+        clean: !hasConflict,
+        conflictingFiles: [],
+        message: hasConflict ? '检测到合并冲突' : `合并预检通过 · 可无冲突合入 ${defaultBranch}`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        clean: false,
+        conflictingFiles: [],
+        message: `合并预检失败：${gitErrorText(err)}`,
+      };
     }
   }
 

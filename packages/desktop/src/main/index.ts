@@ -1146,6 +1146,14 @@ function registerIpcHandlers(): void {
     return orch.getWorktreeDiff(requirementId);
   });
 
+  ipcMain.handle('relay:checkMergeClean', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      return { ok: false, clean: false, conflictingFiles: [], message: HUB_LOCAL_ONLY };
+    }
+    const orch = await initOrchestrator();
+    return orch.checkRequirementMergeClean(requirementId);
+  });
+
   ipcMain.handle('relay:listExternalApps', async () => {
     return detectAvailableExternalApps();
   });
