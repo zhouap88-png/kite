@@ -19,7 +19,8 @@
 | :--- | :--- | :--- | :--- |
 | **GAP-01** | ② 未接入调用 + ① 代码占位 (`// v0.2`) | `M-08` 外部 IM 渠道投影桥接 | `packages/core/src/channels/channel-adapter.ts:23,45` 中 `FeishuChannelBridge.projectMessage()` 仅有 `// v0.2: dispatch Feishu interactive card...` 占位注释；且 `RelayOrchestrator` 未实例化或调用 `FeishuChannelBridge`，设置页填写的飞书 `App ID / Secret` 尚未接入实际收发。 |
 | **GAP-02** | ② 未接入调用 | `M-09` 多端实时同步服务端 ↔ `M-10` 桌面宿主 | `packages/server` 已实现 HTTP + SSE 同步服务，桌面端设置页已持久化 `syncServerUrl`，但 `packages/core/src/orchestrator.ts:150` 仅用 `Boolean(settings.syncServerUrl)` 标记在线状态，桌面端尚未建立 SSE 订阅或向 `syncServerUrl` 读写同步数据。 |
-| **GAP-03** | ② 未接入调用 | `M-04` 上下文、记忆与 MCP 探测 ↔ `M-05` 原生运行时 | `loadWorkspaceMcpServers()`（`skills-memory.ts:112`）已解析 `.kite/mcp.json` / `.mcp.json`，但当前仅将服务清单拼入 System Prompt 文本，尚未连接外部 MCP 服务或将其注册进可执行 `tools` 集合。 |
+
+> 注：**GAP-03（MCP 仅探测不接入）已关闭**——`iter/harness-phase1` 新增 stdio / HTTP MCP 客户端（`runtime/mcp-client.ts`）及 `buildMcpRuntimeTools()`，工作区 `.kite/mcp.json` / `.mcp.json` 配置的 MCP Server 会在 NativeRuntime 真实模型运行时连接并按角色白名单注册为 `mcp__<server>__<tool>` 工具；Demo 模式不连接，脱敏边界仍由 `loadWorkspaceMcpServers()` 保持。
 
 ### P1 · 能力半成品或缺少自动化测试防线
 
@@ -47,7 +48,7 @@
 | **M-01** | [领域模型与持久化存储](#m-01-领域模型与持久化存储-core--storage--schema) | 定义全量跨端共享类型契约，并基于内嵌 `sql.js` (SQLite) 提供零原生编译的本地持久化与崩溃容错读取。 | `稳定` |
 | **M-02** | [接力状态机与 Brigade 派生工作流](#m-02-接力状态机与-brigade-派生工作流-core--relay--brigade-state-machine) | 纯函数实现需求意图分级、阶段流转门控、派生「球在谁手里」状态与 AC 证据完备度程序化审计。 | `稳定` |
 | **M-03** | [需求编排中枢与活文档引擎](#m-03-需求编排中枢与活文档引擎-core--relay-orchestrator--living-spec) | 串联需求生命周期、人机群聊接力、Living Spec 双向落盘、子任务超限升级、修复前滚、发版说明与站会摘要。 | `稳定` |
-| **M-04** | [上下文编译器、技能记忆与 MCP 探测](#m-04-上下文编译器技能记忆与-mcp-探测-core--context-memory--mcp-discovery) | 按字符预算裁剪群聊噪音，拼装 Living Spec、`.kite/skills`、`.kite/memory.md` 与工作区 MCP 清单，并输出上下文健康度遥测。 | `进行中` |
+| **M-04** | [上下文编译器、技能记忆与 MCP 连接](#m-04-上下文编译器技能记忆与-mcp-连接-core--context-memory--mcp-discovery) | 按字符预算裁剪群聊噪音，拼装 Living Spec、技能索引、自定义专家目录、`.kite/memory.md` 与工作区 MCP 清单，并连接 stdio/HTTP MCP Server 注册外部工具 | `稳定` |
 | **M-05** | [内置原生与外部 CLI 双模运行时](#m-05-内置原生与外部-cli-双模运行时-core--native--external-cli-runtimes) | 提供基于 Vercel AI SDK 的内置多模型/零 Key Demo 运行时（含隔离 Subagent）及 `Claude Code / Codex` 无头沙箱 CLI 适配器。 | `稳定` |
 | **M-06** | [沙箱工具箱与命令安全策略](#m-06-沙箱工具箱与命令安全策略-core--runtime-tools--command-policy) | 向 Agent 暴露角色白名单受控的文件/Git/Spec/证据工具，并通过多段拆解命令策略拦截提权与破坏性 Shell 操作。 | `稳定` |
 | **M-07** | [Git Worktree 隔离、快照回滚与 PR 协同](#m-07-git-worktree-隔离快照回滚与-pr-协同-core--worktree-checkpoints--pr-sync) | 管理每需求独立 Git Worktree、防符号链接逃逸与 `.git/` 只读保护、运行前自动 Checkpoint 快照回退及 `gh/glab` PR 同步。 | `稳定` |
@@ -79,7 +80,7 @@
 - **入口文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/state-machine/brigade-workflow.ts`
 - **关键文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/state-machine/brigade-workflow.ts`、`packages/core/src/shared.ts`
 - **对外接口**：
-  - `classifyRequirementIntent(title, initialPrompt)`、`requiresHumanGate(from, to, tier)`、`canTransitionStage(from, to)`、`parseMentionedRole(text)`、`matchMentionedActors(text, actors)`、`cyclePriority(current)`、`nextAcId(existing)`、`estimateContextBudget(...)`、`auditAcEvidenceReadiness(spec, evidences)`；
+  - `classifyRequirementIntent(title, initialPrompt)`、`requiresHumanGate(from, to, tier)`、`canTransitionStage(from, to)`、`parseMentionedRole(text)`、`matchMentionedActors(text, actors)`、`cyclePriority(current)`、`nextAcId(existing)`、`estimateContextBudget(latestSpec, messages, maxDialogueChars?, droppedMessages?, pinnedChars?, maxRecentMessages?)`、`auditAcEvidenceReadiness(spec, evidences)`；
   - `deriveRequirementWorkflow(req, subtasks, actorsById)`、`focusGroupOf(req, derived)`、`isActiveWorkItem(req)`、`isOpenBug(req)`。
 - **依赖**：仅依赖 `M-01` (`types.ts`)，可通过 `@relay-space/core/shared` 在浏览器/Renderer 安全运行。
 - **状态**：`稳定`（由 `routing-rules.test.ts` 与 `runtime.test.ts` 40+ 用例覆盖）。
@@ -90,48 +91,49 @@
 ### M-03 · 需求编排中枢与活文档引擎 (`Core · Relay Orchestrator & Living Spec`)
 - **职责**：作为核心应用服务层，协调需求创建（含历史经验主动召回）、人机混编群消息路由（真人被 `@` 触发在/离线检测与通知，多 AI 角色支持并行执棒）、澄清卡片回答与 `[暂定` 待决项自动写入 Living Spec、群消息一键转 AC / 经验账本、Living Spec 双向镜像落盘 `.kite/specs/<REQ>.md`、子任务评审 ≥ 3 轮自动升级人工门控、线上缺陷修复前滚（`父需求/Dn`）、发版说明与每日站会摘要生成、在途运行跟踪及崩溃遗留 `running` 状态自动恢复。
 - **入口文件**：`packages/core/src/orchestrator.ts`
-- **关键文件**：`packages/core/src/orchestrator.ts`
-- **对外接口**：`RelayOrchestrator` 类（核心方法：`createRequirement`、`sendHumanMessage`、`submitClarificationAnswers`、`resolveGate`、`saveHumanSpecEdit`、`promoteMessageToAc`、`promoteMessageToMemory`、`transitionSubtaskWithGuard`、`createFixForwardBug`、`generateReleaseNotes`、`generateStandupSummary`、`buildDeliveryReportMarkdown`、`interruptRun`、`interruptAllRunsAndWait`、`onEvent`）。
+- **关键文件**：`packages/core/src/orchestrator.ts`、`packages/core/src/runtime/run-text-buffer.ts`、`packages/core/src/runtime/tool-result-bound.ts`
+- **对外接口**：`RelayOrchestrator` 类（核心方法：`createRequirement`、`sendHumanMessage`、`submitClarificationAnswers`、`resolveGate`、`saveHumanSpecEdit`、`promoteMessageToAc`、`promoteMessageToMemory`、`transitionSubtaskWithGuard`、`createFixForwardBug`、`generateReleaseNotes`、`generateStandupSummary`、`buildDeliveryReportMarkdown`、`interruptRun`、`interruptAllRunsAndWait`、`getLastContextBudget`、`onEvent`）。
+- **运行输出落库语义**：`executeBatonRun` 不再用字符串累加整场运行的 `text_delta`，改用 `createBoundedRunText(maxChars = MAX_PERSISTED_RUN_TEXT_CHARS = 20000)`（`runtime/run-text-buffer.ts`）：内存中只保留开头 `ceil(max/2)` 与结尾 `floor(max/2)` 字符，超出部分计入 `elidedChars`，落库时在中间插入一行「共输出 N 字符，已省略中间 M 字符」的说明；SSE `text_delta` 事件仍按原始分片全量广播，不受影响。
+- **工具结果落库语义**：`tool_result` 分支对 SSE 事件与 `tool_trace` 落库统一使用 `boundToolResult(result, maxChars = MAX_TOOL_RESULT_CHARS = 200000)`（`runtime/tool-result-bound.ts`）：超限替换为 `{ __truncated, originalChars, note, preview }`（保留序列化文本的开头与结尾），stub 不比原文小时原样返回，不可序列化的结果返回 `__unserializable` stub 而不再抛错；tool-call / tool-result 配对不变。
 - **依赖**：`M-01`、`M-02`、`M-04`、`M-05`、`M-07`。
-- **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`lifecycle.test.ts`、`release-notes.test.ts` 覆盖）。
+- **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`lifecycle.test.ts`、`release-notes.test.ts`、`run-text-buffer.test.ts` 覆盖）。
 - **已知缺口**：
   - 尚未接入 `M-08` `FeishuChannelBridge` 实例做外部 IM 自动投影（**GAP-01**）；
   - `getActorsPresence()` 目前仅以 `Boolean(settings.syncServerUrl)` 粗略判定远端真人在线，未连接真实 `M-09` Presence 接口（**GAP-02**）。
 
 ---
 
-### M-04 · 上下文编译器、技能记忆与 MCP 探测 (`Core · Context, Memory & MCP Discovery`)
-- **职责**：为每次 Agent 运行构建高信噪比、受字符预算保护的上下文：过滤 `tool_trace` 噪音、按预算从新到旧折叠早期群聊、固定注入当前 Living Spec & AC、上一棒交接单、工作区技能库（`.kite/skills/*.md` / `.claude/skills`）、项目经验账本（`.kite/memory.md`）以及自动探测的工作区 MCP 服务清单（`.kite/mcp.json` / `.mcp.json`，脱敏不泄露环境变量值）。
-- **入口文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`
-- **关键文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`
-- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`loadWorkspaceSkills(repoRoot)`、`loadProjectMemory(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`。
-- **依赖**：`M-01`、`M-02`、Node `node:fs` / `node:path`。
-- **状态**：`进行中`
-- **已知缺口**：
-  - **GAP-03**：`loadWorkspaceMcpServers()` 目前仅完成配置发现与提示词注入，尚未连接真实 MCP Client 执行外部工具调用。
+### M-04 · 上下文编译器、技能记忆与 MCP 连接 (`Core · Context, Memory & MCP Discovery`)
+- **职责**：为每次 Agent 运行构建高信噪比、受字符预算保护的上下文：过滤 `tool_trace` 噪音、按预算从新到旧折叠早期群聊、固定注入当前 Living Spec & AC、上一棒交接单、工作区技能目录（`.kite/skills` / `.claude/skills` / `.agents/skills`，支持 `SKILL.md` 目录与扁平 `.md`，只注入索引，正文由 `read_skill` 工具渐进披露）、自定义专家子智能体目录（`.kite/agents/*.md` / `.claude/agents/*.md`）、项目经验账本（`.kite/memory.md`，超预算按条目边界截断）以及工作区 MCP 服务清单（脱敏不泄露环境变量值）；同时提供真实 stdio / HTTP MCP 客户端（JSON-RPC 2.0，支持 HTTP SSE 与 `mcp-session-id`），执行期仅信任 `.kite/mcp.json`（`.mcp.json` 仅发现/展示），先做角色授权预检，已授权 server 并行连接并按白名单生成 `mcp__<server>__<tool>` 工具，失败/跳过记入 `errors` 并通过 `reportNotice` 写入 `[MCP]` 流转日志。
+- **入口文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
+- **关键文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
+- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`measurePinnedContextChars(ctx)`、`loadWorkspaceSkills(repoRoot)`、`findWorkspaceSkill(repoRoot, name)`、`readSkillFile(skill, resource?, maxChars?)`、`parseFrontmatter(raw)`、`loadProjectMemory(repoRoot)`、`listProjectMemoryHeaders(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`（脱敏）、`loadWorkspaceMcpConfigs(repoRoot)`（含 env/headers，仅供运行期连接）、`createMcpClient(config, options?)`、`McpStdioClient`、`McpHttpClient`、`buildMcpRuntimeTools(ctx, options?)`、`hasAnyMcpGrant(allowedTools)`、`isMcpServerAllowed(allowedTools, server)`、`isMcpToolAllowed(allowedTools, server, tool)`、`loadCustomAgents(repoRoot)`、`resolveCustomAgent(repoRoot, roleName)`。
+- **依赖**：`M-01`、`M-02`、`M-07`（`resolveSafePath` 用于技能资源读取）、Node `node:fs` / `node:path` / `node:child_process`、`ai`（`jsonSchema` / `tool`）。
+- **状态**：`稳定`（由 `runtime.test.ts`、`mcp-client.test.ts`、`mcp-notice.test.ts`、`skills-progressive.test.ts`、`custom-agents.test.ts`、`memory-ledger.test.ts`、`context-budget.test.ts` 覆盖）。
+- **已知缺口**：每次 `run()` 冷启动连接并关闭 MCP Server（未做跨 run 连接池复用）；Hooks/Plugins/OS 沙箱/细粒度 ask 审批不在本期范围（见 `docs/HARNESS_UPGRADE_SPEC.md`）。
 
 ---
 
 ### M-05 · 内置原生与外部 CLI 双模运行时 (`Core · Native & External CLI Runtimes`)
-- **职责**：统一实现 `AgentRuntime` 流式执行接口：(1) `NativeRuntime` 基于 Vercel AI SDK 驱动 Anthropic / OpenAI / 兼容接口大模型与零配置 Demo 接力演示，并支持 `runIsolatedSubagent()` 在洁净上下文派生子智能体（严格受父角色 `allowedTools` 权限交集约束）；(2) `ExternalCliRuntime` 无头调用本机 `Claude Code` 与 `Codex` CLI，按角色写/Shell 权限自动映射 `--permission-mode`、`--sandbox` 与安全测试命令白名单。
+- **职责**：统一实现 `AgentRuntime` 流式执行接口：(1) `NativeRuntime` 基于 Vercel AI SDK 驱动 Anthropic / OpenAI / 兼容接口大模型与零配置 Demo 接力演示，支持 `runIsolatedSubagent()` 在洁净上下文派生子智能体（严格受父角色 `allowedTools` 权限交集约束，并支持 `.kite/agents` 自定义专家配置进一步收窄工具与系统提示词），真实 Provider 分支会合并工作区 MCP 工具并保证结束/失败/中止时关闭连接；(2) `ExternalCliRuntime` 无头调用本机 `Claude Code` 与 `Codex` CLI，按角色写/Shell 权限自动映射 `--permission-mode`、`--sandbox` 与安全测试命令白名单。
 - **入口文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`
 - **关键文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`
-- **对外接口**：`NativeRuntime`、`resolveSubagentTools(parentAllowed, readOnly)`、`ExternalCliRuntime`、`detectInstalledRuntimes()`、`buildExternalCliArgs(type, prompt, options)`。
-- **依赖**：`ai`、`@ai-sdk/anthropic`、`@ai-sdk/openai`、`M-04`、`M-06`、`M-07`、Node `node:child_process`。
-- **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`runtime-cli.test.ts` 覆盖）。
-- **已知缺口**：
-  - 未与真实 MCP Tool Client 对接（关联 **GAP-03**）。
+- **对外接口**：`NativeRuntime`、`resolveSubagentTools(parentAllowed, readOnly, profileTools?)`、`buildSubagentActorContext(parentCtx, input)`、`ExternalCliRuntime`、`detectInstalledRuntimes()`、`buildExternalCliArgs(type, prompt, options)`。
+- **依赖**：`ai`、`@ai-sdk/anthropic`、`@ai-sdk/openai`、`M-04`（MCP 客户端/自定义 Agent 配置/技能工具）、`M-06`、`M-07`、Node `node:child_process`。
+- **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`runtime-cli.test.ts`、`custom-agents.test.ts` 覆盖）。
+- **已知缺口**：无。
 
 ---
 
 ### M-06 · 沙箱工具箱与命令安全策略 (`Core · Runtime Tools & Command Policy`)
-- **职责**：按当前角色 `allowedTools` 白名单构造 Agent 可调用工具集（`update_spec`、`ask_clarification`、`handoff_baton`、`check_ac_item`、`create_subtask`、`update_subtask`、`list_dir`、`read_file`、`grep_search`、`write_file`、`edit_file`、`run_command`、`save_memory`、`spawn_subagent`、`attach_evidence`、`git_diff`），并通过 `evaluateCommandPolicy()` 对多段复合 Shell 命令拆段、剥离包装器、递归检查 `sh -c/eval`，硬性拦截提权与破坏性操作。
+- **职责**：按当前角色 `allowedTools` 白名单构造 Agent 可调用工具集（`update_spec`、`ask_clarification`、`handoff_baton`、`check_ac_item`、`create_subtask`、`update_subtask`、`list_dir`、`read_file`、`grep_search`、`read_skill`、`write_file`、`edit_file`、`run_command`、`save_memory`、`spawn_subagent`、`attach_evidence`、`git_diff`；其中 `read_skill` 恒暴露且只读，用于技能正文/资源渐进披露），并通过 `evaluateCommandPolicy()` 对多段复合 Shell 命令拆段、剥离包装器、递归检查 `sh -c/eval`，硬性拦截提权与破坏性操作。
 - **入口文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`
 - **关键文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`
 - **对外接口**：`createRuntimeTools(ctx, callbacks, worktreeManager)`、`evaluateCommandPolicy(command)`。
+- **工具返回体积契约**：`read_file` 返回 `{ filePath, totalLines, startLine, endLine, content, truncated, nextStartLine, note? }`，受三重上限约束 —— `MAX_READ_FILE_LINES = 2000`（与 Claude Code Read 对齐）、`MAX_READ_FILE_LINE_CHARS = 2000`（超长单行截断并标注）、`MAX_READ_FILE_CHARS = 100000`（总预算）。超限时 `truncated: true` 且 `nextStartLine` 给出可续读的行号，模型据此分页；`endLine` 保持历史「不含」的切片语义未改。其余工具各自设限（`run_command` stdout 8000 / stderr 4000、`git_diff` 12000、`list_dir` 100 条、`grep_search` 40 条 × 160 字符）。
 - **依赖**：`ai`、`zod`、`M-04`、`M-07`、Node `node:fs` / `node:child_process`。
-- **状态**：`稳定`（由 `sandbox-safety.test.ts` 25 项红队绕过回归用例覆盖）。
-- **已知缺口**：无（注：更高阶的 `caution` 命令群聊人工审批卡规划见 v2 路线图，不属于现有未闭合代码缺口）。
+- **状态**：`稳定`（由 `sandbox-safety.test.ts`、`read-file-bounds.test.ts` 与 `skills-progressive.test.ts` 覆盖）。
+- **已知缺口**：`tool_result` 的通用体积兜底已在 `M-03` 侧补齐（`boundToolResult`），但它仅约束落库与广播，超大输出仍可能在运行期瞬时占堆。
 
 ---
 
@@ -167,11 +169,12 @@
   - 函数导出：`createKiteSyncServer(options)`；
   - HTTP 路由：`GET /api/health`、`GET /api/events` (SSE)、`GET /api/presence`、`POST /api/runners/register`、`GET /api/workspaces`、`GET|POST /api/projects`、`GET|POST /api/requirements`、`GET /api/requirements/:id`、`POST /api/requirements/:id/messages`、`POST /api/requirements/:id/spec`。
 - **依赖**：`@relay-space/core` (`M-01`, `M-03`)、Node `node:http` / `node:crypto`。
-- **状态**：`进行中`（服务端自身由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`lifecycle.test.mjs` 10 项集成测试全覆盖）。
+- **状态**：`进行中`（服务端自身由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs` 12 项集成测试全覆盖）。
 - **已知缺口**：
   - **GAP-02**（② 未被桌面端接入调用）：桌面端尚未实现连接该 Server 的 HTTP/SSE 客户端；
   - **GAP-04**（② 未接入调度）：`/api/runners/register` 登记的 Runner 尚未接入远程任务调度与心跳超时清理；
   - **GAP-08**（② 缺配置文档）：环境变量与多端部署启动方式未写入 `README`。
+- **SSE 投递语义（对外行为约定）**：`GET /api/events` 按单连接 `writableLength` 施加 4 MB 背压上限——超限时先跳过 `text_delta`（非持久状态，完整文本由 `message_created` 送达），仍跟不上则服务端主动关闭该连接，客户端经 REST 重新同步。
 
 ---
 
@@ -179,7 +182,7 @@
 - **职责**：作为 macOS 桌面应用主进程宿主，配置原生 `vibrancy: 'sidebar'` 浅色毛玻璃窗口与高清 Dock 图标，初始化本地 `~/.relay-space/relay-space.sqlite` 数据库与 `RelayOrchestrator`，在真人被 `@` 时推送 macOS 原生 `Notification`（点击直达对应需求群），提供原生文件夹选择与 Markdown 保存弹窗，处理 `before-quit` 防重入优雅排空关库，并通过 Preload `contextBridge` 向渲染层暴露类型安全的 `window.relayApi`。
 - **入口文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`
 - **关键文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`、`packages/desktop/electron.vite.config.ts`、`packages/desktop/electron-builder.yml`
-- **对外接口**：`window.relayApi`（`RelayDesktopApi` 共 33 个 `relay:*` IPC invoke 方法 + `onEvent` / `onFocusRequirement` 事件订阅）。
+- **对外接口**：`window.relayApi`（`RelayDesktopApi` 共 34 个 `relay:*` IPC invoke 方法 + `onEvent` / `onFocusRequirement` 事件订阅），其中 `getContextBudget(requirementId)` 返回该需求最近一次编译运行的 `ContextBudgetEstimate | null`（`null` = 尚未运行过）。
 - **依赖**：`electron`、`@relay-space/core`。
 - **状态**：`稳定`
 - **已知缺口**：
@@ -194,6 +197,7 @@
 - **关键文件**：`packages/desktop/src/renderer/src/App.tsx`、`packages/desktop/src/renderer/src/components/MessageCards.tsx`、`packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`、`packages/desktop/src/renderer/src/components/MarkdownView.tsx`、`packages/desktop/src/renderer/src/components/SFIcons.tsx`
 - **对外接口**：React 根组件 `<App />`、`<MessageItem />`、`<SpecRightPanel />`、`<MarkdownView />` 及 SF-Symbols 风格自定义矢量图标集。
 - **依赖**：`react`、`lucide-react`、`@relay-space/core/shared`（`M-01`, `M-02`）、`window.relayApi`（`M-10`）。
+- **上下文健康度胶囊口径**：`pinnedChars` 取自 `window.relayApi.getContextBudget()`（`M-03` 的 `getLastContextBudget`，Node 侧才读得到 `.kite/*`），在切换需求与 `run_started` 时刷新；Living Spec 与群聊历史仍由渲染层实时估算。tooltip 区分「取自最近一次 Agent 运行」与「该需求尚未运行过，暂按 0 计」两种状态，不伪造实时值。
 - **状态**：`稳定`
 - **已知缺口**：
   - **GAP-05**：缺少前端组件与交互自动化测试；

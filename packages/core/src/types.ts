@@ -316,6 +316,8 @@ export interface AppSettings {
 export interface ContextBudgetEstimate {
   specChars: number;
   historyChars: number;
+  /** Always-injected sections outside the dialogue budget: skills, memory ledger, MCP list, AC lines, handoff card. */
+  pinnedChars: number;
   totalChars: number;
   maxBudgetChars: number;
   usageRatio: number;
@@ -427,6 +429,7 @@ export interface RuntimeToolCallbacks {
     detail: string;
     riskLevel?: 'normal' | 'caution';
   }) => Promise<boolean>;
+  reportNotice?: (text: string) => Promise<void> | void;
 }
 
 export type InternalRuntimeChunk =

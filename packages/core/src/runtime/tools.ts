@@ -6,7 +6,7 @@ import { tool, type CoreTool } from 'ai';
 import { z } from 'zod';
 import { isProtectedWritePath, resolveSafePath, WorktreeManager } from '../worktree/worktree-manager.js';
 import { evaluateCommandPolicy } from './tool-policy.js';
-import { appendProjectMemory } from './skills-memory.js';
+import { appendProjectMemory, findWorkspaceSkill, readSkillFile } from './skills-memory.js';
 import type { CompiledRunContext, RuntimeToolCallbacks } from '../types.js';
 
 const execAsync = promisify(exec);
@@ -16,6 +16,16 @@ const protectedPathBlocked = (filePath: string) => ({
   blockedByPolicy: true,
   error: `已拦截写入受保护路径：${filePath}（.git 目录只读，Git 操作请交给人类或 run_command）。`,
 });
+
+// `read_file` is the only tool whose result size was not bounded: an explicit `startLine`/`endLine`
+// range let a single call return tens of megabytes, which then landed in the model context, in one
+// `tool_trace` row and in one SSE event. Three bounds, all reported back so the model can page.
+// 2000 lines / 2000 chars per line mirror Claude Code's Read tool; the total budget is sized so a
+// legitimate "read this whole 2000-line source file" still succeeds (2000 x ~40 chars), while the
+// pathological case (probe: 29 MB from one call) is cut by ~300x.
+export const MAX_READ_FILE_LINES = 2000;
+export const MAX_READ_FILE_LINE_CHARS = 2000;
+export const MAX_READ_FILE_CHARS = 100_000;
 
 export function createRuntimeTools(
   ctx: CompiledRunContext,
@@ -204,11 +214,37 @@ export function createRuntimeTools(
           const raw = fs.readFileSync(target, 'utf-8');
           const lines = raw.split('\n');
           const start = (startLine ?? 1) - 1;
-          const end = endLine ?? Math.min(lines.length, start + 300);
+          // `endLine` keeps its historical exclusive-slice meaning; only the *reach* is bounded here.
+          const wantedEnd = Math.min(endLine ?? Math.min(lines.length, start + 300), lines.length);
+          const cappedEnd = Math.min(wantedEnd, start + MAX_READ_FILE_LINES);
+
+          const kept: string[] = [];
+          let chars = 0;
+          for (let i = start; i < cappedEnd; i++) {
+            const line =
+              lines[i].length > MAX_READ_FILE_LINE_CHARS
+                ? `${lines[i].slice(0, MAX_READ_FILE_LINE_CHARS)}…(单行超长已截断)`
+                : lines[i];
+            if (kept.length > 0 && chars + line.length > MAX_READ_FILE_CHARS) break;
+            kept.push(line);
+            chars += line.length;
+          }
+
+          const returnedEnd = start + kept.length;
+          const truncated = returnedEnd < wantedEnd;
           return {
             filePath,
             totalLines: lines.length,
-            content: lines.slice(start, end).join('\n'),
+            startLine: start + 1,
+            endLine: returnedEnd,
+            content: kept.join('\n'),
+            truncated,
+            nextStartLine: truncated ? returnedEnd + 1 : null,
+            ...(truncated
+              ? {
+                  note: `内容超出单次读取上限，本次仅返回第 ${start + 1}–${returnedEnd} 行；如需继续请用 startLine=${returnedEnd + 1} 分页读取。`,
+                }
+              : {}),
           };
         } catch (err) {
           return {
@@ -397,6 +433,35 @@ export function createRuntimeTools(
       },
     }),
 
+    read_skill: tool({
+      description:
+        '读取工作区技能的完整说明（SKILL.md 正文）或技能目录下的资源文件（scripts / references 等）。技能名称见系统提示词的「可用技能目录」。',
+      parameters: z.object({
+        name: z.string().describe('技能名称，来自系统提示词中的技能目录'),
+        resource: z
+          .string()
+          .optional()
+          .describe('可选：技能目录下的相对资源路径，例如 scripts/check.sh'),
+      }),
+      execute: async ({ name, resource }) => {
+        const skill = findWorkspaceSkill(ctx.workspace.repoPath, name);
+        if (!skill) return { ok: false, error: `Skill not found: ${name}` };
+        try {
+          const content = readSkillFile(skill, resource);
+          return {
+            ok: true,
+            name: skill.name,
+            description: skill.description,
+            resource: resource ?? null,
+            content,
+            resources: skill.resources,
+          };
+        } catch (err) {
+          return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      },
+    }),
+
     save_memory: tool({
       description: '将团队确认的架构约定或踩坑经验沉淀到项目经验账本（.kite/memory.md），供后续需求自动继承。',
       parameters: z.object({
@@ -452,10 +517,10 @@ export function createRuntimeTools(
     }),
   };
 
-  // Filter strictly by actor's allowedTools whitelist
+  // Filter strictly by actor's allowedTools whitelist; read_skill is always-on read-only.
   const filtered: Record<string, CoreTool> = {};
   for (const [name, definition] of Object.entries(allTools)) {
-    if (allowed.has(name)) {
+    if (allowed.has(name) || name === 'read_skill') {
       filtered[name] = definition;
     }
   }

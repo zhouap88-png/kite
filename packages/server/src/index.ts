@@ -22,6 +22,8 @@ class HttpError extends Error {
 }
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
+// A subscriber that stops reading must not be able to grow the hub without bound.
+const MAX_CLIENT_BUFFER_BYTES = 4 * 1024 * 1024;
 
 async function readJsonBody<T>(req: IncomingMessage, required: string[] = []): Promise<T> {
   const chunks: Buffer[] = [];
@@ -120,7 +122,8 @@ export async function createKiteSyncServer(options?: {
     try {
       id = decodeURIComponent(encodedId);
     } catch {
-      throw new HttpError(400, 'Malformed URL encoding in requirement id');
+      // A malformed percent-escape is a bad request, not a server fault; never leak the URIError.
+      throw new HttpError(400, 'Malformed percent-encoding in requirement id');
     }
     if (!db.getRequirement(id)) throw new HttpError(404, `Requirement not found: ${id}`);
     return id;
@@ -128,7 +131,22 @@ export async function createKiteSyncServer(options?: {
 
   orchestrator.onEvent((event: RuntimeEvent) => {
     const payload = `data: ${JSON.stringify(event)}\n\n`;
+    // Token deltas are high frequency and not durable state: the finished text still arrives as a
+    // `message_created` event, so a lagging client can safely miss them.
+    const droppable = event.type === 'text_delta';
     for (const client of sseClients) {
+      if (client.writableEnded || client.destroyed) {
+        sseClients.delete(client);
+        continue;
+      }
+      if (client.writableLength > MAX_CLIENT_BUFFER_BYTES) {
+        if (droppable) continue;
+        // Skipping state events would leave the client permanently inconsistent, and a client
+        // this far behind cannot catch up. Drop it; it can resync through the REST endpoints.
+        sseClients.delete(client);
+        client.end();
+        continue;
+      }
       client.write(payload);
     }
   });

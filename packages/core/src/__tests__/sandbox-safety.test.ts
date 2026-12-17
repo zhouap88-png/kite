@@ -50,6 +50,79 @@ describe('Q-01 command policy resists common bypass spellings', () => {
   });
 });
 
+describe('W-01 command policy blocks git operations that discard work irreversibly', () => {
+  const mustBlock = [
+    'git checkout -- .',
+    'git checkout .',
+    'git checkout -f',
+    'git checkout --force main',
+    'git -C . checkout -- .',
+    'git restore .',
+    'git restore --worktree .',
+    'git restore --staged --worktree .',
+    'git restore --source=HEAD~1 .',
+    'git stash drop',
+    'git stash drop stash@{0}',
+    'git stash clear',
+    'git branch -D req/other-work',
+    'git branch --delete --force req/other-work',
+    'git branch -d -f req/other-work',
+    "bash -c 'git checkout -- .'",
+  ];
+
+  it.each(mustBlock)('blocks %s', (command) => {
+    const result = evaluateCommandPolicy(command);
+    expect(result.level).toBe('dangerous');
+    expect(result.allowed).toBe(false);
+  });
+
+  it('still lets agents revert a single file or a subdirectory', () => {
+    for (const command of [
+      'git checkout -- src/app.ts',
+      'git checkout -- ./src',
+      'git restore src/app.ts',
+      'git restore --staged .',
+      'git checkout -b feature/new',
+      'git checkout main',
+      'git stash list',
+      'git stash pop',
+    ]) {
+      expect(evaluateCommandPolicy(command).allowed, command).toBe(true);
+    }
+  });
+
+  it('keeps read-only git inspection safe and safe branch deletion allowed', () => {
+    expect(evaluateCommandPolicy('git branch').level).toBe('safe');
+    expect(evaluateCommandPolicy('git branch -a').level).toBe('safe');
+    expect(evaluateCommandPolicy('git branch -d already-merged').allowed).toBe(true);
+    expect(evaluateCommandPolicy('git log --oneline -5').level).toBe('safe');
+  });
+
+  it('blocks force-removing a worktree, which destroys another requirement\'s uncommitted work', () => {
+    for (const command of [
+      'git worktree remove --force .relay-worktrees/req-1',
+      'git worktree remove -f .relay-worktrees/req-1',
+      'git -C . worktree remove --force ../req-2',
+    ]) {
+      const result = evaluateCommandPolicy(command);
+      expect(result.level, command).toBe('dangerous');
+      expect(result.allowed, command).toBe(false);
+    }
+  });
+
+  it('still allows read-only worktree inspection and non-forced removal', () => {
+    // Deliberately only asserting "allowed": widening the safe list is not this round's job.
+    for (const command of [
+      'git worktree list',
+      'git worktree prune',
+      'git worktree remove .relay-worktrees/req-1',
+      'git worktree add ../req-9 -b req/req-9',
+    ]) {
+      expect(evaluateCommandPolicy(command).allowed, command).toBe(true);
+    }
+  });
+});
+
 describe('Q-02 resolveSafePath follows symlinks before trusting a path', () => {
   const makeSandbox = () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-q02-'));

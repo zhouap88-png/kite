@@ -84,6 +84,10 @@ export default function App() {
   const [logs, setLogs] = useState<WorkflowLogEntry[]>([]);
   const [evidences, setEvidences] = useState<VerificationEvidence[]>([]);
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
+  // Size of the sections every run injects regardless of the dialogue budget (skills / memory /
+  // MCP). Only the Node side can read `.kite/*`, so it comes from the last compiled run.
+  const [pinnedChars, setPinnedChars] = useState(0);
+  const [pinnedKnown, setPinnedKnown] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
 
   const [streamingText, setStreamingText] = useState<{ actorId: string; text: string } | null>(null);
@@ -207,6 +211,12 @@ export default function App() {
     setCheckpoints(detail.checkpoints);
   };
 
+  const reloadContextBudget = async (reqId: string) => {
+    const budget = await window.relayApi.getContextBudget(reqId);
+    setPinnedChars(budget?.pinnedChars ?? 0);
+    setPinnedKnown(budget !== null);
+  };
+
   useEffect(() => {
     if (!activeReqId) {
       setSpecs([]);
@@ -216,10 +226,13 @@ export default function App() {
       setLogs([]);
       setEvidences([]);
       setCheckpoints([]);
+      setPinnedChars(0);
+      setPinnedKnown(false);
       return;
     }
     setStreamingText(null);
     void reloadDetail(activeReqId);
+    void reloadContextBudget(activeReqId);
   }, [activeReqId]);
 
   useEffect(() => {
@@ -248,6 +261,8 @@ export default function App() {
         setSpecs((prev) => [event.spec, ...prev.filter((s) => s.id !== event.spec.id)]);
       } else if (event.type === 'run_started' && event.run.requirementId === activeReqId) {
         setRuns((prev) => [event.run, ...prev]);
+        // The budget is compiled at run start, so this is when the pinned size can change.
+        void reloadContextBudget(activeReqId);
       } else if (event.type === 'run_finished' && event.run.requirementId === activeReqId) {
         setStreamingText(null);
         setRuns((prev) => prev.map((r) => (r.id === event.run.id ? event.run : r)));
@@ -1485,19 +1500,32 @@ export default function App() {
 
                             <div className="flex items-center gap-2">
                               {(() => {
-                                const budget = estimateContextBudget(specs[0] ?? null, messages);
+                                const budget = estimateContextBudget(
+                                  specs[0] ?? null,
+                                  messages,
+                                  undefined,
+                                  undefined,
+                                  pinnedChars
+                                );
                                 const pct = Math.min(100, Math.round(budget.usageRatio * 100));
-                                const specPct =
+                                const pinnedPct =
                                   budget.maxBudgetChars > 0
                                     ? Math.min(
                                         100,
+                                        Math.round((budget.pinnedChars / budget.maxBudgetChars) * 100)
+                                      )
+                                    : 0;
+                                const specPct =
+                                  budget.maxBudgetChars > 0
+                                    ? Math.min(
+                                        100 - pinnedPct,
                                         Math.round((budget.specChars / budget.maxBudgetChars) * 100)
                                       )
                                     : 0;
                                 const histPct =
                                   budget.maxBudgetChars > 0
                                     ? Math.min(
-                                        100 - specPct,
+                                        100 - pinnedPct - specPct,
                                         Math.round(
                                           (budget.historyChars / budget.maxBudgetChars) * 100
                                         )
@@ -1522,7 +1550,7 @@ export default function App() {
                                     </button>
 
                                     {contextPopoverOpen && (
-                                      <div className="glass-pop absolute bottom-full right-0 z-40 mb-2 w-[300px] animate-pop-in rounded-[20px] p-4">
+                                      <div className="glass-pop absolute bottom-full right-0 z-40 mb-2 w-[312px] animate-pop-in rounded-[20px] p-4">
                                         <div className="flex items-center justify-between">
                                           <span className="text-[14px] font-semibold text-ink">
                                             上下文窗口
@@ -1538,6 +1566,12 @@ export default function App() {
 
                                         {/* Segmented usage bar */}
                                         <div className="mt-3 flex h-2 w-full overflow-hidden rounded-full bg-black/[0.06]">
+                                          {pinnedPct > 0 && (
+                                            <div
+                                              className="h-full bg-[#8f3818]"
+                                              style={{ width: `${pinnedPct}%` }}
+                                            />
+                                          )}
                                           <div
                                             className="h-full bg-[#b8532a]"
                                             style={{ width: `${Math.max(specPct, 2)}%` }}
@@ -1549,6 +1583,15 @@ export default function App() {
                                         </div>
 
                                         <div className="mt-3 space-y-1.5 text-[12px]">
+                                          <div className="flex items-center justify-between">
+                                            <span className="inline-flex items-center gap-2 text-zinc-700">
+                                              <span className="h-2 w-2 rounded-full bg-[#8f3818]" />
+                                              技能 / 记忆 / MCP 清单
+                                            </span>
+                                            <span className="font-mono text-[11.5px] tabular-nums text-zinc-500">
+                                              {pinnedKnown ? `${pinnedPct}% (${budget.pinnedChars} 字)` : '未运行'}
+                                            </span>
+                                          </div>
                                           <div className="flex items-center justify-between">
                                             <span className="inline-flex items-center gap-2 text-zinc-700">
                                               <span className="h-2 w-2 rounded-full bg-[#b8532a]" />

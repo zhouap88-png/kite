@@ -85,6 +85,7 @@ export const DEFAULT_AGENT_ACTORS: Actor[] = [
       'git_diff',
       'check_ac_item',
       'handoff_baton',
+      'mcp',
     ],
     skillsPaths: [],
     externalId: null,

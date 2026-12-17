@@ -10,6 +10,9 @@ import type {
 } from '../types.js';
 import { estimateContextBudget, STAGE_LABELS } from '../state-machine/relay-rules.js';
 import {
+  loadCustomAgents,
+} from './agent-profiles.js';
+import {
   loadProjectMemory,
   loadWorkspaceMcpServers,
   loadWorkspaceSkills,
@@ -139,9 +142,7 @@ export function compileRunContext(params: {
     });
   }
 
-  const budget = estimateContextBudget(latestSpec, allMessages, maxDialogueChars, droppedMessages);
-
-  return {
+  const compiled: CompiledRunContext = {
     requirement,
     workspace,
     actor,
@@ -150,8 +151,98 @@ export function compileRunContext(params: {
     recentMessages: compacted,
     worktreeStatusSummary,
     settings,
-    budget,
   };
+  compiled.budget = estimateContextBudget(
+    latestSpec,
+    allMessages,
+    maxDialogueChars,
+    droppedMessages,
+    measurePinnedContextChars(compiled),
+    maxRecentMessages
+  );
+  return compiled;
+}
+
+/**
+ * Sections `buildSystemPrompt` injects on every run regardless of the dialogue budget.
+ * Shared by the prompt builder and the budget estimate so the two can never drift apart.
+ */
+function collectPinnedSections(ctx: CompiledRunContext): string[] {
+  const sections: string[] = [];
+
+  // Inject Workspace Skills index (`.kite/skills`, `.claude/skills`, `.agents/skills`)
+  const skills = loadWorkspaceSkills(ctx.workspace.repoPath);
+  if (skills.length > 0) {
+    const skillLines = skills.map((s) => {
+      const resources = s.resources.length > 0 ? ` · 资源: ${s.resources.slice(0, 8).join(', ')}` : '';
+      return `- \`${s.name}\`（${s.sourceDir}${resources}）：${s.description || '（无描述）'}`;
+    });
+    sections.push(
+      [
+        '## 可用技能目录 (Workspace Skills)',
+        '按需调用只读工具 `read_skill(name, resource?)` 读取完整说明或技能目录下的资源文件；不要凭空假设技能内容。',
+        ...skillLines,
+      ].join('\n')
+    );
+  }
+
+  // Inject Custom Agent roster (`.kite/agents/*.md`, `.claude/agents/*.md`)
+  const customAgents = loadCustomAgents(ctx.workspace.repoPath);
+  if (customAgents.length > 0) {
+    const agentLines = customAgents.map((a) => {
+      const toolsNote = a.tools && a.tools.length > 0 ? `（tools: ${a.tools.join(', ')}）` : '';
+      return `- \`${a.name}\`：${a.description || '（无描述）'}${toolsNote}`;
+    });
+    sections.push(
+      [
+        '## 可派生专家子智能体 (Custom Agents)',
+        '可通过 `spawn_subagent(roleName, task, readOnly)` 派生以下专家，roleName 使用其名称：',
+        ...agentLines,
+      ].join('\n')
+    );
+  }
+
+  const memory = loadProjectMemory(ctx.workspace.repoPath);
+  if (memory) {
+    sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
+  }
+
+  const mcpServers = loadWorkspaceMcpServers(ctx.workspace.repoPath);
+  if (mcpServers.length > 0) {
+    const lines = mcpServers.map((s) => {
+      const endpoint =
+        s.transport === 'http'
+          ? `http: ${s.url}`
+          : `stdio: ${s.command}${s.args && s.args.length > 0 ? ` ${s.args.join(' ')}` : ''}`;
+      const envNote = s.envKeys.length > 0 ? ` (env keys: ${s.envKeys.join(', ')})` : '';
+      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
+    });
+    sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
+  }
+
+  return sections;
+}
+
+/**
+ * Characters of always-injected context: the pinned sections plus the AC checklist lines and
+ * the previous handoff card, none of which are covered by the sliding dialogue budget.
+ */
+export function measurePinnedContextChars(ctx: CompiledRunContext): number {
+  let chars = collectPinnedSections(ctx).reduce((sum, section) => sum + section.length, 0);
+
+  if (ctx.latestSpec) {
+    chars += ctx.latestSpec.acChecklist.reduce(
+      (sum, ac) => sum + ac.id.length + ac.text.length + (ac.evidence?.length ?? 0) + 12,
+      0
+    );
+  }
+  if (ctx.lastHandoff) {
+    chars +=
+      ctx.lastHandoff.summary.length +
+      ctx.lastHandoff.artifacts.join(', ').length +
+      ctx.lastHandoff.openRisks.join('; ').length;
+  }
+  return chars;
 }
 
 export function buildSystemPrompt(ctx: CompiledRunContext): string {
@@ -223,36 +314,9 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
     );
   }
 
-  // Inject Workspace Skills (`.kite/skills/*.md`)
-  const skills = loadWorkspaceSkills(ctx.workspace.repoPath);
-  if (skills.length > 0) {
-    sections.push(
-      [
-        '## 团队规范与技能库 (Workspace Skills)',
-        ...skills.map((s) => `### Skill: ${s.name}\n${s.content}`),
-      ].join('\n\n')
-    );
-  }
-
-  // Inject Project Memory / Experience Ledger (`.kite/memory.md`)
-  const memory = loadProjectMemory(ctx.workspace.repoPath);
-  if (memory) {
-    sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
-  }
-
-  // Inject auto-detected Workspace MCP Servers (`.kite/mcp.json` / `.mcp.json`)
-  const mcpServers = loadWorkspaceMcpServers(ctx.workspace.repoPath);
-  if (mcpServers.length > 0) {
-    const lines = mcpServers.map((s) => {
-      const endpoint =
-        s.transport === 'http'
-          ? `http: ${s.url}`
-          : `stdio: ${s.command}${s.args && s.args.length > 0 ? ` ${s.args.join(' ')}` : ''}`;
-      const envNote = s.envKeys.length > 0 ? ` (env keys: ${s.envKeys.join(', ')})` : '';
-      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
-    });
-    sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
-  }
+  // Inject Workspace Skills index, Custom Agents, Project Memory and auto-detected Workspace MCP servers.
+  // Sourced from the same helper the budget estimate uses, so the two cannot drift apart.
+  sections.push(...collectPinnedSections(ctx));
 
   return sections.join('\n\n---\n\n');
 }

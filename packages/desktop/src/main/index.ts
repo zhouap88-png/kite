@@ -465,6 +465,11 @@ function registerIpcHandlers(): void {
     const orch = await initOrchestrator();
     return orch.getWorktreeDiff(requirementId);
   });
+
+  ipcMain.handle('relay:getContextBudget', async (_e, requirementId: string) => {
+    const orch = await initOrchestrator();
+    return orch.getLastContextBudget(requirementId);
+  });
 }
 
 app.setName('Kite');
