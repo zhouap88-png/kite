@@ -423,7 +423,7 @@ export default function App() {
             }`}
           >
         {/* macOS traffic-light drag clearance */}
-        <div className="drag-region h-7 shrink-0" />
+        <div className="drag-region h-10 shrink-0" />
 
         {/* Workspace Brand Header + Collapse Toggle (|←) */}
         <div

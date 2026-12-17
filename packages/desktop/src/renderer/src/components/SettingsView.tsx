@@ -235,7 +235,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     <div className="flex h-screen w-full text-ink">
       {/* Left Settings Navigation — Flush macOS Translucent Sidebar */}
       <aside className="flex w-[240px] shrink-0 flex-col border-r border-black/[0.06] bg-white/45 backdrop-blur-2xl">
-        <div className="drag-region h-9 shrink-0" />
+        <div className="drag-region h-10 shrink-0" />
 
         <div className="px-3 pb-3">
           <button
