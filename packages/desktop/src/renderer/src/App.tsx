@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowUp,
   Bug,
@@ -98,8 +99,11 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
 
+  const chatScrollRef = useRef<HTMLDivElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [hoveredTurnId, setHoveredTurnId] = useState<string | null>(null);
 
   const COMPOSER_PLACEHOLDERS = [
     '输入消息，或点下方成员直接呼唤接力（支持同时 @多位成员并行）...',
@@ -248,6 +252,13 @@ export default function App() {
   }, [activeReqId]);
 
   useEffect(() => {
+    if (settingsOpen || mainMode !== 'room') return;
+    chatBottomRef.current?.scrollIntoView({ behavior: 'auto' });
+    setShowScrollBottom(false);
+  }, [settingsOpen, mainMode, activeReqId]);
+
+  useEffect(() => {
+    if (settingsOpen || mainMode !== 'room' || showScrollBottom) return;
     chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, streamingText?.text]);
 
@@ -399,6 +410,37 @@ export default function App() {
     }
     return groups;
   }, [messages]);
+
+  // Build quick-jump turn index (each human message + the first agent reply after it)
+  const conversationTurns = useMemo(() => {
+    const turns: Array<{ id: string; prompt: string; replyPreview: string }> = [];
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      const sender = actorsById.get(m.actorId);
+      const isHuman = sender?.kind === 'human_local' || sender?.kind === 'human_feishu';
+      if (!isHuman || m.msgType !== 'text') continue;
+      let replyPreview = '';
+      for (let j = i + 1; j < messages.length; j++) {
+        const next = messages[j];
+        const nextSender = actorsById.get(next.actorId);
+        if (nextSender?.kind === 'human_local' || nextSender?.kind === 'human_feishu') break;
+        if (next.msgType === 'text' && next.content.trim()) {
+          replyPreview = next.content.replace(/[#*`>|]/g, '').trim().slice(0, 72);
+          break;
+        }
+        if (next.msgType === 'clarification_card' || next.msgType === 'gate_card') {
+          replyPreview = next.content;
+          break;
+        }
+      }
+      turns.push({
+        id: m.id,
+        prompt: m.content.trim().slice(0, 48),
+        replyPreview: replyPreview || '等待成员回复…',
+      });
+    }
+    return turns;
+  }, [messages, actorsById]);
 
   return (
     <div className="flex h-screen text-[#1D1D1F]">
@@ -1014,74 +1056,159 @@ export default function App() {
                       );
                     })()}
 
-                    <div className="flex-1 overflow-y-auto px-8 py-5">
-                      <div className="mx-auto max-w-2xl">
-                        {groupedMessages.map((item) =>
-                          item.kind === 'trace_group' ? (
-                            <AgentTraceCard
-                              key={item.id}
-                              messages={item.messages}
-                              actor={actorsById.get(item.actorId)}
-                            />
-                          ) : (
-                            <MessageItem
-                              key={item.message.id}
-                              message={item.message}
-                              actor={actorsById.get(item.message.actorId)}
-                              onSubmitClarification={handleSubmitClarification}
-                              onResolveGate={handleResolveGate}
-                              onResolveToolApproval={async (msgId, decision) => {
-                                await window.relayApi.resolveToolApproval({
-                                  requirementId: activeReq.id,
-                                  messageId: msgId,
-                                  decision,
-                                });
-                                await reloadDetail(activeReq.id);
-                              }}
-                              onPromoteToAc={async (msgId) => {
-                                await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
-                                await reloadDetail(activeReq.id);
-                              }}
-                              onPromoteToMemory={async (msgId) => {
-                                await window.relayApi.promoteMessageToMemory(activeReq.id, msgId);
-                                await reloadDetail(activeReq.id);
-                              }}
-                            />
-                          )
-                        )}
-
-                        {streamingText && (
-                          <div className="my-4 flex animate-msg-in items-start gap-3">
-                            <RoleAvatarBadge
-                              avatar={actorsById.get(streamingText.actorId)?.avatar}
-                              roleKey={actorsById.get(streamingText.actorId)?.roleKey}
-                              size="md"
-                              halo
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="mb-1 flex items-center gap-2">
-                                <span className="text-[13px] font-semibold text-ink">
-                                  {actorsById.get(streamingText.actorId)?.name}
-                                </span>
-                                <span className="shimmer-text text-[11px] font-medium">
-                                  正在思考
-                                </span>
-                                <span className="inline-flex items-center gap-0.5">
-                                  {[0, 1, 2].map((i) => (
-                                    <span
-                                      key={i}
-                                      className="h-1 w-1 animate-typing-dot rounded-full bg-zinc-400"
-                                      style={{ animationDelay: `${i * 0.18}s` }}
-                                    />
-                                  ))}
-                                </span>
+                    <div className="relative flex min-h-0 flex-1">
+                      <div
+                        ref={chatScrollRef}
+                        onScroll={(e) => {
+                          const el = e.currentTarget;
+                          const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                          setShowScrollBottom(distFromBottom > 120);
+                        }}
+                        className="flex-1 overflow-y-auto px-8 py-5"
+                      >
+                        <div className="mx-auto max-w-2xl">
+                          {groupedMessages.map((item) =>
+                            item.kind === 'trace_group' ? (
+                              <AgentTraceCard
+                                key={item.id}
+                                messages={item.messages}
+                                actor={actorsById.get(item.actorId)}
+                              />
+                            ) : (
+                              <div key={item.message.id} id={`msg-${item.message.id}`}>
+                                <MessageItem
+                                  message={item.message}
+                                  actor={actorsById.get(item.message.actorId)}
+                                  onSubmitClarification={handleSubmitClarification}
+                                  onResolveGate={handleResolveGate}
+                                  onResolveToolApproval={async (msgId, decision) => {
+                                    await window.relayApi.resolveToolApproval({
+                                      requirementId: activeReq.id,
+                                      messageId: msgId,
+                                      decision,
+                                    });
+                                    await reloadDetail(activeReq.id);
+                                  }}
+                                  onPromoteToAc={async (msgId) => {
+                                    await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
+                                    await reloadDetail(activeReq.id);
+                                  }}
+                                  onPromoteToMemory={async (msgId) => {
+                                    await window.relayApi.promoteMessageToMemory(
+                                      activeReq.id,
+                                      msgId
+                                    );
+                                    await reloadDetail(activeReq.id);
+                                  }}
+                                />
                               </div>
-                              <MarkdownView content={streamingText.text} />
+                            )
+                          )}
+
+                          {streamingText && (
+                            <div className="my-4 flex animate-msg-in items-start gap-3">
+                              <RoleAvatarBadge
+                                avatar={actorsById.get(streamingText.actorId)?.avatar}
+                                roleKey={actorsById.get(streamingText.actorId)?.roleKey}
+                                size="md"
+                                halo
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="mb-1 flex items-center gap-2">
+                                  <span className="text-[13px] font-semibold text-ink">
+                                    {actorsById.get(streamingText.actorId)?.name}
+                                  </span>
+                                  <span className="shimmer-text text-[11px] font-medium">
+                                    正在思考
+                                  </span>
+                                  <span className="inline-flex items-center gap-0.5">
+                                    {[0, 1, 2].map((i) => (
+                                      <span
+                                        key={i}
+                                        className="h-1 w-1 animate-typing-dot rounded-full bg-zinc-400"
+                                        style={{ animationDelay: `${i * 0.18}s` }}
+                                      />
+                                    ))}
+                                  </span>
+                                </div>
+                                <MarkdownView content={streamingText.text} />
+                              </div>
                             </div>
-                          </div>
-                        )}
-                        <div ref={chatBottomRef} />
+                          )}
+                          <div ref={chatBottomRef} />
+                        </div>
                       </div>
+
+                      {/* Right-Edge Conversation Turn Minimap (quick jump to any prompt) */}
+                      {conversationTurns.length > 1 && (
+                        <div
+                          className="absolute right-3 top-1/2 z-20 flex -translate-y-1/2 flex-col items-end gap-2 py-2"
+                          onMouseLeave={() => setHoveredTurnId(null)}
+                        >
+                          {conversationTurns.map((turn, idx) => {
+                            const isHovered = hoveredTurnId === turn.id;
+                            const isLatest = idx === conversationTurns.length - 1;
+                            return (
+                              <div key={turn.id} className="relative flex items-center">
+                                {isHovered && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      document
+                                        .getElementById(`msg-${turn.id}`)
+                                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                    }}
+                                    className="glass-pop absolute right-7 z-30 w-[264px] animate-pop-in rounded-[16px] px-3.5 py-2.5 text-left"
+                                  >
+                                    <div className="truncate text-[13px] font-semibold text-ink">
+                                      {turn.prompt}
+                                    </div>
+                                    <div className="mt-1 line-clamp-2 text-[11.5px] leading-relaxed text-zinc-500">
+                                      {turn.replyPreview}
+                                    </div>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  aria-label={`跳转到：${turn.prompt}`}
+                                  onMouseEnter={() => setHoveredTurnId(turn.id)}
+                                  onClick={() => {
+                                    document
+                                      .getElementById(`msg-${turn.id}`)
+                                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                  }}
+                                  className="group flex h-3 items-center justify-end pl-3"
+                                >
+                                  <span
+                                    className={`block h-[2px] rounded-full transition-all duration-200 ${
+                                      isHovered
+                                        ? 'w-5 bg-ink'
+                                        : isLatest
+                                          ? 'w-3.5 bg-zinc-400 group-hover:w-5 group-hover:bg-ink'
+                                          : 'w-2.5 bg-zinc-300 group-hover:w-5 group-hover:bg-ink'
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Floating Scroll-to-Bottom Button (jump to latest message) */}
+                      {showScrollBottom && (
+                        <button
+                          type="button"
+                          title="回到底部最新消息"
+                          onClick={() => {
+                            chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+                            setShowScrollBottom(false);
+                          }}
+                          className="glass-pop absolute bottom-3 left-1/2 z-20 flex h-9 w-9 -translate-x-1/2 animate-pop-in items-center justify-center rounded-[12px] text-ink transition-transform hover:scale-105 active:scale-95"
+                        >
+                          <ArrowDown className="h-4 w-4" strokeWidth={1.85} />
+                        </button>
+                      )}
                     </div>
 
                     {/* Bottom 2-Tier Animated AI Chat Composer (Model + Permission + Quick @Mentions) */}
