@@ -1577,6 +1577,8 @@ export class RelayOrchestrator {
     let toolResultCount = 0;
     const pendingToolArgs = new Map<string, Record<string, unknown>>();
 
+    const UI_CARD_TOOLS = new Set(['update_spec', 'ask_clarification', 'handoff_baton']);
+
     try {
       for await (const chunk of runtime.run(ctx, callbacks, controller.signal)) {
         if (chunk.type === 'text_delta') {
@@ -1615,22 +1617,24 @@ export class RelayOrchestrator {
             result: chunk.result,
             isError: chunk.isError,
           });
-          const tracePayload: ToolTracePayload = {
-            callId: chunk.callId,
-            toolName: chunk.toolName,
-            args: capturedArgs,
-            result: chunk.result,
-            isError: chunk.isError,
-          };
-          const traceMsg = this.db.createMessage({
-            requirementId,
-            actorId: actor.id,
-            msgType: 'tool_trace',
-            content: `调用工具 ${chunk.toolName}`,
-            payload: tracePayload,
-            syncToIm: false,
-          });
-          this.emit({ type: 'message_created', requirementId, message: traceMsg });
+          if (!UI_CARD_TOOLS.has(chunk.toolName)) {
+            const tracePayload: ToolTracePayload = {
+              callId: chunk.callId,
+              toolName: chunk.toolName,
+              args: capturedArgs,
+              result: chunk.result,
+              isError: chunk.isError,
+            };
+            const traceMsg = this.db.createMessage({
+              requirementId,
+              actorId: actor.id,
+              msgType: 'tool_trace',
+              content: `调用工具 ${chunk.toolName}`,
+              payload: tracePayload,
+              syncToIm: false,
+            });
+            this.emit({ type: 'message_created', requirementId, message: traceMsg });
+          }
         } else if (chunk.type === 'usage') {
           inputTokens += chunk.inputTokens;
           outputTokens += chunk.outputTokens;

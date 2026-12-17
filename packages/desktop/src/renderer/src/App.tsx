@@ -356,14 +356,18 @@ export default function App() {
   const batonActor = activeReq?.batonActorId ? actorsById.get(activeReq.batonActorId) : null;
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId) ?? workspaces[0] ?? null;
 
-  // Group consecutive tool_trace messages from the same actor into one Waterfall AgentTraceCard
+  // Group consecutive tool_trace messages from the same actor into one Waterfall AgentTraceCard,
+  // suppress redundant traces for UI-card tools, and place same-turn explanation text above its card.
   const groupedMessages = useMemo(() => {
+    const UI_CARD_TOOLS = new Set(['update_spec', 'ask_clarification', 'handoff_baton']);
     const groups: Array<
       | { kind: 'message'; message: Message }
       | { kind: 'trace_group'; id: string; actorId: string; messages: Message[] }
     > = [];
     for (const msg of messages) {
       if (msg.msgType === 'tool_trace') {
+        const toolName = (msg.payload as { toolName?: string } | null)?.toolName;
+        if (toolName && UI_CARD_TOOLS.has(toolName)) continue;
         const prev = groups[groups.length - 1];
         if (prev && prev.kind === 'trace_group' && prev.actorId === msg.actorId) {
           prev.messages.push(msg);
@@ -376,7 +380,20 @@ export default function App() {
           });
         }
       } else {
-        groups.push({ kind: 'message', message: msg });
+        // If the agent emitted a clarification/gate card during tool execution and then
+        // emitted its text explanation at the end of the same turn, display text ABOVE the card.
+        const prev = groups[groups.length - 1];
+        if (
+          msg.msgType === 'text' &&
+          prev &&
+          prev.kind === 'message' &&
+          prev.message.actorId === msg.actorId &&
+          (prev.message.msgType === 'clarification_card' || prev.message.msgType === 'gate_card')
+        ) {
+          groups.splice(groups.length - 1, 0, { kind: 'message', message: msg });
+        } else {
+          groups.push({ kind: 'message', message: msg });
+        }
       }
     }
     return groups;

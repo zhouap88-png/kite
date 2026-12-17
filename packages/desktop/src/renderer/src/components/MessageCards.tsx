@@ -87,13 +87,21 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   if (message.msgType === 'spec_diff') {
     const payload = message.payload as SpecDiffPayload | null;
     return (
-      <div className="my-3 flex w-fit animate-msg-in items-center gap-2 rounded-full bg-inset py-1.5 pl-2 pr-3.5 text-[12px] text-zinc-600 ring-1 ring-inset ring-black/[0.05]">
-        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
+      <div className="my-2.5 flex max-w-full animate-msg-in items-center gap-2 rounded-2xl bg-inset py-1.5 pl-2 pr-3.5 text-[12px] text-zinc-600 ring-1 ring-inset ring-black/[0.05]">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)]">
           <SFDocIcon className="h-3 w-3 text-zinc-500" />
         </span>
-        <span className="font-medium text-ink">{actor?.name ?? '成员'}</span>
-        <span>更新了需求文档 v{payload?.version ?? 1}</span>
-        {payload?.summary && <span className="text-zinc-400">· {payload.summary}</span>}
+        <span className="shrink-0 whitespace-nowrap font-medium text-ink">
+          {actor?.name ?? '成员'}
+        </span>
+        <span className="shrink-0 whitespace-nowrap">
+          更新了需求文档 v{payload?.version ?? 1}
+        </span>
+        {payload?.summary && (
+          <span className="min-w-0 truncate text-zinc-400" title={payload.summary}>
+            · {payload.summary}
+          </span>
+        )}
       </div>
     );
   }
