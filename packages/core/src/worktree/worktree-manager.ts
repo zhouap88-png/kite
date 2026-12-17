@@ -32,22 +32,38 @@ export class WorktreeManager {
     }
   }
 
-  async ensureWorktree(
-    repoPath: string,
-    requirementId: string,
-    slugTitle: string
-  ): Promise<WorktreeInfo> {
+  async getRemoteUrl(repoPath: string): Promise<string | null> {
+    try {
+      const { stdout } = await execFileAsync('git', ['remote', 'get-url', 'origin'], { cwd: repoPath });
+      return stdout.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  requirementBranchName(requirementId: string, slugTitle: string): string {
     const safeId = requirementId.toLowerCase().replace(/[^a-z0-9-]/g, '-');
     const safeSlug = slugTitle
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')
       .slice(0, 24);
-    const branchName = safeSlug ? `req/${safeId}-${safeSlug}` : `req/${safeId}`;
+    return safeSlug ? `req/${safeId}-${safeSlug}` : `req/${safeId}`;
+  }
+
+  async ensureWorktree(
+    repoPath: string,
+    requirementId: string,
+    slugTitle: string,
+    opts: { branchName?: string; startPoint?: string } = {}
+  ): Promise<WorktreeInfo> {
+    const safeId = requirementId.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+    const branchName = opts.branchName ?? this.requirementBranchName(requirementId, slugTitle);
     const worktreesRoot = path.join(repoPath, '.relay-worktrees');
     const worktreePath = path.join(worktreesRoot, safeId);
 
     if (fs.existsSync(worktreePath)) {
+      if (opts.startPoint) await this.fastForwardTo(worktreePath, opts.startPoint);
       return { worktreePath, branchName };
     }
 
@@ -60,19 +76,138 @@ export class WorktreeManager {
     if (!fs.existsSync(worktreesRoot)) {
       fs.mkdirSync(worktreesRoot, { recursive: true });
     }
+    await this.excludeFromStatus(repoPath, '.relay-worktrees/');
 
     // Try creating a new branch; if it already exists, attach worktree to existing branch
     try {
-      await execFileAsync('git', ['worktree', 'add', '-b', branchName, worktreePath], {
-        cwd: repoPath,
-      });
+      await execFileAsync(
+        'git',
+        ['worktree', 'add', '-b', branchName, worktreePath, ...(opts.startPoint ? [opts.startPoint] : [])],
+        { cwd: repoPath }
+      );
     } catch {
       await execFileAsync('git', ['worktree', 'add', worktreePath, branchName], {
         cwd: repoPath,
       });
+      if (opts.startPoint) await this.fastForwardTo(worktreePath, opts.startPoint);
     }
 
     return { worktreePath, branchName };
+  }
+
+  /**
+   * Builds the worktree a dispatched task runs in, starting from the sender's pushed baseline so the
+   * receiver never writes on top of stale code. Throws with a human-readable reason on failure.
+   */
+  async prepareDispatchWorktree(input: {
+    repoPath: string;
+    requirementId: string;
+    title: string;
+    baseBranch: string;
+    baseCommit?: string | null;
+  }): Promise<WorktreeInfo & { headCommit: string }> {
+    const { repoPath, requirementId, title, baseBranch, baseCommit } = input;
+    if (!(await this.isGitRepo(repoPath))) throw new Error(`${repoPath} 不是 Git 仓库`);
+    const hasOrigin = (await this.getRemoteUrl(repoPath)) !== null;
+    if (hasOrigin) {
+      try {
+        await execFileAsync('git', ['fetch', '--quiet', 'origin'], { cwd: repoPath });
+      } catch (err) {
+        throw new Error(`拉取远程仓库失败：${gitErrorText(err)}`);
+      }
+    }
+
+    const branchName = baseBranch.startsWith('req/')
+      ? baseBranch
+      : this.requirementBranchName(requirementId, title);
+    let startPoint: string;
+    if (baseCommit) {
+      if (!(await this.refExists(repoPath, `${baseCommit}^{commit}`))) {
+        throw new Error(`拉取后仍找不到基线提交 ${baseCommit}，请确认发起方已推送 ${baseBranch}`);
+      }
+      startPoint = baseCommit;
+    } else if (hasOrigin && (await this.refExists(repoPath, `refs/remotes/origin/${branchName}`))) {
+      startPoint = `origin/${branchName}`;
+    } else if (hasOrigin && (await this.refExists(repoPath, `refs/remotes/origin/${baseBranch}`))) {
+      startPoint = `origin/${baseBranch}`;
+    } else {
+      startPoint = (await this.refExists(repoPath, baseBranch)) ? baseBranch : 'HEAD';
+    }
+
+    const info = await this.ensureWorktree(repoPath, requirementId, title, { branchName, startPoint });
+    const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: info.worktreePath });
+    return { ...info, headCommit: stdout.trim() };
+  }
+
+  async checkBranchPushed(
+    repoPath: string,
+    branch: string
+  ): Promise<{ pushed: boolean; commit: string | null; reason?: string }> {
+    let commit: string;
+    try {
+      const { stdout } = await execFileAsync('git', ['rev-parse', '--verify', `${branch}^{commit}`], {
+        cwd: repoPath,
+      });
+      commit = stdout.trim();
+    } catch {
+      return { pushed: false, commit: null, reason: `本机没有分支 ${branch}` };
+    }
+    if ((await this.getRemoteUrl(repoPath)) === null) {
+      return { pushed: false, commit, reason: '仓库没有配置 origin 远程，同事无法拿到代码' };
+    }
+    try {
+      await execFileAsync(
+        'git',
+        ['fetch', '--quiet', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`],
+        { cwd: repoPath }
+      );
+    } catch {
+      return { pushed: false, commit, reason: `远程还没有分支 ${branch}，请先推送` };
+    }
+    try {
+      await execFileAsync('git', ['merge-base', '--is-ancestor', commit, `origin/${branch}`], {
+        cwd: repoPath,
+      });
+      return { pushed: true, commit };
+    } catch {
+      const { stdout } = await execFileAsync(
+        'git',
+        ['rev-list', '--count', `origin/${branch}..${commit}`],
+        { cwd: repoPath }
+      ).catch(() => ({ stdout: '?' }));
+      return { pushed: false, commit, reason: `本机 ${branch} 有 ${stdout.trim()} 个提交还没推送` };
+    }
+  }
+
+  private async refExists(repoPath: string, ref: string): Promise<boolean> {
+    try {
+      await execFileAsync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: repoPath });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async fastForwardTo(worktreePath: string, startPoint: string): Promise<void> {
+    // Keeps local work: a diverged branch is left as-is and the caller reports the actual HEAD.
+    await execFileAsync('git', ['merge', '--ff-only', '--quiet', startPoint], { cwd: worktreePath }).catch(
+      () => {}
+    );
+  }
+
+  private async excludeFromStatus(repoPath: string, pattern: string): Promise<void> {
+    try {
+      const { stdout } = await execFileAsync('git', ['rev-parse', '--git-path', 'info/exclude'], {
+        cwd: repoPath,
+      });
+      const excludePath = path.resolve(repoPath, stdout.trim());
+      const current = fs.existsSync(excludePath) ? fs.readFileSync(excludePath, 'utf-8') : '';
+      if (current.split(/\r?\n/).includes(pattern)) return;
+      fs.mkdirSync(path.dirname(excludePath), { recursive: true });
+      fs.appendFileSync(excludePath, `${current && !current.endsWith('\n') ? '\n' : ''}${pattern}\n`);
+    } catch {
+      // best effort
+    }
   }
 
   async getStatusSummary(workingDir: string): Promise<string> {
@@ -332,6 +467,11 @@ export class WorktreeManager {
       };
     }
   }
+}
+
+function gitErrorText(err: unknown): string {
+  const stderr = (err as { stderr?: string } | null)?.stderr?.trim();
+  return (stderr || (err instanceof Error ? err.message : String(err))).slice(0, 300);
 }
 
 export function resolveSafePath(rootDir: string, relativeOrAbsPath: string): string {

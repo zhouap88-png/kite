@@ -1,6 +1,7 @@
 export * from './types.js';
 export * from './db/database.js';
 export * from './presets/roles.js';
+export * from './execution-owner.js';
 export * from './state-machine/relay-rules.js';
 export * from './state-machine/brigade-workflow.js';
 export * from './worktree/worktree-manager.js';

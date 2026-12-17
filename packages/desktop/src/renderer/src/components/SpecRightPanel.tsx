@@ -70,6 +70,8 @@ interface SpecRightPanelProps {
   onExportSpec: () => Promise<{ saved: boolean; filePath?: string }>;
   onExportReport: () => Promise<{ saved: boolean; filePath?: string }>;
   onFetchDiff: () => Promise<string>;
+  /** Hub mode: the code lives on the baton holder's machine, so local git actions do not apply here. */
+  codeIsRemote?: boolean;
   externalTab?: 'overview' | 'spec' | 'tasks' | 'diff' | null;
   onExternalTabHandled?: () => void;
 }
@@ -103,6 +105,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onExportSpec,
   onExportReport,
   onFetchDiff,
+  codeIsRemote = false,
   externalTab,
   onExternalTabHandled,
 }) => {
@@ -157,10 +160,10 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   };
 
   useEffect(() => {
-    if (tab === 'diff') {
+    if (tab === 'diff' && !codeIsRemote) {
       void refreshDiff();
     }
-  }, [tab, requirement.id, requirement.updatedAt]);
+  }, [tab, requirement.id, requirement.updatedAt, codeIsRemote]);
 
   const cycleAcStatus = (idx: number) => {
     setDraftAc((prev) =>
@@ -664,9 +667,9 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 <div className="mb-1.5 flex items-center justify-between">
                   <span className="inline-flex items-center gap-1.5 font-medium text-ink">
                     <SFBranchIcon className="h-3.5 w-3.5 text-zinc-400" />
-                    独立工作区
+                    {codeIsRemote ? '需求分支' : '独立工作区'}
                   </span>
-                  {!requirement.worktreePath && (
+                  {!codeIsRemote && !requirement.worktreePath && (
                     <button
                       onClick={onEnsureWorktree}
                       className="btn-soft rounded-full px-2.5 py-0.5 text-[11px] font-medium"
@@ -675,9 +678,16 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                     </button>
                   )}
                 </div>
-                <div className="truncate font-mono text-[11px] text-zinc-500">
-                  {requirement.worktreePath ?? '进入开发阶段后自动隔离创建'}
-                </div>
+                {codeIsRemote ? (
+                  <div className="text-[11px] leading-relaxed text-zinc-500">
+                    代码在持棒人自己的电脑上，以远程仓库为准；
+                    {requirement.branchName ? '持棒人推送后，同事按这个分支拉取。' : '持棒人在本机开工后显示分支。'}
+                  </div>
+                ) : (
+                  <div className="truncate font-mono text-[11px] text-zinc-500">
+                    {requirement.worktreePath ?? '进入开发阶段后自动隔离创建'}
+                  </div>
+                )}
                 {requirement.branchName && (
                   <div className="mt-1 font-mono text-[11px] text-ink">
                     分支：{requirement.branchName}
@@ -698,6 +708,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 )}
 
                 {/* One-Click GitHub PR / GitLab MR (zero-glab fallback) + Local Merge + Review Sync */}
+                {!codeIsRemote && (
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   <button
                     onClick={async () => {
@@ -734,10 +745,11 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                     <span>拉取 PR 评论</span>
                   </button>
                 </div>
+                )}
               </div>
 
               {/* Auto Git Checkpoints (Time-Travel Snapshots) */}
-              {checkpoints.length > 0 && (
+              {!codeIsRemote && checkpoints.length > 0 && (
                 <div className="rounded-[18px] bg-white p-3.5 text-[12px] shadow-card ring-1 ring-black/[0.05]">
                   <div className="mb-2 flex items-center gap-1.5 font-medium text-ink">
                     <History className="h-3.5 w-3.5 text-zinc-400" />
@@ -771,6 +783,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 </div>
               )}
 
+              {!codeIsRemote && (<>
               <div className="flex items-center justify-between px-1">
                 <span className="text-[12px] text-zinc-500">变更预览</span>
                 <div className="flex items-center gap-1.5">
@@ -799,6 +812,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
               <pre className="max-h-[520px] overflow-auto rounded-[18px] bg-white p-3.5 font-mono text-[11px] leading-relaxed text-zinc-700 shadow-card ring-1 ring-black/[0.05]">
                 {diffText || '暂无未提交变更'}
               </pre>
+              </>)}
             </div>
           )}
 

@@ -58,8 +58,10 @@ CREATE TABLE IF NOT EXISTS workspaces (
   name TEXT NOT NULL,
   repo_path TEXT NOT NULL,
   default_branch TEXT NOT NULL DEFAULT 'main',
+  remote_url TEXT,
   created_at BIGINT NOT NULL
 );
+ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS remote_url TEXT;
 
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,

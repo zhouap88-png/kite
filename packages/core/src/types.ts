@@ -135,6 +135,8 @@ export interface Workspace {
   name: string;
   repoPath: string;
   defaultBranch: string;
+  /** `origin` of the repo; identifies the same repository across machines, unlike repoPath. */
+  remoteUrl: string | null;
   createdAt: number;
 }
 
@@ -394,6 +396,21 @@ export interface TwinMessagePayload {
   executedOnHost?: string;
 }
 
+/** `hub` or `host:<hostname>` */
+export type ExecutionLocation = 'hub' | `host:${string}`;
+
+export interface ExecutedBy {
+  ownerActorId: string | null;
+  ownerName: string;
+  mode: RoleKey | null;
+  location: ExecutionLocation;
+}
+
+export interface DispatchBaseline {
+  branch: string;
+  commit: string;
+}
+
 export interface TaskDispatchEnvelope {
   dispatchId: string;
   requirementId: string;
@@ -413,6 +430,13 @@ export interface TaskDispatchEnvelope {
   acChecklist: AcItem[];
   recentDialogue: Array<{ actorName: string; content: string }>;
   createdAt: number;
+  /** Set when the Hub hands a work mode (e.g. dev) to the owner's machine instead of running it itself. */
+  mode?: RoleKey;
+  autoStart?: boolean;
+  workspaceName?: string;
+  repoRemoteUrl?: string | null;
+  baseBranch?: string;
+  baseCommit?: string | null;
 }
 
 export interface HubUser {

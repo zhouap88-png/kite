@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
@@ -29,6 +30,7 @@ import { appendProjectMemory, listProjectMemoryHeaders } from './runtime/skills-
 import { createBoundedRunText } from './runtime/run-text-buffer.js';
 import { boundToolResult } from './runtime/tool-result-bound.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
+import { isCodeWritingActor, MODE_LABELS } from './execution-owner.js';
 import type {
   AcItem,
   AcStatus,
@@ -43,6 +45,8 @@ import type {
   ClarificationQuestion,
   DefectSource,
   DerivedWorkflowState,
+  DispatchBaseline,
+  ExecutedBy,
   EvidenceKind,
   GateCardPayload,
   GitCheckpoint,
@@ -103,6 +107,10 @@ export class RelayOrchestrator {
   // Per-requirement budget of the most recent compiled run. The renderer cannot read `.kite/*`
   // itself, so this is how the context capsule learns the size of the pinned sections.
   private lastContextBudgets = new Map<string, ContextBudgetEstimate>();
+  private executionLocation: 'hub' | 'local' = 'local';
+  // Hub mode: the person whose message started the current run owns its AI output.
+  private runInitiators = new Map<string, string>();
+  private requirementBaselines = new Map<string, DispatchBaseline>();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -142,6 +150,11 @@ export class RelayOrchestrator {
       if (key.startsWith(`${requirementId}:`)) return true;
     }
     return false;
+  }
+
+  /** On the Hub, code-writing modes are dispatched to the owner's machine instead of running here. */
+  setExecutionLocation(location: 'hub' | 'local'): void {
+    this.executionLocation = location;
   }
 
   setActorPresence(actorId: string, presence: ActorPresence): void {
@@ -242,12 +255,18 @@ export class RelayOrchestrator {
     return this.db.listWorkspaces();
   }
 
-  async createWorkspace(input: { name: string; repoPath: string }): Promise<Workspace> {
+  async createWorkspace(input: {
+    name: string;
+    repoPath: string;
+    remoteUrl?: string | null;
+  }): Promise<Workspace> {
     const defaultBranch = await this.worktreeManager.getDefaultBranch(input.repoPath);
+    const remoteUrl = input.remoteUrl || (await this.worktreeManager.getRemoteUrl(input.repoPath));
     return this.db.createWorkspace({
       name: input.name,
       repoPath: input.repoPath,
       defaultBranch,
+      remoteUrl,
     });
   }
 
@@ -1085,9 +1104,12 @@ export class RelayOrchestrator {
     content: string;
     actorId?: string;
     sourceChannel?: SourceChannel;
+    baseline?: DispatchBaseline;
   }): Promise<Message> {
     const req = this.db.getRequirement(input.requirementId);
     if (!req) throw new Error(`Requirement not found: ${input.requirementId}`);
+    if (input.actorId) this.runInitiators.set(req.id, input.actorId);
+    if (input.baseline) this.requirementBaselines.set(req.id, input.baseline);
 
     // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
     const allRoleActors = this.db
@@ -1200,6 +1222,7 @@ export class RelayOrchestrator {
                 acChecklist: latestSpec?.acChecklist ?? [],
                 recentDialogue,
                 createdAt: Date.now(),
+                ...(await this.repoContextFor(req)),
               };
               this.emit({ type: 'task_dispatch', envelope });
               const dispatchMsg = this.db.createMessage({
@@ -1268,6 +1291,8 @@ export class RelayOrchestrator {
       updatedSpecMd?: string;
       updatedAcChecklist?: AcItem[];
       changeSummary?: string;
+      executedBy?: ExecutedBy;
+      branchName?: string;
     }
   ): Message {
     const req = this.db.getRequirement(requirementId);
@@ -1289,11 +1314,14 @@ export class RelayOrchestrator {
       actorId: input.actorId,
       msgType: 'text',
       content: input.content,
-      payload: input.twinPayload,
+      payload: input.executedBy ? { ...input.twinPayload, executedBy: input.executedBy } : input.twinPayload,
       syncToIm: true,
     });
     this.emit({ type: 'message_created', requirementId, message: msg });
-    const updatedReq = this.db.updateRequirement(requirementId, { status: 'idle' });
+    const updatedReq = this.db.updateRequirement(requirementId, {
+      status: 'idle',
+      ...(input.branchName ? { branchName: input.branchName } : {}),
+    });
     this.emit({ type: 'requirement_updated', requirement: updatedReq });
     this.db.appendWorkflowLog(
       requirementId,
@@ -1638,6 +1666,7 @@ export class RelayOrchestrator {
       feedback: input.feedback,
     };
     this.db.updateMessagePayload(msg.id, updatedPayload);
+    if (input.decidedBy) this.runInitiators.set(input.requirementId, input.decidedBy);
 
     if (input.decision === 'rejected') {
       const feedbackMsg = this.db.createMessage({
@@ -2062,6 +2091,11 @@ export class RelayOrchestrator {
     const workspace = this.db.getWorkspace(req.workspaceId);
     if (!workspace) return null;
 
+    if (this.executionLocation === 'hub' && isCodeWritingActor(actor)) {
+      await this.dispatchCodeModeToOwner(req, actor);
+      return null;
+    }
+
     // Enforce per-(requirement, actor) lock to allow multi-role parallel sub-batons
     const lockKey = `${requirementId}:${actor.id}`;
     if (this.activeControllers.has(lockKey)) {
@@ -2154,6 +2188,7 @@ export class RelayOrchestrator {
 
     let waitingHuman = false;
     let autoWakeNextBaton = false;
+    const executedByPayload = { executedBy: this.executedByFor(requirementId, actor) };
 
     const assertRunActive = () => {
       if (controller.signal.aborted) throw new Error('运行已被中止');
@@ -2506,6 +2541,7 @@ export class RelayOrchestrator {
           actorId: actor.id,
           msgType: 'text',
           content: finalText,
+          payload: executedByPayload,
           syncToIm: true,
         });
         this.emit({ type: 'message_created', requirementId, message: textMsg });
@@ -2549,6 +2585,7 @@ export class RelayOrchestrator {
           actorId: actor.id,
           msgType: 'text',
           content: `已完成 ${toolResultCount} 步工具调用（可展开上方执行轨迹查看详情），但模型未生成文字总结；请再追问或指定下一步指令。`,
+          payload: executedByPayload,
           syncToIm: true,
         });
         this.emit({ type: 'message_created', requirementId, message: fallbackMsg });
@@ -2603,6 +2640,7 @@ export class RelayOrchestrator {
           actorId: actor.id,
           msgType: 'text',
           content: `执行出错：${errorMessage}`,
+          payload: executedByPayload,
           syncToIm: false,
         });
         this.emit({ type: 'message_created', requirementId, message: errMsg });
@@ -2624,5 +2662,124 @@ export class RelayOrchestrator {
         void this.triggerBatonRun(requirementId);
       }
     }
+  }
+
+  private executedByFor(requirementId: string, actor: Actor): ExecutedBy {
+    if (this.executionLocation === 'local') {
+      return {
+        ownerActorId: 'actor_human_local',
+        ownerName: this.db.getSettings().userDisplayName || '我',
+        mode: actor.roleKey,
+        location: `host:${os.hostname()}`,
+      };
+    }
+    const owner = this.resolveRunOwner(requirementId);
+    return { ownerActorId: owner?.id ?? null, ownerName: owner?.name ?? '团队', mode: actor.roleKey, location: 'hub' };
+  }
+
+  private resolveRunOwner(requirementId: string): Actor | null {
+    const initiator = this.runInitiators.get(requirementId);
+    if (initiator && this.db.getHubUserByActorId(initiator)) return this.db.getActor(initiator);
+    const messages = this.db.listMessages(requirementId);
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.msgType === 'text' && this.db.getHubUserByActorId(m.actorId)) return this.db.getActor(m.actorId);
+    }
+    return null;
+  }
+
+  private async repoContextFor(req: Requirement): Promise<{
+    workspaceName?: string;
+    repoRemoteUrl: string | null;
+    baseBranch: string;
+    baseCommit: string | null;
+  }> {
+    const workspace = this.db.getWorkspace(req.workspaceId);
+    let remoteUrl = workspace?.remoteUrl ?? null;
+    if (workspace && !remoteUrl && fs.existsSync(workspace.repoPath)) {
+      remoteUrl = await this.worktreeManager.getRemoteUrl(workspace.repoPath);
+      if (remoteUrl) this.db.setWorkspaceRemoteUrl(workspace.id, remoteUrl);
+    }
+    const baseline = this.requirementBaselines.get(req.id);
+    this.requirementBaselines.delete(req.id);
+    return {
+      workspaceName: workspace?.name,
+      repoRemoteUrl: remoteUrl,
+      baseBranch: baseline?.branch ?? req.branchName ?? workspace?.defaultBranch ?? 'main',
+      baseCommit: baseline?.commit ?? null,
+    };
+  }
+
+  /** Hub never writes code: the run goes to the owner's own machine, or waits for them. */
+  private async dispatchCodeModeToOwner(req: Requirement, agent: Actor): Promise<void> {
+    const mode: RoleKey = agent.roleKey ?? 'dev';
+    const modeLabel = MODE_LABELS[mode];
+    const notify = (content: string, status: Requirement['status']) => {
+      const msg = this.db.createMessage({
+        requirementId: req.id,
+        actorId: agent.id,
+        msgType: 'text',
+        content,
+        syncToIm: true,
+      });
+      this.emit({ type: 'message_created', requirementId: req.id, message: msg });
+      const updated = this.db.updateRequirement(req.id, { status });
+      this.emit({ type: 'requirement_updated', requirement: updated });
+      this.db.appendWorkflowLog(req.id, '[本机执行派发]', content);
+    };
+
+    const owner = this.resolveRunOwner(req.id);
+    if (!owner) {
+      notify(
+        `${modeLabel}只在开发负责人自己的电脑上执行，Hub 不代写代码。请开发负责人在桌面端登录企业中台后再 @${agent.name}。`,
+        'waiting_human'
+      );
+      return;
+    }
+    const presence = (await this.getActorsPresence()).find((p) => p.actorId === owner.id);
+    if (presence?.presence !== 'online') {
+      notify(
+        `开发负责人「${owner.name}」当前离线，${modeLabel}不会在 Hub 上执行。等 ${owner.name} 上线后再 @${agent.name}。`,
+        'waiting_human'
+      );
+      return;
+    }
+
+    const hubUser = this.db.getHubUserByActorId(owner.id);
+    const latestSpec = this.db.getLatestSpec(req.id);
+    const actorsMap = new Map(this.db.listActors().map((a) => [a.id, a]));
+    const messages = this.db.listMessages(req.id);
+    const textMessages = messages.filter((m) => m.msgType === 'text');
+    const lastHumanText = [...textMessages].reverse().find((m) => actorsMap.get(m.actorId)?.kind !== 'agent');
+    const repo = await this.repoContextFor(req);
+    const envelope: TaskDispatchEnvelope = {
+      dispatchId: `disp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      requirementId: req.id,
+      requirementTitle: req.title,
+      stage: req.stage,
+      fromActorName: owner.name,
+      targetActorId: owner.id,
+      targetActorName: owner.name,
+      targetRoleTitle: hubUser?.roleTitle ?? '开发负责人',
+      twinMode: 'autopilot',
+      twinPrompt: hubUser?.twinPrompt ?? '',
+      intent: 'task_delegate',
+      suggestedWorkflow: 'code_build',
+      intentReason: `${modeLabel}只在开发负责人本机执行`,
+      triggerText: lastHumanText?.content ?? `请按当前需求规格以${modeLabel}推进`,
+      specMd: latestSpec?.contentMd ?? null,
+      acChecklist: latestSpec?.acChecklist ?? [],
+      recentDialogue: textMessages.slice(-12).map((m) => ({
+        actorName: actorsMap.get(m.actorId)?.name ?? m.actorId,
+        content: m.content.slice(0, 600),
+      })),
+      createdAt: Date.now(),
+      mode,
+      autoStart: true,
+      ...repo,
+    };
+    this.emit({ type: 'task_dispatch', envelope });
+    const base = repo.baseCommit ? `${repo.baseBranch}@${repo.baseCommit.slice(0, 8)}` : repo.baseBranch;
+    notify(`${modeLabel}不在 Hub 上执行，已派发到「${owner.name}」本机，基于 ${base} 建独立工作区。`, 'running');
   }
 }
