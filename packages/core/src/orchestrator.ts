@@ -1614,6 +1614,8 @@ export class RelayOrchestrator {
     messageId: string;
     decision: 'approved' | 'rejected';
     feedback?: string;
+    nextActorId?: string;
+    decidedBy?: string;
     autoTriggerRun?: boolean;
   }): Promise<Requirement> {
     const msg = this.db.getMessage(input.messageId);
@@ -1631,7 +1633,7 @@ export class RelayOrchestrator {
     const updatedPayload: GateCardPayload = {
       ...payload,
       decision: input.decision,
-      decidedBy: 'actor_human_local',
+      decidedBy: input.decidedBy ?? 'actor_human_local',
       decidedAt: Date.now(),
       feedback: input.feedback,
     };
@@ -1675,12 +1677,21 @@ export class RelayOrchestrator {
     }
 
     const nextRole = payload.nextRole ?? STAGE_DEFAULT_ROLE[payload.toStage];
-    const nextActor = nextRole ? this.db.getActorByRole(nextRole) : null;
+    const nextActor = input.nextActorId
+      ? this.db.getActor(input.nextActorId)
+      : nextRole
+        ? this.db.getActorByRole(nextRole)
+        : null;
 
     let updatedReq = this.db.updateRequirement(input.requirementId, {
       stage: payload.toStage,
       batonActorId: payload.toStage === 'done' ? null : nextActor?.id ?? null,
-      status: 'idle',
+      status:
+        payload.toStage === 'done'
+          ? 'idle'
+          : nextActor && nextActor.kind !== 'agent'
+            ? 'waiting_human'
+            : 'idle',
     });
 
     // Entering build stage automatically provisions an isolated Git Worktree
@@ -1690,8 +1701,69 @@ export class RelayOrchestrator {
 
     this.emit({ type: 'requirement_updated', requirement: updatedReq });
 
-    if (input.autoTriggerRun !== false && payload.toStage !== 'done' && updatedReq.batonActorId) {
-      void this.triggerBatonRun(input.requirementId);
+    if (payload.toStage !== 'done' && nextActor) {
+      if (nextActor.kind !== 'agent') {
+        const presenceList = await this.getActorsPresence();
+        const isOnline =
+          presenceList.find((p) => p.actorId === nextActor.id)?.presence === 'online';
+        const sender = this.db.getActor(input.decidedBy ?? 'actor_human_local');
+        const handoffInstruction = `阶段已流转至「${STAGE_LABELS[payload.toStage]}」，已正式移交给你跟进：${payload.description}`;
+        this.emit({
+          type: 'human_mentioned',
+          requirementId: updatedReq.id,
+          requirementTitle: updatedReq.title,
+          targetActor: nextActor,
+          isOnline,
+          previewText: handoffInstruction.slice(0, 120),
+        });
+        const noticeMsg = this.db.createMessage({
+          requirementId: updatedReq.id,
+          actorId: nextActor.id,
+          msgType: 'text',
+          content: isOnline
+            ? `已通知在线成员「${nextActor.name}」并移交当前任务（${STAGE_LABELS[payload.toStage]}）。`
+            : `成员「${nextActor.name}」当前离线，已将「${STAGE_LABELS[payload.toStage]}」任务记入待办并推送提醒。`,
+          syncToIm: true,
+        });
+        this.emit({ type: 'message_created', requirementId: updatedReq.id, message: noticeMsg });
+
+        const hubUser = this.db.getHubUserByActorId(nextActor.id);
+        if (hubUser && hubUser.twinMode !== 'off' && isOnline) {
+          const latestSpec = this.db.getLatestSpec(updatedReq.id);
+          const actorsMap = new Map(this.db.listActors().map((a) => [a.id, a]));
+          const recentDialogue = this.db
+            .listMessages(updatedReq.id)
+            .filter((m) => m.msgType === 'text')
+            .slice(-12)
+            .map((m) => ({
+              actorName: actorsMap.get(m.actorId)?.name ?? m.actorId,
+              content: m.content.slice(0, 600),
+            }));
+          const envelope: TaskDispatchEnvelope = {
+            dispatchId: `disp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+            requirementId: updatedReq.id,
+            requirementTitle: updatedReq.title,
+            stage: updatedReq.stage,
+            fromActorName: sender?.name ?? '同事',
+            targetActorId: nextActor.id,
+            targetActorName: nextActor.name,
+            targetRoleTitle: hubUser.roleTitle,
+            twinMode: hubUser.twinMode,
+            twinPrompt: hubUser.twinPrompt,
+            intent: 'task_delegate',
+            suggestedWorkflow: payload.toStage === 'build' ? 'code_build' : 'spec_draft',
+            intentReason: `门控放行移交至「${STAGE_LABELS[payload.toStage]}」`,
+            triggerText: handoffInstruction,
+            specMd: latestSpec?.contentMd ?? null,
+            acChecklist: latestSpec?.acChecklist ?? [],
+            recentDialogue,
+            createdAt: Date.now(),
+          };
+          this.emit({ type: 'task_dispatch', envelope });
+        }
+      } else if (input.autoTriggerRun !== false) {
+        void this.triggerBatonRun(input.requirementId);
+      }
     }
 
     return updatedReq;

@@ -2,11 +2,15 @@ import React, { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  ChevronRight,
   Circle,
   Download,
+  FileCode2,
+  FileText,
   GitMerge,
   GitPullRequest,
   History,
+  ListChecks,
   Lock,
   Maximize2,
   MessageSquarePlus,
@@ -14,6 +18,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Terminal,
   Trash2,
   X,
   XCircle,
@@ -65,6 +70,8 @@ interface SpecRightPanelProps {
   onExportSpec: () => Promise<{ saved: boolean; filePath?: string }>;
   onExportReport: () => Promise<{ saved: boolean; filePath?: string }>;
   onFetchDiff: () => Promise<string>;
+  externalTab?: 'overview' | 'spec' | 'tasks' | 'diff' | null;
+  onExternalTabHandled?: () => void;
 }
 
 const SUBTASK_STATUS_CLS: Record<Subtask['status'], string> = {
@@ -96,8 +103,17 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onExportSpec,
   onExportReport,
   onFetchDiff,
+  externalTab,
+  onExternalTabHandled,
 }) => {
-  const [tab, setTab] = useState<'spec' | 'tasks' | 'diff'>('spec');
+  const [tab, setTab] = useState<'overview' | 'spec' | 'tasks' | 'diff'>('overview');
+
+  useEffect(() => {
+    if (externalTab) {
+      setTab(externalTab);
+      onExternalTabHandled?.();
+    }
+  }, [externalTab, onExternalTabHandled]);
   const [diffText, setDiffText] = useState<string>('');
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -465,14 +481,15 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
   return (
     <>
-      <aside className="flex h-full w-[364px] shrink-0 flex-col border-l border-black/[0.06] bg-canvas">
+      <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-black/[0.06] bg-canvas">
         {/* macOS Native Segmented Control */}
         <div className="px-4 py-3">
           <SegmentedControl
             options={[
-              { key: 'spec', label: '需求文档' },
-              { key: 'tasks', label: `子任务 (${subtasks.length})` },
-              { key: 'diff', label: '代码变更' },
+              { key: 'overview', label: '概览' },
+              { key: 'spec', label: '文档' },
+              { key: 'tasks', label: `任务 (${subtasks.length})` },
+              { key: 'diff', label: '变更' },
             ]}
             value={tab}
             onChange={setTab}
@@ -486,6 +503,159 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
               {toastMsg}
             </div>
           )}
+
+          {tab === 'overview' && (
+            <div key="overview" className="animate-panel-in space-y-3">
+              {/* Antigravity-inspired Overview Inspector Card */}
+              <div className="overflow-hidden rounded-[20px] bg-white shadow-card ring-1 ring-black/[0.06]">
+                <div className="flex items-center justify-between px-4 pb-1.5 pt-3.5 text-[11px] font-medium text-zinc-400">
+                  <span>Overview</span>
+                  <span className="font-mono text-[10px]">{requirement.id}</span>
+                </div>
+                <div className="divide-y divide-black/[0.04] px-2 pb-2">
+                  <button
+                    type="button"
+                    onClick={() => setTab('spec')}
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-2.5 text-left transition hover:bg-zinc-50"
+                  >
+                    <span className="flex items-center gap-2.5 text-[13px] font-medium text-zinc-800">
+                      <FileText className="h-4 w-4 text-zinc-500" strokeWidth={1.6} />
+                      <span>需求文档 (Spec)</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                      <span>{latestSpec ? `v${latestSpec.version}` : '草稿'}</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('diff')}
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-2.5 text-left transition hover:bg-zinc-50"
+                  >
+                    <span className="flex items-center gap-2.5 text-[13px] font-medium text-zinc-800">
+                      <FileCode2 className="h-4 w-4 text-zinc-500" strokeWidth={1.6} />
+                      <span>代码审查 (Review & Diff)</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                      <span>{requirement.branchName || '未建分支'}</span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTab('tasks')}
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-2.5 text-left transition hover:bg-zinc-50"
+                  >
+                    <span className="flex items-center gap-2.5 text-[13px] font-medium text-zinc-800">
+                      <ListChecks className="h-4 w-4 text-zinc-500" strokeWidth={1.6} />
+                      <span>验收标准与子任务</span>
+                    </span>
+                    <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+                      <span>
+                        {draftAc.filter((a) => a.status === 'passed').length}/{draftAc.length} AC
+                      </span>
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDocMode('split');
+                      setFullscreen(true);
+                    }}
+                    className="flex w-full items-center justify-between rounded-xl px-2.5 py-2.5 text-left transition hover:bg-zinc-50"
+                  >
+                    <span className="flex items-center gap-2.5 text-[13px] font-medium text-zinc-800">
+                      <Maximize2 className="h-4 w-4 text-zinc-500" strokeWidth={1.6} />
+                      <span>全屏共编画布</span>
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
+                  </button>
+                </div>
+
+                {/* Pull Requests Section */}
+                <div className="border-t border-black/[0.06] px-4 py-3">
+                  <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-zinc-400">
+                    <span>Pull Requests</span>
+                    <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500">
+                      {requirement.prUrl ? 1 : 0}
+                    </span>
+                  </div>
+                  {requirement.prUrl ? (
+                    <a
+                      href={requirement.prUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="flex items-center gap-2 rounded-xl px-2 py-1.5 text-[12px] font-medium text-violet-700 transition hover:bg-violet-50/70"
+                    >
+                      <GitPullRequest className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{requirement.prUrl}</span>
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setTab('diff')}
+                      className="flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-[12px] text-zinc-500 transition hover:bg-zinc-50 hover:text-zinc-800"
+                    >
+                      <GitPullRequest className="h-3.5 w-3.5 text-zinc-400" />
+                      <span>进入代码变更页创建 PR / 合并主分支</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Recent Runs / Activity Section */}
+                <div className="border-t border-black/[0.06] px-4 py-3">
+                  <div className="mb-2 flex items-center justify-between text-[11px] font-medium text-zinc-400">
+                    <span>运行记录与检查点</span>
+                    <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500">
+                      {runs.length}
+                    </span>
+                  </div>
+                  {runs.length === 0 ? (
+                    <div className="px-2 py-1 text-[11.5px] text-zinc-400">暂无运行记录</div>
+                  ) : (
+                    <div className="space-y-1">
+                      {runs.slice(0, 3).map((r) => (
+                        <div
+                          key={r.id}
+                          className="flex items-center justify-between rounded-lg px-2 py-1 text-[11.5px] text-zinc-700"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5 truncate">
+                            <Terminal className="h-3 w-3 shrink-0 text-zinc-400" />
+                            <span className="truncate">
+                              {actorsById.get(r.actorId)?.name ?? r.actorId} · {r.stage}
+                            </span>
+                          </span>
+                          <span className="shrink-0 tabular-nums text-[10.5px] text-zinc-400">
+                            {r.status === 'completed' ? '完成' : r.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Clean Spec Snapshot Preview */}
+              {latestSpec && (
+                <div
+                  onClick={() => setTab('spec')}
+                  className="cursor-pointer rounded-[20px] bg-white p-4 shadow-card ring-1 ring-black/[0.06] transition hover:ring-black/[0.12]"
+                >
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-[12px] font-semibold text-ink">
+                      Living Spec v{latestSpec.version}
+                    </span>
+                    <span className="text-[11px] text-zinc-400">点击展开全文 →</span>
+                  </div>
+                  <div className="line-clamp-6 text-[12px] leading-relaxed text-zinc-600">
+                    <MarkdownView content={latestSpec.contentMd} />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {tab === 'spec' && <div key="spec" className="animate-panel-in">{renderSpecBody(false)}</div>}
 
           {tab === 'diff' && (

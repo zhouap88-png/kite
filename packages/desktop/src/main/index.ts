@@ -764,13 +764,19 @@ function registerIpcHandlers(): void {
         messageId: string;
         decision: 'approved' | 'rejected';
         feedback?: string;
+        nextActorId?: string;
       }
     ) => {
       if (hubClient.isActive()) {
         return hubClient.request(
           'POST',
           `/api/requirements/${encodeURIComponent(input.requirementId)}/gate`,
-          { messageId: input.messageId, decision: input.decision, feedback: input.feedback }
+          {
+            messageId: input.messageId,
+            decision: input.decision,
+            feedback: input.feedback,
+            nextActorId: input.nextActorId,
+          }
         );
       }
       const orch = await initOrchestrator();
