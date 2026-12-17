@@ -6,19 +6,239 @@ import {
   createMcpClient,
   loadWorkspaceMcpConfigs,
   loadWorkspaceSkills,
+  NativeRuntime,
   RelayDatabase,
   RelayOrchestrator,
   resolveSafePath,
+  WorktreeManager,
+  type AcItem,
+  type Actor,
   type AppSettings,
+  type CompiledRunContext,
   type HubConnectionStatus,
   type RuntimeEvent,
+  type TaskDispatchEnvelope,
+  type TwinMessagePayload,
 } from '@relay-space/core';
 import { DesktopHubClient } from './hub-client';
+import { KiteUpdater, type UpdateState } from './updater';
 
 let mainWindow: BrowserWindow | null = null;
 let orchestrator: RelayOrchestrator | null = null;
 
+const updater = new KiteUpdater((state: UpdateState) => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('relay:updateState', state);
+  }
+});
+
+async function executeDispatchedTaskLocally(
+  envelope: TaskDispatchEnvelope
+): Promise<{ ok: boolean; message?: string; error?: string }> {
+  if (!hubClient.isActive()) {
+    return { ok: false, error: '当前未连接到企业中台' };
+  }
+  const localOrch = await initOrchestrator();
+  const localSettings = localOrch.getSettings();
+  const localWs = localOrch.listWorkspaces()[0];
+  const localRepoPath = localWs?.repoPath ?? process.cwd();
+  const hostname = os.hostname();
+
+  const twinPayload: TwinMessagePayload = {
+    isTwin: true,
+    twinOwnerName: envelope.targetActorName,
+    twinMode: envelope.twinMode,
+    twinIntent: envelope.intent,
+    suggestedWorkflow: envelope.suggestedWorkflow,
+    intentReason: envelope.intentReason,
+    executedOnHost: hostname,
+  };
+
+  const activeProfile = localSettings.activeModelProfileId
+    ? (localSettings.modelProfiles ?? []).find((p) => p.id === localSettings.activeModelProfileId)
+    : undefined;
+  const activeProvider = activeProfile?.provider ?? localSettings.provider;
+  const activeApiKey = activeProfile?.apiKey || localSettings.apiKey;
+
+  let updatedSpecMd: string | undefined;
+  let updatedAcChecklist: AcItem[] | undefined;
+  let changeSummary: string | undefined;
+  let finalText = '';
+
+  if (activeProvider !== 'demo' && activeApiKey) {
+    const isCodeWorkflow = envelope.suggestedWorkflow === 'code_build';
+    const localTwinActor: Actor = {
+      id: envelope.targetActorId,
+      name: `${envelope.targetActorName} · 本机分身`,
+      kind: 'agent',
+      roleKey: isCodeWorkflow ? 'dev' : 'clarifier',
+      avatar: envelope.targetActorName.slice(0, 2),
+      runtimeType: 'native',
+      modelConfig: null,
+      skillsPaths: [],
+      externalId: null,
+      allowedTools: isCodeWorkflow
+        ? ['list_dir', 'read_file', 'grep_search', 'write_file', 'edit_file', 'run_command', 'git_diff']
+        : ['list_dir', 'read_file', 'grep_search', 'update_spec'],
+      systemPrompt: [
+        `你是「${envelope.targetActorName}」（岗位：${envelope.targetRoleTitle}）运行在本机（${hostname}，仓库：${localRepoPath}）的专属 AI 分身。`,
+        envelope.twinPrompt ? `本人定制指令：${envelope.twinPrompt}` : '',
+        `同事「${envelope.fromActorName}」在需求 ${envelope.requirementId}「${envelope.requirementTitle}」中向你移交了任务。`,
+        `触发指令：${envelope.triggerText}`,
+        isCodeWorkflow
+          ? '请先在本地仓库检查相关代码，按 Living Spec 与 AC 实施修改并运行验证命令，最后用简洁中文汇报改动文件、验证结果与下一步建议。'
+          : '请结合本地仓库现状，调用 update_spec 或直接输出结构化的需求规格草案与可验收 AC 清单。',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    };
+
+    const now = Date.now();
+    const ctx: CompiledRunContext = {
+      requirement: {
+        id: envelope.requirementId,
+        workspaceId: localWs?.id ?? 'ws_local',
+        projectId: null,
+        milestoneId: null,
+        kind: 'feature',
+        parentRequirementId: null,
+        defectCode: null,
+        defectSource: null,
+        title: envelope.requirementTitle,
+        priority: 'p1',
+        workflowTier: 'full',
+        dueDate: null,
+        stage: envelope.stage,
+        batonActorId: envelope.targetActorId,
+        status: 'running',
+        worktreePath: localRepoPath,
+        branchName: null,
+        prUrl: null,
+        feishuChatId: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      workspace: localWs ?? {
+        id: 'ws_local',
+        name: path.basename(localRepoPath),
+        repoPath: localRepoPath,
+        defaultBranch: 'main',
+        createdAt: now,
+      },
+      actor: localTwinActor,
+      latestSpec: envelope.specMd
+        ? {
+            id: 'spec_envelope',
+            requirementId: envelope.requirementId,
+            version: 1,
+            contentMd: envelope.specMd,
+            acChecklist: envelope.acChecklist,
+            isLocked: false,
+            authorActorId: envelope.targetActorId,
+            changeSummary: 'Synced from Hub',
+            createdAt: now,
+          }
+        : null,
+      lastHandoff: null,
+      recentMessages: envelope.recentDialogue.map((m) => ({
+        actorName: m.actorName,
+        actorKind: 'human_feishu',
+        msgType: 'text',
+        content: m.content,
+        payload: null,
+      })),
+      worktreeStatusSummary: `Local Runner (${hostname}): ${localRepoPath}`,
+      settings: localSettings,
+    };
+
+    const runtime = new NativeRuntime(new WorktreeManager());
+    const controller = new AbortController();
+    const chunks: string[] = [];
+    try {
+      for await (const chunk of runtime.run(
+        ctx,
+        {
+          updateSpec: async (specInput) => {
+            updatedSpecMd = specInput.contentMd;
+            updatedAcChecklist = specInput.acChecklist;
+            changeSummary = specInput.changeSummary;
+            return {
+              id: 'spec_local',
+              requirementId: envelope.requirementId,
+              version: 2,
+              contentMd: specInput.contentMd,
+              acChecklist: specInput.acChecklist,
+              isLocked: false,
+              authorActorId: envelope.targetActorId,
+              changeSummary: specInput.changeSummary,
+              createdAt: Date.now(),
+            };
+          },
+          askClarification: async () => {
+            throw new Error('Local runner dispatch does not emit clarification cards');
+          },
+          handoffBaton: async () => ({ ok: true }),
+          checkAcItem: async () => null,
+          createSubtask: async () => {
+            throw new Error('unused');
+          },
+          updateSubtask: async () => null,
+          spawnSubagent: async () => ({ roleName: 'sub', summary: '' }),
+          attachEvidence: async () => {
+            throw new Error('unused');
+          },
+        },
+        controller.signal
+      )) {
+        if (chunk.type === 'text_delta') {
+          chunks.push(chunk.text);
+        }
+      }
+      finalText = chunks.join('').trim();
+    } catch (err) {
+      finalText = `本机分身（${hostname}）执行模型调用失败：${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  if (!finalText) {
+    const workflowLabel =
+      envelope.suggestedWorkflow === 'code_build' ? '研发编码 (Dev)' : '需求方案起草 (Spec)';
+    finalText = [
+      `已在 **${envelope.targetActorName}** 本机（\`${hostname}\` · 仓库 \`${path.basename(localRepoPath)}\`）接收并处理「${workflowLabel}」任务：`,
+      '',
+      `- **移交来源**：${envelope.fromActorName}`,
+      `- **任务指令**：${envelope.triggerText.replace(/@\S+/g, '').trim()}`,
+      `- **已注入上下文**：${envelope.specMd ? `Living Spec（${envelope.specMd.length} 字）+ ${envelope.acChecklist.length} 条 AC` : '最近对话上下文'}`,
+      '',
+      `> 💡 当前本机模型处于 Demo 模式；在「设置 → 模型管理」配置个人 API Key 后，本机分身将直接调用真实模型读写代码、运行单测并回传 Diff 与证据。`,
+    ].join('\n');
+  }
+
+  await hubClient.request(
+    'POST',
+    `/api/requirements/${encodeURIComponent(envelope.requirementId)}/runner-result`,
+    {
+      content: finalText,
+      twinPayload,
+      ...(updatedSpecMd ? { updatedSpecMd, updatedAcChecklist, changeSummary } : {}),
+    }
+  );
+  return { ok: true, message: finalText };
+}
+
 function dispatchRuntimeEvent(event: RuntimeEvent, fromHub = false): void {
+  if (event.type === 'task_dispatch' && fromHub) {
+    const myActorId = hubClient.getCurrentActorId();
+    if (myActorId && event.envelope.targetActorId === myActorId) {
+      if (process.platform === 'darwin') {
+        app.dock?.bounce('informational');
+      }
+      shell.beep();
+      if (event.envelope.twinMode === 'autopilot') {
+        void executeDispatchedTaskLocally(event.envelope);
+      }
+    }
+  }
   if (event.type === 'human_mentioned') {
     const myActorId = hubClient.getCurrentActorId();
     // In Hub mode, notify when YOU are mentioned (or if no actor filter applies locally)
@@ -809,7 +1029,17 @@ function registerIpcHandlers(): void {
     async (_e, input: { twinMode?: 'off' | 'copilot' | 'autopilot'; twinPrompt?: string }) =>
       hubClient.updateTwin(input)
   );
+  ipcMain.handle(
+    'relay:executeDispatchedTask',
+    async (_e, envelope: TaskDispatchEnvelope) => executeDispatchedTaskLocally(envelope)
+  );
   ipcMain.handle('relay:hubLogout', async () => hubClient.logout());
+
+  // ── Online Auto-Update IPCs (GitHub Releases) ──
+  ipcMain.handle('relay:getUpdateState', async () => updater.getState());
+  ipcMain.handle('relay:checkForUpdates', async () => updater.checkForUpdates());
+  ipcMain.handle('relay:downloadAndInstallUpdate', async () => updater.downloadAndInstall());
+  ipcMain.handle('relay:openReleasesPage', async () => updater.openReleasesPage());
 }
 
 app.setName('Kite');
@@ -819,6 +1049,11 @@ app.whenReady().then(async () => {
   await hubClient.restoreFromDisk();
   registerIpcHandlers();
   createWindow();
+
+  // Check GitHub Releases silently 5s after launch
+  setTimeout(() => {
+    void updater.checkForUpdates();
+  }, 5000).unref?.();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

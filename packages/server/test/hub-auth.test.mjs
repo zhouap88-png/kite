@@ -152,6 +152,31 @@ test('Enterprise Light Hub: invite code registration, scrypt login, roster @ment
     assert.ok(twinReply, 'Expected Bob AI Twin to auto-draft spec response for task delegation');
     assert.equal(twinReply.payload.twinOwnerName, '李四');
 
+    // 6c. Verify Bob's local Kite Runner can push back execution results via /runner-result
+    const runnerRes = await fetch(`${base}/api/requirements/${createdReq.id}/runner-result`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${bob.token}`,
+      },
+      body: JSON.stringify({
+        content: '已在李四本机完成代码修改并通过单测',
+        twinPayload: {
+          isTwin: true,
+          twinOwnerName: '李四',
+          twinMode: 'copilot',
+          twinIntent: 'task_delegate',
+          suggestedWorkflow: 'code_build',
+          intentReason: '命中研发任务关键词',
+          executedOnHost: 'bobs-macbook.local',
+        },
+      }),
+    });
+    assert.equal(runnerRes.status, 201);
+    const runnerMsg = await runnerRes.json();
+    assert.equal(runnerMsg.actorId, bob.actor.id);
+    assert.equal(runnerMsg.payload.executedOnHost, 'bobs-macbook.local');
+
     // 7. Login verifies password hash & rejects wrong password
     const badLogin = await fetch(`${base}/api/auth/login`, {
       method: 'POST',

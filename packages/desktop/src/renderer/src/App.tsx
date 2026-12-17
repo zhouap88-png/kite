@@ -8,6 +8,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Download,
   Folder,
   FolderOpen,
   GitMerge,
@@ -44,6 +45,7 @@ import {
   type RequirementStage,
   type RuntimeEvent,
   type Subtask,
+  type TaskDispatchEnvelope,
   type VerificationEvidence,
   type WorkflowLogEntry,
   type WorkItemKind,
@@ -108,6 +110,8 @@ export default function App() {
   const [rolesOpen, setRolesOpen] = useState(false);
   const [hubAuthOpen, setHubAuthOpen] = useState(false);
   const [hubStatus, setHubStatus] = useState<HubConnectionStatus | null>(null);
+  const [updateState, setUpdateState] = useState<Awaited<ReturnType<typeof window.relayApi.getUpdateState>> | null>(null);
+  const [updateModalOpen, setUpdateModalOpen] = useState(false);
   const [mentionToast, setMentionToast] = useState<{
     id: string;
     requirementId: string;
@@ -115,7 +119,10 @@ export default function App() {
     targetName: string;
     previewText: string;
   } | null>(null);
+  const [pendingDispatch, setPendingDispatch] = useState<TaskDispatchEnvelope | null>(null);
+  const [dispatchRunning, setDispatchRunning] = useState(false);
   const [unreadReqIds, setUnreadReqIds] = useState<Set<string>>(() => new Set());
+  const [showPublicAgentsInHub, setShowPublicAgentsInHub] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
 
@@ -182,9 +189,13 @@ export default function App() {
   // Boot
   useEffect(() => {
     void reloadBootData();
+    void window.relayApi.getUpdateState().then(setUpdateState);
 
     const offHub = window.relayApi.onHubStatusChanged((nextStatus) => {
       setHubStatus(nextStatus);
+    });
+    const offUpdate = window.relayApi.onUpdateStateChanged((nextUpdate) => {
+      setUpdateState(nextUpdate);
     });
 
     const offFocus = window.relayApi.onFocusRequirement((reqId) => {
@@ -201,6 +212,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => {
       offHub();
+      offUpdate();
       offFocus();
       window.removeEventListener('keydown', onKeyDown);
     };
@@ -301,6 +313,15 @@ export default function App() {
               )
             : [...prev, { actorId: event.actorId, presence: event.presence }];
         });
+      } else if (event.type === 'task_dispatch') {
+        const myActorId = hubStatus?.mode === 'hub' ? hubStatus.actor?.id : null;
+        if (
+          myActorId &&
+          event.envelope.targetActorId === myActorId &&
+          event.envelope.twinMode === 'copilot'
+        ) {
+          setPendingDispatch(event.envelope);
+        }
       } else if (event.type === 'human_mentioned') {
         const myActorId = hubStatus?.mode === 'hub' ? hubStatus.actor?.id : null;
         if (!myActorId || event.targetActor.id === myActorId) {
@@ -798,7 +819,7 @@ export default function App() {
           <div className="mb-3.5 border-t border-black/[0.06] pt-3">
             {!sidebarCollapsed && (
               <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-tight text-zinc-500/90">
-                作战群
+                需求列表
               </div>
             )}
             <div className="space-y-0.5">
@@ -933,6 +954,49 @@ export default function App() {
               >
                 <SlidersHorizontal className="h-[17px] w-[17px] text-zinc-600" strokeWidth={1.5} />
                 {!sidebarCollapsed && <span>设置</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setUpdateModalOpen(true);
+                  if (updateState?.status !== 'downloading' && updateState?.status !== 'installing') {
+                    void window.relayApi.checkForUpdates().then(setUpdateState);
+                  }
+                }}
+                title={
+                  updateState?.status === 'available'
+                    ? `发现新版本 v${updateState.latestVersion}`
+                    : `检查更新 (v${updateState?.currentVersion ?? ''})`
+                }
+                className={`liquid-glass-hover flex w-full items-center rounded-[14px] py-2 text-[13px] font-medium transition-all duration-150 active:scale-[0.98] ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
+                } ${updateState?.status === 'available' ? 'text-emerald-700' : 'text-zinc-700'}`}
+              >
+                <span className="relative flex shrink-0 items-center justify-center">
+                  <Download
+                    className={`h-[17px] w-[17px] ${
+                      updateState?.status === 'available' ? 'text-emerald-600' : 'text-zinc-600'
+                    }`}
+                    strokeWidth={1.5}
+                  />
+                  {updateState?.status === 'available' && (
+                    <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-white" />
+                  )}
+                </span>
+                {!sidebarCollapsed && (
+                  <span className="flex flex-1 items-center justify-between truncate">
+                    <span>
+                      {updateState?.status === 'available'
+                        ? `新版本 v${updateState.latestVersion}`
+                        : '检查更新'}
+                    </span>
+                    {updateState?.currentVersion && updateState.status !== 'available' && (
+                      <span className="text-[10px] text-zinc-400">
+                        v{updateState.currentVersion}
+                      </span>
+                    )}
+                  </span>
+                )}
               </button>
             </div>
           </div>
@@ -1559,41 +1623,76 @@ export default function App() {
                       <div className="mx-auto max-w-2xl">
                         {/* Airy Quick-Mention Row above the composer */}
                         <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
-                          {agentActors.map((a) => {
-                            const pres = presenceById.get(a.id);
-                            const dotColor =
-                              pres?.presence === 'online'
-                                ? 'bg-success'
-                                : pres?.presence === 'busy'
-                                  ? 'bg-amber-500 animate-pulse'
-                                  : 'bg-zinc-300';
-                            return (
-                              <button
-                                key={a.id}
-                                type="button"
-                                title={pres?.reason ?? '在线'}
-                                onClick={() => insertMention(a.name)}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-inset/90 py-1 pl-1.5 pr-2.5 text-[11.5px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.05] transition-all duration-200 ease-spring hover:-translate-y-px hover:bg-white hover:text-ink hover:shadow-[0_2px_8px_rgba(0,0,0,0.07)] active:scale-[0.96]"
-                              >
-                                <span className="relative inline-flex">
-                                  <RoleAvatarBadge
-                                    avatar={a.avatar}
-                                    roleKey={a.roleKey}
-                                    size="xs"
-                                  />
-                                  <span
-                                    className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-[1.5px] ring-white ${dotColor}`}
-                                  />
-                                </span>
-                                <span>@{a.name}</span>
-                                {a.kind !== 'agent' && (
-                                  <span className="rounded-full bg-white px-1.5 text-[9px] text-zinc-500">
-                                    {pres?.presence === 'online' ? '在线' : '离线'}
-                                  </span>
-                                )}
-                              </button>
+                          {(() => {
+                            const isHub = hubStatus?.mode === 'hub';
+                            const myId = hubStatus?.actor?.id;
+                            const colleagues = agentActors.filter(
+                              (a) => a.kind !== 'agent' && a.id !== myId
                             );
-                          })}
+                            const publicAgents = agentActors.filter((a) => a.kind === 'agent');
+                            const visibleList = isHub
+                              ? showPublicAgentsInHub
+                                ? [...colleagues, ...publicAgents]
+                                : colleagues
+                              : agentActors;
+                            return (
+                              <>
+                                {visibleList.map((a) => {
+                                  const pres = presenceById.get(a.id);
+                                  const dotColor =
+                                    pres?.presence === 'online'
+                                      ? 'bg-success'
+                                      : pres?.presence === 'busy'
+                                        ? 'bg-amber-500 animate-pulse'
+                                        : 'bg-zinc-300';
+                                  return (
+                                    <button
+                                      key={a.id}
+                                      type="button"
+                                      title={pres?.reason ?? '在线'}
+                                      onClick={() => insertMention(a.name)}
+                                      className="inline-flex items-center gap-1.5 rounded-full bg-inset/90 py-1 pl-1.5 pr-2.5 text-[11.5px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.05] transition-all duration-200 ease-spring hover:-translate-y-px hover:bg-white hover:text-ink hover:shadow-[0_2px_8px_rgba(0,0,0,0.07)] active:scale-[0.96]"
+                                    >
+                                      <span className="relative inline-flex">
+                                        <RoleAvatarBadge
+                                          avatar={a.avatar}
+                                          roleKey={a.roleKey}
+                                          size="xs"
+                                        />
+                                        <span
+                                          className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full ring-[1.5px] ring-white ${dotColor}`}
+                                        />
+                                      </span>
+                                      <span>@{a.name}</span>
+                                      {a.kind !== 'agent' && (
+                                        <span className="rounded-full bg-white px-1.5 text-[9px] text-zinc-500">
+                                          {pres?.presence === 'online' ? '在线' : '离线'}
+                                        </span>
+                                      )}
+                                      {isHub && a.kind === 'agent' && (
+                                        <span className="rounded-full bg-violet-50 px-1.5 text-[9px] text-violet-600">
+                                          公共AI
+                                        </span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                                {isHub && publicAgents.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowPublicAgentsInHub((v) => !v)}
+                                    className="inline-flex items-center gap-1 rounded-full bg-zinc-100/80 px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition hover:bg-zinc-200/70 hover:text-zinc-800"
+                                  >
+                                    <span>
+                                      {showPublicAgentsInHub
+                                        ? '收起公共 AI'
+                                        : `公共 AI (${publicAgents.length})`}
+                                    </span>
+                                  </button>
+                                )}
+                              </>
+                            );
+                          })()}
                           <button
                             type="button"
                             onClick={() => setRolesOpen(true)}
@@ -1943,6 +2042,57 @@ export default function App() {
           }}
         />
       )}
+      {pendingDispatch && (
+        <div className="fixed bottom-6 right-5 z-50 w-[390px] animate-pop-in rounded-2xl bg-white/95 p-4 text-zinc-900 shadow-[0_18px_48px_rgba(124,58,237,0.2)] ring-1 ring-violet-200 backdrop-blur-md">
+          <div className="flex items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-violet-900">
+              <span className="h-2 w-2 rounded-full bg-violet-500 animate-pulse" />
+              收到本机任务移交 · {pendingDispatch.requirementId}
+            </span>
+            <span className="rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-medium text-violet-700">
+              {pendingDispatch.suggestedWorkflow === 'code_build' ? '研发编码 (Dev)' : '方案起草 (Spec)'}
+            </span>
+          </div>
+          <div className="mt-1.5 text-[12px] text-zinc-600">
+            <span className="font-medium text-zinc-900">{pendingDispatch.fromActorName}</span> 移交了「
+            {pendingDispatch.requirementTitle}」
+          </div>
+          <div className="mt-1.5 rounded-xl bg-zinc-50 px-3 py-2 text-[12px] text-zinc-700 ring-1 ring-black/[0.04]">
+            {pendingDispatch.triggerText}
+          </div>
+          <div className="mt-1.5 text-[11px] text-zinc-400">
+            已随单携带：{pendingDispatch.specMd ? `Living Spec + ${pendingDispatch.acChecklist.length} 条 AC` : '当前对话上下文'}
+          </div>
+          <div className="mt-3 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={dispatchRunning}
+              onClick={() => setPendingDispatch(null)}
+              className="rounded-xl px-3 py-1.5 text-[11.5px] font-medium text-zinc-500 hover:bg-zinc-100"
+            >
+              稍后处理
+            </button>
+            <button
+              type="button"
+              disabled={dispatchRunning}
+              onClick={async () => {
+                setDispatchRunning(true);
+                try {
+                  setActiveReqId(pendingDispatch.requirementId);
+                  setMainMode('room');
+                  await window.relayApi.executeDispatchedTask(pendingDispatch);
+                  setPendingDispatch(null);
+                } finally {
+                  setDispatchRunning(false);
+                }
+              }}
+              className="rounded-xl bg-violet-600 px-3.5 py-1.5 text-[11.5px] font-medium text-white shadow-xs transition hover:bg-violet-700 disabled:opacity-50"
+            >
+              {dispatchRunning ? '本机分身执行中...' : '在本机启动分身执行'}
+            </button>
+          </div>
+        </div>
+      )}
       {mentionToast && (
         <div className="fixed right-5 top-12 z-50 flex max-w-[360px] animate-pop-in items-start gap-3 rounded-2xl bg-zinc-900/95 px-4 py-3 text-white shadow-[0_14px_40px_rgba(0,0,0,0.28)] ring-1 ring-white/10 backdrop-blur-md">
           <span className="mt-0.5 flex h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
@@ -1980,6 +2130,122 @@ export default function App() {
               >
                 忽略
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {updateModalOpen && updateState && (
+        <div
+          onClick={() => setUpdateModalOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[440px] overflow-hidden rounded-[22px] bg-white/95 p-5 shadow-[0_24px_60px_rgba(0,0,0,0.18)] ring-1 ring-black/[0.08]"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white">
+                  <Download className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-[14px] font-semibold text-zinc-900">软件更新</h3>
+                  <p className="text-[11px] text-zinc-500">
+                    当前版本 v{updateState.currentVersion}
+                    {updateState.latestVersion ? ` · 最新版本 v${updateState.latestVersion}` : ''}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUpdateModalOpen(false)}
+                className="rounded-lg px-2 py-1 text-[12px] text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700"
+              >
+                关闭
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              {updateState.status === 'checking' && (
+                <div className="flex items-center gap-2 rounded-xl bg-zinc-50 px-3.5 py-3 text-[12.5px] text-zinc-600">
+                  <Loader2 className="h-4 w-4 animate-spin text-zinc-500" />
+                  <span>正在检查 GitHub Releases 最新版本...</span>
+                </div>
+              )}
+
+              {updateState.status === 'up_to_date' && (
+                <div className="rounded-xl border border-emerald-200/70 bg-emerald-50/60 px-3.5 py-3 text-[12.5px] text-emerald-800">
+                  当前已是最新版本（v{updateState.currentVersion}）。
+                </div>
+              )}
+
+              {updateState.status === 'available' && (
+                <div className="space-y-2.5">
+                  <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3.5 py-3 text-[12.5px] text-emerald-900">
+                    发现新版本 <strong>v{updateState.latestVersion}</strong>，支持一键下载并自动重启更新（免手动传输）。
+                  </div>
+                  {updateState.releaseNotes && (
+                    <div className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl bg-zinc-50 px-3.5 py-2.5 text-[12px] leading-relaxed text-zinc-700">
+                      {updateState.releaseNotes}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {(updateState.status === 'downloading' || updateState.status === 'installing') && (
+                <div className="space-y-2 rounded-xl bg-zinc-50 px-3.5 py-3">
+                  <div className="flex items-center justify-between text-[12px] text-zinc-700">
+                    <span>
+                      {updateState.status === 'installing'
+                        ? '正在解压替换并重启 Kite...'
+                        : `正在下载 ${updateState.assetName ?? '更新包'}...`}
+                    </span>
+                    <span className="tabular-nums font-medium">{updateState.progress}%</span>
+                  </div>
+                  <div className="h-2 overflow-hidden rounded-full bg-zinc-200">
+                    <div
+                      className="h-full rounded-full bg-zinc-900 transition-all duration-200"
+                      style={{ width: `${updateState.progress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {updateState.status === 'error' && (
+                <div className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-[12px] text-rose-700">
+                  {updateState.error || '检查更新失败'}
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => void window.relayApi.openReleasesPage()}
+                className="text-[12px] text-zinc-500 underline-offset-2 hover:text-zinc-800 hover:underline"
+              >
+                打开 GitHub Releases
+              </button>
+              <div className="flex items-center gap-2">
+                {updateState.status !== 'downloading' && updateState.status !== 'installing' && (
+                  <button
+                    type="button"
+                    onClick={() => void window.relayApi.checkForUpdates().then(setUpdateState)}
+                    className="rounded-xl border border-zinc-200 px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50"
+                  >
+                    重新检查
+                  </button>
+                )}
+                {updateState.status === 'available' && (
+                  <button
+                    type="button"
+                    onClick={() => void window.relayApi.downloadAndInstallUpdate()}
+                    className="rounded-xl bg-zinc-900 px-4 py-1.5 text-[12px] font-medium text-white shadow-xs transition hover:bg-zinc-800"
+                  >
+                    立即下载并更新
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

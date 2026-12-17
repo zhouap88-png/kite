@@ -143,7 +143,11 @@ export const MessageItem: React.FC<MessageCardProps> = ({
               {workflowBadge[twinPayload.suggestedWorkflow]}
             </span>
             <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[9.5px] font-medium text-zinc-600">
-              {twinPayload.twinMode === 'autopilot' ? '自动托管' : '副驾待确认'}
+              {twinPayload.executedOnHost
+                ? `本机执行 · ${twinPayload.executedOnHost}`
+                : twinPayload.twinMode === 'autopilot'
+                  ? '自动托管'
+                  : '副驾待确认'}
             </span>
             <span className="text-[10px] tabular-nums text-zinc-400">
               {new Date(message.createdAt).toLocaleTimeString([], {
@@ -168,7 +172,8 @@ export const MessageItem: React.FC<MessageCardProps> = ({
 
   const isSystemNotice =
     /^已向(?:在线|离线)成员「.+」发送/.test(message.content) ||
-    /^成员「.+」当前离线/.test(message.content);
+    /^已通知在线成员「.+」/.test(message.content) ||
+    /^成员「.+」当前(?:不在线|离线)/.test(message.content);
 
   if (isSystemNotice && message.msgType === 'text') {
     return (
