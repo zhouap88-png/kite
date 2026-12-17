@@ -42,7 +42,19 @@ function getToolIcon(toolName: string) {
 function summarizeArgs(payload: ToolTracePayload | null): string | null {
   if (!payload?.args || typeof payload.args !== 'object') return null;
   const a = payload.args as Record<string, unknown>;
-  for (const key of ['path', 'filePath', 'command', 'cmd', 'query', 'pattern', 'name', 'title', 'target']) {
+  for (const key of [
+    'filePath',
+    'dirPath',
+    'path',
+    'command',
+    'cmd',
+    'query',
+    'pattern',
+    'subdir',
+    'name',
+    'title',
+    'target',
+  ]) {
     if (typeof a[key] === 'string' && a[key].trim()) {
       const val = a[key].trim();
       return val.length > 52 ? `${val.slice(0, 52)}…` : val;

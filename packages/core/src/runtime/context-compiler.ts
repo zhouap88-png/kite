@@ -116,6 +116,16 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
 
   sections.push(
     [
+      '## 群聊响应与工具使用准则',
+      '- 先判断人类最新一条消息的真实意图：',
+      '  - 如果只是打招呼（如“你好”）、简单确认、闲聊或询问当前状态/进展，直接结合下方 Living Spec 与群聊上下文用简洁自然的中文回复，**不要调用任何文件扫描或搜索工具**。',
+      '  - 只有在需要核实代码细节、产出/更新方案与代码、推进阶段任务或用户明确要求查代码时，才按需调用工具。',
+      '- 每次回复都要对人类给出清晰、直接的文字答复，不要只调工具不说话。',
+    ].join('\n')
+  );
+
+  sections.push(
+    [
       '## 当前需求上下文（一等公民）',
       `- 需求编号: ${ctx.requirement.id}`,
       `- 需求标题: ${ctx.requirement.title}`,
