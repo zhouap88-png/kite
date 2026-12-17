@@ -139,12 +139,19 @@ export function createRuntimeTools(
         dirPath: z.string().default('.').describe('相对工作区根目录的路径'),
       }),
       execute: async ({ dirPath }) => {
-        const target = resolveSafePath(workingDir, dirPath);
-        const entries = fs.readdirSync(target, { withFileTypes: true });
-        return entries
-          .filter((e) => !['node_modules', '.git', '.relay-worktrees'].includes(e.name))
-          .slice(0, 100)
-          .map((e) => ({ name: e.name, type: e.isDirectory() ? 'dir' : 'file' }));
+        try {
+          const target = resolveSafePath(workingDir, dirPath);
+          const entries = fs.readdirSync(target, { withFileTypes: true });
+          return entries
+            .filter((e) => !['node_modules', '.git', '.relay-worktrees'].includes(e.name))
+            .slice(0, 100)
+            .map((e) => ({ name: e.name, type: e.isDirectory() ? 'dir' : 'file' }));
+        } catch (err) {
+          return {
+            ok: false,
+            error: `无法列出目录 ${dirPath}: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
       },
     }),
 
@@ -156,16 +163,23 @@ export function createRuntimeTools(
         endLine: z.number().int().min(1).optional(),
       }),
       execute: async ({ filePath, startLine, endLine }) => {
-        const target = resolveSafePath(workingDir, filePath);
-        const raw = fs.readFileSync(target, 'utf-8');
-        const lines = raw.split('\n');
-        const start = (startLine ?? 1) - 1;
-        const end = endLine ?? Math.min(lines.length, start + 300);
-        return {
-          filePath,
-          totalLines: lines.length,
-          content: lines.slice(start, end).join('\n'),
-        };
+        try {
+          const target = resolveSafePath(workingDir, filePath);
+          const raw = fs.readFileSync(target, 'utf-8');
+          const lines = raw.split('\n');
+          const start = (startLine ?? 1) - 1;
+          const end = endLine ?? Math.min(lines.length, start + 300);
+          return {
+            filePath,
+            totalLines: lines.length,
+            content: lines.slice(start, end).join('\n'),
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `无法读取文件 ${filePath}: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
       },
     }),
 
@@ -176,39 +190,52 @@ export function createRuntimeTools(
         subdir: z.string().default('.'),
       }),
       execute: async ({ query, subdir }) => {
-        const target = resolveSafePath(workingDir, subdir);
-        const matches: Array<{ file: string; line: number; text: string }> = [];
-        const walk = (dir: string, depth: number) => {
-          if (depth > 5 || matches.length >= 40) return;
-          for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-            if (['node_modules', '.git', 'dist', 'out', '.relay-worktrees'].includes(entry.name)) {
-              continue;
+        try {
+          const target = resolveSafePath(workingDir, subdir);
+          const matches: Array<{ file: string; line: number; text: string }> = [];
+          const walk = (dir: string, depth: number) => {
+            if (depth > 5 || matches.length >= 40) return;
+            let entries: fs.Dirent[];
+            try {
+              entries = fs.readdirSync(dir, { withFileTypes: true });
+            } catch {
+              return;
             }
-            const full = path.join(dir, entry.name);
-            if (entry.isDirectory()) {
-              walk(full, depth + 1);
-            } else if (entry.isFile()) {
-              try {
-                const stat = fs.statSync(full);
-                if (stat.size > 512 * 1024) continue;
-                const lines = fs.readFileSync(full, 'utf-8').split('\n');
-                lines.forEach((line, idx) => {
-                  if (matches.length < 40 && line.includes(query)) {
-                    matches.push({
-                      file: path.relative(workingDir, full),
-                      line: idx + 1,
-                      text: line.trim().slice(0, 160),
-                    });
-                  }
-                });
-              } catch {
-                // ignore unreadable binary files
+            for (const entry of entries) {
+              if (['node_modules', '.git', 'dist', 'out', '.relay-worktrees'].includes(entry.name)) {
+                continue;
+              }
+              const full = path.join(dir, entry.name);
+              if (entry.isDirectory()) {
+                walk(full, depth + 1);
+              } else if (entry.isFile()) {
+                try {
+                  const stat = fs.statSync(full);
+                  if (stat.size > 512 * 1024) continue;
+                  const lines = fs.readFileSync(full, 'utf-8').split('\n');
+                  lines.forEach((line, idx) => {
+                    if (matches.length < 40 && line.includes(query)) {
+                      matches.push({
+                        file: path.relative(workingDir, full),
+                        line: idx + 1,
+                        text: line.trim().slice(0, 160),
+                      });
+                    }
+                  });
+                } catch {
+                  // ignore unreadable binary files
+                }
               }
             }
-          }
-        };
-        walk(target, 0);
-        return { query, matchCount: matches.length, matches };
+          };
+          walk(target, 0);
+          return { query, matchCount: matches.length, matches };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `搜索目录 ${subdir} 失败: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
       },
     }),
 
@@ -219,11 +246,18 @@ export function createRuntimeTools(
         content: z.string(),
       }),
       execute: async ({ filePath, content }) => {
-        const target = resolveSafePath(workingDir, filePath);
-        if (isProtectedWritePath(workingDir, target)) return protectedPathBlocked(filePath);
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, content, 'utf-8');
-        return { ok: true, filePath, bytes: Buffer.byteLength(content, 'utf-8') };
+        try {
+          const target = resolveSafePath(workingDir, filePath);
+          if (isProtectedWritePath(workingDir, target)) return protectedPathBlocked(filePath);
+          fs.mkdirSync(path.dirname(target), { recursive: true });
+          fs.writeFileSync(target, content, 'utf-8');
+          return { ok: true, filePath, bytes: Buffer.byteLength(content, 'utf-8') };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `写入文件 ${filePath} 失败: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
       },
     }),
 
@@ -235,15 +269,22 @@ export function createRuntimeTools(
         replacement: z.string().describe('替换后的文本'),
       }),
       execute: async ({ filePath, target, replacement }) => {
-        const full = resolveSafePath(workingDir, filePath);
-        if (isProtectedWritePath(workingDir, full)) return protectedPathBlocked(filePath);
-        const content = fs.readFileSync(full, 'utf-8');
-        if (!content.includes(target)) {
-          return { ok: false, error: 'Target snippet not found in file' };
+        try {
+          const full = resolveSafePath(workingDir, filePath);
+          if (isProtectedWritePath(workingDir, full)) return protectedPathBlocked(filePath);
+          const content = fs.readFileSync(full, 'utf-8');
+          if (!content.includes(target)) {
+            return { ok: false, error: 'Target snippet not found in file' };
+          }
+          const updated = content.replace(target, replacement);
+          fs.writeFileSync(full, updated, 'utf-8');
+          return { ok: true, filePath };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `编辑文件 ${filePath} 失败: ${err instanceof Error ? err.message : String(err)}`,
+          };
         }
-        const updated = content.replace(target, replacement);
-        fs.writeFileSync(full, updated, 'utf-8');
-        return { ok: true, filePath };
       },
     }),
 
