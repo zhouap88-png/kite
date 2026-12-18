@@ -501,6 +501,7 @@ export interface TaskDispatchEnvelope {
   dispatchId: string;
   requirementId: string;
   requirementTitle: string;
+  requirementKind?: WorkItemKind;
   stage: RequirementStage;
   fromActorName: string;
   targetActorId: string;

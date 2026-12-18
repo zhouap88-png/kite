@@ -171,11 +171,12 @@ describe('H1-1 workspace MCP configs stay sanitized outside the runtime', () => 
     }
   });
 
-  it('only grants the default mcp wildcard to the writing dev role', () => {
+  it('grants mcp and controlled skill/mcp installation tools across built-in agent roles', () => {
     const byId = new Map(DEFAULT_AGENT_ACTORS.map((a) => [a.id, a]));
-    expect(byId.get('actor_dev')!.allowedTools).toContain('mcp');
-    for (const id of ['actor_clarifier', 'actor_arch', 'actor_reviewer']) {
-      expect(byId.get(id)!.allowedTools).not.toContain('mcp');
+    for (const id of ['actor_clarifier', 'actor_arch', 'actor_dev', 'actor_reviewer']) {
+      expect(byId.get(id)!.allowedTools).toEqual(
+        expect.arrayContaining(['mcp', 'upsert_skill', 'upsert_mcp_server'])
+      );
     }
   });
 });

@@ -10,8 +10,11 @@ import {
   createMcpClient,
   createRemoteDispatchBridge,
   DEFAULT_AGENT_ACTORS,
+  deleteMcpServerConfig,
   detectAvailableExternalApps,
   FORWARDED_RUN_EXCLUDED_TOOLS,
+  GLOBAL_MCP_SOURCE_FILE,
+  isTrustedMcpSourceFile,
   listStarterTemplates,
   listWorkspaceFiles,
   loadWorkspaceMcpConfigs,
@@ -25,6 +28,8 @@ import {
   resolveSafePath,
   sameRemote,
   sharedMcpConnectionPool,
+  upsertMcpServerConfig,
+  upsertSkillFile,
   WorktreeManager,
   type AcItem,
   type Actor,
@@ -118,16 +123,64 @@ async function resolveLocalRepoForDispatch(
 }
 
 function buildDispatchActor(envelope: TaskDispatchEnvelope, hostname: string, repoPath: string): Actor {
+  const isFreeChat = envelope.requirementKind === 'chat';
   const preset = envelope.mode ? DEFAULT_AGENT_ACTORS.find((a) => a.roleKey === envelope.mode) : undefined;
+  if (isFreeChat) {
+    return {
+      id: envelope.targetActorId,
+      name: preset
+        ? `${envelope.targetActorName} 的 AI · ${MODE_LABELS[preset.roleKey!]}`
+        : `${envelope.targetActorName} · 本机助手`,
+      kind: 'agent',
+      roleKey: preset?.roleKey ?? 'dev',
+      avatar: envelope.targetActorName.slice(0, 2),
+      runtimeType: 'native',
+      modelConfig: null,
+      skillsPaths: [],
+      externalId: null,
+      allowedTools: [
+        'list_dir',
+        'read_file',
+        'grep_search',
+        'edit_file',
+        'write_file',
+        'run_command',
+        'git_diff',
+        'upsert_skill',
+        'upsert_mcp_server',
+        'mcp',
+      ],
+      systemPrompt: [
+        `你是运行在「${envelope.targetActorName}」本机（${hostname}，工作目录：${repoPath}）上的快捷 AI 助手。`,
+        envelope.twinPrompt ? `本人定制指令：${envelope.twinPrompt}` : '',
+        '当前是自由对话模式（非正式需求），不会创建 Git 分支，也不要发起需求澄清、Spec 更新或交棒评审。',
+        `用户指令：${envelope.triggerText}`,
+        '如用户请求安装或更新用户级（~/.kite/skills、~/.kite/mcp.json）或工作区级 Skill / MCP 服务，直接一步调用 upsert_skill 或 upsert_mcp_server 工具落盘并简洁回复结果。',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    };
+  }
   const isCodeWorkflow = envelope.mode === 'dev' || envelope.suggestedWorkflow === 'code_build';
   // Untracked dispatches have no Hub run to forward Hub-record tools into, so the owner hands off in Kite.
   const tracked = Boolean(envelope.hubRunId);
-  const excluded = new Set(tracked ? FORWARDED_RUN_EXCLUDED_TOOLS : ['handoff_baton', 'check_ac_item', 'mcp']);
+  const excluded = new Set(tracked ? FORWARDED_RUN_EXCLUDED_TOOLS : ['handoff_baton', 'check_ac_item']);
   const allowedTools = preset
     ? preset.allowedTools.filter((t) => !excluded.has(t))
     : isCodeWorkflow
-      ? ['list_dir', 'read_file', 'grep_search', 'write_file', 'edit_file', 'run_command', 'git_diff']
-      : ['list_dir', 'read_file', 'grep_search', 'update_spec'];
+      ? [
+          'list_dir',
+          'read_file',
+          'grep_search',
+          'write_file',
+          'edit_file',
+          'run_command',
+          'git_diff',
+          'upsert_skill',
+          'upsert_mcp_server',
+          'mcp',
+        ]
+      : ['list_dir', 'read_file', 'grep_search', 'update_spec', 'upsert_skill', 'upsert_mcp_server', 'mcp'];
   const codeInstruction = tracked
     ? '按 Living Spec 与 AC 修改代码并运行验证命令，用 check_ac_item 记录自测通过的 AC；完成后调用 handoff_baton 交给评审，交棒前会自动提交并推送需求分支，推送失败则交棒不会发生。'
     : '按 Living Spec 与 AC 修改代码并运行验证命令，最后用简洁中文汇报改动文件、验证结果与下一步建议；交棒由本人在 Kite 中操作，不要调用交棒工具。';
@@ -166,7 +219,9 @@ async function executeDispatchedTaskLocally(
   const localOrch = await initOrchestrator();
   const localSettings = localOrch.getSettings();
   const hostname = os.hostname();
-  const isCodeWorkflow = envelope.mode === 'dev' || envelope.suggestedWorkflow === 'code_build';
+  const isFreeChat = envelope.requirementKind === 'chat';
+  const isCodeWorkflow =
+    !isFreeChat && (envelope.mode === 'dev' || envelope.suggestedWorkflow === 'code_build');
   const myStatus = hubClient.getStatus();
   const executedBy: ExecutedBy = {
     ownerActorId: myStatus.actor?.id ?? envelope.targetActorId,
@@ -308,13 +363,13 @@ async function executeDispatchedTaskLocally(
         workspaceId: localWs?.id ?? 'ws_local',
         projectId: null,
         milestoneId: null,
-        kind: 'feature',
+        kind: envelope.requirementKind ?? 'feature',
         parentRequirementId: null,
         defectCode: null,
         defectSource: null,
         title: envelope.requirementTitle,
         priority: 'p1',
-        workflowTier: 'full',
+        workflowTier: isFreeChat ? 'lite' : 'full',
         dueDate: null,
         stage: envelope.stage,
         batonActorId: envelope.targetActorId,
@@ -537,6 +592,7 @@ async function resolveSendBaseline(input: {
       'GET',
       `/api/requirements/${encodeURIComponent(input.requirementId)}`
     );
+    if (detail.requirement.kind === 'chat') return null;
     const workspaces = await hubClient.request<Workspace[]>('GET', '/api/workspaces');
     const hubWs = workspaces.find((w) => w.id === detail.requirement.workspaceId);
     if (!hubWs?.remoteUrl) return null;
@@ -1446,25 +1502,13 @@ function registerIpcHandlers(): void {
       }
     ) => {
       const repoPath = await resolveWorkspaceRepo(input.workspaceId);
-      const slug = input.name
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
-        .replace(/^-+|-+$/g, '');
-      if (!slug) throw new Error('技能名称不能为空');
-      const baseRoot = input.scope === 'global' ? os.homedir() : repoPath;
-      const target = resolveSafePath(baseRoot, path.join('.kite', 'skills', slug, 'SKILL.md'));
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-      const frontmatter = [
-        '---',
-        `name: ${input.name.trim()}`,
-        `description: ${input.description.trim().replace(/\r?\n/g, ' ')}`,
-        '---',
-        '',
-        input.content.trim(),
-        '',
-      ].join('\n');
-      fs.writeFileSync(target, frontmatter, 'utf-8');
+      upsertSkillFile({
+        repoRoot: repoPath,
+        scope: input.scope ?? 'workspace',
+        name: input.name,
+        description: input.description,
+        content: input.content,
+      });
       return loadWorkspaceSkills(repoPath);
     }
   );
@@ -1503,6 +1547,7 @@ function registerIpcHandlers(): void {
       input: {
         workspaceId: string;
         name: string;
+        scope?: 'workspace' | 'global';
         transport: 'stdio' | 'http';
         command?: string;
         args?: string[];
@@ -1512,36 +1557,18 @@ function registerIpcHandlers(): void {
       }
     ) => {
       const repoPath = await resolveWorkspaceRepo(input.workspaceId);
-      const serverName = input.name.trim();
-      if (!serverName) throw new Error('MCP 服务名称不能为空');
-      const mcpPath = resolveSafePath(repoPath, path.join('.kite', 'mcp.json'));
-      let existing: { mcpServers?: Record<string, unknown> } = { mcpServers: {} };
-      if (fs.existsSync(mcpPath)) {
-        try {
-          existing = JSON.parse(fs.readFileSync(mcpPath, 'utf-8')) as {
-            mcpServers?: Record<string, unknown>;
-          };
-        } catch {
-          existing = { mcpServers: {} };
-        }
-      }
-      const servers = { ...(existing.mcpServers ?? {}) };
-      if (input.transport === 'http') {
-        servers[serverName] = {
-          url: (input.url ?? '').trim(),
-          ...(input.headers && Object.keys(input.headers).length > 0
-            ? { headers: input.headers }
-            : {}),
-        };
-      } else {
-        servers[serverName] = {
-          command: (input.command ?? '').trim(),
-          ...(input.args && input.args.length > 0 ? { args: input.args } : {}),
-          ...(input.env && Object.keys(input.env).length > 0 ? { env: input.env } : {}),
-        };
-      }
-      fs.mkdirSync(path.dirname(mcpPath), { recursive: true });
-      fs.writeFileSync(mcpPath, `${JSON.stringify({ ...existing, mcpServers: servers }, null, 2)}\n`, 'utf-8');
+      const saved = upsertMcpServerConfig({
+        repoRoot: repoPath,
+        scope: input.scope ?? 'workspace',
+        name: input.name,
+        transport: input.transport,
+        command: input.command,
+        args: input.args,
+        env: input.env,
+        url: input.url,
+        headers: input.headers,
+      });
+      await sharedMcpConnectionPool.evictServer(saved.name);
       await sharedMcpConnectionPool.closeWorkspace(repoPath);
       return loadWorkspaceMcpConfigs(repoPath);
     }
@@ -1549,18 +1576,24 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'relay:deleteWorkspaceMcpServer',
-    async (_e, input: { workspaceId: string; name: string }) => {
-      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
-      const mcpPath = resolveSafePath(repoPath, path.join('.kite', 'mcp.json'));
-      if (fs.existsSync(mcpPath)) {
-        const existing = JSON.parse(fs.readFileSync(mcpPath, 'utf-8')) as {
-          mcpServers?: Record<string, unknown>;
-        };
-        if (existing.mcpServers && input.name in existing.mcpServers) {
-          delete existing.mcpServers[input.name];
-          fs.writeFileSync(mcpPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf-8');
-        }
+    async (
+      _e,
+      input: {
+        workspaceId: string;
+        name: string;
+        scope?: 'workspace' | 'global';
+        sourceFile?: string;
       }
+    ) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      const scope =
+        input.scope ?? (input.sourceFile === GLOBAL_MCP_SOURCE_FILE ? 'global' : 'workspace');
+      deleteMcpServerConfig({
+        repoRoot: repoPath,
+        scope,
+        name: input.name,
+      });
+      await sharedMcpConnectionPool.evictServer(input.name);
       await sharedMcpConnectionPool.closeWorkspace(repoPath);
       return loadWorkspaceMcpConfigs(repoPath);
     }
@@ -1581,12 +1614,21 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'relay:testMcpServer',
-    async (_e, input: { workspaceId: string; name: string }) => {
+    async (_e, input: { workspaceId: string; name: string; sourceFile?: string }) => {
       const repoPath = await resolveWorkspaceRepo(input.workspaceId);
       const configs = loadWorkspaceMcpConfigs(repoPath);
-      const target = configs.find((c) => c.name === input.name && c.sourceFile === '.kite/mcp.json');
+      const target = configs.find(
+        (c) =>
+          c.name === input.name &&
+          isTrustedMcpSourceFile(c.sourceFile) &&
+          (!input.sourceFile || c.sourceFile === input.sourceFile)
+      );
       if (!target) {
-        return { ok: false, tools: [], error: '仅支持测试 .kite/mcp.json 中声明的 MCP 服务' };
+        return {
+          ok: false,
+          tools: [],
+          error: '仅支持测试 .kite/mcp.json 或 ~/.kite/mcp.json 中声明的受信任 MCP 服务',
+        };
       }
       const client = createMcpClient(target, { cwd: repoPath, timeoutMs: 8000 });
       try {

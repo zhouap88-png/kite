@@ -262,6 +262,235 @@ export interface McpServerConfig extends LoadedMcpServer {
 }
 
 const MCP_CONFIG_FILES = ['.kite/mcp.json', '.mcp.json'];
+export const GLOBAL_MCP_SOURCE_FILE = '~/.kite/mcp.json';
+const TRUSTED_MCP_SOURCE_FILES = new Set(['.kite/mcp.json', GLOBAL_MCP_SOURCE_FILE]);
+
+export function isTrustedMcpSourceFile(sourceFile: string): boolean {
+  return TRUSTED_MCP_SOURCE_FILES.has(sourceFile);
+}
+
+export function normalizeSkillMarkdown(input: {
+  name: string;
+  description?: string;
+  content: string;
+}): {
+  slug: string;
+  finalMarkdown: string;
+  resolvedName: string;
+  resolvedDescription: string;
+} {
+  const rawContent = input.content.replace(/\r\n/g, '\n').trim();
+  let resolvedName = input.name.trim();
+  let resolvedDescription = (input.description ?? '').trim().replace(/\r?\n/g, ' ');
+  let finalMarkdown: string;
+
+  // 1) Standard multi-line YAML frontmatter (`---\n...\n---`) — preserve verbatim!
+  if (rawContent.startsWith('---\n')) {
+    const parsed = parseFrontmatter(rawContent);
+    if (Object.keys(parsed.attrs).length > 0 || rawContent.includes('\n---')) {
+      resolvedName = parsed.attrs.name || resolvedName;
+      resolvedDescription =
+        parsed.attrs.description || resolvedDescription || deriveDescription(parsed.body);
+      finalMarkdown = `${rawContent}\n`;
+    } else {
+      finalMarkdown = [
+        '---',
+        `name: ${resolvedName}`,
+        `description: ${resolvedDescription || deriveDescription(rawContent)}`,
+        '---',
+        '',
+        rawContent,
+        '',
+      ].join('\n');
+    }
+  } else {
+    // 2) Single-line compressed frontmatter (`--- name: xxx description: yyy --- body`)
+    const inlineMatch = /^---\s+([\s\S]*?)\s+---\s*([\s\S]*)$/.exec(rawContent);
+    const nameMatch = inlineMatch ? /(?:^|\s)name:\s*(\S+)/.exec(inlineMatch[1]) : null;
+    if (inlineMatch && nameMatch) {
+      const descMatch = /(?:^|\s)description:\s*([\s\S]*)$/.exec(
+        inlineMatch[1].replace(/(?:^|\s)name:\s*\S+/, '').trim()
+      );
+      resolvedName = nameMatch[1].trim() || resolvedName;
+      const body = inlineMatch[2].trim();
+      resolvedDescription =
+        (descMatch ? descMatch[1].trim().replace(/\r?\n/g, ' ') : '') ||
+        resolvedDescription ||
+        deriveDescription(body);
+      finalMarkdown = [
+        '---',
+        `name: ${resolvedName}`,
+        `description: ${resolvedDescription}`,
+        '---',
+        '',
+        body,
+        '',
+      ].join('\n');
+    } else {
+      // 3) Plain Markdown body — wrap with clean YAML frontmatter
+      resolvedDescription = resolvedDescription || deriveDescription(rawContent);
+      finalMarkdown = [
+        '---',
+        `name: ${resolvedName}`,
+        `description: ${resolvedDescription}`,
+        '---',
+        '',
+        rawContent,
+        '',
+      ].join('\n');
+    }
+  }
+
+  const slugSource = (input.name.trim() || resolvedName)
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64);
+  if (!slugSource) {
+    throw new Error('技能名称不能为空，且仅支持字母、数字、中文、连字符或下划线');
+  }
+
+  return {
+    slug: slugSource,
+    finalMarkdown,
+    resolvedName: resolvedName || slugSource,
+    resolvedDescription,
+  };
+}
+
+export function upsertSkillFile(params: {
+  repoRoot: string;
+  scope: 'global' | 'workspace';
+  name: string;
+  description?: string;
+  content: string;
+  homeDir?: string;
+}): {
+  filePath: string;
+  sourceDir: string;
+  name: string;
+  description: string;
+} {
+  const { slug, finalMarkdown, resolvedName, resolvedDescription } = normalizeSkillMarkdown({
+    name: params.name,
+    description: params.description,
+    content: params.content,
+  });
+  const home = params.homeDir ?? os.homedir();
+  const baseRoot = params.scope === 'global' ? home : params.repoRoot;
+  if (!baseRoot) throw new Error('无法解析目标根目录');
+  const target = resolveSafePath(baseRoot, path.join('.kite', 'skills', slug, 'SKILL.md'));
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, finalMarkdown, 'utf-8');
+  return {
+    filePath: target,
+    sourceDir: params.scope === 'global' ? '~/.kite/skills' : '.kite/skills',
+    name: resolvedName,
+    description: resolvedDescription,
+  };
+}
+
+export function upsertMcpServerConfig(params: {
+  repoRoot: string;
+  scope: 'global' | 'workspace';
+  name: string;
+  transport: 'stdio' | 'http';
+  command?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  url?: string;
+  headers?: Record<string, string>;
+  homeDir?: string;
+}): {
+  filePath: string;
+  sourceFile: string;
+  name: string;
+  transport: 'stdio' | 'http';
+} {
+  const serverName = params.name.trim();
+  if (!serverName || serverName.length > 64 || /[\r\n\0]/.test(serverName)) {
+    throw new Error('MCP 服务名称无效（需为 1-64 字符且不含控制字符）');
+  }
+  const home = params.homeDir ?? os.homedir();
+  const baseRoot = params.scope === 'global' ? home : params.repoRoot;
+  if (!baseRoot) throw new Error('无法解析 MCP 配置目标目录');
+  const mcpPath = resolveSafePath(baseRoot, path.join('.kite', 'mcp.json'));
+
+  let existing: { mcpServers?: Record<string, unknown> } = { mcpServers: {} };
+  if (fs.existsSync(mcpPath)) {
+    try {
+      existing = JSON.parse(fs.readFileSync(mcpPath, 'utf-8')) as {
+        mcpServers?: Record<string, unknown>;
+      };
+    } catch {
+      existing = { mcpServers: {} };
+    }
+  }
+  const servers = { ...(existing.mcpServers ?? {}) };
+  if (params.transport === 'http') {
+    const rawUrl = (params.url ?? '').trim();
+    if (!rawUrl) throw new Error('HTTP/SSE MCP 服务必须提供 url');
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      throw new Error(`MCP 服务 URL 格式无效：${rawUrl}`);
+    }
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      throw new Error(`MCP 服务 URL 仅支持 http/https 协议：${rawUrl}`);
+    }
+    servers[serverName] = {
+      url: rawUrl,
+      ...(params.headers && Object.keys(params.headers).length > 0
+        ? { headers: params.headers }
+        : {}),
+    };
+  } else {
+    const cmd = (params.command ?? '').trim();
+    if (!cmd) throw new Error('stdio MCP 服务必须提供 command');
+    servers[serverName] = {
+      command: cmd,
+      ...(params.args && params.args.length > 0 ? { args: params.args } : {}),
+      ...(params.env && Object.keys(params.env).length > 0 ? { env: params.env } : {}),
+    };
+  }
+
+  fs.mkdirSync(path.dirname(mcpPath), { recursive: true });
+  fs.writeFileSync(
+    mcpPath,
+    `${JSON.stringify({ ...existing, mcpServers: servers }, null, 2)}\n`,
+    'utf-8'
+  );
+  return {
+    filePath: mcpPath,
+    sourceFile: params.scope === 'global' ? GLOBAL_MCP_SOURCE_FILE : '.kite/mcp.json',
+    name: serverName,
+    transport: params.transport,
+  };
+}
+
+export function deleteMcpServerConfig(params: {
+  repoRoot: string;
+  scope?: 'global' | 'workspace';
+  name: string;
+  homeDir?: string;
+}): void {
+  const home = params.homeDir ?? os.homedir();
+  const baseRoot = params.scope === 'global' ? home : params.repoRoot;
+  const mcpPath = resolveSafePath(baseRoot, path.join('.kite', 'mcp.json'));
+  if (!fs.existsSync(mcpPath)) return;
+  try {
+    const existing = JSON.parse(fs.readFileSync(mcpPath, 'utf-8')) as {
+      mcpServers?: Record<string, unknown>;
+    };
+    if (existing.mcpServers && params.name in existing.mcpServers) {
+      delete existing.mcpServers[params.name];
+      fs.writeFileSync(mcpPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf-8');
+    }
+  } catch {
+    // ignore malformed json on delete
+  }
+}
 
 function toStringRecord(input: unknown): Record<string, string> | undefined {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
@@ -273,15 +502,34 @@ function toStringRecord(input: unknown): Record<string, string> | undefined {
 }
 
 /**
- * Loads raw workspace MCP configs including env/header values for the runtime client.
+ * Loads raw workspace + user-level global MCP configs including env/header values for the runtime client.
+ * Workspace configs take precedence over `~/.kite/mcp.json` when server names collide.
  * Never inject this return value into prompts; use loadWorkspaceMcpServers() for display.
  */
-export function loadWorkspaceMcpConfigs(repoRoot: string): McpServerConfig[] {
+export function loadWorkspaceMcpConfigs(
+  repoRoot: string,
+  options?: { includeGlobal?: boolean; homeDir?: string }
+): McpServerConfig[] {
   const results: McpServerConfig[] = [];
   const seen = new Set<string>();
+  const includeGlobal = options?.includeGlobal ?? !process.env.VITEST;
+  const homeDir = options?.homeDir ?? os.homedir();
 
-  for (const relPath of MCP_CONFIG_FILES) {
-    const absPath = path.join(repoRoot, relPath);
+  const sources: Array<{ absPath: string; sourceFile: string }> = MCP_CONFIG_FILES.map(
+    (relPath) => ({
+      absPath: path.join(repoRoot, relPath),
+      sourceFile: relPath,
+    })
+  );
+
+  if (includeGlobal && homeDir) {
+    const absGlobal = path.join(homeDir, '.kite', 'mcp.json');
+    if (path.resolve(absGlobal) !== path.resolve(repoRoot, '.kite', 'mcp.json')) {
+      sources.push({ absPath: absGlobal, sourceFile: GLOBAL_MCP_SOURCE_FILE });
+    }
+  }
+
+  for (const { absPath, sourceFile } of sources) {
     if (!fs.existsSync(absPath)) continue;
     try {
       const parsed = JSON.parse(fs.readFileSync(absPath, 'utf-8')) as {
@@ -312,7 +560,7 @@ export function loadWorkspaceMcpConfigs(repoRoot: string): McpServerConfig[] {
             transport: 'http',
             url: cfg.url.trim(),
             envKeys,
-            sourceFile: relPath,
+            sourceFile,
             ...(env ? { env } : {}),
             ...(headers ? { headers } : {}),
           });
@@ -323,7 +571,7 @@ export function loadWorkspaceMcpConfigs(repoRoot: string): McpServerConfig[] {
             command: cfg.command.trim(),
             args: Array.isArray(cfg.args) ? cfg.args.map(String) : [],
             envKeys,
-            sourceFile: relPath,
+            sourceFile,
             ...(env ? { env } : {}),
             ...(headers ? { headers } : {}),
           });
@@ -334,15 +582,18 @@ export function loadWorkspaceMcpConfigs(repoRoot: string): McpServerConfig[] {
     }
   }
 
-  return results.slice(0, 16);
+  return results.slice(0, 24);
 }
 
 /**
- * Auto-detects workspace MCP server configs from `.kite/mcp.json` (priority)
- * and `.mcp.json` (fallback). Never exposes raw env secret values.
+ * Auto-detects workspace & global MCP server configs from `.kite/mcp.json`, `.mcp.json`,
+ * and `~/.kite/mcp.json`. Never exposes raw env secret values.
  */
-export function loadWorkspaceMcpServers(repoRoot: string): LoadedMcpServer[] {
-  return loadWorkspaceMcpConfigs(repoRoot).map((cfg) => ({
+export function loadWorkspaceMcpServers(
+  repoRoot: string,
+  options?: { includeGlobal?: boolean; homeDir?: string }
+): LoadedMcpServer[] {
+  return loadWorkspaceMcpConfigs(repoRoot, options).map((cfg) => ({
     name: cfg.name,
     transport: cfg.transport,
     command: cfg.command,

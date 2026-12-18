@@ -1,7 +1,11 @@
 import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { jsonSchema, tool, type CoreTool } from 'ai';
-import { loadWorkspaceMcpConfigs, type McpServerConfig } from './skills-memory.js';
+import {
+  isTrustedMcpSourceFile,
+  loadWorkspaceMcpConfigs,
+  type McpServerConfig,
+} from './skills-memory.js';
 import type { CompiledRunContext } from '../types.js';
 
 export interface McpToolInfo {
@@ -640,23 +644,47 @@ export class McpConnectionPool {
     this.entries.clear();
     await Promise.allSettled(all.map((e) => e.client.close()));
   }
+
+  async evictServer(serverName: string): Promise<void> {
+    const matched: PooledMcpEntry[] = [];
+    for (const [key, entry] of this.entries.entries()) {
+      try {
+        const parsed = JSON.parse(key) as { name?: string };
+        if (parsed.name === serverName) {
+          this.entries.delete(key);
+          matched.push(entry);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    await Promise.allSettled(matched.map((e) => e.client.close()));
+  }
 }
 
 export const sharedMcpConnectionPool = new McpConnectionPool();
 
 /**
- * Connects to workspace MCP servers (only .kite/mcp.json is trusted for execution),
- * discovers tools and exposes the subset granted to the current actor. Connections
- * run in parallel; individual server failures are isolated and reported via `errors`.
+ * Connects to workspace & global MCP servers (only `.kite/mcp.json` and `~/.kite/mcp.json` are
+ * trusted for execution), discovers tools and exposes the subset granted to the current actor.
+ * Connections run in parallel; individual server failures are isolated and reported via `errors`.
  */
 export async function buildMcpRuntimeTools(
   ctx: CompiledRunContext,
-  options: { timeoutMs?: number; pool?: McpConnectionPool } = {}
+  options: {
+    timeoutMs?: number;
+    pool?: McpConnectionPool;
+    includeGlobal?: boolean;
+    homeDir?: string;
+  } = {}
 ): Promise<McpToolBundle> {
   if (!hasAnyMcpGrant(ctx.actor.allowedTools)) {
     return { tools: {}, servers: [], errors: [], close: async () => {} };
   }
-  const configs = loadWorkspaceMcpConfigs(ctx.workspace.repoPath);
+  const configs = loadWorkspaceMcpConfigs(ctx.workspace.repoPath, {
+    includeGlobal: options.includeGlobal,
+    homeDir: options.homeDir,
+  });
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
   const closers: Array<() => Promise<void> | void> = [];
   const tools: Record<string, CoreTool> = {};
@@ -665,10 +693,11 @@ export async function buildMcpRuntimeTools(
 
   const connectOne = async (config: McpServerConfig): Promise<void> => {
     if (!isMcpServerAllowed(ctx.actor.allowedTools, config.name)) return;
-    if (config.sourceFile !== '.kite/mcp.json') {
+    if (!isTrustedMcpSourceFile(config.sourceFile)) {
       errors.push({
         server: config.name,
-        message: '已跳过：自动执行仅信任 .kite/mcp.json，请在该文件中显式声明以启用此 MCP Server',
+        message:
+          '已跳过：自动执行仅信任 .kite/mcp.json 或 ~/.kite/mcp.json，请在受信任文件中显式声明以启用此 MCP Server',
       });
       return;
     }

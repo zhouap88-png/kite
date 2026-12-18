@@ -10,7 +10,14 @@ import { execInSeatbeltSandbox } from './seatbelt-sandbox.js';
 import { runLifecycleHooks } from './hooks-runner.js';
 import { checkWrittenFileDiagnostics } from './diagnostics.js';
 import { backgroundSessionManager } from './background-sessions.js';
-import { appendProjectMemory, findWorkspaceSkill, readSkillFile } from './skills-memory.js';
+import {
+  appendProjectMemory,
+  findWorkspaceSkill,
+  readSkillFile,
+  upsertMcpServerConfig,
+  upsertSkillFile,
+} from './skills-memory.js';
+import { sharedMcpConnectionPool } from './mcp-client.js';
 import type { CompiledRunContext, RuntimeToolCallbacks } from '../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -865,7 +872,7 @@ export function createRuntimeTools(
 
     read_skill: tool({
       description:
-        '读取工作区技能的完整说明（SKILL.md 正文）或技能目录下的资源文件（scripts / references 等）。技能名称见系统提示词的「可用技能目录」。',
+        '读取工作区或用户级技能的完整说明（SKILL.md 正文）或技能目录下的资源文件（scripts / references 等）。技能名称见系统提示词的「可用技能目录」。',
       parameters: z.object({
         name: z.string().describe('技能名称，来自系统提示词中的技能目录'),
         resource: z
@@ -888,6 +895,184 @@ export function createRuntimeTools(
           };
         } catch (err) {
           return { ok: false, error: err instanceof Error ? err.message : String(err) };
+        }
+      },
+    }),
+
+    upsert_skill: tool({
+      description:
+        '安装或更新 Kite 技能文件（SKILL.md）。scope="global" 写入用户级 ~/.kite/skills/<name>/SKILL.md（对本机所有仓库全局生效，不污染任何代码库）；scope="workspace" 写入当前仓库 .kite/skills/<name>/SKILL.md。支持直接传入包含 YAML frontmatter 的原始内容。',
+      parameters: z.object({
+        name: z.string().min(1).describe('技能英文标识或名称，如 product-agent'),
+        scope: z
+          .enum(['global', 'workspace'])
+          .default('global')
+          .describe('安装范围：global（用户级 ~/.kite/skills，默认）或 workspace（当前仓库 .kite/skills）'),
+        description: z.string().optional().describe('可选一句话描述；若 content 已含 frontmatter 会优先保留'),
+        content: z.string().min(1).describe('SKILL.md 正文或带 --- frontmatter --- 的完整原文'),
+      }),
+      execute: async ({ name, scope, description, content }) => {
+        if (ctx.planMode) {
+          return {
+            ok: false,
+            blockedByPlanMode: true,
+            error: '当前处于只读规划模式 (Plan Mode)，请先调用 submit_plan 提交计划获批后再写入技能。',
+          };
+        }
+        const scopeLabel = scope === 'global' ? '用户级全局 (~/.kite/skills)' : '当前仓库 (.kite/skills)';
+        if (permissionMode === 'ask_every_time') {
+          const check = await requireHumanApproval(
+            'upsert_skill',
+            `安装技能 ${name} (${scopeLabel})`,
+            `目标范围：${scopeLabel}\n技能名称：${name}\n内容长度：${content.length} 字符`,
+            'normal'
+          );
+          if (!check.ok) return check.result;
+        }
+        const pre = await runLifecycleHooks({
+          repoRoot: ctx.workspace.repoPath,
+          cwd: workingDir,
+          event: 'preToolUse',
+          toolName: 'upsert_skill',
+          requirementId: ctx.requirement.id,
+          actorRole: ctx.actor.roleKey ?? undefined,
+        });
+        if (!pre.allowed) {
+          return {
+            ok: false,
+            blockedByHook: true,
+            error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}`,
+          };
+        }
+        try {
+          const saved = upsertSkillFile({
+            repoRoot: ctx.workspace.repoPath,
+            scope,
+            name,
+            description,
+            content,
+          });
+          await runLifecycleHooks({
+            repoRoot: ctx.workspace.repoPath,
+            cwd: workingDir,
+            event: 'postToolUse',
+            toolName: 'upsert_skill',
+            targetFile: saved.filePath,
+            requirementId: ctx.requirement.id,
+            actorRole: ctx.actor.roleKey ?? undefined,
+          });
+          return {
+            ok: true,
+            scope,
+            name: saved.name,
+            description: saved.description,
+            sourceDir: saved.sourceDir,
+            filePath: saved.filePath,
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `写入技能失败: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+      },
+    }),
+
+    upsert_mcp_server: tool({
+      description:
+        '安装或更新 MCP 工具服务配置并立即刷新连接池。scope="global" 写入用户级 ~/.kite/mcp.json（对本机所有仓库全局生效，不写进任何代码库）；scope="workspace" 写入当前仓库 .kite/mcp.json。支持 HTTP/SSE 远程端点与 stdio 本地进程。',
+      parameters: z.object({
+        name: z.string().min(1).describe('MCP 服务名称，如 product-agent / github'),
+        scope: z
+          .enum(['global', 'workspace'])
+          .default('global')
+          .describe('配置范围：global（用户级 ~/.kite/mcp.json，默认）或 workspace（当前仓库 .kite/mcp.json）'),
+        transport: z.enum(['http', 'stdio']).describe('传输协议：http（远程 HTTP/SSE URL）或 stdio（本地可执行命令）'),
+        url: z.string().optional().describe('当 transport="http" 时的 MCP 端点 URL'),
+        headers: z.record(z.string()).optional().describe('可选 HTTP 请求头，如 Authorization'),
+        command: z.string().optional().describe('当 transport="stdio" 时的启动命令，如 npx / uvx / node'),
+        args: z.array(z.string()).optional().describe('当 transport="stdio" 时的命令参数列表'),
+        env: z.record(z.string()).optional().describe('当 transport="stdio" 时的环境变量键值'),
+      }),
+      execute: async (input) => {
+        if (ctx.planMode) {
+          return {
+            ok: false,
+            blockedByPlanMode: true,
+            error: '当前处于只读规划模式 (Plan Mode)，请先调用 submit_plan 提交计划获批后再写入 MCP 配置。',
+          };
+        }
+        const scopeLabel =
+          input.scope === 'global' ? '用户级全局 (~/.kite/mcp.json)' : '当前仓库 (.kite/mcp.json)';
+        const endpointSummary =
+          input.transport === 'http'
+            ? `HTTP URL: ${input.url ?? ''}`
+            : `stdio 命令: ${input.command ?? ''} ${(input.args ?? []).join(' ')}`.trim();
+        // Registering a local stdio command can spawn arbitrary binaries on future turns -> caution in auto_approve
+        const riskLevel: 'normal' | 'caution' = input.transport === 'stdio' ? 'caution' : 'normal';
+        if (
+          permissionMode === 'ask_every_time' ||
+          (permissionMode === 'auto_approve' && riskLevel === 'caution')
+        ) {
+          const check = await requireHumanApproval(
+            'upsert_mcp_server',
+            `配置 MCP 服务 ${input.name} (${scopeLabel})`,
+            `目标范围：${scopeLabel}\n服务名称：${input.name}\n${endpointSummary}`,
+            riskLevel
+          );
+          if (!check.ok) return check.result;
+        }
+        const pre = await runLifecycleHooks({
+          repoRoot: ctx.workspace.repoPath,
+          cwd: workingDir,
+          event: 'preToolUse',
+          toolName: 'upsert_mcp_server',
+          requirementId: ctx.requirement.id,
+          actorRole: ctx.actor.roleKey ?? undefined,
+        });
+        if (!pre.allowed) {
+          return {
+            ok: false,
+            blockedByHook: true,
+            error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}`,
+          };
+        }
+        try {
+          const saved = upsertMcpServerConfig({
+            repoRoot: ctx.workspace.repoPath,
+            scope: input.scope,
+            name: input.name,
+            transport: input.transport,
+            command: input.command,
+            args: input.args,
+            env: input.env,
+            url: input.url,
+            headers: input.headers,
+          });
+          await sharedMcpConnectionPool.evictServer(saved.name);
+          await sharedMcpConnectionPool.closeWorkspace(ctx.workspace.repoPath);
+          await runLifecycleHooks({
+            repoRoot: ctx.workspace.repoPath,
+            cwd: workingDir,
+            event: 'postToolUse',
+            toolName: 'upsert_mcp_server',
+            targetFile: saved.filePath,
+            requirementId: ctx.requirement.id,
+            actorRole: ctx.actor.roleKey ?? undefined,
+          });
+          return {
+            ok: true,
+            scope: input.scope,
+            name: saved.name,
+            transport: saved.transport,
+            sourceFile: saved.sourceFile,
+            filePath: saved.filePath,
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `写入 MCP 配置失败: ${err instanceof Error ? err.message : String(err)}`,
+          };
         }
       },
     }),
@@ -950,13 +1135,29 @@ export function createRuntimeTools(
   };
 
   // Filter strictly by actor's allowedTools whitelist; read_skill is always-on read-only,
-  // submit_plan is unlocked whenever planMode is active, and bg session tools follow run_command.
+  // submit_plan is unlocked whenever planMode is active, bg session tools follow run_command,
+  // and free-chat (`kind === 'chat'`) hard-strips formal workflow ceremony tools so models
+  // can never accidentally call handoff_baton / update_spec / check_ac_item in quick chats.
   const BG_SESSION_TOOLS = new Set(['start_bg_session', 'read_bg_session', 'stop_bg_session']);
+  const CHAT_EXCLUDED_WORKFLOW_TOOLS = new Set([
+    'update_spec',
+    'ask_clarification',
+    'handoff_baton',
+    'check_ac_item',
+    'create_subtask',
+    'update_subtask',
+    'attach_evidence',
+  ]);
+  const isFreeChat = ctx.requirement.kind === 'chat';
   const filtered: Record<string, CoreTool> = {};
   for (const [name, definition] of Object.entries(allTools)) {
+    if (isFreeChat && CHAT_EXCLUDED_WORKFLOW_TOOLS.has(name)) {
+      continue;
+    }
     if (
       allowed.has(name) ||
       name === 'read_skill' ||
+      (isFreeChat && (name === 'upsert_skill' || name === 'upsert_mcp_server')) ||
       (name === 'submit_plan' && ctx.planMode) ||
       (BG_SESSION_TOOLS.has(name) && allowed.has('run_command'))
     ) {

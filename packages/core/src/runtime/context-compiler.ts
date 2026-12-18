@@ -375,9 +375,9 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
     sections.push(
       [
         '## 自由对话模式（快捷助手）',
-        '- 当前是**自由对话**，不是正式研发需求。',
-        '- **不要**调用 `update_spec`、`ask_clarification`、`create_subtask` 或 `handoff_baton`，也不要强行套用需求澄清/验收流程。',
-        '- 直接、高效地帮用户完成手头的事情（如安装全局或仓库级 Skill/MCP、排查问题、回答代码疑问、执行终端操作），并用清晰的中文直接回复结果。',
+        '- 当前是**自由对话**，不是正式研发需求；没有任何阶段流转、Spec 锁定或评审交棒流程。',
+        '- 当用户要求安装/配置 Skill 或 MCP（无论是用户级全局 `~/.kite/skills`、`~/.kite/mcp.json` 还是当前仓库 `.kite/skills`、`.kite/mcp.json`）时，**直接一步调用 `upsert_skill` 或 `upsert_mcp_server` 工具**（不要用 `run_command` 写 `~/` 目录以免触发 Seatbelt 沙箱拦截）。',
+        '- 直接、高效地帮用户完成手头的事情（安装配置、排查问题、回答代码疑问、执行终端操作），完成后用简洁清晰的中文直接回复结果与落盘路径即可。',
         `- 当前工作区目录: ${workingDir}`,
       ].join('\n')
     );
@@ -390,6 +390,7 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
       '## 群聊响应与工具使用准则',
       '- 先判断人类最新一条消息的真实意图：',
       '  - 如果只是打招呼（如“你好”）、简单确认、闲聊或询问当前状态/进展，直接结合下方 Living Spec 与群聊上下文用简洁自然的中文回复，**不要调用任何文件扫描或搜索工具**。',
+      '  - 如果用户要求安装或更新用户级/仓库级 Skill 或 MCP 服务，直接调用 `upsert_skill` / `upsert_mcp_server` 一步完成，不要把它当作需要改 Kite 源码的需求。',
       '  - 只有在需要核实代码细节、产出/更新方案与代码、推进阶段任务或用户明确要求查代码时，才按需调用工具。',
       '- 每次回复都要对人类给出清晰、直接的文字答复，不要只调工具不说话。',
     ].join('\n')
