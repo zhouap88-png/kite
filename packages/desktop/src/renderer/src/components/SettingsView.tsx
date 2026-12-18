@@ -199,6 +199,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // General & integration local fields
   const [displayName, setDisplayName] = useState(settings.userDisplayName || '我');
   const [feishuEnabled, setFeishuEnabled] = useState(settings.feishuEnabled);
+  const [feishuWebhookUrl, setFeishuWebhookUrl] = useState(settings.feishuWebhookUrl || '');
+  const [feishuSignSecret, setFeishuSignSecret] = useState(settings.feishuSignSecret || '');
+  const [feishuVerificationToken, setFeishuVerificationToken] = useState(
+    settings.feishuVerificationToken || ''
+  );
   const [feishuAppId, setFeishuAppId] = useState(settings.feishuAppId);
   const [feishuAppSecret, setFeishuAppSecret] = useState(settings.feishuAppSecret);
   const [syncServerUrl, setSyncServerUrl] = useState(settings.syncServerUrl);
@@ -1479,30 +1484,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   />
                 </label>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2.5 border-t border-black/[0.06] pt-4">
+                  <div className="text-[12px] font-medium text-zinc-600">
+                    方式一：飞书群自定义机器人 Webhook（最快接入，支持门控卡片与加签）
+                  </div>
                   <input
-                    value={feishuAppId}
-                    onChange={(e) => setFeishuAppId(e.target.value)}
-                    placeholder="Feishu App ID"
-                    className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                    value={feishuWebhookUrl}
+                    onChange={(e) => setFeishuWebhookUrl(e.target.value)}
+                    placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
+                    className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12px] text-ink outline-none"
                   />
-                  <input
-                    type="password"
-                    value={feishuAppSecret}
-                    onChange={(e) => setFeishuAppSecret(e.target.value)}
-                    placeholder="Feishu App Secret"
-                    className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
-                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="password"
+                      value={feishuSignSecret}
+                      onChange={(e) => setFeishuSignSecret(e.target.value)}
+                      placeholder="签名校验密钥 Sign Secret（可选）"
+                      className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                    />
+                    <input
+                      type="password"
+                      value={feishuVerificationToken}
+                      onChange={(e) => setFeishuVerificationToken(e.target.value)}
+                      placeholder="回调 Verification Token（可选）"
+                      className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-2 border-t border-black/[0.06] pt-4">
+                  <div className="text-[12px] font-medium text-zinc-600">
+                    方式二：飞书企业自建应用 OpenAPI（按需求绑定群 Chat ID 双向收发）
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      value={feishuAppId}
+                      onChange={(e) => setFeishuAppId(e.target.value)}
+                      placeholder="Feishu App ID"
+                      className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                    />
+                    <input
+                      type="password"
+                      value={feishuAppSecret}
+                      onChange={(e) => setFeishuAppSecret(e.target.value)}
+                      placeholder="Feishu App Secret"
+                      className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div className="border-t border-black/[0.06] pt-4">
                   <label className="mb-1 block text-[12px] font-medium text-zinc-600">
-                    多端协同 Sync Server URL（可选）
+                    多端协同 Sync Server URL（可选，中台飞书回调地址为 &lt;URL&gt;/api/webhooks/feishu）
                   </label>
                   <input
                     value={syncServerUrl}
                     onChange={(e) => setSyncServerUrl(e.target.value)}
-                    placeholder="http://127.0.0.1:4318"
+                    placeholder="http://127.0.0.1:7878"
                     className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
                   />
                 </div>
@@ -1514,6 +1552,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       void persistPatch(
                         {
                           feishuEnabled,
+                          feishuWebhookUrl: feishuWebhookUrl.trim(),
+                          feishuSignSecret: feishuSignSecret.trim(),
+                          feishuVerificationToken: feishuVerificationToken.trim(),
                           feishuAppId: feishuAppId.trim(),
                           feishuAppSecret: feishuAppSecret.trim(),
                           syncServerUrl: syncServerUrl.trim(),

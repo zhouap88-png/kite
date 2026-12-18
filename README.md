@@ -147,6 +147,7 @@ Once running, developers connect via the **Kite macOS Desktop App** (code execut
 | `KITE_ALLOWED_HOSTS` | Loopback hosts | Allowed `Host` headers when mitigating DNS rebinding |
 | `KITE_MIRRORS_DIR` | `<dbDir>/mirrors` | Directory for read-only bare clones of pushed requirement branches |
 | `KITE_RUNNER_TTL_MS` | `90000` | Heartbeat expiration TTL (ms) for `/api/runners/register` nodes |
+| `KITE_FEISHU_VERIFICATION_TOKEN` | _(empty)_ | Verification token for inbound `POST /api/webhooks/feishu` events & interactive Gate card callbacks |
 
 #### Benchmark & Live Model Evaluation (`@relay-space/eval`)
 ```bash

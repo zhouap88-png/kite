@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
+import { FeishuChannelBridge } from './channels/channel-adapter.js';
 import { compileRunContext } from './runtime/context-compiler.js';
 import { probeLocalPreviewUrl, runHarnessVerificationGate } from './runtime/harness-gate.js';
 import { calculateModelCostUsd } from './runtime/model-pricing.js';
@@ -146,6 +147,7 @@ export class RelayOrchestrator {
   // Outcome of tools forwarded from an owner's machine, applied when that dispatch reports its result.
   private remoteRunFlags = new Map<string, { waitingHuman: boolean; autoWake: boolean }>();
   private remoteToolArgs = new Map<string, unknown>();
+  private feishuBridge = new FeishuChannelBridge();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -282,6 +284,29 @@ export class RelayOrchestrator {
 
   private emit(event: RuntimeEvent): void {
     this.emitter.emit('event', event);
+    if (event.type === 'message_created') {
+      void this.projectMessageToExternalIm(event.requirementId, event.message).catch(() => {
+        // External IM projection failures must never crash the local orchestrator loop
+      });
+    }
+  }
+
+  async projectMessageToExternalIm(requirementId: string, message: Message): Promise<void> {
+    const settings = this.db.getSettings();
+    if (!settings.feishuEnabled) return;
+    const req = this.db.getRequirement(requirementId);
+    if (!req) return;
+    this.feishuBridge.configure({
+      webhookUrl: settings.feishuWebhookUrl,
+      signSecret: settings.feishuSignSecret,
+      appId: settings.feishuAppId,
+      appSecret: settings.feishuAppSecret,
+    });
+    if (!this.feishuBridge.isConnected()) {
+      await this.feishuBridge.connect();
+    }
+    const actorName = this.db.getActor(message.actorId)?.name ?? 'Kite';
+    await this.feishuBridge.projectMessage(req, message, actorName);
   }
 
   // --- Settings & Workspaces ---
@@ -1327,6 +1352,7 @@ export class RelayOrchestrator {
     content: string;
     actorId?: string;
     sourceChannel?: SourceChannel;
+    externalMsgId?: string | null;
     attachments?: ImageAttachment[];
     baseline?: DispatchBaseline;
     preferredMode?: RoleKey;
@@ -1368,6 +1394,7 @@ export class RelayOrchestrator {
         content: effectiveContent,
         payload: msgPayload,
         sourceChannel: input.sourceChannel ?? 'desktop',
+        externalMsgId: input.externalMsgId ?? null,
       });
       this.emit({ type: 'message_created', requirementId: req.id, message: msg });
       const queue = this.steerQueues.get(req.id) ?? [];
@@ -1387,6 +1414,7 @@ export class RelayOrchestrator {
       content: effectiveContent,
       payload: msgPayload,
       sourceChannel: input.sourceChannel ?? 'desktop',
+      externalMsgId: input.externalMsgId ?? null,
     });
     this.emit({ type: 'message_created', requirementId: req.id, message: msg });
 

@@ -548,3 +548,10 @@
   - `P-03`：先写 `OnboardingGuideCard.test.tsx` 确认首跑失败，实现 `<OnboardingGuideCard />` 与 `isDemoModeUnconfigured` 接入 `App.tsx`；
   - `P-04`：先写 `mcp-pool.test.ts` 确认首跑失败，实现 `McpConnectionPool` / `sharedMcpConnectionPool`（含空闲 TTL、崩溃即时自愈与退出/改配置确定性回收）接入 `NativeRuntime`。
 - **验证**：全仓 `pnpm build && pnpm typecheck && pnpm test`（Core 49 文件 / 241 项 + Server 20 项 + Eval 3 组 + Desktop 13 文件 / 31 项 = **295/295 全绿**）`&& pnpm eval -- --all`（8/8 100% PASS）。
+
+## P-Round 5~7 · [P-05 ~ P-07] 开箱完美 Harness 攻坚：工作模式直选免艾特路由、一键宿主门禁与预览 HTTP 探活、飞书双向交互卡片网关（关闭唯一 P0 缺口 GAP-01 & GAP-06，分支 `iter/v6-perfect-harness`，2026-12-18）
+- **锁定目标与可证伪验收标准**：
+  - `P-05`：消除输入框上方「公共 AI」虚拟员工噪音，在控制栏提供四档工作模式直选（`编码直出 / 架构方案 / 需求澄清 / 严格评审`）与 `/编码 /方案 /澄清 /评审` 斜杠切换，支持 `batonActorId` 为真人时免 `@` 直发自动路由，并修复 macOS Finder 启动 `process.cwd() === '/'` 默认工作区根目录缺陷；
+  - `P-06`：右侧「代码变更」面板新增一键「运行宿主门禁」按钮，真实在 Seatbelt 沙箱跑 `.kite/verify.json` 并探测活跃本地预览服务（校验 HTTP 200 与提取 `<title>`），自动落库 `VerificationEvidence`；
+  - `P-07`：移除全仓最后一处 `// v0.2` 占位，实现 `FeishuChannelBridge`（Webhook HMAC-SHA256 加签交互卡片 + OpenAPI `tenant_access_token` 投递）与 `POST /api/webhooks/feishu`（验签、`url_verification`、门控按钮审批回调、群回复 `externalMsgId` 幂等回流），将 `FEATURE_MAP.md` 中 13/13 模块全部推进至 `稳定`、P0 缺口归零。
+- **TDD 实测验证**：新增 `work-mode-routing.test.ts`（2 项）、`WorkModeComposer.test.tsx`（2 项）、`manual-verification.test.ts`（1 项）、`ManualVerifyButton.test.tsx`（1 项）、`feishu-bridge.test.ts`（2 项）、`feishu-webhook.test.mjs`（1 项），全仓 `pnpm build && pnpm typecheck && pnpm test && pnpm eval -- --all` 全绿。

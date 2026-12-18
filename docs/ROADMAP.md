@@ -9,7 +9,7 @@
 
 ## 一、已落地能力基座（`v0.1 ~ v0.2+` 已完成并全量回归验证）
 
-全仓现有 **289+ 项自动化测试**（Core 238 + Server 20 + Eval 3 组 + Desktop 28）与 **8/8 确定性 Harness 基准评测**全绿覆盖：
+全仓现有 **305 项自动化测试**（Core 247 + Server 21 + Eval 3 组 + Desktop 34）与 **8/8 确定性 Harness 基准评测**全绿覆盖，**13/13 核心模块全部达到 `稳定` 状态（P0 断路缺口 = 0）**：
 
 1. **首分钟极速手感与多路并行指挥（`U-01 ~ U-06`, `U-09`, `U-10`, `U-12`）**
    - 新建任务默认走「极速直出 (`lite`)」直达编码，全局 `⌘K` 支持输入一句话回车秒建隔离 Git Worktree 开工；
@@ -49,12 +49,13 @@
 
 **目标**：彻底消除「虚拟 AI 角色 vs 真实同事」的最后一层心智噪音，并打通手机端审批。
 
-- [ ] **B1 · 协作模型 P2 收口（见 [AI_NATIVE_COLLAB_MODEL_SPEC.md](./AI_NATIVE_COLLAB_MODEL_SPEC.md#p2-模型统一界面和数据都改成人持棒--模式)）**
-  - `P2-1`：`handoff_baton` 只提交建议进入的下一阶段，门控卡显式指定**人类接收人**（`requirement.batonActorId` 永远指向真人，单机模式恒为「我」）；
-  - `P2-2 / P2-3`：将「产品经理 / 架构师 / 研发 / 评审」从 `actors` 表虚拟员工重构为纯粹的 **工作模式（Work Modes）**；输入框快捷栏清晰拆分为 **「模式切换」** 与 **「`@同事 / @文件`」**，彻底去掉“公共 AI”概念；
+- [x] **B1a · 工作模式直选 + 移除「公共 AI」噪音 + 免 `@` 自动路由（`P-05`）**
+  - `ComposerControls` 新增四档工作模式胶囊（`编码直出 / 架构方案 / 需求澄清 / 严格评审`），支持 `/编码 /方案 /澄清 /评审` 斜杠秒切，移除输入框上方冗余的「公共 AI」虚拟员工列表，且人类在 `batonActorId` 非 AI 时无需敲 `@研发` 即可按当前阶段工作模式直发推进。
+- [ ] **B1b · 协作模型 P2 底层 Schema 彻底收口（见 [AI_NATIVE_COLLAB_MODEL_SPEC.md](./AI_NATIVE_COLLAB_MODEL_SPEC.md#p2-模型统一界面和数据都改成人持棒--模式)）**
+  - `P2-1`：`handoff_baton` 门控卡显式指定**人类接收人**（`requirement.batonActorId` 永远指向真人）；
   - `P2-4`：支持将自定义专家/模式模板同步至企业 Hub 供全团队复用。
-- [ ] **B2 · 飞书 / 企微双向交互卡片网关（关闭唯一 P0 缺口 `GAP-01` & `GAP-06`）**
-  - 实现 `FeishuChannelBridge` 真实事件订阅与卡片回调：当需求处于 `waiting_human`（`@真人`、澄清卡、Gate 审批卡）或生成每日站会时直推飞书群，群内点击「批准放行 / 提交回答」实时回流驱动状态机。
+- [x] **B2 · 飞书双向交互卡片网关（已关闭唯一 P0 缺口 `GAP-01` & `GAP-06`，`P-07`）**
+  - 已实现 `FeishuChannelBridge`（支持群机器人 Webhook HMAC-SHA256 签名卡片与飞书应用 OpenAPI `tenant_access_token` 推送，自动过滤 `tool_trace` 与防环路回声）及 `POST /api/webhooks/feishu`（支持 `url_verification`、交互式卡片门控放行/打回回调与群内文本幂等回流）；右侧面板同步新增「运行宿主门禁」一键实测与本地预览端口 HTTP 探活（`P-06`）。
 
 ---
 

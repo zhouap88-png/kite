@@ -415,6 +415,9 @@ export interface AppSettings {
   notifyOnHumanWait?: boolean;
   feishuAppId: string;
   feishuAppSecret: string;
+  feishuWebhookUrl?: string;
+  feishuSignSecret?: string;
+  feishuVerificationToken?: string;
   feishuEnabled: boolean;
   syncServerUrl: string;
   userDisplayName: string;
