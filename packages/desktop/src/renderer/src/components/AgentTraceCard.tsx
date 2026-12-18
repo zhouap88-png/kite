@@ -11,8 +11,28 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react';
-import type { Actor, Message, ToolTracePayload } from '@relay-space/core/shared';
+import type { Actor, AgentRun, Message, ToolTracePayload } from '@relay-space/core/shared';
 import { RoleAvatarBadge } from './SFIcons';
+
+export function formatRunTelemetrySummary(runs: AgentRun[]): string | null {
+  if (!runs || runs.length === 0) return null;
+  const totalTokens = runs.reduce((sum, r) => sum + (r.inputTokens || 0) + (r.outputTokens || 0), 0);
+  const totalCost = runs.reduce((sum, r) => sum + (r.costUsd || 0), 0);
+  if (totalTokens <= 0 && totalCost <= 0) return null;
+  const tokLabel =
+    totalTokens >= 1_000_000
+      ? `${(totalTokens / 1_000_000).toFixed(2)}M`
+      : totalTokens >= 1000
+        ? `${(totalTokens / 1000).toFixed(1)}k`
+        : `${totalTokens}`;
+  const costLabel =
+    totalCost > 0
+      ? totalCost >= 0.1
+        ? `$${totalCost.toFixed(3)}`
+        : `$${totalCost.toFixed(4)}`
+      : null;
+  return costLabel ? `${tokLabel} tok · ${costLabel}` : `${tokLabel} tok`;
+}
 
 interface AgentTraceCardProps {
   messages: Message[];

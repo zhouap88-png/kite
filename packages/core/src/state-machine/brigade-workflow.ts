@@ -89,6 +89,23 @@ export function isActiveWorkItem(req: Pick<Requirement, 'stage' | 'kind'>): bool
   return req.kind !== 'chat' && req.stage !== 'done' && req.stage !== 'archived';
 }
 
+export interface ParallelMissionBadge {
+  label: string;
+  tone: 'running' | 'warning' | 'danger' | 'success';
+}
+
+/** Compact mission-control status pill for multi-worktree parallel sidebar scanning. */
+export function deriveParallelMissionBadge(
+  req: Pick<Requirement, 'stage' | 'status' | 'kind'>
+): ParallelMissionBadge | null {
+  if (req.kind === 'chat') return null;
+  if (req.status === 'running') return { label: '运行中', tone: 'running' };
+  if (req.status === 'waiting_human') return { label: '待拍板', tone: 'warning' };
+  if (req.status === 'blocked') return { label: '需处理', tone: 'danger' };
+  if (req.stage === 'done') return { label: '已就绪', tone: 'success' };
+  return null;
+}
+
 /** Bugs still blocking a release: bug-kind items that are neither delivered nor archived. */
 export function isOpenBug(req: Pick<Requirement, 'kind' | 'stage'>): boolean {
   return req.kind === 'bug' && isActiveWorkItem(req);

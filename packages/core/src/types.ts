@@ -285,6 +285,67 @@ export interface SpecDiffPayload {
   acCount: number;
 }
 
+export interface ImageAttachment {
+  name: string;
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+  dataUrl: string;
+}
+
+export type ExternalAppId =
+  | 'cursor'
+  | 'vscode'
+  | 'qoder'
+  | 'trae'
+  | 'iterm'
+  | 'warp'
+  | 'terminal'
+  | 'finder';
+
+export interface ExternalAppOption {
+  id: ExternalAppId;
+  label: string;
+  kind: 'ide' | 'terminal' | 'file_manager';
+}
+
+export interface MergePreflightResult {
+  ok: boolean;
+  clean: boolean;
+  alreadyMerged?: boolean;
+  conflictingFiles: string[];
+  message?: string;
+}
+
+export interface BackgroundSessionInfo {
+  sessionId: string;
+  requirementId: string;
+  command: string;
+  cwd: string;
+  pid: number | null;
+  status: 'running' | 'exited' | 'stopped';
+  exitCode: number | null;
+  startedAt: number;
+  endedAt: number | null;
+  previewUrls?: string[];
+}
+
+export type StarterTemplateId = 'fullstack-ts' | 'python-service' | 'go-rust-service';
+
+export interface StarterTemplateMeta {
+  id: StarterTemplateId;
+  name: string;
+  badge: string;
+  description: string;
+  files: string[];
+}
+
+export interface StarterTemplateApplyResult {
+  ok: boolean;
+  templateId: StarterTemplateId;
+  writtenFiles: string[];
+  skippedFiles: string[];
+  message: string;
+}
+
 export interface Message {
   id: string;
   requirementId: string;

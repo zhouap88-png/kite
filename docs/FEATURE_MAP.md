@@ -23,22 +23,23 @@
 > 注：**GAP-02（桌面端未接入多端 SSE 同步）已关闭**——`packages/server` 新增企业轻中台账号与 Session 鉴权（`hub_users`/`hub_sessions` + `scrypt` 密码哈希 + 公司邀请口令注册/登录 + 员工自动注册为企业成员并实时广播 `actor_joined`/`presence_changed`），桌面端新增 `DesktopHubClient`（`safeStorage` 钥匙串加密保存登录态 + HTTP/SSE 实时代理 + 原生 `@` 通知）与 `HubAuthModal` 登录弹窗，支持在本地单机与企业中台间无缝切换。
 > 注：**GAP-03（MCP 仅探测不接入）已关闭**——`iter/harness-phase1` 新增 stdio / HTTP MCP 客户端（`runtime/mcp-client.ts`）及 `buildMcpRuntimeTools()`，工作区 `.kite/mcp.json` / `.mcp.json` 配置的 MCP Server 会在 NativeRuntime 真实模型运行时连接并按角色白名单注册为 `mcp__<server>__<tool>` 工具；Demo 模式不连接，脱敏边界仍由 `loadWorkspaceMcpServers()` 保持。
 
+> 注：**GAP-04（Runner 注册无心跳超时清理）已关闭**——`packages/server/src/index.ts` 新增 `runnerTtlMs`（默认 `90_000`ms，支持 `KITE_RUNNER_TTL_MS`）与 `pruneStaleRunners()`，在周期巡检、`/api/health` 与 `/api/runners` 读取时自动驱逐失联超时节点，由 `web-and-runners.test.mjs` 验证。
+
 ### P1 · 能力半成品或缺少自动化测试防线
 
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
-| **GAP-04** | ② 未接入调度 | `M-09` 多端实时同步与 Runner 服务端 | `packages/server/src/index.ts:631` `POST /api/runners/register` 仅将节点信息存入内存 `Map` 并在 `/api/health` 返回，无心跳超时清理。写代码任务已改走 SSE `task_dispatch` 派发到员工本机（`M-03`），不经过 Runner 注册表。 |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（36 个文件 / 215 项）、`packages/server`（9 个文件 / 18 项）与 `packages/eval` 均有自动化测试；`packages/desktop` 的 `vitest` 只有 `SettingsModal.esc.test.tsx` 与 `BranchStatusBoard.test.tsx` 两个文件。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（47 个文件 / 238 项）、`packages/server`（10 个文件 / 20 项）与 `packages/eval`（3 项）均有自动化测试；`packages/desktop` 的 `vitest` 现有 11 个组件测试文件（28 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 | **GAP-06** | ② 缺自动化测试 | `M-08` 外部 IM 渠道投影桥接 | `relay.test.ts` 仅覆盖纯函数 `shouldProjectToExternalIm()`，`FeishuChannelBridge` 类本身无单测覆盖。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
 
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
-| **GAP-07** | ③ 反向检查（声明依赖在代码中不存在） | `M-11` / `M-12` 桌面渲染层 | `packages/desktop/package.json:18` 声明了 `"zustand": "^5.0.5"`，但全仓源码零引用。 |
-| **GAP-08** | ② 缺使用文档 | `M-09` 多端实时同步服务端 | `packages/server/src/index.ts` 已实现 `KITE_HOST`、`PORT`、`KITE_SERVER_TOKEN`、`KITE_ALLOWED_ORIGINS`、`KITE_ALLOWED_HOSTS`、`KITE_DB_PATH`、`KITE_DATABASE_URL` / `DATABASE_URL`（PostgreSQL）、`KITE_INVITE_CODE`、`KITE_ALLOWED_EMAIL_DOMAINS`、`KITE_COMPANY_NAME`、`KITE_ADMIN_EMAILS`（Hub 模型设置管理员），但 `README*.md` 尚未记录服务端启动与环境变量说明。 |
-| **GAP-09** | ③ 反向检查（README 提及资源不存在） | 全局工程文档 | `README.zh-CN.md:39-41` 设有「演示视频（30 秒完整闭环）」区块，但 `docs/assets/` 下仅有 `kite-logo.png` 与 `hero-banner.svg`，无视频/动图文件。 |
+| **GAP-07** | ③ 反向检查（声明依赖在代码中不存在） | `M-11` / `M-12` 桌面渲染层 | `packages/desktop/package.json:19` 声明了 `"zustand": "^5.0.5"`，但全仓源码零引用（待清理）。 |
 | **GAP-10** | ① 代码内 `TODO/FIXME` 扫描基线 | 全仓 | 全仓源码检索 `TODO\|FIXME\|XXX\|HACK` 当前为 **0 条**；仅有 1 处 `// v0.2` 占位注释位于 `channel-adapter.ts:45`（见 **GAP-01**）。 |
+
+> 注：**GAP-08（服务端缺少环境变量与部署说明文档）与 GAP-09（README 旧视频占位引用）均已关闭**——`README.md` 与 `README.zh-CN.md` 已替换为实测架构预览图 `docs/assets/hero-banner.svg`，并完整补充 `packages/server` 全部 13 个 `KITE_*` 环境变量对照表、PostgreSQL 启动命令、零安装 Web 工作台访问方式及 `@relay-space/eval` CLI 参数。
 
 ---
 
@@ -54,7 +55,7 @@
 | **M-06** | [沙箱工具箱与命令安全策略](#m-06-沙箱工具箱与命令安全策略-core--runtime-tools--command-policy) | 向 Agent 暴露角色白名单受控的文件/Git/Spec/证据工具，按三档权限模式（每次询问/自动审批/完全访问）触发交互审批卡，并通过多段拆解策略拦截高危 Shell。 | `稳定` |
 | **M-07** | [Git Worktree 隔离、快照回滚与 PR 协同](#m-07-git-worktree-隔离快照回滚与-pr-协同-core--worktree-checkpoints--pr-sync) | 管理每需求独立 Git Worktree、防符号链接逃逸与 `.git/` 只读保护、运行前自动 Checkpoint 快照回退、GitHub/零 `glab` GitLab MR 推送与本地合并主分支。 | `稳定` |
 | **M-08** | [外部 IM 渠道投影桥接](#m-08-外部-im-渠道投影桥接-core--external-im-channel-bridge) | 定义桌面群聊与外部 IM（飞书）的双向投影契约与 `tool_trace` 降噪过滤规则。 | `缺口` |
-| **M-09** | [多端实时同步与 Runner 注册服务端](#m-09-多端实时同步与-runner-注册服务端-server--multi-client-sync-hub) | 提供带 Loopback/Origin/Host/Bearer Token 防护的 HTTP REST + SSE 多客户端状态同步与分布式 Runner 注册中心。 | `进行中` |
+| **M-09** | [多端实时同步、零安装网页协同台与 Runner 注册服务端](#m-09-多端实时同步零安装网页协同台与-runner-注册服务端-server--multi-client-sync-hub--web-workbench) | 提供带同源/Origin/Host/Bearer 防护的 HTTP REST + SSE 协同中台、零安装 Web 工作台与带 TTL 清理的 Runner 注册表。 | `稳定` |
 | **M-10** | [macOS 桌面宿主与安全 IPC 桥](#m-10-macos-桌面宿主与安全-ipc-桥-desktop--electron-main--preload-bridge) | 管理 macOS 毛玻璃窗口生命周期、系统原生 `@` 通知、文件导出对话框、优雅退出排空及 `window.relayApi` 类型安全桥。 | `稳定` |
 | **M-11** | [需求作战群与活文档共编工作台](#m-11-需求作战群与活文档共编工作台-desktop--requirement-room--living-spec-ui) | 渲染贴边液态玻璃可折叠侧边栏、顶部阶段进度条、瀑布流 Agent Trace、GFM Markdown 群聊、交互审批/交付卡、双层模型权限输入框、对话刻度尺与三模式 Living Spec 面板。 | `稳定` |
 | **M-12** | [项目管理、全屏设置中心与全局命令面板](#m-12-项目管理全屏设置中心与全局命令面板-desktop--project-board-settings--cmdk) | 提供四视图项目管理与每日站会、全屏分类设置中心（常规/多模型/Skill 技能库/MCP 服务与连通测试/通知/角色/飞书协同/Git）与全局 `⌘K` 命令面板。 | `稳定` |
@@ -69,7 +70,7 @@
 - **入口文件**：`packages/core/src/types.ts`、`packages/core/src/db/database.ts`
 - **关键文件**：`packages/core/src/types.ts`、`packages/core/src/db/database.ts`、`packages/core/src/presets/roles.ts`、`packages/core/src/shared.ts`
 - **对外接口**：
-  - 类型导出：`Workspace`（含 `remoteUrl`，按 `origin` 跨机器识别同一仓库）、`Project`、`Milestone`、`Requirement`、`RequirementSpec`、`AcItem`、`Message`（含 `tool_approval_card`；AI 消息 payload 可带 `executedBy`）、`ToolApprovalCardPayload`、`Actor`、`RuntimeType`（`native | claude_code | codex | qoder`）、`AgentRun`、`Subtask`、`VerificationEvidence`、`GitCheckpoint`、`ModelProfile`、`PermissionMode`、`AppSettings`、`RuntimeEvent`、`ExecutionLocation`（`'hub' | 'host:<机器名>'`）、`ExecutedBy`（`ownerActorId / ownerName / mode / location`）、`TaskDispatchEnvelope`（含 `mode`、`remoteUrl`、`baseBranch`、`baseCommit`）等（通过 `@relay-space/core` 与浏览器安全的 `@relay-space/core/shared` 双入口导出）。
+  - 类型导出：`Workspace`（含 `remoteUrl`，按 `origin` 跨机器识别同一仓库）、`Project`、`Milestone`、`Requirement`、`RequirementSpec`、`AcItem`、`Message`（含 `tool_approval_card`；AI 消息 payload 可带 `executedBy`，人类消息 payload 可带安全校验后的 `attachments: ImageAttachment[]`）、`ImageAttachment`、`ToolApprovalCardPayload`、`Actor`、`RuntimeType`（`native | claude_code | codex | qoder`）、`AgentRun`、`Subtask`、`VerificationEvidence`、`GitCheckpoint`、`ModelProfile`、`PermissionMode`、`AppSettings`、`RuntimeEvent`、`ExecutionLocation`（`'hub' | 'host:<机器名>'`）、`ExecutedBy`（`ownerActorId / ownerName / mode / location`）、`TaskDispatchEnvelope`（含 `mode`、`remoteUrl`、`baseBranch`、`baseCommit`）等（通过 `@relay-space/core` 与浏览器安全的 `@relay-space/core/shared` 双入口导出）。
   - 类与预设：`RelayDatabase.open(dbPath)` 及各实体 CRUD 方法（`workspaces.remote_url` 列，老库自动补列）；`PRESET_ACTORS` 默认角色集。
 - **依赖**：`sql.js`、`nanoid`、Node `node:fs` / `node:path`（仅 `database.ts`；`types.ts` 与 `shared.ts` 零 Node 依赖以供前端 Renderer 直接引用）。
 - **状态**：`稳定`（含 `database-resilience.test.ts` 损坏容错与同毫秒排序单测覆盖）。
@@ -82,8 +83,8 @@
 - **入口文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/state-machine/brigade-workflow.ts`
 - **关键文件**：`packages/core/src/state-machine/relay-rules.ts`、`packages/core/src/state-machine/brigade-workflow.ts`、`packages/core/src/execution-owner.ts`、`packages/core/src/shared.ts`
 - **对外接口**：
-  - `classifyRequirementIntent(title, initialPrompt)`、`requiresHumanGate(from, to, tier)`、`canTransitionStage(from, to)`、`parseMentionedRole(text)`、`matchMentionedActors(text, actors)`、`cyclePriority(current)`、`nextAcId(existing)`、`estimateContextBudget(latestSpec, messages, maxDialogueChars?, droppedMessages?, pinnedChars?, maxRecentMessages?)`、`auditAcEvidenceReadiness(spec, evidences)`；
-  - `deriveRequirementWorkflow(req, subtasks, actorsById)`、`focusGroupOf(req, derived)`、`isActiveWorkItem(req)`、`isOpenBug(req)`；
+  - `classifyRequirementIntent(title, initialPrompt)`、`requiresHumanGate(from, to, tier)`、`canTransitionStage(from, to)`、`parseMentionedRole(text)`、`matchMentionedActors(text, actors)`、`cyclePriority(current)`、`nextAcId(existing)`、`estimateContextBudget(latestSpec, messages, maxDialogueChars?, droppedMessages?, pinnedChars?, maxRecentMessages?)`、`auditAcEvidenceReadiness(spec, evidences)`、`sanitizeImageAttachments(raw)`、`readImageAttachments(payload)`；
+  - `deriveRequirementWorkflow(req, subtasks, actorsById)`、`focusGroupOf(req, derived)`、`isActiveWorkItem(req)`、`isOpenBug(req)`、`deriveParallelMissionBadge(req)`；
   - 执行归属（`execution-owner.ts`）：`isCodeWritingActor(actor)`（Hub 上据此决定派发到本机还是就地执行）、`MODE_LABELS`、`formatExecutedBy(executedBy)`、`readExecutedBy(payload)`、`normalizeRemoteUrl(url)`、`sameRemote(a, b)`（SSH / scp 风格 / HTTPS 地址统一为 `host/group/repo`，主机名不区分大小写，忽略 `.git` 后缀）。
 - **依赖**：仅依赖 `M-01` (`types.ts`)，可通过 `@relay-space/core/shared` 在浏览器/Renderer 安全运行。
 - **状态**：`稳定`（由 `routing-rules.test.ts` 与 `runtime.test.ts` 40+ 用例覆盖）。
@@ -95,7 +96,7 @@
 - **职责**：作为核心应用服务层，协调需求创建（含历史经验主动召回）、人机混编群消息路由（真人被 `@` 触发在/离线检测与通知，多 AI 角色支持并行执棒）、澄清卡片回答与 `[暂定` 待决项自动写入 Living Spec、群消息一键转 AC / 经验账本、Living Spec 双向镜像落盘 `.kite/specs/<REQ>.md`、子任务评审 ≥ 3 轮自动升级人工门控、线上缺陷修复前滚（`父需求/Dn`）、发版说明与每日站会摘要生成、在途运行跟踪及崩溃遗留 `running` 状态自动恢复。
 - **入口文件**：`packages/core/src/orchestrator.ts`
 - **关键文件**：`packages/core/src/orchestrator.ts`、`packages/core/src/runtime/harness-gate.ts`、`packages/core/src/runtime/run-trace.ts`、`packages/core/src/runtime/run-text-buffer.ts`、`packages/core/src/runtime/tool-result-bound.ts`
-- **对外接口**：`RelayOrchestrator` 类（核心方法：`createRequirement`（支持 `kind: 'chat'` 自由对话免 Worktree/免需求仪式）、`promoteChatToRequirement`、`sendHumanMessage`（支持非 `@mention` 运行中实时插话 Streaming Steer）、`setPlanMode`、`attemptVerifiedHandoff`（`.kite/verify.json` 宿主强制验收门禁 + `harnessAttestation`）、`resumeLastRun`（基于 `.kite/traces/<runId>.jsonl` 断点续跑）、`submitClarificationAnswers`、`resolveGate`、`resolveToolApproval`、`saveHumanSpecEdit`、`promoteMessageToAc`、`promoteMessageToMemory`、`transitionSubtaskWithGuard`、`createFixForwardBug`、`createPullRequestForRequirement`、`mergeRequirementToMain`、`generateReleaseNotes`、`generateStandupSummary`、`buildDeliveryReportMarkdown`、`interruptRun`、`interruptAllRunsAndWait`、`getLastContextBudget`、`onEvent`、`setExecutionLocation('hub' | 'local')`、`setReadOnlyMirrorsRoot(dir)`、`recordRemoteRunnerResult(requirementId, input)`、`recordRemoteRunEvents(dispatchId, events)`、`applyRemoteTool(dispatchId, toolName, args)`、`recordBranchReport(report)`、`flushQueuedDispatches(ownerActorId)`、`getRemoteDispatch(dispatchId)`）；`RemoteDispatchClosedError`（派发已取消或已结束时抛出）；并支持外部 CLI 在 `verify` 阶段输出打回/推进指令时的自动交棒桥接。
+- **对外接口**：`RelayOrchestrator` 类（核心方法：`createRequirement`（支持 `kind: 'chat'` 自由对话免 Worktree/免需求仪式）、`promoteChatToRequirement`、`sendHumanMessage`（支持非 `@mention` 运行中实时插话 Streaming Steer）、`setPlanMode`、`attemptVerifiedHandoff`（`.kite/verify.json` 宿主强制验收门禁 + `harnessAttestation`）、`resumeLastRun`（基于 `.kite/traces/<runId>.jsonl` 断点续跑）、`submitClarificationAnswers`、`resolveGate`、`resolveToolApproval`、`saveHumanSpecEdit`、`promoteMessageToAc`、`promoteMessageToMemory`、`transitionSubtaskWithGuard`、`createFixForwardBug`、`createPullRequestForRequirement`、`checkRequirementMergeClean`、`mergeRequirementToMain`、`generateReleaseNotes`、`generateStandupSummary`、`buildDeliveryReportMarkdown`、`interruptRun`、`interruptAllRunsAndWait`、`getLastContextBudget`、`onEvent`、`setExecutionLocation('hub' | 'local')`、`setReadOnlyMirrorsRoot(dir)`、`recordRemoteRunnerResult(requirementId, input)`、`recordRemoteRunEvents(dispatchId, events)`、`applyRemoteTool(dispatchId, toolName, args)`、`recordBranchReport(report)`、`flushQueuedDispatches(ownerActorId)`、`getRemoteDispatch(dispatchId)`）；`RemoteDispatchClosedError`（派发已取消或已结束时抛出）；并支持外部 CLI 在 `verify` 阶段输出打回/推进指令时的自动交棒桥接。
 - **执行位置语义**：本机模式下所有角色在本机执行，AI 消息标注「我的 AI · 模式 · 本机」。Hub 模式（服务端调用 `setExecutionLocation('hub')`）下，`executeBatonRun` 遇到 `isCodeWritingActor()` 为真的角色不起运行时，改为发 `task_dispatch` 给消息发起人本机（信封带 `mode`、`remoteUrl`、`baseBranch` / `baseCommit`）；发起人离线或不是员工时在群里提示并转「等人」。其余角色在 Hub 执行，工具集经 `restrictToHubReadOnly()` 收窄为只读，消息标注 `location: 'hub'`；外部 CLI 角色（`mustRunOnOwnerMachine()`）也派发到本机。
 - **远程派发生命周期**：每次派发建一条 `RemoteDispatch`（`queued → running → done | cancelled`，PG 表 `remote_dispatches`）。持棒人离线时为 `queued`，上线（SSE 连接）后 `flushQueuedDispatches()` 开始执行；`running` 时在 Hub 建一条 run，信封带 `dispatchId`、`hubRunId` 与 Hub 命名的需求分支 `requirementBranch`（`req/<id>-<slug>`）。本机经 `recordRemoteRunEvents` 回传执行轨迹，经 `applyRemoteTool` 执行 `check_ac_item` / `attach_evidence` / `handoff_baton`（交棒前要求最新分支状态里没有未推送提交和未提交文件），经 `recordBranchReport` 上报分支状态（PG 表 `branch_reports`，广播 `branch_report_updated`）。`interruptRun` 会取消该需求的排队和执行中派发，之后这些调用和迟到的 `recordRemoteRunnerResult` 都抛 `RemoteDispatchClosedError`；`recordRemoteRunnerResult` 成功后派发转 `done`，同一派发不能交两次结果。
 - **Hub 读代码**：Hub 在 `setReadOnlyMirrorsRoot(dir)` 下按 `remoteUrl` 维护只读镜像，切到需求分支（远程没有时退回默认分支）供 `read_file` / `grep_search` 读；`git_diff` 读持棒人本机上传的 diff（`readUploadedDiff`），Hub 不保存也不写代码。
@@ -113,8 +114,8 @@
 ### M-04 · 上下文编译器、技能记忆与 MCP 连接 (`Core · Context, Memory & MCP Discovery`)
 - **职责**：为每次 Agent 运行构建高信噪比、受字符预算保护的上下文：过滤 `tool_trace` 噪音、按预算从新到旧折叠早期群聊、固定注入当前 Living Spec & AC（`kind: 'chat'` 自由对话自动切换轻量助手提示词）、上一棒交接单、工作区与用户级全局技能目录（`.kite/skills` / `.claude/skills` / `.agents/skills` + `~/.kite/skills` / `~/.claude/skills` / `~/.agents/skills`，支持 `SKILL.md` 目录与扁平 `.md`，只注入索引，正文由 `read_skill` 工具渐进披露）、自定义专家子智能体目录（`.kite/agents/*.md` / `.claude/agents/*.md`）、项目经验账本（`.kite/memory.md`，超预算按条目边界截断）以及工作区 MCP 服务清单（脱敏不泄露环境变量值）；同时提供真实 stdio / HTTP MCP 客户端（JSON-RPC 2.0，支持 HTTP SSE 与 `mcp-session-id`），执行期仅信任 `.kite/mcp.json`（`.mcp.json` 仅发现/展示），先做角色授权预检，已授权 server 并行连接并按白名单生成 `mcp__<server>__<tool>` 工具，失败/跳过记入 `errors` 并通过 `reportNotice` 写入 `[MCP]` 流转日志。
 - **入口文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
-- **关键文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
-- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`measurePinnedContextChars(ctx)`、`extractFileSliceRefs(text)`、`resolveFileSlices(workingDir, messages, options?)`（自动解析并安全注入群聊 `@path/to/file.ts#L10-50` 精准代码切片）、`loadWorkspaceSkills(repoRoot)`、`findWorkspaceSkill(repoRoot, name)`、`readSkillFile(skill, resource?, maxChars?)`、`parseFrontmatter(raw)`、`loadProjectMemory(repoRoot)`、`listProjectMemoryHeaders(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`（脱敏）、`loadWorkspaceMcpConfigs(repoRoot)`（含 env/headers，仅供运行期连接）、`createMcpClient(config, options?)`、`McpStdioClient`、`McpHttpClient`、`buildMcpRuntimeTools(ctx, options?)`、`hasAnyMcpGrant(allowedTools)`、`isMcpServerAllowed(allowedTools, server)`、`isMcpToolAllowed(allowedTools, server, tool)`、`loadCustomAgents(repoRoot)`、`resolveCustomAgent(repoRoot, roleName)`。
+- **关键文件**：`packages/core/src/runtime/context-compiler.ts`、`packages/core/src/runtime/workspace-files.ts`、`packages/core/src/runtime/repo-map.ts`、`packages/core/src/runtime/skills-memory.ts`、`packages/core/src/runtime/starter-templates.ts`、`packages/core/src/runtime/mcp-client.ts`、`packages/core/src/runtime/agent-profiles.ts`
+- **对外接口**：`compileRunContext(params)`、`buildSystemPrompt(ctx)`、`measurePinnedContextChars(ctx)`、`buildRepoMap(rootDir, queryText?, options?)`（零原生依赖导出符号骨架提取与关键词相关性排序）、`extractFileSliceRefs(text)`、`resolveFileSlices(workingDir, messages, options?)`（自动解析并安全注入群聊 `@path/to/file.ts#L10-50` 精准代码切片）、`listWorkspaceFiles(rootDir, options?)`（跳过符号链接与构建/依赖/traces 目录的有界相对路径索引）、`listStarterTemplates()`、`applyStarterTemplate(repoRoot, templateId, options?)`（一键无损初始化 `.kite/verify.json`、`hooks.json`、`skills` 与 `agents` 工程规范套件）、`loadWorkspaceSkills(repoRoot)`、`findWorkspaceSkill(repoRoot, name)`、`readSkillFile(skill, resource?, maxChars?)`、`parseFrontmatter(raw)`、`loadProjectMemory(repoRoot)`、`listProjectMemoryHeaders(repoRoot)`、`appendProjectMemory(repoRoot, entry)`、`loadWorkspaceMcpServers(repoRoot)`（脱敏）、`loadWorkspaceMcpConfigs(repoRoot)`（含 env/headers，仅供运行期连接）、`createMcpClient(config, options?)`、`McpStdioClient`、`McpHttpClient`、`buildMcpRuntimeTools(ctx, options?)`、`hasAnyMcpGrant(allowedTools)`、`isMcpServerAllowed(allowedTools, server)`、`isMcpToolAllowed(allowedTools, server, tool)`、`loadCustomAgents(repoRoot)`、`resolveCustomAgent(repoRoot, roleName)`。
 - **依赖**：`M-01`、`M-02`、`M-07`（`resolveSafePath` 用于技能资源与 `@file#L` 切片读取）、Node `node:fs` / `node:path` / `node:child_process`、`ai`（`jsonSchema` / `tool`）。
 - **状态**：`稳定`（由 `runtime.test.ts`、`mcp-client.test.ts`、`mcp-notice.test.ts`、`skills-progressive.test.ts`、`custom-agents.test.ts`、`memory-ledger.test.ts`、`context-budget.test.ts`、`harness-phase2b.test.ts` 覆盖）。
 - **已知缺口**：每次 `run()` 冷启动连接并关闭 MCP Server（未做跨 run 连接池复用）。
@@ -124,8 +125,8 @@
 ### M-05 · 内置原生与外部 CLI 双模运行时 (`Core · Native & External CLI Runtimes`)
 - **职责**：统一实现 `AgentRuntime` 流式执行接口：(1) `NativeRuntime` 基于 Vercel AI SDK 驱动多模型配置（`ModelProfile`）与零配置 Demo 接力演示，默认 40 步工具上限并在 `finishReason === 'tool-calls'` 撞上限或无文字时自动补发无工具收尾总结轮，支持 `runIsolatedSubagent()` 在洁净上下文派生子智能体（严格受父角色 `allowedTools` 权限交集约束，并支持 `.kite/agents` 自定义专家配置进一步收窄工具与系统提示词），真实 Provider 分支会合并工作区 MCP 工具并保证结束/失败/中止时关闭连接；(2) `ExternalCliRuntime` 无头调用本机 `Claude Code`、`Codex` 与 `Qoder CN` CLI，按角色写/Shell 权限自动映射 `--permission-mode`、`--sandbox` 与安全测试命令白名单，并在 `每次询问` 模式下启动前触发交互式权限审批卡。
 - **入口文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`
-- **关键文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`、`packages/core/src/runtime/model-pricing.ts`
-- **对外接口**：`NativeRuntime`（三重预算 `maxSteps/maxTokens/maxDurationMs` 分批循环 + 触顶优雅降级总结 + `drainSteerMessages` 中途实时插话 + 429/5xx 指数退避重试与 `fallbackModel` 降级）、`calculateModelCostUsd`、`withRetryAndFallback`、`resolveSubagentTools(parentAllowed, readOnly, profileTools?)`、`buildSubagentActorContext(parentCtx, input)`、`ExternalCliRuntime`、`detectInstalledRuntimes()`、`buildExternalCliArgs(type, prompt, options)`。
+- **关键文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`、`packages/core/src/runtime/external-editors.ts`、`packages/core/src/runtime/model-pricing.ts`
+- **对外接口**：`NativeRuntime`（三重预算 `maxSteps/maxTokens/maxDurationMs` 分批循环 + 触顶优雅降级总结 + `drainSteerMessages` 中途实时插话 + 429/5xx 指数退避重试与 `fallbackModel` 降级）、`buildCoreMessagesForContext(ctx)`（支持 `ImageAttachment` 多模态 `image` content part）、`calculateModelCostUsd`、`withRetryAndFallback`、`resolveSubagentTools(parentAllowed, readOnly, profileTools?)`、`buildSubagentActorContext(parentCtx, input)`、`ExternalCliRuntime`、`detectInstalledRuntimes()`、`buildExternalCliArgs(type, prompt, options)`、`detectAvailableExternalApps(searchDirs?, platform?)`、`buildOpenInAppArgs(appId, targetDir, searchDirs?, platform?)`。
 - **依赖**：`ai`、`@ai-sdk/anthropic`、`@ai-sdk/openai`、`M-04`（MCP 客户端/自定义 Agent 配置/技能工具）、`M-06`、`M-07`、Node `node:child_process`。
 - **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`runtime-cli.test.ts`、`custom-agents.test.ts`、`harness-phase2a.test.ts` 覆盖）。
 - **已知缺口**：无。
@@ -135,8 +136,8 @@
 ### M-06 · 沙箱工具箱、生命周期钩子与后台会话 (`Core · Runtime Tools, Sandbox & Command Policy`)
 - **职责**：按当前角色 `allowedTools` 白名单构造 Agent 可调用工具集（含 `submit_plan` Plan-First 写锁、`read_skill` 恒暴露只读、优先 `rg` 支持正则/glob/上下文行的 `grep_search`、支持多块原子回滚的 `edit_file`、`start_bg_session`/`read_bg_session`/`stop_bg_session` 长驻后台进程工具），通过 `evaluateCommandPolicy()` 拦截高危 Shell，通过 `execInSeatbeltSandbox()` 在 macOS 上实施 `/usr/bin/sandbox-exec` 内核级写边界隔离，并支持 `.kite/hooks.json` 的 `preToolUse`/`postToolUse`/`preHandoff` 确定性钩子。
 - **入口文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`、`packages/core/src/runtime/seatbelt-sandbox.ts`、`packages/core/src/runtime/hooks-runner.ts`、`packages/core/src/runtime/background-sessions.ts`
-- **关键文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`、`packages/core/src/runtime/seatbelt-sandbox.ts`、`packages/core/src/runtime/hooks-runner.ts`、`packages/core/src/runtime/background-sessions.ts`
-- **对外接口**：`createRuntimeTools(ctx, callbacks, worktreeManager)`、`evaluateCommandPolicy(command)`、`execInSeatbeltSandbox(command, options)`、`runLifecycleHooks(input)`、`BackgroundSessionManager`、`backgroundSessionManager`。
+- **关键文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/diagnostics.ts`、`packages/core/src/runtime/tool-policy.ts`、`packages/core/src/runtime/seatbelt-sandbox.ts`、`packages/core/src/runtime/hooks-runner.ts`、`packages/core/src/runtime/background-sessions.ts`
+- **对外接口**：`createRuntimeTools(ctx, callbacks, worktreeManager)`、`checkWrittenFileDiagnostics(filePath, content, options?)`（`write_file`/`edit_file` 毫秒级语法诊断反馈）、`evaluateCommandPolicy(command)`、`execInSeatbeltSandbox(command, options)`、`runLifecycleHooks(input)`、`BackgroundSessionManager`、`backgroundSessionManager`、`stripAnsiCodes(input)`、`extractPreviewUrls(output)`、`detectDefaultDevCommand(workingDir)`。
 - **工具返回体积契约**：`read_file` 返回 `{ filePath, totalLines, startLine, endLine, content, truncated, nextStartLine, note? }`，受三重上限约束 —— `MAX_READ_FILE_LINES = 2000`、`MAX_READ_FILE_LINE_CHARS = 2000`、`MAX_READ_FILE_CHARS = 100000`。其余工具各自设限（`run_command` stdout 8000 / stderr 4000、`git_diff` 12000、`list_dir` 100 条、`grep_search` 默认 50 条上限 100 条、`read_bg_session` 默认 6000 字符上限 16000 字符）。
 - **依赖**：`ai`、`zod`、`M-04`、`M-07`、Node `node:fs` / `node:child_process`。
 - **状态**：`稳定`（由 `sandbox-safety.test.ts`、`read-file-bounds.test.ts`、`skills-progressive.test.ts`、`harness-phase1.test.ts`、`harness-phase2b.test.ts` 覆盖）。
@@ -148,7 +149,7 @@
 - **职责**：为每个进入编码阶段的需求在 `.relay-worktrees/<req>` 下创建独立 Git Worktree 与分支；提供基于 `fs.realpathSync` 最长存在前缀校验的 `resolveSafePath()` 防符号链接沙箱逃逸及 `isProtectedWritePath()` 禁止 Agent 篡改 `.git/`（含大小写变体）；合并输出分支已提交（`merge-base..HEAD`）与未提交 Diff；支持运行前自动 Checkpoint SHA 捕获与一键回退；封装 `gh` / `glab` CLI 一键创建 PR 与拉取 PR Review 评论。
 - **入口文件**：`packages/core/src/worktree/worktree-manager.ts`
 - **关键文件**：`packages/core/src/worktree/worktree-manager.ts`
-- **对外接口**：`WorktreeManager` 类（`isGitRepo`、`getRemoteUrl`（读 `origin`）、`ensureWorktree`、`prepareDispatchWorktree`（先 fetch，从基线 commit 建 `.relay-worktrees/<id>` 与 `req/<id>-<slug>` 分支，远程已有需求分支时从远程分支继续，否则从基线开始；基线不在远程直接报错）、`commitAndPush(workDir, branch, message)`（交棒前自动提交并推送需求分支，推送失败返回错误）、`collectBranchReport(workDir, branch, defaultBranch)`（本机 / 远程 HEAD、未推送提交数、未提交文件数、相对分叉点的 diffStat 与 diff）、`checkBranchPushed`（校验分支 HEAD 已推送到远程）、`getStatusSummary`、`getDiff`、`removeWorktree`、`rollbackWorktree`、`captureCheckpoint`、`restoreToCommit`、`createPullRequest`（支持 GitHub `gh` 及 GitLab 零 `glab` `git push -o merge_request.create` 回退）、`mergeBranchToDefault`、`fetchPrComments`）、`resolveSafePath(rootDir, candidate)`、`isProtectedWritePath(rootDir, absPath)`。
+- **对外接口**：`WorktreeManager` 类（`isGitRepo`、`getRemoteUrl`（读 `origin`）、`ensureWorktree`、`prepareDispatchWorktree`（先 fetch，从基线 commit 建 `.relay-worktrees/<id>` 与 `req/<id>-<slug>` 分支，远程已有需求分支时从远程分支继续，否则从基线开始；基线不在远程直接报错）、`commitAndPush(workDir, branch, message)`（交棒前自动提交并推送需求分支，推送失败返回错误）、`collectBranchReport(workDir, branch, defaultBranch)`（本机 / 远程 HEAD、未推送提交数、未提交文件数、相对分叉点的 diffStat 与 diff）、`checkBranchPushed`（校验分支 HEAD 已推送到远程）、`getStatusSummary`、`getDiff`、`removeWorktree`、`rollbackWorktree`、`captureCheckpoint`、`restoreToCommit`、`createPullRequest`（支持 GitHub `gh` 及 GitLab 零 `glab` `git push -o merge_request.create` 回退）、`checkMergeClean(repoPath, branchName, defaultBranch)`（基于 `git merge-tree --write-tree` 内存三方合并零破坏检测冲突文件列表）、`mergeBranchToDefault`、`fetchPrComments`）、`resolveSafePath(rootDir, candidate)`、`isProtectedWritePath(rootDir, absPath)`。
 - **依赖**：Node `node:child_process` (`git` / `gh` / `glab`)、`node:fs`、`node:path`。
 - **状态**：`稳定`（由 `sandbox-safety.test.ts`、`worktree-diff.test.ts`、`collab-execution-location.test.ts` 覆盖）。
 - **已知缺口**：无。
@@ -168,20 +169,18 @@
 
 ---
 
-### M-09 · 多端实时同步与 Runner 注册服务端 (`Server · Multi-Client Sync Hub`)
-- **职责**：提供独立可容器化部署的轻量 HTTP REST + SSE 协同中心（`@relay-space/server`，即企业 Hub），支持多客户端共享需求/项目/消息/Living Spec、公司邀请口令注册与 Session 鉴权、基于 SSE 连接生命周期维护真人实时在线状态（`/api/presence`）、接收分布式算力节点注册（`/api/runners/register`），可选 PostgreSQL 写穿持久化（`pg-store.ts`），并内置默认 `127.0.0.1` 绑定、`Origin/Host` 白名单防跨站与 DNS Rebinding、`application/json` 强校验、`2MB` 请求体上限及可选 `KITE_SERVER_TOKEN` Bearer 鉴权。Hub 启动时调用 `setExecutionLocation('hub')`，只执行不写代码的角色，写代码的角色派发到员工本机（见 `M-03`）。
+### M-09 · 多端实时同步、零安装网页协同台与 Runner 注册服务端 (`Server · Multi-Client Sync Hub & Web Workbench`)
+- **职责**：提供独立可容器化部署的轻量 HTTP REST + SSE 协同中心（`@relay-space/server`，即企业 Hub）与零安装浏览器端协同工作台（`GET /` 与 `GET /app`，产品/架构/评审人员打开浏览器即可完成企业口令注册登录、新建需求、审阅/编辑 Living Spec & AC、拍板门控、回答澄清卡、查看持棒人分支 Diff 与 `@` 同事），支持多客户端实时同步、基于 SSE 连接生命周期维护真人在线状态（`/api/presence`）、带心跳 TTL 自动清理（`runnerTtlMs`）的算力节点注册表（`/api/runners/register` / `GET /api/runners`），可选 PostgreSQL 写穿持久化（`pg-store.ts`），并内置默认 `127.0.0.1` 绑定、同源感知 `Origin/Host` 白名单防跨站与 DNS Rebinding、`application/json` 强校验、`8MB` 请求体上限及可选 `KITE_SERVER_TOKEN` Bearer 鉴权。Hub 启动时调用 `setExecutionLocation('hub')`，只执行不写代码的角色，写代码的角色派发到员工本机（见 `M-03`）。
 - **入口文件**：`packages/server/src/index.ts`
-- **关键文件**：`packages/server/src/index.ts`、`packages/server/src/pg-store.ts`、`packages/server/Dockerfile`
+- **关键文件**：`packages/server/src/index.ts`、`packages/server/src/web-ui.ts`、`packages/server/src/pg-store.ts`、`packages/server/Dockerfile`
 - **对外接口**：
-  - 函数导出：`createKiteSyncServer(options)`（含 `adminEmails`，默认读 `KITE_ADMIN_EMAILS`）；
-  - HTTP 路由：`GET /api/health`、`GET /api/events` (SSE)、`GET /api/presence`、`POST /api/runners/register`；`GET /api/auth/info`、`POST /api/auth/register|login|logout`、`GET /api/auth/me`、`PATCH /api/auth/twin`；`GET /api/actors`；`GET|PATCH /api/settings`；`GET|POST /api/workspaces`（`POST` 接收 `remoteUrl`）、`GET|POST /api/projects`、`GET|POST /api/milestones`、`GET /api/standup`；`GET|POST /api/requirements`、`GET|PATCH /api/requirements/:id`，以及 `POST /api/requirements/:id/` 下的 `messages`（接收 `baseline: { branch, commit }`）、`spec`、`gate`、`clarification`、`tool-approval`、`interrupt`、`trigger`、`promote-ac`、`promote-memory`、`promote-chat`、`upgrade-workflow`、`runner-result`（接收 `dispatchId`、`failed`）、`remote-tool`、`remote-events`，以及 `PUT /api/requirements/:id/branch-report`；`GET /api/requirements/:id` 返回 `branchReport`。
+  - 函数导出：`createKiteSyncServer(options)`（含 `adminEmails`、`runnerTtlMs`）、`renderWebWorkbenchHtml(companyName)`；
+  - HTTP 路由：`GET /`、`GET /app`（Web 轻量工作台）；`GET /api/health`、`GET /api/events` (SSE)、`GET /api/presence`、`GET /api/runners`、`POST /api/runners/register`；`GET /api/auth/info`、`POST /api/auth/register|login|logout`、`GET /api/auth/me`、`PATCH /api/auth/twin`；`GET /api/actors`；`GET|PATCH /api/settings`；`GET|POST /api/workspaces`（`POST` 接收 `remoteUrl`）、`GET|POST /api/projects`、`GET|POST /api/milestones`、`GET /api/standup`；`GET|POST /api/requirements`、`GET|PATCH /api/requirements/:id`，以及 `POST /api/requirements/:id/` 下的 `messages`（接收 `baseline: { branch, commit }`、`attachments`）、`spec`、`gate`、`clarification`、`tool-approval`、`interrupt`、`trigger`、`plan-mode`、`resume`、`promote-ac`、`promote-memory`、`promote-chat`、`upgrade-workflow`、`runner-result`（接收 `dispatchId`、`failed`）、`remote-tool`、`remote-events`，以及 `PUT /api/requirements/:id/branch-report`；`GET /api/requirements/:id` 返回 `branchReport` 与 `planModeActive`。
 - **配置**：`createKiteSyncServer({ mirrorsDir })`，默认读 `KITE_MIRRORS_DIR`，未设置时为数据库目录下的 `mirrors`，传 `null` 不建只读镜像。
 - **权限语义**：Hub 的模型设置只由管理员维护（服务令牌、零配置本地，或 `adminEmails` 中的员工）；其他员工 `PATCH /api/settings` 返回 403，`GET` 时 `apiKey` / `feishuAppSecret` / `modelProfiles[].apiKey` 打码为 `********`。`runner-result` 的 `executedBy.ownerActorId / ownerName` 由服务端改写为当前登录员工，`location` 必须以 `host:` 开头，防止冒充。`remote-tool` / `remote-events` 只接受该派发的持棒人（否则 403），`remote-tool` 只允许 `check_ac_item` / `attach_evidence` / `handoff_baton`（否则 400），`remote-events` 丢弃未知事件类型；`branch-report` 只接受最近一次在本机执行该需求的人（否则 403），`ownerName` 由服务端按登录员工填写；派发已在 Hub 上停止或已交结果时，`remote-tool` / `remote-events` / `runner-result` 返回 409。员工 SSE 连接建立时自动开始其排队中的派发。
 - **依赖**：`@relay-space/core` (`M-01`, `M-03`)、Node `node:http` / `node:crypto`、可选 `pg`。
-- **状态**：`进行中`（由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs`、`hub-auth.test.mjs`、`pg-store.test.mjs`、`collab-execution.test.mjs` 共 18 项集成测试覆盖）。
-- **已知缺口**：
-  - **GAP-04**（② 未接入调度）：`/api/runners/register` 登记的 Runner 无心跳超时清理；
-  - **GAP-08**（② 缺配置文档）：环境变量与多端部署启动方式未写入 `README`。
+- **状态**：`稳定`（由 `server.test.mjs`、`security.test.mjs`、`validation.test.mjs`、`encoding.test.mjs`、`sse-backpressure.test.mjs`、`lifecycle.test.mjs`、`hub-auth.test.mjs`、`pg-store.test.mjs`、`collab-execution.test.mjs`、`web-and-runners.test.mjs` 共 20 项集成测试覆盖）。
+- **已知缺口**：无。
 - **SSE 投递语义（对外行为约定）**：`GET /api/events` 按单连接 `writableLength` 施加 4 MB 背压上限——超限时先跳过 `text_delta`（非持久状态，完整文本由 `message_created` 送达），仍跟不上则服务端主动关闭该连接，客户端经 REST 重新同步。
 
 ---
@@ -190,7 +189,7 @@
 - **职责**：作为 macOS 桌面应用主进程宿主，配置原生 `vibrancy: 'sidebar'` 浅色毛玻璃窗口与高清 Dock 图标，初始化本地 `~/.relay-space/relay-space.sqlite` 数据库与 `RelayOrchestrator`，在真人被 `@` 时推送 macOS 原生 `Notification`（点击直达对应需求群），提供原生文件夹选择与 Markdown 保存弹窗，处理 `before-quit` 防重入优雅排空关库，并通过 Preload `contextBridge` 向渲染层暴露类型安全的 `window.relayApi`。
 - **入口文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`
 - **关键文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`、`packages/desktop/electron.vite.config.ts`、`packages/desktop/electron-builder.yml`
-- **对外接口**：`window.relayApi`（`RelayDesktopApi` 共 61 个 `relay:*` IPC invoke 方法 + `onEvent` / `onFocusRequirement` / `onHubStatusChanged` 事件订阅），含 `promoteChatToRequirement`、`resolveToolApproval`、`mergeToMain`、`getContextBudget`、企业 Hub 登录与分身接口（`getHubStatus`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`、`declineDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）。
+- **对外接口**：`window.relayApi`（`RelayDesktopApi` 共 74 个 `relay:*` IPC invoke 方法 + `onEvent` / `onFocusRequirement` / `onHubStatusChanged` 事件订阅），含 `promoteChatToRequirement`、`resolveToolApproval`、`setPlanMode`、`resumeLastRun`、`checkMergeClean`、`mergeToMain`、`getBgSessionState`、`startBgSession`、`readBgSession`、`stopBgSession`、`openExternalUrl`、`getContextBudget`、`listWorkspaceFiles`、`listStarterTemplates`、`applyStarterTemplate`、`listExternalApps`、`openInExternalApp`、企业 Hub 登录与分身接口（`getHubStatus`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`、`declineDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）。
 - **Hub 模式下的本机执行**：收到 `task_dispatch` 后，`executeDispatchedTaskLocally()` 按信封里的 `remoteUrl` 用 `resolveLocalRepoForDispatch()` 匹配本机仓库，找不到弹「克隆到本机 / 选择已有目录 / 拒绝」并记住选择，再用 `prepareDispatchWorktree()` 在 `.relay-worktrees/<id>` 建需求分支 worktree（远程已有则继续），用本机模型配置执行。执行经 `createRemoteDispatchBridge()` 把轨迹合并后发 `remote-events`、把 AC / 证据 / 交棒发 `remote-tool`；交棒前先 `commitAndPush()`，推送失败不交棒；执行结束和之后每 2 分钟 `PUT branch-report`；最终结果经 `runner-result` 回群。Hub 返回 409（已在 Hub 上停止）时本机停止执行、不再上报。信封要求自动开工或本人分身为 `autopilot` 时直接开工，否则先弹确认，拒绝时调 `declineDispatchedTask` 在群里说明。发送含 `@研发` 的消息前，`resolveSendBaseline()` 校验当前分支已推送，未推送则拦截。个人模型配置不再推送到 Hub。Hub 模式下回退快照 / 回滚 / 提 PR / 合并 / 拉评论 / 建工作区 / 取 diff 等本机 git IPC 被 `HUB_LOCAL_ONLY` 拦截。
 - **依赖**：`electron`、`@relay-space/core`。
 - **状态**：`稳定`
@@ -202,19 +201,20 @@
 ### M-11 · 需求作战群与活文档共编工作台 (`Desktop · Requirement Room & Living Spec UI`)
 - **职责**：实现贴边原生 macOS 液态玻璃可折叠侧边栏与需求作战室主界面：顶部极简阶段进度条（含进行中微转圈与一键「确认交付」）、群聊消息流（GFM Markdown 表格/代码块渲染、合并式瀑布流 `AgentTraceCard`、实时运行中状态胶囊、交互式权限审批卡 `ToolApprovalCard`、澄清卡、交接单、门控卡、群内一键 PR/合并交付行动卡）、右侧对话刻度尺快速跳转与底部悬浮回到底部按钮、双层动效 AI 输入框（快捷 `@` 成员、自配多模型秒切、三档执行权限弹窗、上下文窗口分段明细弹窗），以及右侧 Qoder 风格三模式 Living Spec 编辑器、AC 证据抽屉、子任务与 Git Checkpoint 面板。AI 消息头用 `ExecutedByBadge` 显示「我的 AI / X 的 AI · 模式 · 本机 / Hub」；Hub 模式下 `SpecRightPanel` 的 `codeIsRemote` 隐藏本机 git 按钮，变更页改为 `BranchStatusBoard` 需求分支状态板（步骤条、分支名、持棒人与机器、本机 / 远程 HEAD、未推送与未提交数、上报时间，以及「提交、推送、回退、rebase 和合并都在持棒人本机进行」的说明），下方显示持棒人本机上传的相对分叉点 diff；收到 `branch_report_updated` 时刷新。
 - **入口文件**：`packages/desktop/src/renderer/src/App.tsx`
-- **关键文件**：`packages/desktop/src/renderer/src/App.tsx`、`packages/desktop/src/renderer/src/components/AgentTraceCard.tsx`、`packages/desktop/src/renderer/src/components/ComposerControls.tsx`、`packages/desktop/src/renderer/src/components/MessageCards.tsx`、`packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`、`packages/desktop/src/renderer/src/components/MarkdownView.tsx`、`packages/desktop/src/renderer/src/components/SFIcons.tsx`
-- **对外接口**：React 根组件 `<App />`、`<AgentTraceCard />`、`<ComposerControls />`、`<MessageItem />`、`<SpecRightPanel />`、`<MarkdownView />` 及 SF-Symbols 风格自定义矢量图标集。
+- **关键文件**：`packages/desktop/src/renderer/src/App.tsx`、`packages/desktop/src/renderer/src/components/AgentTraceCard.tsx`、`packages/desktop/src/renderer/src/components/ComposerAutocomplete.tsx`、`packages/desktop/src/renderer/src/components/ComposerControls.tsx`、`packages/desktop/src/renderer/src/components/MessageCards.tsx`、`packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`、`packages/desktop/src/renderer/src/components/MarkdownView.tsx`、`packages/desktop/src/renderer/src/components/SFIcons.tsx`
+- **对外接口**：React 根组件 `<App />`、`<AgentTraceCard />`、`formatRunTelemetrySummary(runs)`、`<ComposerAutocomplete />`（输入框 `@文件` / `@角色` 模糊补全与 `/技能` 斜杠唤起菜单）、`<ComposerControls />`（含 Plan-First 只读规划锁）、`<MessageItem />`（含宿主实测通过印章 `harnessAttestation` 与 `execution_plan` 计划审批卡）、`<SpecRightPanel />`、`<MarkdownView />` 及 SF-Symbols 风格自定义矢量图标集。
 - **依赖**：`react`、`lucide-react`、`@relay-space/core/shared`（`M-01`, `M-02`）、`window.relayApi`（`M-10`）。
 - **上下文健康度胶囊口径**：`pinnedChars` 取自 `window.relayApi.getContextBudget()`（`M-03` 的 `getLastContextBudget`，Node 侧才读得到 `.kite/*`），在切换需求与 `run_started` 时刷新；点击百分比胶囊向上弹出「上下文窗口」分段明细卡，清晰展示技能/记忆/MCP 清单、Living Spec 与群聊历史各自占比及已自动折叠条数。
 - **状态**：`稳定`
-- **已知缺口**：
-  - **GAP-05**：前端组件只有 `BranchStatusBoard` 有 jsdom 测试，其余交互缺自动化测试；
-  - **GAP-07**：`packages/desktop/package.json` 声明的 `zustand` 未被使用。
+- **已知缺口与后续打磨项**：
+  - **GAP-05**：前端核心交互组件已有 11 个 jsdom 测试文件（28 项）覆盖，Electron Main/Preload IPC 集成仍需人工或无头联调验证；
+  - **GAP-07**：`packages/desktop/package.json` 声明的 `zustand` 未被使用；
+  - **体验打磨点**：`SpecRightPanel.tsx:1079` 当前以纯文本 `<pre>` 展示 Git Diff，后续可升级为按文件折叠、红绿增删行高亮与点击行号一键引用 `@file#L` 的结构化审阅组件（见 `ROADMAP.md` Phase A1）。
 
 ---
 
 ### M-12 · 项目管理、全屏设置中心与全局命令面板 (`Desktop · Project Board, Settings & Cmd+K`)
-- **职责**：提供轻量但闭环的多项目管理工作台（`聚焦视图` 按 `focusGroupOf` 聚合球在谁手里、`阶段看板` 拖拽流转、`版本里程碑` 进度追踪与一键导出 Release Notes、`概览与站会` 成员负载及主动型每日站会摘要）、全局 `⌘K` 键盘命令面板、全屏分类设置中心（`SettingsView`：常规权限与快捷键、多模型配置中心、Skill 技能库可视化 CRUD、MCP 服务管理与实时连通性测试、通知、智能体角色、飞书协同与工作区 Git 信息），以及新建项目/需求、报线上 Bug（Fix-Forward）、自定义人机角色模态弹窗。
+- **职责**：提供轻量但闭环的多项目管理工作台（`聚焦视图` 按 `focusGroupOf` 聚合球在谁手里、`阶段看板` 拖拽流转、`版本里程碑` 进度追踪与一键导出 Release Notes、`概览与站会` 成员负载及主动型每日站会摘要）、全局 `⌘K` 键盘命令面板（支持搜索跳转与输入一句话回车「极速直出」隔离分支开工）、全屏分类设置中心（`SettingsView`：常规权限与快捷键、多模型配置中心、Skill 技能库可视化 CRUD、MCP 服务管理与实时连通性测试、通知、智能体角色、飞书协同与工作区 Git 信息），以及默认「极速直出 (`lite`)」的新建需求弹窗、新建项目、报线上 Bug（Fix-Forward）、自定义人机角色模态弹窗。
 - **入口文件**：`packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`、`packages/desktop/src/renderer/src/components/SettingsView.tsx`、`packages/desktop/src/renderer/src/components/CommandPalette.tsx`、`packages/desktop/src/renderer/src/components/Modals.tsx`
 - **关键文件**：`packages/desktop/src/renderer/src/components/ProjectBoardView.tsx`、`packages/desktop/src/renderer/src/components/SettingsView.tsx`、`packages/desktop/src/renderer/src/components/CommandPalette.tsx`、`packages/desktop/src/renderer/src/components/Modals.tsx`
 - **对外接口**：`<ProjectBoardView />`、`<SettingsView />`、`<CommandPalette />`、`<NewProjectModal />`、`<NewRequirementModal />`、`<FixForwardBugModal />`、`<RolesManagerModal />`。
@@ -225,11 +225,11 @@
 
 ---
 
-### M-13 · Harness 内部回归评测套件 (`Eval · Benchmark Scorecard`)
-- **职责**：提供独立可复现的微仓库基准评测套件（`@relay-space/eval`），定量回归验证 Kite Harness 核心防线（Seatbelt OS 级写边界防逃逸、`.kite/verify.json` 宿主验收门禁、多块原子 `edit_file` 回滚、`@file#L` 精准上下文切片注入、JSONL Trace 断点续跑与真实成本核算），并输出 Markdown / JSON 记分卡。
+### M-13 · Harness 内部回归评测与真实模型基准套件 (`Eval · Benchmark Scorecard & Live Runner`)
+- **职责**：提供双层可复现的微仓库基准评测套件（`@relay-space/eval`）：(1) 离线确定性回归套件（默认 5 项核心防线，`--all` 全量 8 项，覆盖 Seatbelt OS 级写边界防逃逸、`.kite/verify.json` 宿主验收门禁、多块原子 `edit_file` 回滚、`@file#L` 精准上下文切片注入、JSONL Trace 断点续跑与成本核算、Repo Map 符号预算排序、写时即时语法诊断与 `git merge-tree` 无损冲突预检）；(2) 在线真实模型微仓库修复跑分器（`--live`，驱动 `NativeRuntime` 修复真实越界/引用污染缺陷并强制经宿主 `.kite/verify.json` 独立核验，汇总步数、Token、成本与耗时），输出 Markdown / JSON 记分卡。
 - **入口文件**：`packages/eval/src/index.ts`、`packages/eval/src/cli.ts`
-- **关键文件**：`packages/eval/src/tasks.ts`、`packages/eval/src/runner.ts`、`packages/eval/src/types.ts`、`packages/eval/test/eval.test.mjs`
-- **对外接口**：`BUILTIN_EVAL_TASKS`、`runEvalSuite(options?)`、`formatScorecardMarkdown(card)`、CLI `pnpm eval [--json] [--out <path>]`。
+- **关键文件**：`packages/eval/src/tasks.ts`、`packages/eval/src/live-bench.ts`、`packages/eval/src/runner.ts`、`packages/eval/src/types.ts`、`packages/eval/test/eval.test.mjs`
+- **对外接口**：`BUILTIN_EVAL_TASKS`、`EXTENDED_EVAL_TASKS`、`ALL_EVAL_TASKS`、`LIVE_BENCH_TASKS`、`runEvalSuite(options?)`、`runLiveModelEval(options?)`、`formatScorecardMarkdown(card)`、`formatLiveScorecardMarkdown(card)`、CLI `pnpm eval [--all] [--live] [--provider <p>] [--model <m>] [--filter <ids>] [--json] [--out <path>]`。
 - **依赖**：`@relay-space/core`（`M-03`, `M-04`, `M-05`, `M-06`, `M-07`）、Node `node:fs` / `node:os` / `node:child_process`。
-- **状态**：`稳定`（由 `packages/eval/test/eval.test.mjs` 纳入根 `pnpm test` 回归防线，5/5 基准任务 100% 通过）。
+- **状态**：`稳定`（由 `packages/eval/test/eval.test.mjs` 3 组测试纳入根 `pnpm test` 与 CI `verify` 门禁，8/8 扩展任务与 Live Runner 宿主核验 100% 通过）。
 - **已知缺口**：无。

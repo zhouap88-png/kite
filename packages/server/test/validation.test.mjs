@@ -45,6 +45,23 @@ test('Q-06 maps client mistakes to 4xx instead of leaking 500s', async () => {
     assert.equal(created.status, 201);
     const { id } = await created.json();
     assert.equal((await post(`${base}/api/requirements/${id}/messages`, JSON.stringify({}))).status, 400);
+    assert.equal((await post(`${base}/api/requirements/${id}/messages`, JSON.stringify({ content: '   ' }))).status, 400);
+    // U-11: image-only screenshot paste in Hub mode (blank content + valid attachment) must succeed with 201
+    const imgOnly = await post(
+      `${base}/api/requirements/${id}/messages`,
+      JSON.stringify({
+        content: '',
+        attachments: [
+          {
+            name: 'shot.png',
+            mimeType: 'image/png',
+            dataUrl:
+              'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+          },
+        ],
+      })
+    );
+    assert.equal(imgOnly.status, 201);
     assert.equal((await post(`${base}/api/requirements/${id}/spec`, JSON.stringify({ contentMd: '#' }))).status, 400);
   } finally {
     await hub.close();

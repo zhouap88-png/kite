@@ -25,6 +25,8 @@ import type {
   AppSettings,
   ModelProfile,
   PermissionMode,
+  StarterTemplateId,
+  StarterTemplateMeta,
   Workspace,
 } from '@relay-space/core/shared';
 import { RoleAvatarBadge } from './SFIcons';
@@ -170,6 +172,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [mcpTestResult, setMcpTestResult] = useState<
     Record<string, { ok: boolean; tools: Array<{ name: string; description: string }>; error?: string }>
   >({});
+  const [starterTemplates, setStarterTemplates] = useState<StarterTemplateMeta[]>([]);
+  const [applyingTemplateId, setApplyingTemplateId] = useState<StarterTemplateId | null>(null);
+
+  useEffect(() => {
+    if (typeof window.relayApi.listStarterTemplates === 'function') {
+      void window.relayApi.listStarterTemplates().then(setStarterTemplates).catch(() => {});
+    }
+  }, []);
 
   useEffect(() => {
     if (!activeWorkspace?.id) {
@@ -1547,6 +1557,72 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <span className="font-mono text-[12px] text-ink">
                     {activeWorkspace?.defaultBranch ?? 'main'}
                   </span>
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-[18px] bg-canvas p-5 ring-1 ring-black/[0.06]">
+                <div>
+                  <h2 className="text-[15px] font-semibold text-ink">
+                    一键初始化 <code className="font-mono text-[13px]">.kite/</code> 工程规范套件
+                  </h2>
+                  <p className="mt-1 text-[12.5px] text-zinc-500">
+                    自动生成宿主测试门禁（<code>verify.json</code>）、确定性工程技能（<code>skills/</code>）与只读审查子智能体（<code>agents/</code>），默认不覆盖你已有的自定义配置。
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  {starterTemplates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      className="flex flex-wrap items-start justify-between gap-3 rounded-2xl bg-white p-4 ring-1 ring-black/[0.06]"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[13.5px] font-semibold text-ink">{tpl.name}</span>
+                          <span className="rounded-full bg-inset px-2 py-0.5 font-mono text-[10.5px] text-zinc-600">
+                            {tpl.badge}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[12px] leading-relaxed text-zinc-500">
+                          {tpl.description}
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-1.5">
+                          {tpl.files.map((f) => (
+                            <span
+                              key={f}
+                              className="rounded-md bg-canvas px-2 py-0.5 font-mono text-[10.5px] text-zinc-600"
+                            >
+                              {f}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!activeWorkspace?.id || applyingTemplateId === tpl.id}
+                        onClick={async () => {
+                          if (!activeWorkspace?.id) return;
+                          setApplyingTemplateId(tpl.id);
+                          try {
+                            const res = await window.relayApi.applyStarterTemplate({
+                              workspaceId: activeWorkspace.id,
+                              templateId: tpl.id,
+                            });
+                            showToast(res.message);
+                            const latestSkills = await window.relayApi.listWorkspaceSkills(
+                              activeWorkspace.id
+                            );
+                            setSkills(latestSkills);
+                          } finally {
+                            setApplyingTemplateId(null);
+                          }
+                        }}
+                        className="btn-primary shrink-0 rounded-full px-4 py-1.5 text-[12px] font-medium disabled:opacity-50"
+                      >
+                        {applyingTemplateId === tpl.id ? '写入中…' : '一键写入当前仓库'}
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
             </div>

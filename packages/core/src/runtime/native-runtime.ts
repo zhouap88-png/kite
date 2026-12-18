@@ -2,6 +2,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, streamText, type CoreMessage, type LanguageModel } from 'ai';
 import { buildSystemPrompt } from './context-compiler.js';
+import { readImageAttachments } from '../state-machine/relay-rules.js';
 import { createRuntimeTools, tolerateInvalidToolArgs } from './tools.js';
 import { isRetryableProviderError, withRetryAndFallback } from './model-pricing.js';
 import { buildMcpRuntimeTools } from './mcp-client.js';
@@ -415,22 +416,7 @@ export class NativeRuntime implements AgentRuntime {
   }
 
   private buildCoreMessages(ctx: CompiledRunContext): CoreMessage[] {
-    if (ctx.recentMessages.length === 0) {
-      return [
-        {
-          role: 'user',
-          content: `请开始处理需求 ${ctx.requirement.id}「${ctx.requirement.title}」，当前阶段为 ${ctx.requirement.stage}。`,
-        },
-      ];
-    }
-
-    return ctx.recentMessages.map((m) => ({
-      role: m.actorKind === 'agent' && m.actorName === ctx.actor.name ? 'assistant' : 'user',
-      content:
-        m.msgType === 'text'
-          ? `[${m.actorName}]: ${m.content}`
-          : `[${m.actorName} · ${m.msgType}]: ${m.content}\n${m.payload ? JSON.stringify(m.payload) : ''}`,
-    }));
+    return buildCoreMessagesForContext(ctx);
   }
 
   /**
@@ -631,4 +617,44 @@ export class NativeRuntime implements AgentRuntime {
 
     yield { type: 'usage', inputTokens: 420, outputTokens: 210 };
   }
+}
+
+export function buildCoreMessagesForContext(ctx: CompiledRunContext): CoreMessage[] {
+  if (ctx.recentMessages.length === 0) {
+    return [
+      {
+        role: 'user',
+        content: `请开始处理需求 ${ctx.requirement.id}「${ctx.requirement.title}」，当前阶段为 ${ctx.requirement.stage}。`,
+      },
+    ];
+  }
+
+  return ctx.recentMessages.map((m): CoreMessage => {
+    const isSelfAssistant = m.actorKind === 'agent' && m.actorName === ctx.actor.name;
+    const textContent =
+      m.msgType === 'text'
+        ? `[${m.actorName}]: ${m.content}`
+        : `[${m.actorName} · ${m.msgType}]: ${m.content}\n${m.payload ? JSON.stringify(m.payload) : ''}`;
+
+    if (isSelfAssistant) {
+      return { role: 'assistant', content: textContent };
+    }
+
+    const images = m.msgType === 'text' ? readImageAttachments(m.payload) : [];
+    if (images.length > 0) {
+      return {
+        role: 'user',
+        content: [
+          { type: 'text', text: textContent },
+          ...images.map((img) => ({
+            type: 'image' as const,
+            image: img.dataUrl,
+            mimeType: img.mimeType,
+          })),
+        ],
+      };
+    }
+
+    return { role: 'user', content: textContent };
+  });
 }

@@ -28,9 +28,8 @@
 ## 主な特徴
 
 - **Living Spec + AC チェックリスト & クイックチャット**：各要件にバージョン管理された Living Spec（`.kite/specs/<REQ>.md` 双方向同期）を常時表示。ちょっとした相談やタスクは「クイックチャット」から開始し、ワンクリックで正式な要件へ昇格できます。
-- **Kite v2.0 決定的 Harness**：macOS Seatbelt（`/usr/bin/sandbox-exec`）による OS レベルの書き込み隔離、`.kite/verify.json` ホスト強制検証ゲート、`.kite/hooks.json` ライフサイクルフック、Plan-First ロック、実行中ストリーミング介入（Streaming Steer）、JSONL Trace からのレジューム、ripgrep 検索・アトミック複数編集・バックグラウンドセッション、`@relay-space/eval` 評価スイートを標準搭載。
-- **マルチランタイム + 実 MCP + プログレッシブ Skills**：内蔵マルチモデル（Anthropic / OpenAI / DeepSeek / OpenRouter / Ollama / Demo）に加え、役割ごとに **Claude Code / Codex / Qoder CN** CLI を切り替え可能。実 stdio/HTTP MCP クライアントと `.kite/skills` / `~/.kite/skills`（`SKILL.md`）に対応。
-- **PostgreSQL 16 チームハブ & 従業員 AI デジタルツイン**：`docker compose up -d` で PostgreSQL 16 ベースのリアルタイム協調ハブを起動。`@メンション` された同僚の AI デジタルツインが意図を分類し（簡易回答 / 仕様・実装委任 / 本人承認へエスカレーション）、`Off / Co-pilot / Autopilot` の 3 段階で制御できます。
+- **Kite v2.0 決定的 Harness & コード知能**：macOS Seatbelt（`/usr/bin/sandbox-exec`）による書き込み隔離、`.kite/verify.json` ホスト強制検証ゲート、Repo Map シンボル索引、書き込み時の即時構文診断、`⌘V` スクリーンショット貼付、`@ファイル` 補完、`git merge-tree` 競合事前検査、`@relay-space/eval`（8 タスク回帰 + `--live` 実モデル評価、全 **289+ 自動テスト**合格）を標準搭載。
+- **PostgreSQL 16 チームハブ & ゼロインストール Web ワークベンチ**：`docker compose up -d` で協調ハブを起動。コード変更は担当者のローカル Git Worktree で安全に実行され、PM・レビュアーはブラウザから `http://<hub>:7878/` を開くだけで仕様編集やゲート承認に参加できます。
 - **GitHub Releases ワンクリック自動アップデート**：アプリ内から最新リリースを検知し、ダウンロード・解凍・自動再起動まで完結。
 
 ---

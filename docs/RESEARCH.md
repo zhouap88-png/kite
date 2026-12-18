@@ -182,3 +182,72 @@
 - **对象与事实**：前后端与 Agent 工程实践普遍指出：`AbortController.abort()` 只负责发出取消信号，不等于旧任务不再写状态；旧任务的 `catch` / `finally` 迟到执行时，可能覆盖新任务的状态或清掉新任务在注册表中的条目。通用做法是给每次运行一个唯一标识/代次（requestId / version / generation / token），所有状态写入和注册表清理前先校验「我是否仍是当前持有者」；否则丢弃。来源：[JavaScript 异步竞态治理：先定义谁能写，再谈取消请求](https://juejin.cn/post/7674430607125397555)、[Codex 写异步请求为什么容易出现状态覆盖](https://blog.csdn.net/weixin_42578963/article/details/167359751)、[LangChain 异步子任务实战与迟到回报排障（generation 条件更新）](https://www.langchain.cn/t/topic/1073)。
 - **独立取舍判断**：Kite 的 `activeControllers` Map 就是「当前运行注册表」，但 `interruptRun()` 删除注册表条目后，旧 run 的 `finally` 会无条件 `this.activeControllers.delete(lockKey)`，把新 run 的 controller 一并删掉；旧 run 的 `catch` 还会无条件把需求写成 `status='idle'`。这会让新 run 运行期间「暂停」按钮失效、状态显示为空闲。值得借鉴「先校验归属再写入/清理」：Kite 是单机单进程内存态，直接用 controller 对象身份作为代次即可，不需要照搬分布式 generation + 数据库 CAS 或租约机制。
 - **小切口落地项**：`[K-02]` 运行收尾（状态写入、`finally` 清理、自动唤醒）增加 controller 归属校验。
+
+
+---
+
+## R-U01 · 国内主流 Harness（Qoder / Trae / WorkBuddy）首分钟速度与编码人体工学对标 (2026-12-17 · 分支 `iter/v3-usability-harness`)
+- **对象与事实**：
+  - 本机环境实测（`/Applications`）：开发者机器已同时安装 `Qoder CN IDE.app`、`Qoder CN.app`、`Trae CN.app`、`WorkBuddy.app` 及 `/opt/homebrew/bin/claude`、`/opt/homebrew/bin/codex`（注意本机未向 `PATH` 注入 `cursor` / `code` / `qodercli` 符号链接，桌面端跳转编辑器必须优先通过 macOS `open -a "<AppName>" <dir>` 驱动而非假设 CLI 在 `PATH` 中）。
+  - Qoder（Quest Mode vs Agent Mode）、Trae（Builder Mode）与 Claude Code 的共同设计规律是：**默认入口永远是「单主 Agent 极速直出」**（输入一句话立即探索代码、修改文件、跑命令），而多阶段规格模式（Qoder Quest / Kiro Spec）均为**复杂需求可选切入（Opt-in）**；此外输入框标配三大肌肉记忆原语：`@文件` 模糊补全、`/技能` 斜杠唤起、`⌘V` 剪贴板截图直粘多模态理解。
+  - 源码走查证据：Kite 当前 `Modals.tsx:292` 的 `NewRequirementModal` 默认选中 `'auto'`，导致普通功能标题被路由进 4 角色全流程（`Clarify -> G1 -> Design -> G2 -> Build -> Verify -> G3`），首分钟仪式感过重；`App.tsx:1774-1820` 输入框虽在底层 `context-compiler.ts` 支持 `@path#L10-50` 切片与 `loadWorkspaceSkills`，但缺少前端 `@文件` / `/技能` 弹出补全与 `⌘V` 粘贴截图；且 `orchestrator.ts` 已实现的 `setPlanMode`（只读规划锁）与 `resumeLastRun`（JSONL 断点续跑）尚未暴露到桌面 IPC 与界面。
+- **核心亮点 / 解决的真实痛点**：80% 的日常编码需求是「修一个 Bug、补一个接口、改一处交互」，用户在第 1 分钟内看到真实 Diff 和测试通过，可用性体感提升 10 倍；而把内核已有但界面隐藏的 Plan 锁与断点续跑透出，能直接消除误改代码与中断重跑痛点。
+- **对 Kite 的差异化取舍**：
+  - **坚决吸收**：① 新建需求默认改为 `'lite'`（极速直出，直达 `@研发` 编码跑门禁），将 `'full'`（规格接力）作为大型跨角色需求的显式选项，并在侧边栏提供一键极速任务入口；② 输入框补齐 `@文件` 模糊检索、`/技能` 斜杠补全与 `⌘V` 截图多模态直传；③ 透出 Plan 只读锁开关与异常中断一键断点续跑；④ 右侧面板提供基于 `open -a` 自动探测本机已装 IDE（Qoder / Trae / Cursor / VS Code / 终端）的一键打开 Worktree 按钮。
+  - **刻意拒绝**：绝不把重造代码编辑器 Tab、LSP 补全树或内嵌终端搬进 Kite（避免沦为阉割版 VS Code Fork）。
+- **可落地的拆解提案**：`[U-02]` 默认极速直出模式与一键快建任务、`[U-03]` `@文件` 与 `/技能` 输入框智能补全、`[U-04]` `⌘V` 剪贴板截图粘贴与多模态直传、`[U-05]` 暴露 Plan 只读锁与 JSONL 断点续跑、`[U-09]` 一键在本地 IDE（Qoder/Trae/Cursor/VS Code）或终端打开 Worktree。
+
+## R-U02 · 代码感知质量差距：Aider / Qoder Repo Map 与写时实时语法诊断 vs 盲搜试错 (2026-12-17 · 分支 `iter/v3-usability-harness`)
+- **对象与事实**：
+  - Aider 经典的 Repo Map 设计与 Qoder / Cursor 的 Context Engine 实践证明：在进入工具循环前向系统提示词注入一份受字符预算严格约束的**仓库导出符号骨架地图（Repo Map：文件路径 + `export class/function/interface/type` 签名，按与当前任务标题/近期消息的词频相关性排序）**，能消除 Agent 开局连续 3~5 步盲目 `list_dir` / `grep_search` 的延迟与 Token 浪费。
+  - Claude Code IDE 集成与 OpenHands SWE-bench 实践表明：Agent 调用 `write_file` / `edit_file` 落盘源码后，若立即在同一 `tool_result` 内附带毫秒级静态语法诊断（如括号未闭合、TS/JS 语法错误、JSON 畸形），Agent 能在下一步当场自愈，无需等到最后跑全量 `pnpm build` 才报错返工。
+  - 源码走查证据：`packages/core/src/runtime/context-compiler.ts` 目前固定注入 Spec / Skill / Memory / MCP，但对代码仓库结构零注入；`packages/core/src/runtime/tools.ts` 的 `write_file` 与 `edit_file` 仅返回写入成功与字节数，无任何写时语法反馈，且 `packages/core` 已安装 `typescript` 可零子进程开销调用 `ts.transpileModule(..., { reportDiagnostics: true })`（单文件 <10ms）。
+- **核心亮点 / 解决的真实痛点**：让内置 `NativeRuntime` 从「瞎子摸象式读文件」升级为「带着全仓地图精准定位 + 改坏语法当场自愈」。
+- **对 Kite 的差异化取舍**：
+  - **坚决吸收**：① 实现零外部依赖、严格受字符预算（如 ≤ 3200 chars）保护且计入 `measurePinnedContextChars` 的轻量级 `buildRepoMap()`，按当前需求关键词相关性排序注入；② 在 `write_file` / `edit_file` 写入 `.ts/.tsx/.js/.jsx/.mjs/.cjs/.json` 后执行内存级 `ts.transpileModule` 语法诊断与 `JSON.parse` 校验，发现语法错误时在返回体附带 `diagnostics` 数组。
+  - **刻意拒绝**：不在 `packages/core` 引入原生 `tree-sitter` C++ 编译依赖（破坏零原生编译便携性），也不在每次单文件 `edit_file` 时跑全仓 `tsc --noEmit`（耗时数秒会拖慢每一步编辑，全仓类型检查留给 `.kite/verify.json` 宿主门禁）。
+- **可落地的拆解提案**：`[U-07]` 轻量级仓库符号地图（Repo Map）相关性排序自动注入、`[U-08]` `write_file` / `edit_file` 毫秒级内存语法实时诊断反馈。
+
+## R-U03 · 多 Worktree 并行调度台（Conductor / Superset 范式）与非破坏性合并预检 (2026-12-17 · 分支 `iter/v3-usability-harness`)
+- **对象与事实**：
+  - 2026 年海外高口碑并行 Agent 指挥台（Conductor.build、Superset.sh）之所以令重度开发者从单窗口 IDE 迁移，核心在于：**同时并行推进 3~5 个独立 Git Worktree 任务时，侧边栏一眼看清每个任务的阻塞态（待批命令 / 待人工门控 / 运行中 / 已通过宿主门禁），且合并前零破坏预检冲突**，并用宿主实测印章与真实美元成本取代口头汇报。
+  - 本机 Git 版本实测：`git version 2.54.0` 原生支持 `git merge-tree --write-tree <base> <branch>`，可在**完全不触碰主工作区索引与文件**的前提下完成内存三方合并检测并输出冲突文件列表。
+  - 源码走查证据：① `.gitignore` 与 `WorktreeManager.excludeFromStatus` 漏掉了 `.kite/traces/`，导致 `RunTraceRecorder` 产生的 `.jsonl` 污染用户仓库 `git status` 甚至被 `commitAndPush` 的 `git add -A` 误提交；且当孤儿 Worktree 目录被手动删除后，`ensureWorktree` 未先执行 `git worktree prune` 会直接抛 `already used by worktree` 致命错误；② `HandoffCardPayload.harnessAttestation` 已在后端生成但前端 `MessageCards.tsx` 未渲染宿主实测印章，`AgentRun.costUsd` 未在群聊直观展示；③ 合并回主分支前缺少冲突预检提示，侧边栏并行需求缺少清晰阻塞态微徽章。
+- **核心亮点 / 解决的真实痛点**：守住「多需求并行不串味、痕迹不脏仓、交棒有铁证、合并前知冲突」的确定性 Harness 护城河。
+- **对 Kite 的差异化取舍**：
+  - **坚决吸收**：① `U-01` 根治 `.kite/traces/` 污染与孤儿 Worktree `prune` 自愈；② `U-06` 在交接卡醒目渲染宿主实测印章（Exit 0 + 校验命令 + 变更统计）及运行真实美元成本遥测；③ `U-10` 基于 `git merge-tree --write-tree`（低版本 Git 优雅降级）实现合并前零破坏冲突预检，并在侧边栏需求列表补齐并行调度状态微胶囊（`待审批` / `待验收` / `运行中`）。
+  - **刻意拒绝**：不做自动 AI 强解合并冲突后静默合入主分支（主分支合并冲突必须向人类显式列出冲突文件清单）。
+- **可落地的拆解提案**：`[U-01]` Worktree `prune` 自愈与 `.kite/traces/` 零污染防线、`[U-06]` 交接卡宿主实测印章与真实美元成本遥测、`[U-10]` 多 Worktree 并行状态微徽章与 `git merge-tree` 合并冲突预检。
+
+
+## R-U04 · Plan-First 只读规划锁（Claude Code Shift+Tab 范式）与 JSONL 检查点续跑交互 (2026-12-17 · 分支 `iter/v3-usability-harness`)
+- **对象与事实**：
+  - 本机 `claude --help`（Claude Code 2.1.348）将 `--permission-mode plan` 作为一等公民模式：开启后禁止所有文件修改与危险执行，强制模型只读探索代码并输出结构化改动方案，待人类批准后自动解锁进入编辑态；OpenHands / LangGraph 则在长任务网络抖动、额度触顶或用户主动点暂停后，在输入框上方直接给出“从上次检查点恢复”单键入口，避免用户手敲“请继续刚才的工作”导致重复全仓扫描。
+  - 源码走查证据：Kite v2.0 已在 `orchestrator.ts:2097-2140` 实现了 `setPlanMode` / `submitExecutionPlan`（并在 `resolveGate` 批准 `execution_plan` 时自动解锁写权限并续跑），也在 `:2381` 实现了基于 `.kite/traces/<runId>.jsonl` 的 `resumeLastRun`，但未暴露任何 HTTP 路由、Electron IPC 或界面按钮。
+- **核心亮点 / 解决的真实痛点**：在「极速直出 (`lite`)」默认模式下，遇到涉及多模块改动的任务无需切回重型 4 角色全流程，只需在输入框底部点亮「规划锁」即可获得轻量级“先看计划再放行写文件”的安全阀；中断后一键续跑则彻底解决长任务半途而废的挫败感。
+- **对 Kite 的差异化取舍**：
+  - **坚决吸收**：在 `ComposerControls` 权限胶囊旁放置一键「规划锁 / 规划只读」开关（需求级状态，审批通过后自动解锁），并在最近一次运行为 `interrupted / failed` 时在输入框上方浮现「从检查点续跑」黄底提示条。
+  - **刻意拒绝**：不把 `planModeActive` 做成全局永久配置（防止用户在 A 需求开了规划锁后忘记关，导致 B 需求的所有简单修改都被锁死），坚持按需求隔离。
+- **可落地的拆解提案**：`[U-05]` 桌面端与 Hub 全链路透出 Plan-First 只读规划锁与 JSONL 检查点一键续跑（本轮落地）。
+
+
+## R-U05 · 打包态零依赖安全的文件写时语法诊断（SWE-agent Linter-in-the-Loop 实践）(2026-12-17 · 分支 `iter/v3-usability-harness`)
+- **对象与事实**：
+  - Princeton SWE-agent 论文最关键的 ACI（Agent-Computer Interface）结论之一是：**在每次编辑落盘瞬间同步返回语法错误诊断，可将由于括号错位/缩进拼写错误导致的连锁返工降低约 30%**；但若每次编辑启动外部 `tsc` 进程，单次耗时 2~5 秒会严重拖慢交互。
+  - 源码与打包取证：`packages/core/package.json:33` 中 `typescript` 属于 `devDependencies` 而非 `dependencies`。若在核心模块静态 `import ts from 'typescript'`，开发态单测能过，但 `electron-builder` 打包出的生产 `.dmg` 因剔除 `devDependencies` 会在启动时抛 `ERR_MODULE_NOT_FOUND` 致命崩溃！
+- **核心亮点 / 解决的真实痛点**：实现双层分级写时诊断——优先经 `createRequire` 动态探测目标客户仓库自身的 `node_modules/typescript`（或宿主已装 `typescript`）执行内存级 `transpileModule`（<15ms）；若生产环境与目标仓库均未安装 `typescript`，无缝退化为内置零依赖词法括号/字符串/模板字面量闭合校验器 + 原生 `JSON.parse`，兼顾精确度与打包态 100% 零崩溃。
+- **对 Kite 的差异化取舍**：
+  - **坚决吸收**：写时落盘仍返回 `ok: true`（让文件保留在磁盘以便下一步局部 `edit_file` 修复），仅在存在语法错误时追加 `diagnostics` 与 `diagnosticNotice`，无错误时不污染返回体。
+  - **刻意拒绝**：不在 `write_file / edit_file` 内做跨文件类型检查（留给交棒时的 `.kite/verify.json` 全仓门禁）。
+- **可落地的拆解提案**：`[U-08]` `write_file` / `edit_file` 打包安全的毫秒级写时语法实时诊断（本轮落地）。
+
+
+## R-U06 · 后台预览服务 ANSI 清洗端口探测、真实模型跑分器与零安装 Web 瘦客户端 (2026-12-17 · 分支 `iter/v4-next-wave`)
+- **对象与事实**：
+  - 前端开发服务（Vite / Next.js）默认向终端输出含 ANSI 颜色控制码的地址（如 `\x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/`），直接正则匹配会因控制字符截断端口号失败，必须先剥离 ANSI 序列并将 `0.0.0.0` 归一化为 `localhost`。
+  - SWE-bench Lite / Aider Polyglot 榜单的核心公信力在于：**区分无需 API Key 的确定性底座自检（CI 必跑）与 `--live` 真实大模型端到端微仓库盲测（量化对比一次通过率、步数与美元成本）**。
+  - 在多角色研发团队中，产品经理、QA 与技术负责人往往不想安装桌面客户端或拉取代码库，直接在 `kite-server` 上挂载零安装的响应式 Web 协同工作台（共享同一套 REST + SSE 鉴权与门控接口），能让非编码角色浏览器点开链接即可共编 Spec、查看分支进度与点击 Gate 放行。
+- **对 Kite 的差异化取舍**：
+  - **坚决吸收**：① `U-12` 后台预览面板自动探测包管理器与 ANSI 清洗后的预览链接；② `U-13` `@relay-space/eval` 保持默认 5 项兼容既有 CI，扩展 `--all`（8 项全内核覆盖）与 `--live` 真实模型微仓库跑分器；③ `U-14` 在 `kite-server` 内置零外部打包依赖的单页响应式 Web 协同工作台（`/` 与 `/app`），并补齐 Runner 心跳超时自动清理关闭 `GAP-04`；④ `U-15` 内置一键初始化 `.kite/` 工程最佳实践模板库并补齐 `README` 部署文档关闭 `GAP-08`。
+  - **刻意拒绝**：Web 瘦客户端严格保持只读代码 + Spec 共编 + Gate 审批边界，绝不在浏览器端开放本地路径或 Shell 执行。
+- **可落地的拆解提案**：`[U-12]`、`[U-13]`、`[U-14]`、`[U-15]`。

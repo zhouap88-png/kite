@@ -62,8 +62,8 @@ Most AI coding tools trap developers in a solitary terminal chat where **require
 - **Deterministic Lifecycle Hooks** (`hooks-runner.ts`): `.kite/hooks.json` supports `preToolUse`, `postToolUse`, and `preHandoff` scripts.
 - **Plan-First Read/Write Lock**: Enforce read-only exploration until the agent calls `submit_plan` and a human approves.
 - **3D Budget Loop, Mid-Run Streaming Steer & JSONL Resume**: Configurable `maxSteps / maxTokens / maxDurationMs` with graceful wrap-up, live mid-run human steering without killing runs, real USD cost accounting + 429/5xx retry & `fallbackModel`, and `.kite/traces/<runId>.jsonl` checkpoint resume.
-- **Production Tool Kernel**: `rg` (ripgrep) regex/glob/context `grep_search`, atomic multi-block `edit_file` with rollback, `@path/to/file.ts#L10-50` context slice auto-injection, and `BackgroundSessionManager` (`start_bg_session` / `read_bg_session` / `stop_bg_session`) for dev servers & test watchers.
-- **Internal Eval Suite (`packages/eval`)**: Reproducible micro-repo benchmarks (`pnpm eval`) outputting quantitative Markdown & JSON scorecards.
+- **Code Intelligence & Production Tool Kernel**: Relevance-ranked **Repo Map** symbol skeleton auto-injection, millisecond **write-time syntax diagnostics** on `write_file`/`edit_file`, `rg` (ripgrep) `grep_search`, atomic multi-block `edit_file` with rollback, `@path/to/file.ts#L10-50` context slice auto-injection, and `BackgroundSessionManager` with ANSI-clean localhost preview URL detection.
+- **2-Tier Eval & Live Model Benchmark (`packages/eval`)**: Reproducible 8-task deterministic benchmarks (`pnpm eval -- --all`) plus `--live` real-LLM micro-repo bugfix benchmarking verified independently by host `.kite/verify.json` gates.
 
 ### 2. Multi-Runtime, Real MCP & Progressive Skills
 - **Pluggable Runtimes**: Native Vercel AI SDK multi-model profiles + headless **Claude Code**, **Codex**, and **Qoder CN** CLI adapters per role.
@@ -71,13 +71,14 @@ Most AI coding tools trap developers in a solitary terminal chat where **require
 - **Progressive `SKILL.md` & Custom Subagents**: Auto-discovers workspace (`.kite/skills`, `.claude/skills`, `.agents/skills`) and user-global (`~/.kite/skills`, `~/.claude/skills`, `~/.agents/skills`) skills via index + on-demand `read_skill`, plus `.kite/agents/*.md` isolated subagents.
 - **3-Tier Execution Permissions**: `Ask Every Time` / `Auto-Approve Safe` / `Full Access` with interactive in-chat `tool_approval_card` pausing both built-in tools and external CLIs.
 
-### 3. macOS Liquid Glass Desktop & Project Management
-- **Calm macOS Native UI**: Flush vibrancy sidebar, waterfall `AgentTraceCard`, full GFM Markdown rendering, interactive Context Window breakdown popover, Turn Navigator minimap, and 1-click GitHub PR / zero-`glab` GitLab MR / local merge cards.
-- **Complete Project Management**: Focus View, Drag-and-Drop Stage Kanban, Milestones & Release Notes export, Fix-Forward Production Bugs (`D1/D2`), Daily Standup summary, and global `⌘K` Command Palette.
-- **Built-in Online Auto-Updater**: Checks GitHub Releases automatically and downloads/swaps/relaunches `Kite.app` in one click.
+### 3. macOS Liquid Glass Desktop, Direct Mode & Parallel Mission Control
+- **First-Minute Speed & Ergonomics**: Defaults to **Direct Mode (`lite`)** with 1-step `⌘K` isolated Git Worktree launch, `@file / @role` fuzzy autocomplete, `/` skill slash menu, `⌘V` clipboard screenshot multimodal paste, Plan-First read-only lock, and 1-click JSONL checkpoint resume.
+- **Parallel Worktrees & Local IDE Jump**: Live parallel mission status badges in sidebar, 1-click open worktree in local **Qoder / Trae / Cursor / VS Code / Terminal**, non-destructive `git merge-tree` conflict preflight, background dev server controls, host-attested `harnessAttestation` stamps, live USD cost telemetry, and 1-click `.kite/` starter templates.
+- **Project Management & Online Auto-Updater**: Focus View, Drag-and-Drop Stage Kanban, Milestones & Release Notes export, Fix-Forward Production Bugs (`D1/D2`), Daily Standup summary, and 1-click GitHub Releases self-update.
 
-### 4. Enterprise Light Hub & Employee AI Digital Twins (`@relay-space/server`)
-- **PostgreSQL 16 + SSE Hub**: Run a shared company hub on any single host via `docker compose up -d` (`KITE_DATABASE_URL=postgres://...`), keeping local SQLite for zero-config personal mode.
+### 4. Enterprise Light Hub, Owner-Machine Execution & Zero-Install Web Workbench (`@relay-space/server`)
+- **PostgreSQL 16 + Owner-Machine Code Safety**: Run a shared company hub via `docker compose up -d`; **code modifications strictly execute on the baton holder's local machine** inside isolated worktrees while the Hub coordinates state, read-only reviews, and uploaded branch reports.
+- **Zero-Install Browser Web Workbench (`GET /`)**: PMs, architects, and reviewers open `http://<hub-ip>:7878/` in any browser to co-edit Living Specs, answer clarifications, approve gates, and inspect branch diffs without installing a desktop app.
 - **Enterprise Auth & Security**: Company invite code (`KITE_INVITE_CODE`) + `scrypt` salted password hashing + optional email domain whitelist + macOS Keychain (`safeStorage`) encrypted client sessions + real-time presence sync.
 - **Employee AI Digital Twins**: Every employee on the Hub has a personal AI Twin (`off` | `copilot` | `autopilot`) that performs intent routing on `@mentions`, drafts specs/plans, and escalates approvals to the human owner.
 
@@ -118,7 +119,7 @@ pnpm eval        # Run the Harness benchmark scorecard
 pnpm dev         # Launch Kite macOS Desktop App (zero-key Demo mode ready)
 ```
 
-### Option C: Self-Host the PostgreSQL 16 Team Hub (Enterprise License)
+### Option C: Self-Host the PostgreSQL 16 Team Hub & Zero-Install Web Workbench (Enterprise License)
 ```bash
 docker compose up -d postgres
 KITE_HOST=0.0.0.0 \
@@ -127,6 +128,31 @@ KITE_COMPANY_NAME="Your Team" \
 KITE_INVITE_CODE="TEAM-2026" \
 KITE_DATABASE_URL="postgres://kite:kite_secret_2026@127.0.0.1:5433/kite" \
 pnpm server
+```
+Once running, developers connect via the **Kite macOS Desktop App** (code executes locally on the baton holder's machine), while PMs, architects, and reviewers can open **`http://<hub-ip>:7878/`** directly in any browser with zero installation.
+
+#### Team Hub Environment Variables (`@relay-space/server`)
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `KITE_HOST` | `127.0.0.1` | Bind address (`0.0.0.0` for LAN / container access) |
+| `PORT` | `7878` | HTTP, SSE (`/api/events`), and Web Workbench (`/`) port |
+| `KITE_DATABASE_URL` | *(empty)* | PostgreSQL connection URL (`DATABASE_URL` also supported); falls back to SQLite when unset |
+| `KITE_DB_PATH` | `~/.kite-server/kite-hub.sqlite` | Local SQLite file path when PostgreSQL is not configured |
+| `KITE_COMPANY_NAME` | `Kite 企业协同空间` | Organization name displayed in Desktop login & Web Workbench |
+| `KITE_INVITE_CODE` | *(empty)* | Required invite passphrase for employee registration (`/api/auth/register`) |
+| `KITE_ALLOWED_EMAIL_DOMAINS` | *(empty)* | Comma-separated allowed email domains (e.g. `company.com,corp.cn`) |
+| `KITE_ADMIN_EMAILS` | *(empty)* | Comma-separated employee emails permitted to update Hub-wide model settings |
+| `KITE_SERVER_TOKEN` | *(empty)* | Optional static service Bearer token for headless automation |
+| `KITE_ALLOWED_ORIGINS` | *(empty)* | Extra cross-origin browser URLs allowed via CORS (same-origin `/` is permitted automatically) |
+| `KITE_ALLOWED_HOSTS` | Loopback hosts | Allowed `Host` headers when mitigating DNS rebinding |
+| `KITE_MIRRORS_DIR` | `<dbDir>/mirrors` | Directory for read-only bare clones of pushed requirement branches |
+| `KITE_RUNNER_TTL_MS` | `90000` | Heartbeat expiration TTL (ms) for `/api/runners/register` nodes |
+
+#### Benchmark & Live Model Evaluation (`@relay-space/eval`)
+```bash
+pnpm eval                 # Core 5 deterministic Harness tasks
+pnpm eval -- --all        # Extended 8-task suite (+ Repo Map, Auto-Diagnostics, Merge Preflight)
+pnpm eval -- --live --provider anthropic --model claude-sonnet-4-20250514
 ```
 
 To package a macOS `.app` / `.dmg` / `.zip` or publish a GitHub Release (see [docs/BUILD_AND_PACKAGE.md](./docs/BUILD_AND_PACKAGE.md)):
@@ -160,7 +186,7 @@ See [LICENSE](./LICENSE) and [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md) fo
 
 - **Open-source macOS GUI for Claude Code, Codex & Qoder CLI**: Run multiple coding CLIs side by side in isolated Git Worktrees with visual waterfall traces, 3-tier tool approval cards, and 1-click PR/MR delivery.
 - **Spec-Driven Development (SDD) with Verifiable Evidence**: Keep a versioned Living Spec & AC checklist synced to `.kite/specs/<REQ>.md` and enforce real tests via `.kite/verify.json` host gates.
-- **Production-Grade AI Agent Harness**: Combine macOS Seatbelt OS-level write sandboxing, `.kite/hooks.json` lifecycle scripts, real `stdio`/`HTTP` MCP tools, progressive `SKILL.md` loading, and `@relay-space/eval` regression scorecards (**217+ automated tests passing**).
+- **Production-Grade AI Agent Harness**: Combine macOS Seatbelt OS-level write sandboxing, Repo Map symbol indexing, write-time syntax diagnostics, `.kite/hooks.json` lifecycle scripts, real `stdio`/`HTTP` MCP tools, progressive `SKILL.md` loading, and `@relay-space/eval` regression & live benchmarks (**289+ automated tests passing**).
 - **Multi-Employee AI Collaboration**: Connect product, engineering, and QA teammates on a self-hosted **PostgreSQL 16 Team Hub** with **Employee AI Digital Twins** that route `@mentions` into quick replies, spec/code drafts, or human approvals.
 
 ---

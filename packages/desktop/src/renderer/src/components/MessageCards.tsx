@@ -13,7 +13,12 @@ import type {
   ToolTracePayload,
   TwinMessagePayload,
 } from '@relay-space/core/shared';
-import { formatExecutedBy, readExecutedBy, STAGE_LABELS } from '@relay-space/core/shared';
+import {
+  formatExecutedBy,
+  readExecutedBy,
+  readImageAttachments,
+  STAGE_LABELS,
+} from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
 import { MarkdownView } from './MarkdownView';
 
@@ -230,11 +235,24 @@ export const MessageItem: React.FC<MessageCardProps> = ({
 
   const isHuman = actor?.kind === 'human_local' || actor?.kind === 'human_feishu';
   const isMe = message.actorId === currentActorId;
+  const imageAttachments = message.msgType === 'text' ? readImageAttachments(message.payload) : [];
 
   if (isHuman && isMe && message.msgType === 'text') {
     return (
       <div className="group my-3.5 flex animate-msg-in flex-col items-end">
         <div className="max-w-[76%] rounded-[18px] rounded-br-[6px] bg-ink px-4 py-2.5 text-[14px] leading-[1.6] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_2px_10px_rgba(0,0,0,0.1)]">
+          {imageAttachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2">
+              {imageAttachments.map((img, i) => (
+                <img
+                  key={`${img.name}-${i}`}
+                  src={img.dataUrl}
+                  alt={img.name}
+                  className="max-h-52 max-w-full rounded-xl object-contain ring-1 ring-white/15"
+                />
+              ))}
+            </div>
+          )}
           <div className="whitespace-pre-wrap">{message.content}</div>
           <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-white/50">
             {message.sourceChannel === 'feishu' && <span>飞书</span>}
@@ -278,6 +296,18 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             </span>
           </div>
           <div className="rounded-[18px] rounded-tl-[6px] bg-white px-4 py-2.5 text-[14px] leading-[1.6] text-zinc-900 shadow-[0_1px_6px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06]">
+            {imageAttachments.length > 0 && (
+              <div className="mb-2 flex flex-wrap gap-2">
+                {imageAttachments.map((img, i) => (
+                  <img
+                    key={`${img.name}-${i}`}
+                    src={img.dataUrl}
+                    alt={img.name}
+                    className="max-h-52 max-w-full rounded-xl object-contain ring-1 ring-black/[0.08]"
+                  />
+                ))}
+              </div>
+            )}
             <div className="whitespace-pre-wrap">{message.content}</div>
           </div>
           <QuickActions
@@ -605,36 +635,62 @@ const ClarificationCard: React.FC<{
   );
 };
 
-const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => (
-  <div className="group/handoff mt-2 rounded-[18px] bg-inset/80 p-4 ring-1 ring-inset ring-black/[0.05] transition-shadow duration-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.05)]">
-    <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-zinc-500">
-      <span className="rounded-full bg-white px-2 py-0.5 ring-1 ring-inset ring-black/[0.05]">
-        {payload.fromRole}
-      </span>
-      <ArrowRight className="h-3.5 w-3.5 text-zinc-400 transition-transform duration-250 ease-spring group-hover/handoff:translate-x-0.5" />
-      <span className="rounded-full bg-ink px-2 py-0.5 text-white">{payload.toRole}</span>
-    </div>
-    <MarkdownView content={payload.summary} />
-    {payload.artifacts.length > 0 && (
-      <div className="mt-2.5 flex flex-wrap gap-1.5">
-        {payload.artifacts.map((art, i) => (
-          <span
-            key={i}
-            className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] text-zinc-600 ring-1 ring-inset ring-black/[0.06] transition-shadow duration-150 hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
-          >
-            {art}
+const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => {
+  const att = payload.harnessAttestation;
+  return (
+    <div className="group/handoff mt-2 rounded-[18px] bg-inset/80 p-4 ring-1 ring-inset ring-black/[0.05] transition-shadow duration-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.05)]">
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[12px] font-medium text-zinc-500">
+        <div className="flex items-center gap-1.5">
+          <span className="rounded-full bg-white px-2 py-0.5 ring-1 ring-inset ring-black/[0.05]">
+            {payload.fromRole}
           </span>
-        ))}
+          <ArrowRight className="h-3.5 w-3.5 text-zinc-400 transition-transform duration-250 ease-spring group-hover/handoff:translate-x-0.5" />
+          <span className="rounded-full bg-ink px-2 py-0.5 text-white">{payload.toRole}</span>
+        </div>
+        {att?.verifiedByHarness && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
+            <SFShieldCheckIcon className="h-3 w-3" />
+            <span>宿主实测通过</span>
+          </span>
+        )}
       </div>
-    )}
-    {payload.openRisks.length > 0 && (
-      <div className="mt-2.5 flex items-start gap-1.5 rounded-xl bg-warning-soft px-2.5 py-1.5 text-[11px] leading-relaxed text-warning ring-1 ring-inset ring-amber-600/10">
-        <span className="mt-px shrink-0 font-medium">留意</span>
-        <span>{payload.openRisks.join('；')}</span>
-      </div>
-    )}
-  </div>
-);
+      <MarkdownView content={payload.summary} />
+      {att?.verifiedByHarness && (att.verificationRuns.length > 0 || att.diffStat) && (
+        <div className="mt-2.5 space-y-1.5 rounded-xl bg-white/85 px-3 py-2 text-[11px] ring-1 ring-inset ring-emerald-600/15">
+          {att.diffStat && (
+            <div className="font-mono text-zinc-600">{att.diffStat}</div>
+          )}
+          {att.verificationRuns.map((run, idx) => (
+            <div key={idx} className="flex items-center justify-between gap-2 font-mono">
+              <span className="truncate text-zinc-700">$ {run.command}</span>
+              <span className="shrink-0 text-emerald-700">
+                exit {run.exitCode} · {run.durationMs}ms
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+      {payload.artifacts.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap gap-1.5">
+          {payload.artifacts.map((art, i) => (
+            <span
+              key={i}
+              className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] text-zinc-600 ring-1 ring-inset ring-black/[0.06] transition-shadow duration-150 hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
+            >
+              {art}
+            </span>
+          ))}
+        </div>
+      )}
+      {payload.openRisks.length > 0 && (
+        <div className="mt-2.5 flex items-start gap-1.5 rounded-xl bg-warning-soft px-2.5 py-1.5 text-[11px] leading-relaxed text-warning ring-1 ring-inset ring-amber-600/10">
+          <span className="mt-px shrink-0 font-medium">留意</span>
+          <span>{payload.openRisks.join('；')}</span>
+        </div>
+      )}
+    </div>
+  );
+};
 
 function rankHandoffCandidates(
   toStage: RequirementStage,
@@ -718,6 +774,7 @@ const GateCard: React.FC<{
   };
 
   const decided = payload.decision !== 'pending';
+  const isPlanGate = payload.gateKind === 'execution_plan';
   const fromLabel = STAGE_LABELS[payload.fromStage] ?? payload.fromStage;
   const toLabel = STAGE_LABELS[payload.toStage] ?? payload.toStage;
 
@@ -740,7 +797,9 @@ const GateCard: React.FC<{
             <div className="text-[14px] font-semibold text-ink">{payload.gateTitle}</div>
             {!decided && (
               <div className="text-[11px] text-amber-700">
-                「{fromLabel}」阶段已完成 · 请确认移交至「{toLabel}」
+                {isPlanGate
+                  ? 'Plan-First 只读规划已完成 · 批准后自动解锁写文件权限继续执行'
+                  : `「${fromLabel}」阶段已完成 · 请确认移交至「${toLabel}」`}
               </div>
             )}
           </div>
@@ -753,7 +812,7 @@ const GateCard: React.FC<{
                 : 'bg-inset text-zinc-600'
             }`}
           >
-            {payload.decision === 'approved' ? '已移交' : '继续调整'}
+            {payload.decision === 'approved' ? (isPlanGate ? '计划已批准' : '已移交') : '继续调整'}
           </span>
         )}
       </div>
@@ -763,7 +822,7 @@ const GateCard: React.FC<{
 
       {payload.decision === 'pending' && (
         <div className="space-y-3">
-          {payload.toStage !== 'done' && ranked.length > 0 && (
+          {!isPlanGate && payload.toStage !== 'done' && ranked.length > 0 && (
             <div className="rounded-xl bg-zinc-50/90 p-3 ring-1 ring-black/[0.04]">
               <div className="mb-2 text-[11px] font-medium text-zinc-500">
                 选择下一阶段接收人（自动 @ 并派发上下文）：
@@ -822,11 +881,13 @@ const GateCard: React.FC<{
             >
               <Check className="h-3.5 w-3.5" />
               <span>
-                {payload.toStage === 'done'
-                  ? '批准并确认交付'
-                  : selectedActor
-                    ? `批准并移交给 @${selectedActor.name}`
-                    : '批准并移交'}
+                {isPlanGate
+                  ? '批准计划并解锁编码'
+                  : payload.toStage === 'done'
+                    ? '批准并确认交付'
+                    : selectedActor
+                      ? `批准并移交给 @${selectedActor.name}`
+                      : '批准并移交'}
               </span>
             </button>
             <button

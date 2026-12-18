@@ -439,3 +439,103 @@
 - **刻意不做**：不做 `/context` 式的按类别 / per-item 拆分（需 per-item 明细与独立入口，超出本轮切口）；不做 deferred tools（Kite 的 MCP 只注入服务清单、不含工具描述，本就没有这块开销）。
 - **改动文件**：`packages/core/src/orchestrator.ts`（+12）、`packages/core/src/__tests__/context-budget.test.ts`（新增）、`packages/desktop/src/main/index.ts`（+5）、`packages/desktop/src/preload/index.ts`（+3）、`packages/desktop/src/renderer/src/App.tsx`（+30/-6）、`docs/RESEARCH.md`（R-W05）、`docs/FEATURE_MAP.md`（M-03 / M-10 / M-11）、`BACKLOG.md`、`LOG.md`。
 - **验证**：`pnpm test`（core **141/141** + server 12/12）、`pnpm typecheck`（core/server/desktop 全 Done）、`pnpm build` 全绿。
+
+
+---
+
+## U-Round 1 · [U-01] `[体验修复]` + 战略调研飞轮 R-U01 / R-U02 / R-U03（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研飞轮**：结合本机真实环境（`/Applications/Qoder*.app`、`Trae CN.app`、`WorkBuddy.app`、`claude`、`codex`、`git 2.54.0`）与源码取证，完成 `R-U01`（国内主流 Harness 首分钟直出与输入人体工学）、`R-U02`（Repo Map 与写时内存语法诊断）、`R-U03`（多 Worktree 并行调度台与非破坏性合并预检）三项调研并写入 `docs/RESEARCH.md`，拆解 `U-01 ~ U-10` 登记至 `BACKLOG.md`。
+- **问题证据**：① `WorktreeManager.ensureWorktree` 未先执行 `git worktree prune`，旧工作树目录被外力删除后重建同分支直接抛 `already used by worktree`；② `.gitignore` 与 `excludeFromStatus` 漏排除 `.kite/traces/`，导致 `RunTraceRecorder` 产生的 `.jsonl` 污染仓库 `git status`。
+- **TDD 实现**：先写 `packages/core/src/__tests__/worktree-hygiene.test.ts`（2 用例），首跑 2/2 按预期失败；在 `.gitignore` 追加 `.kite/traces/`，在 `ensureWorktree` 增加 `excludeFromStatus(repoPath, '.kite/traces/')` 与 `git worktree prune`。
+- **改动文件**：`.gitignore`, `packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/worktree-hygiene.test.ts`, `docs/RESEARCH.md`, `BACKLOG.md`, `BLOCKED.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 217/217 + server 18/18 + eval 1/1 + desktop 13/13）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 2 · [U-02] `[可用性跃迁]` 默认极速直出（Direct Mode）与 `⌘K` 一句话极速开工（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U01（国内主流 Harness 默认入口均为单主 Agent 极速直出，规格流为复杂需求 Opt-in）。
+- **问题证据**：`Modals.tsx:292` 默认 `workflowTier = 'auto'` 把普通研发需求推入 4 角色全流程，且 `prompt` 留空提交时未落库人类首条消息；缺少免填表的一句话极速开工入口。
+- **TDD 实现**：先写 `packages/desktop/src/renderer/src/components/__tests__/DirectModeCreation.test.tsx`（3 用例），首跑 3/3 按预期失败；修改 `NewRequirementModal` 默认选中 `'lite'`（极速直出）、留空描述自动以标题作为 `initialPrompt`，并在 `CommandPalette`（`⌘K`）加入 `onQuickCreateRequirement` 输入一句话回车即建隔离 Worktree 编码任务。
+- **改动文件**：`packages/desktop/src/renderer/src/components/Modals.tsx`, `packages/desktop/src/renderer/src/components/CommandPalette.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `packages/desktop/src/renderer/src/components/__tests__/DirectModeCreation.test.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 217/217 + server 18/18 + eval 1/1 + desktop 16/16）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 3 · [U-03] `[可用性跃迁]` 输入框 `@文件` 模糊搜索补全与 `/技能` 斜杠菜单（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U01（编码输入原语标配 `@文件` 模糊补全与 `/技能` 斜杠唤起，直接对接底层 `resolveFileSlices` 与 `read_skill`）。
+- **问题证据**：底层 `context-compiler.ts` 虽已支持 `@path#L` 切片注入与技能目录，但前端输入框无任何文件索引与斜杠菜单，用户只能手敲完整相对路径。
+- **TDD 实现**：先写 `packages/core/src/__tests__/workspace-files.test.ts`（2 用例）与 `packages/desktop/src/renderer/src/components/__tests__/ComposerAutocomplete.test.tsx`（3 用例），首跑均按预期失败；实现 `listWorkspaceFiles`（过滤符号链接、`node_modules/.git/dist/.relay-worktrees/.kite/traces` 且限制数量）、`relay:listWorkspaceFiles` IPC 及 `<ComposerAutocomplete />` 弹出补全组件并接入 `App.tsx`。
+- **改动文件**：`packages/core/src/runtime/workspace-files.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/workspace-files.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/ComposerAutocomplete.tsx`, `packages/desktop/src/renderer/src/components/__tests__/ComposerAutocomplete.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 219/219 + server 18/18 + eval 1/1 + desktop 19/19）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 4 · [U-04] `[可用性跃迁]` 输入框 `⌘V` 剪贴板截图直粘与多模态视觉透传（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U01（`⌘V` 截图直粘是前端 UI/报错排查最高频的输入原语，必须全链路打通多模态 `image` 消息且不挤爆文本上下文预算）。
+- **问题证据**：`App.tsx` 输入框无法粘贴图片，`Message` 与 `NativeRuntime` 仅传输纯文本，且若直接把 base64 计入 `JSON.stringify(payload).length` 会瞬间耗尽 `maxDialogueChars` 预算驱逐全部历史消息。
+- **TDD 实现**：先写 `packages/core/src/__tests__/multimodal-vision.test.ts`（2 用例）与 `packages/desktop/src/renderer/src/components/__tests__/MessageImageAttachments.test.tsx`（1 用例），首跑 3/3 失败；实现 `sanitizeImageAttachments` / `readImageAttachments`（拦截非 `data:image/*;base64` 的危险 URL）、`sendHumanMessage` 附件落库、`ContextCompiler` 固定图像开销折算、`buildCoreMessagesForContext` 多模态 `image` 分片构造、以及 `App.tsx` `onPaste` 预览条与 `MessageCards.tsx` 气泡渲染。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/state-machine/relay-rules.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/runtime/native-runtime.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/multimodal-vision.test.ts`, `packages/server/src/index.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/MessageCards.tsx`, `packages/desktop/src/renderer/src/components/__tests__/MessageImageAttachments.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 221/221 + server 18/18 + eval 1/1 + desktop 20/20）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 5 · [U-05] `[战略演进]` + 调研飞轮 R-U04：全链路透出 Plan-First 只读规划锁与 JSONL 断点续跑（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研飞轮 R-U04**：梳理 Claude Code `plan` 模式按需求隔离的只读安全阀与 OpenHands/LangGraph 检查点一键续跑交互，沉淀至 `docs/RESEARCH.md`。
+- **问题证据**：内核已具备 `setPlanMode` / `submitExecutionPlan` 与 `resumeLastRun`，但未暴露 HTTP / IPC / UI，导致高价值确定性控制在界面隐身。
+- **TDD 实现**：先写 `packages/core/src/__tests__/plan-resume-surface.test.ts` 与 `packages/desktop/src/renderer/src/components/__tests__/PlanModeControls.test.tsx`，首跑 2/2 失败；在 `getRequirementDetail` 返回 `planModeActive`，补齐服务端 `/plan-mode`、`/resume` 路由与桌面 `relay:setPlanMode`、`relay:resumeLastRun` IPC，在 `ComposerControls` 增加「规划锁 / 规划只读」胶囊，并在 `App.tsx` 为中断/失败运行渲染「从检查点续跑」横幅。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/plan-resume-surface.test.ts`, `packages/server/src/index.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/ComposerControls.tsx`, `packages/desktop/src/renderer/src/components/__tests__/PlanModeControls.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/RESEARCH.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 222/222 + server 18/18 + eval 1/1 + desktop 21/21）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 6 · [U-06] `[战略演进]` 交接卡宿主实测印章、计划审批卡专门化与真实美元成本遥测（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U03（宿主验证铁证可视与真实成本透明）+ R-U04（Plan-First 计划审批专属交互）。
+- **问题证据**：`HandoffCardPayload.harnessAttestation` 虽已在内核落库，但前端 `HandoffCard` 完全未渲染；`GateCard` 对 `execution_plan` 误显示阶段移交选人器；会话顶栏缺少累计 Token 与美元成本展示。
+- **TDD 实现**：先写 `packages/desktop/src/renderer/src/components/__tests__/HarnessAttestationAndCost.test.tsx`（3 用例），首跑 3/3 失败；在 `HandoffCard` 渲染「宿主实测通过」徽章、命令 `exit 0` 耗时及 `diffStat`，优化 `GateCard` 的 `execution_plan` 分支，并在 `AgentTraceCard.tsx` 实现 `formatRunTelemetrySummary` 接入 `App.tsx` 顶栏。
+- **改动文件**：`packages/desktop/src/renderer/src/components/MessageCards.tsx`, `packages/desktop/src/renderer/src/components/AgentTraceCard.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `packages/desktop/src/renderer/src/components/__tests__/HarnessAttestationAndCost.test.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 222/222 + server 18/18 + eval 1/1 + desktop 24/24）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 7 · [U-07] `[战略演进]` 相关性排序的轻量级仓库符号地图（Repo Map）自动注入（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U02（Aider / Qoder 仓库符号骨架地图消除开局盲搜步骤）。
+- **问题证据**：`ContextCompiler` 对仓库代码结构零注入，Agent 首轮必须盲调 `list_dir / grep_search` 摸索目录结构。
+- **TDD 实现**：先写 `packages/core/src/__tests__/repo-map.test.ts`（2 用例），首跑失败；实现 `packages/core/src/runtime/repo-map.ts`（`buildRepoMap` 复用安全文件索引，读取头部 24KB 提取 TS/JS/Python/Go/Rust 顶层导出符号，按与需求标题及最近 3 条消息的词频相关性排序并严格控制在 2200 字符预算内），接入 `collectPinnedSections` 与 `measurePinnedContextChars` 同源统计。
+- **改动文件**：`packages/core/src/runtime/repo-map.ts`, `packages/core/src/runtime/context-compiler.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/repo-map.test.ts`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 224/224 + server 18/18 + eval 1/1 + desktop 24/24）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 8 · [U-08] `[战略演进]` + 调研飞轮 R-U05：打包安全的 `write_file / edit_file` 毫秒级语法诊断（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研飞轮 R-U05**：总结 SWE-agent 写时诊断回路价值，并识别出 `packages/core` 中 `typescript` 位于 `devDependencies` 若静态导入会导致生产 `.dmg` 崩溃的关键打包隐患，记录至 `docs/RESEARCH.md`。
+- **TDD 实现**：先写 `packages/core/src/__tests__/write-diagnostics.test.ts`（3 用例），首跑失败；实现 `packages/core/src/runtime/diagnostics.ts`（`checkWrittenFileDiagnostics` 支持 JSON 精确行号报错、动态探测 `typescript` `transpileModule` AST 语法报错、以及无 TS 时的零依赖词法括号/引号闭合兜底），接入 `tools.ts` 的 `write_file` 与 `edit_file`。
+- **改动文件**：`packages/core/src/runtime/diagnostics.ts`, `packages/core/src/runtime/tools.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/write-diagnostics.test.ts`, `docs/RESEARCH.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 227/227 + server 18/18 + eval 1/1 + desktop 24/24）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 9 · [U-09] `[可用性跃迁]` 一键在本地已装 IDE（Qoder / Trae / Cursor / VS Code）或终端打开隔离 Worktree（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U01（本机 `/Applications` 实测安装了 `Qoder CN IDE.app`、`Trae CN.app` 但无 CLI `PATH`，必须用 `open -a` 应用包探测驱动跳转）。
+- **TDD 实现**：先写 `packages/core/src/__tests__/external-editors.test.ts`（2 用例）与 `packages/desktop/src/renderer/src/components/__tests__/WorktreeQuickOpen.test.tsx`（1 用例），首跑失败；实现 `detectAvailableExternalApps` 与防命令注入的 `buildOpenInAppArgs`，新增 `relay:listExternalApps` / `relay:openInExternalApp` IPC，并在 `SpecRightPanel.tsx` 独立工作区卡片中加入「本地打开」快捷栏。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/runtime/external-editors.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/external-editors.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`, `packages/desktop/src/renderer/src/components/__tests__/WorktreeQuickOpen.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 229/229 + server 18/18 + eval 1/1 + desktop 25/25）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 10 · [U-10] `[战略演进]` 多 Worktree 并行调度状态徽章与 `git merge-tree` 零破坏合并冲突预检（分支 `iter/v3-usability-harness`，2026-12-17）
+- **调研依据**：R-U03（Conductor / Superset 多 Worktree 并行阻塞态感知与非破坏性合并预检）。
+- **TDD 实现**：先写 `packages/core/src/__tests__/merge-preflight.test.ts`（2 用例）与 `packages/desktop/src/renderer/src/components/__tests__/MergePreflightPanel.test.tsx`（1 用例），首跑失败；实现 `WorktreeManager.checkMergeClean`（基于 `git merge-tree --write-tree --name-only` 内存三方合并输出冲突文件列表且不污染主工作区索引）、`orchestrator.checkRequirementMergeClean`、`relay:checkMergeClean` IPC、`SpecRightPanel` 冲突预检提示条，以及 `deriveParallelMissionBadge` 侧边栏并行状态胶囊（`运行中 / 待拍板 / 需处理 / 已就绪` + 活跃任务计数）。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/state-machine/brigade-workflow.ts`, `packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/merge-preflight.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`, `packages/desktop/src/renderer/src/components/__tests__/MergePreflightPanel.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 231/231 + server 18/18 + eval 1/1 + desktop 26/26）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 11 · [U-11] `[审查修复]` 统一代码审查与 4 项关键边界隐患修复（分支 `iter/v3-usability-harness`，2026-12-17）
+- **审查发现**：① `orchestrator.ts` 权限审批恢复时 `activeControllers` 键名不匹配（`requirementId` vs `lockKey`）导致放行后状态卡在 `waiting_human` 且无暂停按钮；② 隔离 Worktree 内未手动 `git commit` 的 Agent 代码修改在合并主分支或提 PR 时被跳过；③ Hub 模式下纯截图粘贴因 `content` 空字符串触发 400；④ `pg-store.ts` 恢复 `remote_dispatches` 缺少时间升序与索引。
+- **TDD 实现**：先写 `packages/core/src/__tests__/unified-review-fixes.test.ts`（2 用例），首跑 2/2 复现失败；修复上述 4 处缺陷并在 `packages/server/test/validation.test.mjs` 补充 Hub 纯图粘贴 `201` 测试。
+- **改动文件**：`packages/core/src/orchestrator.ts`, `packages/core/src/worktree/worktree-manager.ts`, `packages/core/src/__tests__/unified-review-fixes.test.ts`, `packages/server/src/index.ts`, `packages/server/src/pg-store.ts`, `packages/server/test/validation.test.mjs`, `packages/desktop/src/renderer/src/App.tsx`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm typecheck`、`pnpm test`（core 233/233 + server 18/18 + eval 1/1 + desktop 26/26）、`pnpm eval`（5/5）、`pnpm build` 全绿。
+
+## U-Round 12 · [U-12] `[可用性跃迁]` + 调研飞轮 R-U06：后台预览服务一键启停与端口探测面板（分支 `iter/v4-next-wave`，2026-12-17）
+- **调研飞轮 R-U06**：沉淀前端 CLI ANSI 转义序列清洗端口提取、双层离线/在线真实模型跑分器及零安装 Web 协同端架构取舍至 `docs/RESEARCH.md`。
+- **TDD 实现**：先写 `packages/core/src/__tests__/background-preview.test.ts`（3 用例）与 `packages/desktop/src/renderer/src/components/__tests__/BackgroundSessionPanel.test.tsx`（1 用例），首跑 4/4 失败；实现 `extractPreviewUrls`、`detectDefaultDevCommand`、`orchestrator` 后台会话管理、桌面 IPC（含严格校验 `http/https` 协议的 `openExternalUrl`）及 `SpecRightPanel` 后台预览卡片。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/runtime/background-sessions.ts`, `packages/core/src/orchestrator.ts`, `packages/core/src/__tests__/background-preview.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/SpecRightPanel.tsx`, `packages/desktop/src/renderer/src/components/__tests__/BackgroundSessionPanel.test.tsx`, `packages/desktop/src/renderer/src/App.tsx`, `docs/RESEARCH.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`core`（236 项）与 `desktop`（27 项）新增测试全绿。
+
+## U-Round 13 · [U-13] `[战略演进]` 扩展 `@relay-space/eval` 8 项回归套件 + `--live` 真实模型基准跑分器与 CI 提速（分支 `iter/v4-next-wave`，2026-12-17）
+- **调研依据**：R-U06（双层离线确定性回归 + 在线真实模型宿主 `.kite/verify.json` 独立验证跑分器）及 GitHub Actions `macos-latest` 队列 15 分钟饥饿取消排障。
+- **TDD 实现**：先在 `packages/eval/test/eval.test.mjs` 新增 `--all` 8 任务与 `runLiveModelEval` 测试（保留原 5 任务测试不改），首跑失败；在 `tasks.ts` 新增 `eval-06-repo-map-ranking`、`eval-07-write-time-diagnostics`、`eval-08-merge-conflict-preflight`，新增 `live-bench.ts` 实现 `LIVE_BENCH_TASKS` 与 `runLiveModelEval`，升级 `cli.ts` 支持 `--all / --live / --provider / --model / --filter`，并将 `.github/workflows/ci.yml` 切换为 `ubuntu-latest` + `pnpm eval -- --all`。
+- **改动文件**：`packages/eval/src/types.ts`, `packages/eval/src/tasks.ts`, `packages/eval/src/runner.ts`, `packages/eval/src/live-bench.ts`, `packages/eval/src/cli.ts`, `packages/eval/src/index.ts`, `packages/eval/test/eval.test.mjs`, `.github/workflows/ci.yml`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm --filter @relay-space/eval typecheck && pnpm --filter @relay-space/eval test`（3/3 全绿）、`node dist/cli.js --all`（8/8 100% PASS）。
+
+## U-Round 14 · [U-14] `[战略演进]` 零安装浏览器 Web 协同工作台与 Runner 超时驱逐（关闭 GAP-04，分支 `iter/v4-next-wave`，2026-12-17）
+- **调研依据**：R-U06（内网离线友好的零外部 CDN 单页 Web 轻量端 + 同源 CSRF 防护 + Runner TTL 清理）。
+- **TDD 实现**：先写 `packages/server/test/web-and-runners.test.mjs`（2 用例）并接入 `packages/server/package.json`，首跑 2/2 失败；新增 `packages/server/src/web-ui.ts`（`renderWebWorkbenchHtml`，内置 CSP 头与全量 HTML 转义），在 `packages/server/src/index.ts` 支持 `GET /`、`GET /app`、`GET /api/runners`、同源 `isSameOriginAsHost` 校验与 `runnerTtlMs` 自动过期清理（关闭 `GAP-04`）。
+- **改动文件**：`packages/server/src/web-ui.ts`, `packages/server/src/index.ts`, `packages/server/package.json`, `packages/server/test/web-and-runners.test.mjs`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：`pnpm --filter @relay-space/server typecheck && pnpm --filter @relay-space/server test`（20/20 全绿）。
+
+## U-Round 15 · [U-15] `[战略演进]` 内置 `.kite/` 工程规范套件一键初始化与企业中台环境变量文档（关闭 GAP-08，分支 `iter/v4-next-wave`，2026-12-17）
+- **问题证据**：新仓库初始化 `.kite/verify.json`、`skills`、`agents` 缺少开箱模板；`README*.md` 未完整列出 `KITE_*` 服务端环境变量（`GAP-08`）。
+- **TDD 实现**：先写 `packages/core/src/__tests__/starter-templates.test.ts`（2 用例）与 `packages/desktop/src/renderer/src/components/__tests__/StarterTemplatesSettings.test.tsx`（1 用例），首跑失败；实现 `listStarterTemplates` 与无损写入的 `applyStarterTemplate`，透出 `relay:listStarterTemplates` / `relay:applyStarterTemplate` IPC 并在 `SettingsView`「工作区与 Git」页渲染一键初始化卡片；同步在 `README.md`、`README.zh-CN.md` 补齐 13 项 `KITE_*` 环境变量文档关闭 `GAP-08`，更新 `docs/ROADMAP.md` 与 `docs/FEATURE_MAP.md`。
+- **改动文件**：`packages/core/src/types.ts`, `packages/core/src/runtime/starter-templates.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/starter-templates.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/SettingsView.tsx`, `packages/desktop/src/renderer/src/components/__tests__/StarterTemplatesSettings.test.tsx`, `README.md`, `README.zh-CN.md`, `docs/ROADMAP.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
+- **验证**：全仓 `pnpm build && pnpm typecheck && pnpm test && pnpm eval -- --all` 全绿。

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import type { MergePreflightResult } from '../types.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -63,6 +64,7 @@ export class WorktreeManager {
     const worktreePath = path.join(worktreesRoot, safeId);
 
     if (fs.existsSync(worktreePath)) {
+      await this.excludeFromStatus(repoPath, '.kite/traces/');
       if (opts.startPoint) await this.fastForwardTo(worktreePath, opts.startPoint);
       return { worktreePath, branchName };
     }
@@ -77,6 +79,8 @@ export class WorktreeManager {
       fs.mkdirSync(worktreesRoot, { recursive: true });
     }
     await this.excludeFromStatus(repoPath, '.relay-worktrees/');
+    await this.excludeFromStatus(repoPath, '.kite/traces/');
+    await execFileAsync('git', ['worktree', 'prune'], { cwd: repoPath }).catch(() => {});
 
     // Try creating a new branch; if it already exists, attach worktree to existing branch
     try {
@@ -498,6 +502,30 @@ export class WorktreeManager {
       return { ok: false, message: '当前仓库未配置 origin 远程地址，可直接使用「本地合并主分支」。' };
     }
 
+    // Auto-commit uncommitted edits on dedicated requirement branches before pushing PR/MR
+    try {
+      const { stdout: branchOut } = await execFileAsync(
+        'git',
+        ['rev-parse', '--abbrev-ref', 'HEAD'],
+        { cwd: workingDir }
+      );
+      if (branchOut.trim().startsWith('req/')) {
+        const { stdout: wtStatus } = await execFileAsync('git', ['status', '--porcelain'], {
+          cwd: workingDir,
+        });
+        if (wtStatus.trim()) {
+          await execFileAsync('git', ['add', '-A'], { cwd: workingDir });
+          await execFileAsync(
+            'git',
+            ['commit', '--quiet', '-m', title.replace(/\r?\n/g, ' ').slice(0, 120)],
+            { cwd: workingDir }
+          );
+        }
+      }
+    } catch {
+      // proceed with existing commits if auto-commit fails
+    }
+
     const isGitHub = /github\.com/i.test(remoteUrl);
     if (isGitHub) {
       try {
@@ -574,14 +602,159 @@ export class WorktreeManager {
     }
   }
 
+  async checkMergeClean(
+    repoPath: string,
+    branchName: string,
+    defaultBranch: string,
+    worktreePath?: string
+  ): Promise<MergePreflightResult> {
+    const isGit = await this.isGitRepo(repoPath);
+    if (!isGit) {
+      return { ok: false, clean: false, conflictingFiles: [], message: '不是有效的 Git 仓库' };
+    }
+    if (!(await this.refExists(repoPath, `refs/heads/${branchName}`))) {
+      return { ok: false, clean: false, conflictingFiles: [], message: `分支 ${branchName} 不存在` };
+    }
+
+    let wtDirtyCount = 0;
+    if (worktreePath && worktreePath !== repoPath && fs.existsSync(worktreePath)) {
+      try {
+        const { stdout: wtStatus } = await execFileAsync('git', ['status', '--porcelain'], {
+          cwd: worktreePath,
+        });
+        wtDirtyCount = wtStatus
+          .split(/\r?\n/)
+          .filter((l) => l.trim().length > 0).length;
+      } catch {
+        wtDirtyCount = 0;
+      }
+    }
+
+    try {
+      await execFileAsync('git', ['merge-base', '--is-ancestor', branchName, defaultBranch], {
+        cwd: repoPath,
+      });
+      if (wtDirtyCount > 0) {
+        return {
+          ok: true,
+          clean: true,
+          alreadyMerged: false,
+          conflictingFiles: [],
+          message: `独立工作区有 ${wtDirtyCount} 个未提交文件（点合并或提 PR 时将自动提交）`,
+        };
+      }
+      return {
+        ok: true,
+        clean: true,
+        alreadyMerged: true,
+        conflictingFiles: [],
+        message: '已包含在主分支中（无未合入变更）',
+      };
+    } catch {
+      // Not yet merged — proceed with 3-way merge-tree simulation
+    }
+
+    // Modern Git (>= 2.38): in-memory 3-way merge without touching index or working tree
+    try {
+      await execFileAsync(
+        'git',
+        ['merge-tree', '--write-tree', '--name-only', defaultBranch, branchName],
+        { cwd: repoPath }
+      );
+      return {
+        ok: true,
+        clean: true,
+        conflictingFiles: [],
+        message: `合并预检通过 · 可无冲突合入 ${defaultBranch}`,
+      };
+    } catch (err) {
+      const stdout = (err as { stdout?: string } | null)?.stdout ?? '';
+      const stderr = (err as { stderr?: string } | null)?.stderr ?? '';
+      if (!/unknown option.*write-tree/i.test(stderr)) {
+        const files = new Set<string>();
+        const lines = stdout.split(/\r?\n/);
+        // In `--write-tree --name-only`, line 0 is tree OID; lines before the first blank line are conflicted paths
+        for (let i = 1; i < lines.length; i++) {
+          const line = lines[i]!.trim();
+          if (!line) break;
+          if (!line.startsWith('CONFLICT ') && !line.startsWith('Auto-merging ')) {
+            files.add(line);
+          }
+        }
+        for (const line of lines) {
+          const m = /Merge conflict in (.+)$/.exec(line.trim());
+          if (m?.[1]) files.add(m[1].trim());
+        }
+        const conflictingFiles = Array.from(files);
+        return {
+          ok: true,
+          clean: false,
+          conflictingFiles,
+          message:
+            conflictingFiles.length > 0
+              ? `存在 ${conflictingFiles.length} 个合并冲突文件`
+              : '存在合并冲突',
+        };
+      }
+    }
+
+    // Fallback for older Git (< 2.38): 3-argument merge-tree
+    try {
+      const { stdout: baseOut } = await execFileAsync(
+        'git',
+        ['merge-base', defaultBranch, branchName],
+        { cwd: repoPath }
+      );
+      const { stdout: treeOut } = await execFileAsync(
+        'git',
+        ['merge-tree', baseOut.trim(), defaultBranch, branchName],
+        { cwd: repoPath, maxBuffer: 5 * 1024 * 1024 }
+      );
+      const hasConflict = treeOut.includes('<<<<<<<') || /^changed in both$/m.test(treeOut);
+      return {
+        ok: true,
+        clean: !hasConflict,
+        conflictingFiles: [],
+        message: hasConflict ? '检测到合并冲突' : `合并预检通过 · 可无冲突合入 ${defaultBranch}`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        clean: false,
+        conflictingFiles: [],
+        message: `合并预检失败：${gitErrorText(err)}`,
+      };
+    }
+  }
+
   async mergeBranchToDefault(
     repoPath: string,
     branchName: string,
-    defaultBranch: string
+    defaultBranch: string,
+    worktreePath?: string,
+    commitTitle?: string
   ): Promise<{ ok: boolean; message: string }> {
     const isGit = await this.isGitRepo(repoPath);
     if (!isGit) return { ok: false, message: '主仓库不是有效的 Git 目录' };
     try {
+      if (worktreePath && worktreePath !== repoPath && fs.existsSync(worktreePath)) {
+        const { stdout: wtStatus } = await execFileAsync('git', ['status', '--porcelain'], {
+          cwd: worktreePath,
+        });
+        if (wtStatus.trim()) {
+          await execFileAsync('git', ['add', '-A'], { cwd: worktreePath });
+          await execFileAsync(
+            'git',
+            [
+              'commit',
+              '--quiet',
+              '-m',
+              (commitTitle || `feat: ${branchName}`).replace(/\r?\n/g, ' ').slice(0, 120),
+            ],
+            { cwd: worktreePath }
+          );
+        }
+      }
       const { stdout: statusOut } = await execFileAsync('git', ['status', '--porcelain'], {
         cwd: repoPath,
       });

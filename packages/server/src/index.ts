@@ -16,7 +16,9 @@ import {
   type RoleKey,
 } from '@relay-space/core';
 import { PgHubStore } from './pg-store.js';
+import { renderWebWorkbenchHtml } from './web-ui.js';
 export { PgHubStore, translateSqliteToPg } from './pg-store.js';
+export { renderWebWorkbenchHtml } from './web-ui.js';
 
 const ROLE_KEYS: readonly RoleKey[] = ['clarifier', 'arch', 'dev', 'reviewer'];
 function isRoleKey(value: unknown): value is RoleKey {
@@ -59,7 +61,7 @@ class HttpError extends Error {
   }
 }
 
-const MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
 // A subscriber that stops reading must not be able to grow the hub without bound.
 const MAX_CLIENT_BUFFER_BYTES = 4 * 1024 * 1024;
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
@@ -111,7 +113,7 @@ async function readJsonBody<T>(req: IncomingMessage, required: string[] = []): P
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.length;
     if (totalBytes > MAX_BODY_BYTES) {
-      throw new HttpError(413, 'Payload too large (limit 2MB)');
+      throw new HttpError(413, 'Payload too large (limit 8MB)');
     }
     chunks.push(buf);
   }
@@ -157,6 +159,19 @@ function hostnameOf(hostHeader: string | undefined): string {
   }
 }
 
+function isSameOriginAsHost(originHeader: string, hostHeader: string | undefined): boolean {
+  if (!hostHeader) return false;
+  try {
+    const parsed = new URL(originHeader);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.host.toLowerCase() === hostHeader.toLowerCase()
+    );
+  } catch {
+    return false;
+  }
+}
+
 export async function createKiteSyncServer(options?: {
   dbPath?: string | null;
   databaseUrl?: string;
@@ -173,6 +188,8 @@ export async function createKiteSyncServer(options?: {
   autoSeedWorkspace?: boolean;
   /** Where read-only clones of pushed requirement branches live; `null` turns mirroring off. */
   mirrorsDir?: string | null;
+  /** Heartbeat TTL for `/api/runners/register` nodes before automatic eviction (default 90s). */
+  runnerTtlMs?: number;
 }) {
   const authToken = options?.authToken ?? process.env.KITE_SERVER_TOKEN ?? '';
   const inviteCode = options?.inviteCode ?? process.env.KITE_INVITE_CODE ?? '';
@@ -239,6 +256,16 @@ export async function createKiteSyncServer(options?: {
   }
 
   const runners = new Map<string, RegisteredRunner>();
+  const runnerTtlMs =
+    options?.runnerTtlMs ?? (Number(process.env.KITE_RUNNER_TTL_MS) || 90_000);
+  const pruneStaleRunners = () => {
+    const cutoff = Date.now() - runnerTtlMs;
+    for (const [id, runner] of runners.entries()) {
+      if (runner.lastHeartbeatAt < cutoff) {
+        runners.delete(id);
+      }
+    }
+  };
   const sseClients = new Set<ServerResponse>();
   const onlineActors = new Map<string, Set<ServerResponse>>();
   const activeActorHeartbeats = new Map<string, number>();
@@ -254,6 +281,7 @@ export async function createKiteSyncServer(options?: {
 
   // Sweep stale HTTP-only heartbeats after 2.5 minutes if the actor has no open SSE stream
   const presenceSweep = setInterval(() => {
+    pruneStaleRunners();
     const cutoff = Date.now() - 150_000;
     for (const [actorId, lastSeen] of activeActorHeartbeats.entries()) {
       if (lastSeen < cutoff && !onlineActors.has(actorId)) {
@@ -405,6 +433,8 @@ export async function createKiteSyncServer(options?: {
   };
 
   const PUBLIC_AUTH_ROUTES = new Set([
+    '/',
+    '/app',
     '/api/health',
     '/api/auth/info',
     '/api/auth/register',
@@ -412,20 +442,24 @@ export async function createKiteSyncServer(options?: {
   ]);
 
   const server = http.createServer(async (req, res) => {
-    const origin = req.headers.origin;
-    if (origin) {
-      if (!allowedOrigins.has(origin)) {
-        sendJson(res, 403, { error: `Origin not allowed: ${origin}` });
-        return;
-      }
-      res.setHeader('Access-Control-Allow-Origin', origin);
-      res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
-    }
     if (enforceHost && !allowedHosts.has(hostnameOf(req.headers.host))) {
       sendJson(res, 403, { error: `Host not allowed: ${req.headers.host ?? ''}` });
       return;
+    }
+    const origin = req.headers.origin;
+    if (origin) {
+      const explicitAllow = allowedOrigins.has(origin);
+      const sameOrigin = isSameOriginAsHost(origin, req.headers.host);
+      if (!explicitAllow && !sameOrigin) {
+        sendJson(res, 403, { error: `Origin not allowed: ${origin}` });
+        return;
+      }
+      if (explicitAllow) {
+        res.setHeader('Access-Control-Allow-Origin', origin);
+        res.setHeader('Vary', 'Origin');
+        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+      }
     }
     if (req.method === 'OPTIONS') {
       res.writeHead(204).end();
@@ -455,6 +489,18 @@ export async function createKiteSyncServer(options?: {
     }
 
     try {
+      // --- Zero-Install Browser Web Workbench ---
+      if (req.method === 'GET' && (pathname === '/' || pathname === '/app')) {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'X-Frame-Options': 'DENY',
+          'Content-Security-Policy':
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
+        });
+        res.end(renderWebWorkbenchHtml(companyName));
+        return;
+      }
+
       // --- Auth & Enterprise Member Directory ---
 
       if (req.method === 'GET' && pathname === '/api/auth/info') {
@@ -657,6 +703,7 @@ export async function createKiteSyncServer(options?: {
       }
 
       if (req.method === 'GET' && pathname === '/api/health') {
+        pruneStaleRunners();
         sendJson(
           res,
           200,
@@ -674,8 +721,15 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      if (req.method === 'GET' && pathname === '/api/runners') {
+        pruneStaleRunners();
+        sendJson(res, 200, Array.from(runners.values()));
+        return;
+      }
+
       // Distributed Runner Node registration (Mac / Linux build machines)
       if (req.method === 'POST' && pathname === '/api/runners/register') {
+        pruneStaleRunners();
         const body = await readJsonBody<{
           runnerId: string;
           hostname: string;
@@ -832,10 +886,16 @@ export async function createKiteSyncServer(options?: {
       if (req.method === 'POST' && msgMatch) {
         const requirementId = requireRequirement(msgMatch[1]);
         const body = await readJsonBody<{
-          content: string;
+          content?: unknown;
           actorId?: string;
+          attachments?: unknown;
           baseline?: { branch?: unknown; commit?: unknown };
-        }>(req, ['content']);
+        }>(req);
+        const contentStr = typeof body.content === 'string' ? body.content : '';
+        const hasAttachments = Array.isArray(body.attachments) && body.attachments.length > 0;
+        if (!contentStr.trim() && !hasAttachments) {
+          throw new HttpError(400, 'Missing required field(s): content');
+        }
         // Stamp authenticated employee's real actorId so colleagues cannot spoof each other
         const effectiveActorId = auth.actor?.id ?? body.actorId;
         const baseline =
@@ -844,8 +904,9 @@ export async function createKiteSyncServer(options?: {
             : undefined;
         const msg = await orchestrator.sendHumanMessage({
           requirementId,
-          content: body.content,
+          content: contentStr,
           actorId: effectiveActorId,
+          attachments: hasAttachments ? (body.attachments as never) : undefined,
           baseline,
         });
         sendJson(res, 201, msg);
@@ -929,6 +990,23 @@ export async function createKiteSyncServer(options?: {
         const requirementId = requireRequirement(trigMatch[1]);
         const body = await readJsonBody<{ actorId?: string }>(req);
         void orchestrator.triggerBatonRun(requirementId, body.actorId);
+        sendJson(res, 202, { ok: true });
+        return;
+      }
+
+      const planMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/plan-mode$/);
+      if (req.method === 'POST' && planMatch) {
+        const requirementId = requireRequirement(planMatch[1]);
+        const body = await readJsonBody<{ active: boolean }>(req, ['active']);
+        orchestrator.setPlanMode(requirementId, Boolean(body.active));
+        sendJson(res, 200, { ok: true, planModeActive: orchestrator.isPlanModeActive(requirementId) });
+        return;
+      }
+
+      const resumeMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/resume$/);
+      if (req.method === 'POST' && resumeMatch) {
+        const requirementId = requireRequirement(resumeMatch[1]);
+        void orchestrator.resumeLastRun(requirementId);
         sendJson(res, 202, { ok: true });
         return;
       }

@@ -9,7 +9,11 @@ import type {
   RequirementSpec,
   Workspace,
 } from '../types.js';
-import { estimateContextBudget, STAGE_LABELS } from '../state-machine/relay-rules.js';
+import {
+  estimateContextBudget,
+  readImageAttachments,
+  STAGE_LABELS,
+} from '../state-machine/relay-rules.js';
 import { resolveSafePath } from '../worktree/worktree-manager.js';
 import {
   loadCustomAgents,
@@ -19,6 +23,7 @@ import {
   loadWorkspaceMcpServers,
   loadWorkspaceSkills,
 } from './skills-memory.js';
+import { buildRepoMap } from './repo-map.js';
 
 /**
  * Compiles a clean, token-budgeted prompt context for an Agent run:
@@ -82,7 +87,14 @@ export function compileRunContext(params: {
   );
   for (let i = candidates.length - 1; i >= 0; i--) {
     const item = candidates[i];
-    const size = item.content.length + (item.payload ? JSON.stringify(item.payload).length : 0);
+    const imgs = readImageAttachments(item.payload);
+    const payloadCost =
+      imgs.length > 0
+        ? imgs.length * 1200
+        : item.payload
+          ? JSON.stringify(item.payload).length
+          : 0;
+    const size = item.content.length + payloadCost;
     if (compacted.length > 0 && charBudget - size < 0) {
       droppedMessages += i + 1;
       compacted.unshift({
@@ -220,6 +232,16 @@ function collectPinnedSections(ctx: CompiledRunContext): string[] {
       return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
     });
     sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
+  }
+
+  const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
+  const queryHint = [
+    ctx.requirement.title,
+    ...ctx.recentMessages.slice(-3).map((m) => m.content),
+  ].join(' ');
+  const repoMap = buildRepoMap(workingDir, queryHint);
+  if (repoMap) {
+    sections.push(repoMap);
   }
 
   return sections;

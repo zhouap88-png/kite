@@ -1,68 +1,83 @@
-# Kite 产品定位与演进路线图 (Product Positioning & Roadmap v2)
+# Kite 产品定位与演进路线图 (Product Positioning & Roadmap v3)
 
 > **核心定位**：**AI-Native 研发任务指挥舱 + 多 Agent 确定性调度底座（Mission Control & Deterministic Harness）**
-> - **不做什么**：不重造 VS Code / 不卷行内 Tab 补全；不做臃肿的 Jira 自定义表单工厂或闲聊 IM。
-> - **核心壁垒（如何超越国内主流 Harness）**：既有单兵工具（Trae / Qoder / WorkBuddy）的**首分钟极速手感**，又具备它们做不到的 **① 多路 Git Worktree 并行指挥、② Living Spec 活文档与代码同步、③ Seatbelt 沙箱 + 宿主强制验证门禁、④ 持棒人本机执行的跨机人机接力**。
-> - **配套真相源**：当前 13 模块实现现状与缺口以 [docs/FEATURE_MAP.md](./FEATURE_MAP.md) 为准；自主迭代执行规范见 [AUTONOMOUS_TASK.md](../AUTONOMOUS_TASK.md)。
+> - **不做什么**：不重造代码编辑器 / 不卷行内 Tab 补全（一键联跳用户自己的 Qoder / Trae / Cursor / VS Code）；不做臃肿的 Jira 表单工厂或闲聊 IM。
+> - **核心壁垒**：既有单兵工具的**首分钟极速手感**，又具备单窗口工具做不到的 **① 多路 Git Worktree 并行指挥、② Living Spec 活文档与代码同步、③ Seatbelt 沙箱 + 宿主强制验证门禁、④ 持棒人本机执行的跨机人机接力**。
+> - **配套真相源**：13 模块架构边界与缺口见 [docs/FEATURE_MAP.md](./FEATURE_MAP.md)；跨机协作规范见 [docs/AI_NATIVE_COLLAB_MODEL_SPEC.md](./AI_NATIVE_COLLAB_MODEL_SPEC.md)；迭代规范见 [AUTONOMOUS_TASK.md](../AUTONOMOUS_TASK.md)。
 
 ---
 
-## 当前已落地底座（`v0.1.x` 基线）
+## 一、已落地能力基座（`v0.1 ~ v0.2+` 已完成并全量回归验证）
 
-- **v2.0 Harness 内核**：macOS Seatbelt OS 级写边界沙箱、`.kite/verify.json` 宿主强制验收门禁、`.kite/hooks.json` 生命周期钩子、Plan-First 读写双态锁、三重预算与运行中实时插话（Streaming Steer）、JSONL Trace 断点续跑、`rg` 检索 / 多块原子 `edit_file` / `@file#L` 行切片自动注入 / 后台长驻会话、`@relay-space/eval` 回归评测套件。
-- **多运行时 + 真 MCP + 渐进式 Skills**：内置多模型配置 + `Claude Code / Codex / Qoder CN` 无头 CLI、真 stdio/HTTP MCP 客户端、仓库级 & 用户全局级 `SKILL.md`、`.kite/agents/*.md` 隔离专家子智能体。
-- **企业轻中台与本机协作模型**：PostgreSQL 16 + SSE 实时中台、邀请口令 + `scrypt` + macOS 钥匙串登录态、员工 AI 数字分身、**写代码严格留在持棒人本机（Collab Model P0）**、GitHub Releases 一键在线自动更新。
+全仓现有 **289+ 项自动化测试**（Core 238 + Server 20 + Eval 3 组 + Desktop 28）与 **8/8 确定性 Harness 基准评测**全绿覆盖：
 
----
-
-## P0 · `v0.2`：可用性大瘦身与单兵极速手感（最高优先级 · 追平并反超国内客户端体感）
-
-**阶段目标**：砍掉一切不必要的流程摩擦，把底座硬实力全部露到顺手的第一现场，实现「3 秒开干、5 路并行」。
-
-### 1. 流程减负：默认「极速直出」，按需「三步接力」
-- [ ] **默认极速模式（Direct Mode）**：新建任务默认无需经过四角色轮流演戏，单主 Agent 直接完成「只读探索 → 简明计划 → 改代码 → 跑门禁 → 输出 Diff」，首分钟零卡片打断。
-- [ ] **收敛角色噪音**：重型需求简化为清晰的 **`Spec → 编码 (Worktree) → 验收 (Verify Gate)`** 三阶段；企业模式下以**真实员工（带岗位标签）**为主角，公共 AI 角色收拢为次级辅助分组。
-- [ ] **协作模型 P1 收口**（进行中）：跑通 `remote_dispatches` 状态机与 `branch_reports` 分支状态卡（未推送提交数 / 未提交文件数 / 一键 `Commit & Push` 移交）。
-
-### 2. 补齐四大高频编码手感件
-- [ ] **Composer `@文件 / @目录` 毫秒级模糊搜索补全**（配合已有的 `#L起始-结束` 行切片注入）+ **`/` 斜杠快捷调起 Skill**。
-- [ ] **Composer `⌘V` 剪贴板粘贴截图 / 拖拽图片**（多模态直接发 UI 报错图与设计稿）。
-- [ ] **Harness 控制舱全接线**：输入框/顶部直接暴露 **Plan Mode 只读锁开关**、中断/超预算 **一键「断点续跑」**、交接卡 **`harnessAttestation` 宿主实测通过印章** 与每轮 **真实 USD 成本显示**。
-- [ ] **一键联跳本地开发环境**：右侧代码变更区支持一键 `在 Cursor / VS Code / Qoder 中打开此 Worktree`、`在终端打开`、`一键启动/查看后台预览进程`。
-
-### 3. 多路 Worktree 并行指挥面板
-- [ ] 侧边栏实时展示多路并行需求健康灯（`🟢 门禁通过待合并` / `🟡 等待人工审批命令` / `🔵 正在执行第 N 步` / `🔴 验证失败`），并支持合并前 `git merge-tree` 冲突预检。
-- [ ] `.kite/traces/` 加入 `.gitignore`，补齐桌面端组件交互单测（`vitest + jsdom`）。
+1. **首分钟极速手感与多路并行指挥（`U-01 ~ U-06`, `U-09`, `U-10`, `U-12`）**
+   - 新建任务默认走「极速直出 (`lite`)」直达编码，全局 `⌘K` 支持输入一句话回车秒建隔离 Git Worktree 开工；
+   - 输入框支持 `@文件 / @角色` 毫秒级模糊补全（联动 `#L起始-结束` 行切片注入）、`/` 斜杠技能菜单、`⌘V` 剪贴板截图多模态直传；
+   - 控制栏外显 **Plan-First 只读规划锁**、中断/异常 **一键从检查点续跑**、交接单 **「宿主实测通过」防伪印章** 与顶栏 **真实美元成本遥测**；
+   - 右侧变更面板支持一键在 `Qoder / Trae / Cursor / VS Code / iTerm / Warp / 终端 / 访达` 打开隔离目录、基于 `git merge-tree --write-tree` 的零破坏合并冲突预检、以及后台预览服务启停与端口链接自动提取。
+2. **代码智商内核、工程模板与真实模型评测（`U-07`, `U-08`, `U-13`, `U-15`）**
+   - `ContextCompiler` 自动注入按任务相关性排序的轻量 **Repo Map（仓库符号骨架地图）**；
+   - `write_file / edit_file` 落盘即跑毫秒级语法诊断（打包安全探测 `typescript` + 零依赖括号/引号平衡兜底 + `JSON.parse`），当步喂回 Agent 自愈；
+   - 设置页「工作区与 Git」支持一键无损初始化 `.kite/` 工程规范套件（`fullstack-ts` / `python-service` / `go-rust-service`）；
+   - `@relay-space/eval` 支持 `--all` 8 项确定性防线基准与 `--live` 真实大模型微仓库修复跑分器。
+3. **本机执行跨机协作模型 P0/P1 + 零安装 Web 工作台（`PR #25`, `PR #31`, `U-11`, `U-14`）**
+   - 确立 **「写代码严格留在持棒人本机隔离 Worktree，Hub 只做状态协调与只读澄清/方案/评审」** 铁律；
+   - 跑通 `remote_dispatches` 离线排队/取消/实时轨迹回传与 `branch_reports` 需求分支状态板；
+   - `kite-server` 内置 `GET /` 零安装响应式 **Web 协同工作台**（支持邀请口令登录、SSE 实时群聊、Living Spec 编辑、澄清作答、门控拍板与分支 Diff 查看）及 Runner 心跳超时清理。
 
 ---
 
-## P1 · `v0.3`：代码智商内核与真实模型 Eval 榜单（拉开硬核代差）
+## 二、下一阶段演进规划：从「功能跑通」走向「极致打磨与商用闭环」
 
-**阶段目标**：让 Kite 内置与编排的 Agent 在中大型仓库里“找得准、一次改对、不留低级报错”，并用客观跑分说话。
+### Phase A · `v0.3.x`：桌面端精细化交互打磨（最高优先级 · 消除日常高频毛刺）
 
-- [ ] **轻量 Repo Map（仓库符号骨架索引）**：提取工作区导出函数、类、接口签名树，按任务相关性在预算内自动注入，替代盲目 `list_dir / grep` 摸索。
-- [ ] **写盘即诊断（Auto-Diagnostics）**：`edit_file` / `write_file` 执行后宿主自动跑轻量增量类型/语法检查（如增量 `tsc` / ESLint），将精确文件行号报错直接随工具结果喂回 Agent 当步自愈。
-- [ ] **前端改动自动视觉实证**：`verify` 阶段支持拉起后台 dev server + 无头截图挂载为 AC 的 `screenshot` 证据。
-- [ ] **`@relay-space/eval --live` 真实大模型跑分榜单**：扩展 10 个真实微仓库任务（修 Bug、跨文件重构、补测试），横向量化对比 DeepSeek / Claude / Codex / Qoder 在 Kite 下的**一次通过率、平均步数、Token 与美元成本**。
+**目标**：把高频看代码、首次上手和连续工具调用的体感打磨到“零粗糙感”。
+
+- [ ] **A1 · 结构化交互式 Diff 审阅器（替代裸 `<pre>` 文本块）**
+  - **现状痛点**：`SpecRightPanel.tsx:1079` 与 Web 端目前以纯文本 `<pre>` 渲染整份 `git diff`，多文件改动时缺乏目录折叠、红绿增删高亮与行级引用。
+  - **打磨目标**：实现零外部重依赖的结构化 Diff 组件——按文件分组折叠 + `+x / -y` 统计胶囊、双色增删行号高亮、单文件一键回滚、点击任意代码行/块一键插入 `@path/to/file.ts#L10-25` 到输入框要求 AI 定点返修。
+- [ ] **A2 · 新用户首次启动 10 秒向导（First-Run Onboarding）**
+  - **现状痛点**：首次打开默认处于零 Key `Demo` 模拟态且未绑定本地 Git 仓库，新用户容易误以为模型未干活。
+  - **打磨目标**：空状态首次进入时展示极简三步引导卡：① 选择本地代码仓库（或克隆）→ ② 自动勾选本机已探测到的 `Qoder / Claude Code / Codex` CLI 或填入首个模型 API Key / 连入企业中台 → ③ 可选一键初始化 `.kite/` 规范模板。
+- [ ] **A3 · MCP Server 会话级热连接池复用**
+  - **现状痛点**：`M-04` 每次 `run()` 均冷启动 spawn 并关闭 stdio MCP 进程，连续多轮对话每轮额外损耗 1～3 秒握手延迟。
+  - **打磨目标**：按 `workspaceId + serverName + configHash` 维护带空闲 TTL（如 5 分钟）与进程崩溃自愈的 MCP 连接池，退出应用或切换配置时确定性回收。
+- [ ] **A4 · 代码卫生收尾与桌面 IPC 自动化测试补齐**
+  - 清理 `packages/desktop/package.json` 未使用的 `zustand` 依赖（关闭 `GAP-07`）；
+  - 为 Electron Main 侧的本机派发桥接（仓库匹配、离线排队唤醒、交棒前强制推送）补齐无头单元/集成测试（收敛 `GAP-05`）。
 
 ---
 
-## P2 · `v0.4`：全角色零门槛触达（打通产品、测试、管理闭环）
+### Phase B · `v0.4`：「人持棒 + 工作模式」模型彻底统一 & 外部 IM 闭环
 
-**阶段目标**：研发继续用硬核桌面端，非研发角色零安装无缝参与规格共编与验收拍板。
+**目标**：彻底消除「虚拟 AI 角色 vs 真实同事」的最后一层心智噪音，并打通手机端审批。
 
-- [ ] **Web 瘦客户端**：复用 `packages/desktop/src/renderer` 输出 Web 版直接挂在 `kite-server` 上，产品/测试/管理者浏览器打开即可写 Spec、看分支进度、点 Gate 放行。
-- [ ] **飞书 / 企微双向交互卡片网关（关闭 `GAP-01`）**：`@真人`、澄清问答、Gate 审批、每日站会直推飞书群，群内点击按钮实时回流 Kite。
-- [ ] **macOS 签名与公证（Apple Notarization）**：接入 Developer ID 证书，彻底消除新电脑首次安装 `.dmg` 执行 `xattr -cr` 的步骤。
+- [ ] **B1 · 协作模型 P2 收口（见 [AI_NATIVE_COLLAB_MODEL_SPEC.md](./AI_NATIVE_COLLAB_MODEL_SPEC.md#p2-模型统一界面和数据都改成人持棒--模式)）**
+  - `P2-1`：`handoff_baton` 只提交建议进入的下一阶段，门控卡显式指定**人类接收人**（`requirement.batonActorId` 永远指向真人，单机模式恒为「我」）；
+  - `P2-2 / P2-3`：将「产品经理 / 架构师 / 研发 / 评审」从 `actors` 表虚拟员工重构为纯粹的 **工作模式（Work Modes）**；输入框快捷栏清晰拆分为 **「模式切换」** 与 **「`@同事 / @文件`」**，彻底去掉“公共 AI”概念；
+  - `P2-4`：支持将自定义专家/模式模板同步至企业 Hub 供全团队复用。
+- [ ] **B2 · 飞书 / 企微双向交互卡片网关（关闭唯一 P0 缺口 `GAP-01` & `GAP-06`）**
+  - 实现 `FeishuChannelBridge` 真实事件订阅与卡片回调：当需求处于 `waiting_human`（`@真人`、澄清卡、Gate 审批卡）或生成每日站会时直推飞书群，群内点击「批准放行 / 提交回答」实时回流驱动状态机。
 
 ---
 
-## P3 · `v1.0`：企业私有化商业版与模板生态（Open-Core 商业闭环）
+### Phase C · `v0.5`：前端视觉实证与公开大模型 Harness 评测榜
 
-**阶段目标**：形成清晰的「个人开源免费引流 + 企业私有化高价值付费」壁垒。
+**目标**：解决“单测过了但界面破版”的行业顽疾，并用公开客观跑分建立技术口碑。
 
-- [ ] **企业治理三件套（Enterprise License）**：
-  - 飞书 / 企微 / OIDC / LDAP 单点登录（SSO）+ 项目/仓库级 RBAC 权限隔离；
-  - 统一 **LLM Gateway**（部门配额限流、敏感代码/密钥脱敏、按项目/人成本账单、合规审计日志）；
-  - **可选混合算力池（Hybrid Runner）**：日常走员工本机 Runner，夜间无人值守批量跑任务或政企合规场景可无缝挂载 Docker / K8s 临时沙箱 Runner。
-- [ ] **开箱即用 `.kite/` 工程模板库**：沉淀前端、后端、全栈、代码审计等领域的 `skills + agents + hooks.json + verify.json` 最佳实践包。
+- [ ] **C1 · 前端改动自动视觉实证（Visual Verification Evidence）**
+  - 在 `verify` 阶段联动 `BackgroundSessionManager` 探测到的本地预览端口，通过无头浏览器自动抓取关键路由截图并挂载为 AC 的 `screenshot` 证据，随交接单与 Web 工作台一并展示给产品/设计师验收。
+- [ ] **C2 · `@relay-space/eval --live` 12 题真实仓库公开跑分榜**
+  - 将 `LIVE_BENCH_TASKS` 从 2 题扩充至 12 题（覆盖跨文件重构、异步竞态修复、SQL/Schema 演进、组件交互修复、安全漏洞修补），输出 Claude Sonnet/Opus、GPT、DeepSeek、Qwen、Codex/Qoder CLI 在 Kite 底座上的**一次宿主门禁通过率 × 平均步数 × 耗时 × 真实美元成本**横向对比报告。
+
+---
+
+### Phase D · `v1.0`：零摩擦分发与企业私有化治理（Open-Core 商业闭环）
+
+- [ ] **D1 · macOS Developer ID 签名与 Apple 公证（Notarization）**
+  - 接入 `.github/workflows/release.yml` 自动签名与公证流水线，彻底消除新电脑首次安装 `.dmg` 手动执行 `xattr -cr /Applications/Kite.app` 的门槛。
+- [ ] **D2 · 企业私有化治理三件套（Enterprise Commercial License）**
+  - **企业 SSO & RBAC**：飞书 / 企微 / OIDC / LDAP 单点登录 + 项目/工作区级成员权限隔离；
+  - **统一 LLM Gateway 审计**：按部门/项目统计 Token 账单、敏感密钥与内网代码外发脱敏拦截、全链路合规审计导出；
+  - **可选无人值守云端沙箱 Runner**：日常编码走持棒人本机，夜间批量回归/缺陷巡检可按需挂载隔离容器 Runner 池。

@@ -21,6 +21,9 @@ import type {
   RequirementStage,
   RuntimeEvent,
   StandupSummary,
+  StarterTemplateApplyResult,
+  StarterTemplateId,
+  StarterTemplateMeta,
   Subtask,
   TaskDispatchEnvelope,
   VerificationEvidence,
@@ -158,6 +161,7 @@ export interface RelayDesktopApi {
     evidences: VerificationEvidence[];
     checkpoints: GitCheckpoint[];
     branchReport?: BranchReport | null;
+    planModeActive?: boolean;
     derived: DerivedWorkflowState;
   }>;
   promoteMessageToAc: (requirementId: string, messageId: string) => Promise<RequirementSpec>;
@@ -168,7 +172,15 @@ export interface RelayDesktopApi {
     acChecklist: Array<{ id: string; text: string; status: 'todo' | 'passed' | 'failed'; evidence?: string }>;
     changeSummary?: string;
   }) => Promise<RequirementSpec>;
-  sendHumanMessage: (input: { requirementId: string; content: string }) => Promise<Message>;
+  sendHumanMessage: (input: {
+    requirementId: string;
+    content: string;
+    attachments?: Array<{
+      name: string;
+      mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
+      dataUrl: string;
+    }>;
+  }) => Promise<Message>;
   submitClarificationAnswers: (input: {
     requirementId: string;
     messageId: string;
@@ -187,9 +199,78 @@ export interface RelayDesktopApi {
     decision: 'approved' | 'rejected';
   }) => Promise<{ ok: boolean }>;
   interruptRun: (requirementId: string) => Promise<boolean>;
+  setPlanMode: (input: {
+    requirementId: string;
+    active: boolean;
+  }) => Promise<{ ok: boolean; planModeActive: boolean }>;
+  resumeLastRun: (requirementId: string) => Promise<{ ok: boolean }>;
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
+  checkMergeClean: (requirementId: string) => Promise<{
+    ok: boolean;
+    clean: boolean;
+    alreadyMerged?: boolean;
+    conflictingFiles: string[];
+    message?: string;
+  }>;
+  getBgSessionState: (requirementId: string) => Promise<{
+    defaultCommand: string;
+    sessions: Array<{
+      sessionId: string;
+      requirementId: string;
+      command: string;
+      cwd: string;
+      pid: number | null;
+      status: 'running' | 'exited' | 'stopped';
+      exitCode: number | null;
+      startedAt: number;
+      endedAt: number | null;
+      previewUrls?: string[];
+    }>;
+  }>;
+  startBgSession: (input: { requirementId: string; command?: string }) => Promise<{
+    sessionId: string;
+    requirementId: string;
+    command: string;
+    cwd: string;
+    pid: number | null;
+    status: 'running' | 'exited' | 'stopped';
+    exitCode: number | null;
+    startedAt: number;
+    endedAt: number | null;
+    previewUrls?: string[];
+  }>;
+  readBgSession: (sessionId: string) => Promise<{
+    ok: boolean;
+    error?: string;
+    output?: string;
+    previewUrls?: string[];
+  }>;
+  stopBgSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  openExternalUrl: (url: string) => Promise<{ ok: boolean }>;
+  listExternalApps: () => Promise<
+    Array<{
+      id: 'cursor' | 'vscode' | 'qoder' | 'trae' | 'iterm' | 'warp' | 'terminal' | 'finder';
+      label: string;
+      kind: 'ide' | 'terminal' | 'file_manager';
+    }>
+  >;
+  openInExternalApp: (input: {
+    workspaceId: string;
+    requirementId?: string | null;
+    appId: 'cursor' | 'vscode' | 'qoder' | 'trae' | 'iterm' | 'warp' | 'terminal' | 'finder';
+  }) => Promise<{ ok: boolean; message: string }>;
   getContextBudget: (requirementId: string) => Promise<ContextBudgetEstimate | null>;
+  listWorkspaceFiles: (input: {
+    workspaceId: string;
+    requirementId?: string | null;
+  }) => Promise<string[]>;
+  listStarterTemplates: () => Promise<StarterTemplateMeta[]>;
+  applyStarterTemplate: (input: {
+    workspaceId: string;
+    templateId: StarterTemplateId;
+    overwrite?: boolean;
+  }) => Promise<StarterTemplateApplyResult>;
   listWorkspaceSkills: (workspaceId: string) => Promise<
     Array<{
       name: string;
@@ -365,9 +446,23 @@ const api: RelayDesktopApi = {
   resolveGate: (input) => ipcRenderer.invoke('relay:resolveGate', input),
   resolveToolApproval: (input) => ipcRenderer.invoke('relay:resolveToolApproval', input),
   interruptRun: (requirementId) => ipcRenderer.invoke('relay:interruptRun', requirementId),
+  setPlanMode: (input) => ipcRenderer.invoke('relay:setPlanMode', input),
+  resumeLastRun: (requirementId) => ipcRenderer.invoke('relay:resumeLastRun', requirementId),
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
+  checkMergeClean: (requirementId) => ipcRenderer.invoke('relay:checkMergeClean', requirementId),
+  getBgSessionState: (requirementId) =>
+    ipcRenderer.invoke('relay:getBgSessionState', requirementId),
+  startBgSession: (input) => ipcRenderer.invoke('relay:startBgSession', input),
+  readBgSession: (sessionId) => ipcRenderer.invoke('relay:readBgSession', sessionId),
+  stopBgSession: (sessionId) => ipcRenderer.invoke('relay:stopBgSession', sessionId),
+  openExternalUrl: (url) => ipcRenderer.invoke('relay:openExternalUrl', url),
+  listExternalApps: () => ipcRenderer.invoke('relay:listExternalApps'),
+  openInExternalApp: (input) => ipcRenderer.invoke('relay:openInExternalApp', input),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),
+  listWorkspaceFiles: (input) => ipcRenderer.invoke('relay:listWorkspaceFiles', input),
+  listStarterTemplates: () => ipcRenderer.invoke('relay:listStarterTemplates'),
+  applyStarterTemplate: (input) => ipcRenderer.invoke('relay:applyStarterTemplate', input),
   listWorkspaceSkills: (workspaceId) =>
     ipcRenderer.invoke('relay:listWorkspaceSkills', workspaceId),
   saveWorkspaceSkill: (input) => ipcRenderer.invoke('relay:saveWorkspaceSkill', input),

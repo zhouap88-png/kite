@@ -7,7 +7,11 @@ import { compileRunContext } from './runtime/context-compiler.js';
 import { runHarnessVerificationGate } from './runtime/harness-gate.js';
 import { calculateModelCostUsd } from './runtime/model-pricing.js';
 import { appendRunTraceEvent, buildResumeContextFromTrace } from './runtime/run-trace.js';
-import { backgroundSessionManager } from './runtime/background-sessions.js';
+import {
+  backgroundSessionManager,
+  detectDefaultDevCommand,
+} from './runtime/background-sessions.js';
+import { evaluateCommandPolicy } from './runtime/tool-policy.js';
 import {
   detectInstalledRuntimes,
   ExternalCliRuntime,
@@ -23,6 +27,7 @@ import {
   nextAcId,
   parseMentionedRole,
   requiresHumanGate,
+  sanitizeImageAttachments,
   STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
@@ -47,12 +52,15 @@ import type {
   AgentRun,
   AgentRuntime,
   AppSettings,
+  BackgroundSessionInfo,
   BranchReport,
   ClarificationCardPayload,
   ContextBudgetEstimate,
   ClarificationQuestion,
   DefectSource,
   DerivedWorkflowState,
+  ImageAttachment,
+  MergePreflightResult,
   DispatchBaseline,
   ExecutedBy,
   EvidenceKind,
@@ -617,6 +625,61 @@ export class RelayOrchestrator {
     return res;
   }
 
+  getDefaultDevCommand(requirementId: string): string {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) return 'npm run dev';
+    const ws = this.db.getWorkspace(req.workspaceId);
+    return detectDefaultDevCommand(req.worktreePath ?? ws?.repoPath ?? '');
+  }
+
+  listRequirementBgSessions(requirementId: string): BackgroundSessionInfo[] {
+    return backgroundSessionManager.list(requirementId);
+  }
+
+  startRequirementBgSession(requirementId: string, command?: string): BackgroundSessionInfo {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const cwd = req.worktreePath ?? ws.repoPath;
+    const cmd = (command?.trim() || detectDefaultDevCommand(cwd)).trim();
+    const policy = evaluateCommandPolicy(cmd);
+    if (!policy.allowed) {
+      throw new Error(`命令被安全策略拦截：${policy.reason ?? cmd}`);
+    }
+    const info = backgroundSessionManager.start({
+      requirementId,
+      cwd,
+      command: cmd,
+    });
+    this.db.appendWorkflowLog(requirementId, '[后台预览]', `已启动后台会话 (${info.sessionId}): ${cmd}`);
+    return info;
+  }
+
+  readRequirementBgSession(sessionId: string, maxChars = 6000) {
+    return backgroundSessionManager.read(sessionId, maxChars);
+  }
+
+  stopRequirementBgSession(sessionId: string) {
+    return backgroundSessionManager.stop(sessionId);
+  }
+
+  async checkRequirementMergeClean(requirementId: string): Promise<MergePreflightResult> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    if (!req.branchName || req.branchName === 'local') {
+      return { ok: false, clean: false, conflictingFiles: [], message: '尚未创建独立需求分支' };
+    }
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    return this.worktreeManager.checkMergeClean(
+      ws.repoPath,
+      req.branchName,
+      ws.defaultBranch || 'main',
+      req.worktreePath ?? undefined
+    );
+  }
+
   async mergeRequirementToMain(
     requirementId: string
   ): Promise<{ ok: boolean; message: string }> {
@@ -628,7 +691,9 @@ export class RelayOrchestrator {
     const res = await this.worktreeManager.mergeBranchToDefault(
       ws.repoPath,
       req.branchName,
-      ws.defaultBranch || 'main'
+      ws.defaultBranch || 'main',
+      req.worktreePath ?? undefined,
+      `${req.id}: ${req.title}`
     );
     if (res.ok) {
       this.db.appendWorkflowLog(
@@ -686,6 +751,7 @@ export class RelayOrchestrator {
     checkpoints: GitCheckpoint[];
     derived: DerivedWorkflowState;
     branchReport: BranchReport | null;
+    planModeActive: boolean;
   } {
     const requirement = this.db.getRequirement(requirementId);
     if (!requirement) {
@@ -704,6 +770,7 @@ export class RelayOrchestrator {
       checkpoints: this.db.listCheckpoints(requirementId),
       derived: deriveRequirementWorkflow(requirement, subtasks),
       branchReport: this.db.getBranchReport(requirementId),
+      planModeActive: this.isPlanModeActive(requirementId),
     };
   }
 
@@ -1149,6 +1216,7 @@ export class RelayOrchestrator {
     content: string;
     actorId?: string;
     sourceChannel?: SourceChannel;
+    attachments?: ImageAttachment[];
     baseline?: DispatchBaseline;
   }): Promise<Message> {
     const req = this.db.getRequirement(input.requirementId);
@@ -1156,12 +1224,17 @@ export class RelayOrchestrator {
     if (input.actorId) this.runInitiators.set(req.id, input.actorId);
     if (input.baseline) this.requirementBaselines.set(req.id, input.baseline);
 
+    const safeAttachments = sanitizeImageAttachments(input.attachments);
+    const effectiveContent =
+      input.content.trim() || (safeAttachments.length > 0 ? '（附截图）' : '');
+    const msgPayload = safeAttachments.length > 0 ? { attachments: safeAttachments } : null;
+
     // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
     const allRoleActors = this.db
       .listActors()
       .filter((a) => a.id !== 'actor_human_local');
-    const matchedActors = matchMentionedActors(input.content, allRoleActors);
-    const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(input.content) : null;
+    const matchedActors = matchMentionedActors(effectiveContent, allRoleActors);
+    const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(effectiveContent) : null;
     const explicitRoleActor = mentionedRole ? this.db.getActorByRole(mentionedRole) : null;
 
     // Mid-run Streaming Steer: if an agent is actively running and human didn't explicitly @mention
@@ -1173,14 +1246,15 @@ export class RelayOrchestrator {
         requirementId: req.id,
         actorId: input.actorId ?? 'actor_human_local',
         msgType: 'text',
-        content: input.content,
+        content: effectiveContent,
+        payload: msgPayload,
         sourceChannel: input.sourceChannel ?? 'desktop',
       });
       this.emit({ type: 'message_created', requirementId: req.id, message: msg });
       const queue = this.steerQueues.get(req.id) ?? [];
-      queue.push(input.content);
+      queue.push(effectiveContent);
       this.steerQueues.set(req.id, queue);
-      this.db.appendWorkflowLog(req.id, '[实时插话]', `已向运行中 Agent 注入实时纠偏指令：${input.content.slice(0, 80)}`);
+      this.db.appendWorkflowLog(req.id, '[实时插话]', `已向运行中 Agent 注入实时纠偏指令：${effectiveContent.slice(0, 80)}`);
       return msg;
     }
 
@@ -1191,7 +1265,8 @@ export class RelayOrchestrator {
       requirementId: req.id,
       actorId: input.actorId ?? 'actor_human_local',
       msgType: 'text',
-      content: input.content,
+      content: effectiveContent,
+      payload: msgPayload,
       sourceChannel: input.sourceChannel ?? 'desktop',
     });
     this.emit({ type: 'message_created', requirementId: req.id, message: msg });
@@ -2700,7 +2775,7 @@ export class RelayOrchestrator {
           });
         });
 
-        if (!controller.signal.aborted && this.activeControllers.get(requirementId) === controller) {
+        if (!controller.signal.aborted && ownsController()) {
           const resumedReq = this.db.updateRequirement(requirementId, { status: 'running' });
           this.emit({ type: 'requirement_updated', requirement: resumedReq });
         }

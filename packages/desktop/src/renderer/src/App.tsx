@@ -20,23 +20,32 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   Square,
   Users,
+  X,
 } from 'lucide-react';
 import {
   cyclePriority,
+  deriveParallelMissionBadge,
   estimateContextBudget,
+  MAX_IMAGE_ATTACHMENTS,
+  MAX_IMAGE_DATA_URL_CHARS,
   STAGE_LABELS,
   WORKFLOW_TIER_LABELS,
   type Actor,
   type ActorPresenceInfo,
   type AgentRun,
   type AppSettings,
+  type BackgroundSessionInfo,
   type BranchReport,
+  type ExternalAppOption,
   type GitCheckpoint,
   type HubConnectionStatus,
+  type ImageAttachment,
+  type MergePreflightResult,
   type Message,
   type Milestone,
   type Project,
@@ -53,7 +62,14 @@ import {
   type Workspace,
 } from '@relay-space/core/shared';
 import { MessageItem } from './components/MessageCards';
-import { AgentTraceCard } from './components/AgentTraceCard';
+import { AgentTraceCard, formatRunTelemetrySummary } from './components/AgentTraceCard';
+import {
+  applyComposerSuggestion,
+  buildComposerSuggestions,
+  ComposerAutocomplete,
+  detectComposerTrigger,
+  type ComposerSuggestion,
+} from './components/ComposerAutocomplete';
 import { ComposerControls } from './components/ComposerControls';
 import { MarkdownView } from './components/MarkdownView';
 import { SettingsView } from './components/SettingsView';
@@ -91,6 +107,10 @@ export default function App() {
   const [evidences, setEvidences] = useState<VerificationEvidence[]>([]);
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [branchReport, setBranchReport] = useState<BranchReport | null>(null);
+  const [mergePreflight, setMergePreflight] = useState<MergePreflightResult | null>(null);
+  const [bgSessions, setBgSessions] = useState<BackgroundSessionInfo[]>([]);
+  const [defaultDevCommand, setDefaultDevCommand] = useState('npm run dev');
+  const [planModeActive, setPlanModeActive] = useState(false);
   // Size of the sections every run injects regardless of the dialogue budget (skills / memory /
   // MCP). Only the Node side can read `.kite/*`, so it comes from the last compiled run.
   const [pinnedChars, setPinnedChars] = useState(0);
@@ -99,7 +119,17 @@ export default function App() {
 
   const [streamingText, setStreamingText] = useState<{ actorId: string; text: string } | null>(null);
   const [composerText, setComposerText] = useState('');
+  const [pendingImages, setPendingImages] = useState<ImageAttachment[]>([]);
+  const [imagePasteError, setImagePasteError] = useState<string | null>(null);
+  const [composerCaret, setComposerCaret] = useState(0);
   const [composerFocused, setComposerFocused] = useState(false);
+  const [acActiveIdx, setAcActiveIdx] = useState(0);
+  const [acDismissedKey, setAcDismissedKey] = useState<string | null>(null);
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([]);
+  const [workspaceSkills, setWorkspaceSkills] = useState<
+    Array<{ name: string; description: string }>
+  >([]);
+  const [externalApps, setExternalApps] = useState<ExternalAppOption[]>([]);
   const [placeholderIdx, setPlaceholderIdx] = useState(0);
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -141,10 +171,10 @@ export default function App() {
   const [deliveryBusy, setDeliveryBusy] = useState(false);
 
   const COMPOSER_PLACEHOLDERS = [
-    '输入消息，或点下方成员直接呼唤接力（支持同时 @多位成员并行）...',
-    '试试输入：@产品经理 帮我把这条需求拆解成可验收的 AC 清单...',
-    '试试输入：@研发 基于当前 Spec 实现并附上测试证据...',
-    '按 ⌘K 随时搜索需求、项目或切换工作区...',
+    '输入 @ 检索代码文件或成员，输入 / 调用技能，直接描述你要改什么...',
+    '试试输入：@src/ 定位目标文件，或粘贴报错截图（⌘V）直接修复...',
+    '试试输入：@研发 基于当前上下文直接编码并跑通测试门禁...',
+    '按 ⌘K 随时搜索需求，或输入一句话回车极速直出新任务...',
   ];
 
   useEffect(() => {
@@ -173,6 +203,70 @@ export default function App() {
     [projects, selectedProjectId]
   );
 
+  useEffect(() => {
+    if (!activeWorkspaceId || mainMode !== 'room') return;
+    let cancelled = false;
+    void Promise.all([
+      window.relayApi.listWorkspaceFiles({
+        workspaceId: activeWorkspaceId,
+        requirementId: activeReqId,
+      }),
+      window.relayApi.listWorkspaceSkills(activeWorkspaceId),
+    ])
+      .then(([files, skills]) => {
+        if (cancelled) return;
+        setWorkspaceFiles(files);
+        setWorkspaceSkills(skills.map((s) => ({ name: s.name, description: s.description })));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeWorkspaceId, activeReqId, mainMode]);
+
+  const rawComposerTrigger = useMemo(
+    () => (composerFocused ? detectComposerTrigger(composerText, composerCaret) : null),
+    [composerFocused, composerText, composerCaret]
+  );
+  const triggerKey = rawComposerTrigger
+    ? `${rawComposerTrigger.kind}:${rawComposerTrigger.tokenStart}:${rawComposerTrigger.query}`
+    : null;
+  const activeComposerTrigger =
+    rawComposerTrigger && triggerKey !== acDismissedKey ? rawComposerTrigger : null;
+  const composerSuggestions = useMemo(
+    () =>
+      buildComposerSuggestions(
+        activeComposerTrigger,
+        agentActors,
+        workspaceFiles,
+        workspaceSkills
+      ),
+    [activeComposerTrigger, agentActors, workspaceFiles, workspaceSkills]
+  );
+
+  useEffect(() => {
+    setAcActiveIdx(0);
+  }, [triggerKey]);
+
+  const handleSelectAutocomplete = (suggestion: ComposerSuggestion) => {
+    if (!activeComposerTrigger) return;
+    const { nextText, nextCaret } = applyComposerSuggestion(
+      composerText,
+      activeComposerTrigger,
+      suggestion
+    );
+    setComposerText(nextText);
+    setComposerCaret(nextCaret);
+    setAcDismissedKey(null);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextCaret, nextCaret);
+      }
+    });
+  };
+
   const reloadBootData = async () => {
     const [wsList, actorList, appSettings, presence, hub] = await Promise.all([
       window.relayApi.listWorkspaces(),
@@ -195,6 +289,7 @@ export default function App() {
   useEffect(() => {
     void reloadBootData();
     void window.relayApi.getUpdateState().then(setUpdateState);
+    void window.relayApi.listExternalApps().then(setExternalApps).catch(() => {});
 
     const offHub = window.relayApi.onHubStatusChanged((nextStatus) => {
       setHubStatus(nextStatus);
@@ -257,6 +352,23 @@ export default function App() {
     setEvidences(detail.evidences);
     setCheckpoints(detail.checkpoints);
     setBranchReport(detail.branchReport ?? null);
+    setPlanModeActive(Boolean(detail.planModeActive));
+    if (detail.requirement.branchName && detail.requirement.kind !== 'chat') {
+      void window.relayApi
+        .checkMergeClean(reqId)
+        .then(setMergePreflight)
+        .catch(() => setMergePreflight(null));
+      void window.relayApi
+        .getBgSessionState(reqId)
+        .then((res) => {
+          setDefaultDevCommand(res.defaultCommand);
+          setBgSessions(res.sessions);
+        })
+        .catch(() => {});
+    } else {
+      setMergePreflight(null);
+      setBgSessions([]);
+    }
   };
 
   const reloadContextBudget = async (reqId: string) => {
@@ -275,6 +387,9 @@ export default function App() {
       setEvidences([]);
       setCheckpoints([]);
       setBranchReport(null);
+      setMergePreflight(null);
+      setBgSessions([]);
+      setPlanModeActive(false);
       setPinnedChars(0);
       setPinnedKnown(false);
       return;
@@ -412,6 +527,21 @@ export default function App() {
     window.setTimeout(() => textareaRef.current?.focus(), 60);
   };
 
+  const handleQuickCreateLiteRequirement = async (rawTitle: string) => {
+    const clean = rawTitle.trim();
+    if (!clean || !activeWorkspaceId) return;
+    await handleCreateRequirement({
+      title: clean,
+      kind: 'feature',
+      initialPrompt: clean,
+      projectId: selectedProjectId,
+      milestoneId: null,
+      priority: 'p1',
+      workflowTier: 'lite',
+      dueDate: null,
+    });
+  };
+
   const handleCreateRequirement = async (input: {
     title: string;
     kind: WorkItemKind;
@@ -445,14 +575,65 @@ export default function App() {
   };
 
   const handleSendMessage = async () => {
-    if (!activeReqId || !composerText.trim()) return;
+    if (!activeReqId || (!composerText.trim() && pendingImages.length === 0)) return;
     const text = composerText.trim();
+    const attachments = pendingImages;
     setComposerText('');
-    await window.relayApi.sendHumanMessage({ requirementId: activeReqId, content: text });
+    setPendingImages([]);
+    setImagePasteError(null);
+    await window.relayApi.sendHumanMessage({
+      requirementId: activeReqId,
+      content: text,
+      ...(attachments.length > 0 ? { attachments } : {}),
+    });
+  };
+
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imageItems = items.filter((it) =>
+      /^image\/(png|jpeg|webp|gif)$/i.test(it.type)
+    );
+    if (imageItems.length === 0) return;
+    e.preventDefault();
+    setImagePasteError(null);
+    for (const item of imageItems) {
+      const file = item.getAsFile();
+      if (!file) continue;
+      const mimeType = file.type.toLowerCase() as ImageAttachment['mimeType'];
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        if (dataUrl.length > MAX_IMAGE_DATA_URL_CHARS) {
+          setImagePasteError('截图体积超过 1.5MB 上限，请裁剪局部区域后再粘贴');
+          return;
+        }
+        setPendingImages((prev) => {
+          if (prev.length >= MAX_IMAGE_ATTACHMENTS) {
+            setImagePasteError(`单条消息最多附加 ${MAX_IMAGE_ATTACHMENTS} 张图片`);
+            return prev;
+          }
+          const ext = mimeType.split('/')[1] || 'png';
+          return [
+            ...prev,
+            {
+              name: file.name || `paste-${Date.now()}.${ext}`,
+              mimeType,
+              dataUrl,
+            },
+          ];
+        });
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const insertMention = (actorName: string) => {
-    setComposerText((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${actorName} `);
+    setComposerText((prev) => {
+      const next = `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${actorName} `;
+      setComposerCaret(next.length);
+      return next;
+    });
     textareaRef.current?.focus();
   };
 
@@ -841,14 +1022,28 @@ export default function App() {
           {/* Recent Requirement Rooms */}
           <div className="mb-3.5 border-t border-black/[0.06] pt-3">
             {!sidebarCollapsed && (
-              <div className="px-2.5 pb-1.5 text-[11px] font-semibold tracking-tight text-zinc-500/90">
-                需求列表
+              <div className="flex items-center justify-between px-2.5 pb-1.5 text-[11px] font-semibold tracking-tight text-zinc-500/90">
+                <span>需求列表</span>
+                {(() => {
+                  const parallelCount = requirements.filter(
+                    (r) =>
+                      r.kind !== 'chat' &&
+                      (r.status === 'running' || r.status === 'waiting_human')
+                  ).length;
+                  if (parallelCount <= 0) return null;
+                  return (
+                    <span className="rounded-full bg-zinc-900/90 px-2 py-0.5 font-mono text-[9.5px] font-medium text-white">
+                      {parallelCount} 活跃
+                    </span>
+                  );
+                })()}
               </div>
             )}
             <div className="space-y-0.5">
               {requirements.slice(0, sidebarCollapsed ? 6 : 12).map((req) => {
                 const holder = req.batonActorId ? actorsById.get(req.batonActorId) : null;
                 const selected = mainMode === 'room' && req.id === activeReqId;
+                const parallelBadge = deriveParallelMissionBadge(req);
                 const tone =
                   req.status === 'running'
                     ? 'running'
@@ -895,9 +1090,26 @@ export default function App() {
                           </span>
                           <StatusDot tone={tone} size="sm" />
                         </div>
-                        <div className="mt-0.5 flex items-center justify-between text-[10.5px] text-zinc-400">
+                        <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[10.5px] text-zinc-400">
                           <span className="truncate">{holder ? holder.name : '已完成'}</span>
-                          <span className="shrink-0">{STAGE_LABELS[req.stage]}</span>
+                          <span className="inline-flex shrink-0 items-center gap-1">
+                            {parallelBadge && (
+                              <span
+                                className={`rounded-full px-1.5 py-px text-[9.5px] font-medium ${
+                                  parallelBadge.tone === 'warning'
+                                    ? 'bg-amber-100/90 text-amber-800'
+                                    : parallelBadge.tone === 'danger'
+                                      ? 'bg-rose-100/90 text-rose-700'
+                                      : parallelBadge.tone === 'running'
+                                        ? 'bg-sky-100/90 text-sky-700'
+                                        : 'bg-emerald-100/90 text-emerald-700'
+                                }`}
+                              >
+                                {parallelBadge.label}
+                              </span>
+                            )}
+                            <span>{STAGE_LABELS[req.stage]}</span>
+                          </span>
                         </div>
                       </>
                     )}
@@ -1198,6 +1410,18 @@ export default function App() {
               )}
 
               <div className="no-drag flex shrink-0 items-center gap-2">
+                {(() => {
+                  const telemetry = formatRunTelemetrySummary(runs);
+                  if (!telemetry) return null;
+                  return (
+                    <span
+                      title={`本会话共运行 ${runs.length} 次 · 累计 Token 与估算模型成本`}
+                      className="hidden rounded-full bg-zinc-100/90 px-2.5 py-1 font-mono text-[10.5px] tabular-nums text-zinc-600 ring-1 ring-inset ring-black/[0.05] lg:inline-flex"
+                    >
+                      {telemetry}
+                    </span>
+                  );
+                })()}
                 <button
                   onClick={() => setRolesOpen(true)}
                   title="查看或自定义群成员角色"
@@ -1689,6 +1913,31 @@ export default function App() {
                           );
                         })()}
                         {/* Airy Quick-Mention Row above the composer */}
+                        {(() => {
+                          const latestRun = runs[0];
+                          const canResume =
+                            activeReq.status !== 'running' &&
+                            !runs.some((r) => r.status === 'running') &&
+                            latestRun &&
+                            (latestRun.status === 'interrupted' || latestRun.status === 'failed');
+                          if (!canResume) return null;
+                          return (
+                            <div className="mb-2 flex items-center justify-between gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/75 px-3.5 py-2 text-[12px] text-amber-900">
+                              <span className="truncate">
+                                上次执行已{latestRun.status === 'interrupted' ? '暂停/中断' : '异常停止'}
+                                {latestRun.errorMessage ? `：${latestRun.errorMessage}` : ''}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void window.relayApi.resumeLastRun(activeReq.id)}
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-zinc-900 px-3 py-1 text-[11.5px] font-medium text-white shadow-xs transition hover:bg-zinc-800 active:scale-95"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>从检查点续跑</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                         <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
                           {(() => {
                             const isHub = hubStatus?.mode === 'hub';
@@ -1771,10 +2020,47 @@ export default function App() {
                           </button>
                         </div>
 
-                        <div className="ai-composer-shell rounded-[24px]">
-                          {/* Top Tier: Input area with animated cycling placeholder */}
+                        <div className="ai-composer-shell relative rounded-[24px]">
+                          <ComposerAutocomplete
+                            suggestions={composerSuggestions}
+                            activeIndex={acActiveIdx}
+                            onHoverIndex={setAcActiveIdx}
+                            onSelect={handleSelectAutocomplete}
+                          />
+                          {/* Top Tier: Input area with pasted screenshots + animated cycling placeholder */}
+                          {pendingImages.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+                              {pendingImages.map((img, idx) => (
+                                <div
+                                  key={`${img.name}-${idx}`}
+                                  className="group relative h-14 w-14 overflow-hidden rounded-xl bg-zinc-100 ring-1 ring-black/[0.08]"
+                                >
+                                  <img
+                                    src={img.dataUrl}
+                                    alt={img.name}
+                                    className="h-full w-full object-cover"
+                                  />
+                                  <button
+                                    type="button"
+                                    title="移除图片"
+                                    onClick={() =>
+                                      setPendingImages((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    className="absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white transition hover:bg-black"
+                                  >
+                                    <X className="h-2.5 w-2.5" />
+                                  </button>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                          {imagePasteError && (
+                            <div className="px-4 pt-2 text-[11px] text-rose-600">
+                              {imagePasteError}
+                            </div>
+                          )}
                           <div className="relative px-4 pb-2 pt-3.5">
-                            {!composerText && (
+                            {!composerText && pendingImages.length === 0 && (
                               <span
                                 key={placeholderIdx}
                                 aria-hidden="true"
@@ -1787,10 +2073,51 @@ export default function App() {
                               ref={textareaRef}
                               rows={2}
                               value={composerText}
-                              onFocus={() => setComposerFocused(true)}
+                              onPaste={handleComposerPaste}
+                              onFocus={(e) => {
+                                setComposerFocused(true);
+                                setComposerCaret(e.currentTarget.selectionStart ?? composerText.length);
+                              }}
                               onBlur={() => setComposerFocused(false)}
-                              onChange={(e) => setComposerText(e.target.value)}
+                              onClick={(e) =>
+                                setComposerCaret(e.currentTarget.selectionStart ?? composerText.length)
+                              }
+                              onKeyUp={(e) => {
+                                if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') {
+                                  setComposerCaret(e.currentTarget.selectionStart ?? composerText.length);
+                                }
+                              }}
+                              onChange={(e) => {
+                                setComposerText(e.target.value);
+                                setComposerCaret(e.target.selectionStart ?? e.target.value.length);
+                                setAcDismissedKey(null);
+                              }}
                               onKeyDown={(e) => {
+                                if (composerSuggestions.length > 0 && !e.nativeEvent.isComposing) {
+                                  if (e.key === 'ArrowDown') {
+                                    e.preventDefault();
+                                    setAcActiveIdx((i) => (i + 1) % composerSuggestions.length);
+                                    return;
+                                  }
+                                  if (e.key === 'ArrowUp') {
+                                    e.preventDefault();
+                                    setAcActiveIdx(
+                                      (i) => (i - 1 + composerSuggestions.length) % composerSuggestions.length
+                                    );
+                                    return;
+                                  }
+                                  if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.ctrlKey)) {
+                                    e.preventDefault();
+                                    const chosen = composerSuggestions[acActiveIdx] ?? composerSuggestions[0];
+                                    if (chosen) handleSelectAutocomplete(chosen);
+                                    return;
+                                  }
+                                  if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    if (triggerKey) setAcDismissedKey(triggerKey);
+                                    return;
+                                  }
+                                }
                                 const useCmdEnter = settings?.sendKey === 'cmd_enter';
                                 const shouldSend = useCmdEnter
                                   ? e.key === 'Enter' && (e.metaKey || e.ctrlKey)
@@ -1816,6 +2143,18 @@ export default function App() {
                                 setSettingsTab('models');
                                 setSettingsOpen(true);
                               }}
+                              planModeActive={planModeActive}
+                              onTogglePlanMode={
+                                activeReq.kind !== 'chat'
+                                  ? async (next) => {
+                                      const res = await window.relayApi.setPlanMode({
+                                        requirementId: activeReq.id,
+                                        active: next,
+                                      });
+                                      setPlanModeActive(res.planModeActive);
+                                    }
+                                  : undefined
+                              }
                             />
 
                             <div className="flex items-center gap-2">
@@ -1967,7 +2306,7 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => void handleSendMessage()}
-                                disabled={!composerText.trim()}
+                                disabled={!composerText.trim() && pendingImages.length === 0}
                                 title="发送 (Enter)"
                                 className="btn-primary flex h-8 w-8 items-center justify-center rounded-full"
                               >
@@ -2001,6 +2340,29 @@ export default function App() {
                   evidences={evidences}
                   checkpoints={checkpoints}
                   branchReport={branchReport}
+                  mergePreflight={mergePreflight}
+                  bgSessions={bgSessions}
+                  defaultDevCommand={defaultDevCommand}
+                  onStartBgSession={async (cmd) => {
+                    await window.relayApi.startBgSession({
+                      requirementId: activeReq.id,
+                      command: cmd,
+                    });
+                    const next = await window.relayApi.getBgSessionState(activeReq.id);
+                    setBgSessions(next.sessions);
+                  }}
+                  onStopBgSession={async (sessionId) => {
+                    await window.relayApi.stopBgSession(sessionId);
+                    const next = await window.relayApi.getBgSessionState(activeReq.id);
+                    setBgSessions(next.sessions);
+                  }}
+                  onReadBgSession={async (sessionId) => {
+                    const res = await window.relayApi.readBgSession(sessionId);
+                    const next = await window.relayApi.getBgSessionState(activeReq.id);
+                    setBgSessions(next.sessions);
+                    return { output: res.output };
+                  }}
+                  onOpenPreviewUrl={(url) => window.relayApi.openExternalUrl(url).then(() => {})}
                   myActorId={hubStatus?.mode === 'hub' ? (hubStatus.actor?.id ?? null) : null}
                   actorsById={actorsById}
                   externalTab={requestedRightTab}
@@ -2022,6 +2384,14 @@ export default function App() {
                   onEnsureWorktree={async () => {
                     await window.relayApi.ensureWorktree(activeReq.id);
                   }}
+                  availableApps={externalApps}
+                  onOpenInApp={(appId) =>
+                    window.relayApi.openInExternalApp({
+                      workspaceId: activeWorkspaceId,
+                      requirementId: activeReq.id,
+                      appId,
+                    })
+                  }
                   onRollbackWorktree={() => window.relayApi.rollbackWorktree(activeReq.id)}
                   onRestoreCheckpoint={async (cpId) => {
                     const res = await window.relayApi.restoreCheckpoint(activeReq.id, cpId);
@@ -2072,6 +2442,9 @@ export default function App() {
           setMainMode('board');
         }}
         onNewRequirement={() => setNewReqOpen(true)}
+        onQuickCreateRequirement={(title) => {
+          void handleQuickCreateLiteRequirement(title);
+        }}
         onNewProject={() => setNewProjectOpen(true)}
         onExportReport={() => {
           if (activeReqId) void window.relayApi.exportDeliveryReport(activeReqId);

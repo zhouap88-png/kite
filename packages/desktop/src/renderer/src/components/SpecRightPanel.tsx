@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Circle,
   Download,
+  ExternalLink,
   FileCode2,
   FileText,
   GitMerge,
@@ -15,9 +16,11 @@ import {
   Maximize2,
   MessageSquarePlus,
   Paperclip,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  Square,
   Terminal,
   Trash2,
   X,
@@ -31,10 +34,14 @@ import {
   type AcItem,
   type Actor,
   type AgentRun,
+  type BackgroundSessionInfo,
   type BranchReport,
   type BranchState,
   type EvidenceKind,
+  type ExternalAppId,
+  type ExternalAppOption,
   type GitCheckpoint,
+  type MergePreflightResult,
   type Requirement,
   type RequirementSpec,
   type Subtask,
@@ -77,6 +84,15 @@ interface SpecRightPanelProps {
   onExportSpec: () => Promise<{ saved: boolean; filePath?: string }>;
   onExportReport: () => Promise<{ saved: boolean; filePath?: string }>;
   onFetchDiff: () => Promise<string>;
+  availableApps?: ExternalAppOption[];
+  onOpenInApp?: (appId: ExternalAppId) => Promise<{ ok: boolean; message: string }>;
+  mergePreflight?: MergePreflightResult | null;
+  bgSessions?: BackgroundSessionInfo[];
+  defaultDevCommand?: string;
+  onStartBgSession?: (command?: string) => Promise<void>;
+  onStopBgSession?: (sessionId: string) => Promise<void>;
+  onReadBgSession?: (sessionId: string) => Promise<{ output?: string }>;
+  onOpenPreviewUrl?: (url: string) => Promise<void>;
   /** Hub mode: the code lives on the baton holder's machine, so local git actions do not apply here. */
   codeIsRemote?: boolean;
   externalTab?: 'overview' | 'spec' | 'tasks' | 'diff' | null;
@@ -177,6 +193,15 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onExportSpec,
   onExportReport,
   onFetchDiff,
+  availableApps = [],
+  onOpenInApp,
+  mergePreflight = null,
+  bgSessions = [],
+  defaultDevCommand = 'npm run dev',
+  onStartBgSession,
+  onStopBgSession,
+  onReadBgSession,
+  onOpenPreviewUrl,
   codeIsRemote = false,
   externalTab,
   onExternalTabHandled,
@@ -195,6 +220,13 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   const [addingEvAcId, setAddingEvAcId] = useState<string | null>(null);
   const [evTitle, setEvTitle] = useState('');
   const [evContent, setEvContent] = useState('');
+  const [devCommandInput, setDevCommandInput] = useState(defaultDevCommand);
+  const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
+  const [sessionLogText, setSessionLogText] = useState<string>('');
+
+  useEffect(() => {
+    setDevCommandInput(defaultDevCommand);
+  }, [defaultDevCommand, requirement.id]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -776,6 +808,55 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   </div>
                 )}
 
+                {!codeIsRemote && onOpenInApp && availableApps.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-black/[0.05] pt-2.5">
+                    <span className="text-[10.5px] text-zinc-400">本地打开：</span>
+                    {availableApps.map((appItem) => (
+                      <button
+                        key={appItem.id}
+                        type="button"
+                        onClick={async () => {
+                          const res = await onOpenInApp(appItem.id);
+                          showToast(res.message);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-zinc-100/90 px-2 py-1 text-[11px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.05] transition hover:bg-zinc-900 hover:text-white active:scale-95"
+                      >
+                        {appItem.kind === 'terminal' ? (
+                          <Terminal className="h-3 w-3" />
+                        ) : (
+                          <ExternalLink className="h-3 w-3" />
+                        )}
+                        <span>{appItem.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {!codeIsRemote && mergePreflight?.ok && (
+                  <div
+                    className={`mt-2.5 rounded-xl px-2.5 py-2 text-[11px] ring-1 ring-inset ${
+                      mergePreflight.clean
+                        ? 'bg-emerald-50/80 text-emerald-800 ring-emerald-600/20'
+                        : 'bg-amber-50/90 text-amber-900 ring-amber-600/25'
+                    }`}
+                  >
+                    <div className="font-medium">
+                      {mergePreflight.clean
+                        ? mergePreflight.message || '合并预检通过 · 与主分支无冲突'
+                        : mergePreflight.message ||
+                          `检测到 ${mergePreflight.conflictingFiles.length} 个合并冲突文件`}
+                    </div>
+                    {!mergePreflight.clean && mergePreflight.conflictingFiles.length > 0 && (
+                      <div className="mt-1 font-mono text-[10.5px] text-amber-800/90">
+                        {mergePreflight.conflictingFiles.slice(0, 5).join(', ')}
+                        {mergePreflight.conflictingFiles.length > 5
+                          ? ` 等 ${mergePreflight.conflictingFiles.length} 个文件`
+                          : ''}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* One-Click GitHub PR / GitLab MR (zero-glab fallback) + Local Merge + Review Sync */}
                 {!codeIsRemote && (
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -816,6 +897,123 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 </div>
                 )}
               </div>
+
+              {/* Background Dev Server / Preview Sessions */}
+              {!codeIsRemote && onStartBgSession && (
+                <div className="rounded-[18px] bg-white p-3.5 text-[12px] shadow-card ring-1 ring-black/[0.05]">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                      <Terminal className="h-3.5 w-3.5 text-zinc-400" />
+                      <span>后台预览进程</span>
+                    </span>
+                    {bgSessions.some((s) => s.status === 'running') && (
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                        运行中
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={devCommandInput}
+                      onChange={(e) => setDevCommandInput(e.target.value)}
+                      placeholder="例如：pnpm dev"
+                      className="input-field min-w-0 flex-1 rounded-xl px-2.5 py-1.5 font-mono text-[11px] text-ink outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await onStartBgSession(devCommandInput);
+                          showToast('已启动后台预览进程');
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : String(err));
+                        }
+                      }}
+                      className="btn-primary inline-flex shrink-0 items-center gap-1 rounded-xl px-2.5 py-1.5 text-[11px] font-medium"
+                    >
+                      <Play className="h-3 w-3" />
+                      <span>启动</span>
+                    </button>
+                  </div>
+
+                  {bgSessions.length > 0 && (
+                    <div className="mt-2.5 space-y-2">
+                      {bgSessions.map((sess) => {
+                        const isExpanded = expandedSessionId === sess.sessionId;
+                        return (
+                          <div
+                            key={sess.sessionId}
+                            className="rounded-xl bg-inset/85 p-2.5 text-[11px] ring-1 ring-inset ring-black/[0.04]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="truncate font-mono font-medium text-ink">
+                                $ {sess.command}
+                              </span>
+                              <div className="flex shrink-0 items-center gap-1">
+                                {onReadBgSession && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      if (isExpanded) {
+                                        setExpandedSessionId(null);
+                                        return;
+                                      }
+                                      const res = await onReadBgSession(sess.sessionId);
+                                      setSessionLogText(res.output || '（暂无输出）');
+                                      setExpandedSessionId(sess.sessionId);
+                                    }}
+                                    className="rounded-lg bg-white px-2 py-0.5 text-[10.5px] font-medium text-zinc-600 ring-1 ring-black/[0.06] hover:text-ink"
+                                  >
+                                    {isExpanded ? '收起日志' : '日志'}
+                                  </button>
+                                )}
+                                {sess.status === 'running' && onStopBgSession ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onStopBgSession(sess.sessionId)}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-rose-50 px-2 py-0.5 text-[10.5px] font-medium text-rose-700 ring-1 ring-rose-200/80 hover:bg-rose-100"
+                                  >
+                                    <Square className="h-2.5 w-2.5 fill-current" />
+                                    <span>停止</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[10px] text-zinc-400">
+                                    {sess.status === 'stopped' ? '已停止' : `退出 (${sess.exitCode ?? 0})`}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {sess.previewUrls && sess.previewUrls.length > 0 && onOpenPreviewUrl && (
+                              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                {sess.previewUrls.map((url) => (
+                                  <button
+                                    key={url}
+                                    type="button"
+                                    onClick={() => void onOpenPreviewUrl(url)}
+                                    className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-mono text-[10.5px] font-medium text-emerald-800 ring-1 ring-inset ring-emerald-600/20 hover:bg-emerald-100"
+                                  >
+                                    <ExternalLink className="h-2.5 w-2.5" />
+                                    <span>{url}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {isExpanded && (
+                              <pre className="mt-2 max-h-36 overflow-auto rounded-lg bg-zinc-900 p-2 font-mono text-[10.5px] leading-relaxed text-zinc-100">
+                                {sessionLogText}
+                              </pre>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Auto Git Checkpoints (Time-Travel Snapshots) */}
               {!codeIsRemote && checkpoints.length > 0 && (

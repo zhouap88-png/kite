@@ -1,15 +1,55 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { BackgroundSessionInfo } from '../types.js';
 
-export interface BackgroundSessionInfo {
-  sessionId: string;
-  requirementId: string;
-  command: string;
-  cwd: string;
-  pid: number | null;
-  status: 'running' | 'exited' | 'stopped';
-  exitCode: number | null;
-  startedAt: number;
-  endedAt: number | null;
+export type { BackgroundSessionInfo };
+
+// eslint-disable-next-line no-control-regex
+const ANSI_ESCAPE_RE = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g;
+
+export function stripAnsiCodes(input: string): string {
+  return input.replace(ANSI_ESCAPE_RE, '');
+}
+
+export function extractPreviewUrls(output: string): string[] {
+  const clean = stripAnsiCodes(output);
+  const matches = clean.match(/https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0):\d+(?:\/[^\s"'<>)]*)?/gi) ?? [];
+  const seen = new Set<string>();
+  for (const raw of matches) {
+    const normalized = raw.replace('://0.0.0.0:', '://localhost:');
+    seen.add(normalized);
+  }
+  return Array.from(seen).slice(0, 6);
+}
+
+export function detectDefaultDevCommand(workingDir: string): string {
+  if (!workingDir || !fs.existsSync(workingDir)) return 'npm run dev';
+  const pkgPath = path.join(workingDir, 'package.json');
+  let scriptName = 'dev';
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8')) as {
+        scripts?: Record<string, string>;
+      };
+      const scripts = pkg.scripts ?? {};
+      if (scripts.dev) scriptName = 'dev';
+      else if (scripts.start) scriptName = 'start';
+      else if (scripts.preview) scriptName = 'preview';
+    } catch {
+      // ignore malformed package.json
+    }
+  }
+  if (fs.existsSync(path.join(workingDir, 'pnpm-lock.yaml'))) {
+    return scriptName === 'start' ? 'pnpm start' : `pnpm ${scriptName}`;
+  }
+  if (fs.existsSync(path.join(workingDir, 'yarn.lock'))) {
+    return `yarn ${scriptName}`;
+  }
+  if (fs.existsSync(path.join(workingDir, 'bun.lockb')) || fs.existsSync(path.join(workingDir, 'bun.lock'))) {
+    return `bun run ${scriptName}`;
+  }
+  return scriptName === 'start' ? 'npm start' : `npm run ${scriptName}`;
 }
 
 interface InternalSession extends BackgroundSessionInfo {
@@ -99,6 +139,7 @@ export class BackgroundSessionManager {
     error?: string;
     info?: BackgroundSessionInfo;
     output?: string;
+    previewUrls?: string[];
     truncated?: boolean;
   } {
     const session = this.sessions.get(sessionId);
@@ -111,6 +152,7 @@ export class BackgroundSessionManager {
       ok: true,
       info: this.toPublicInfo(session),
       output,
+      previewUrls: extractPreviewUrls(session.output),
       truncated: session.truncated || session.output.length > capped,
     };
   }
@@ -199,6 +241,7 @@ export class BackgroundSessionManager {
       exitCode: session.exitCode,
       startedAt: session.startedAt,
       endedAt: session.endedAt,
+      previewUrls: extractPreviewUrls(session.output),
     };
   }
 }

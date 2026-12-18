@@ -271,6 +271,7 @@ CREATE INDEX IF NOT EXISTS idx_specs_requirement ON requirement_specs(requiremen
 CREATE INDEX IF NOT EXISTS idx_messages_requirement ON messages(requirement_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_runs_requirement ON agent_runs(requirement_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_hub_sessions_user ON hub_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_dispatches_requirement ON remote_dispatches(requirement_id, created_at);
 `;
 
 export function translateSqliteToPg(sql: string): string {
@@ -319,7 +320,10 @@ export class PgHubStore {
     let totalRows = 0;
     for (const table of PG_TABLES) {
       const orderCol =
-        table === 'messages' || table === 'workflow_logs' || table === 'requirements'
+        table === 'messages' ||
+        table === 'workflow_logs' ||
+        table === 'requirements' ||
+        table === 'remote_dispatches'
           ? ' ORDER BY created_at ASC'
           : table === 'agent_runs'
             ? ' ORDER BY started_at ASC'

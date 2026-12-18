@@ -1,3 +1,5 @@
+import type { AgentRuntime } from '@relay-space/core';
+
 export interface EvalTaskMetrics {
   steps: number;
   inputTokens: number;
@@ -41,4 +43,27 @@ export interface EvalScorecard {
   totalCostUsd: number;
   totalDurationMs: number;
   results: EvalTaskResult[];
+}
+
+export interface LiveBenchTask {
+  id: string;
+  name: string;
+  title: string;
+  prompt: string;
+  setupRepo: (repoDir: string) => void;
+}
+
+export interface LiveModelEvalOptions {
+  provider?: 'anthropic' | 'openai' | 'openai_compatible';
+  model?: string;
+  apiKey?: string;
+  baseUrl?: string;
+  filterIds?: string[];
+  customRuntime?: AgentRuntime;
+  tasks?: LiveBenchTask[];
+}
+
+export interface LiveEvalScorecard extends EvalScorecard {
+  provider: string;
+  model: string;
 }

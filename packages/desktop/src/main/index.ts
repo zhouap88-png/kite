@@ -5,10 +5,15 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron';
 import {
+  applyStarterTemplate,
+  buildOpenInAppArgs,
   createMcpClient,
   createRemoteDispatchBridge,
   DEFAULT_AGENT_ACTORS,
+  detectAvailableExternalApps,
   FORWARDED_RUN_EXCLUDED_TOOLS,
+  listStarterTemplates,
+  listWorkspaceFiles,
   loadWorkspaceMcpConfigs,
   loadWorkspaceSkills,
   MODE_LABELS,
@@ -24,8 +29,11 @@ import {
   type AppSettings,
   type CompiledRunContext,
   type ExecutedBy,
+  type ExternalAppId,
   type HubConnectionStatus,
+  type ImageAttachment,
   type RuntimeEvent,
+  type StarterTemplateId,
   type TaskDispatchEnvelope,
   type Requirement,
   type TwinMessagePayload,
@@ -994,14 +1002,21 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'relay:sendHumanMessage',
-    async (_e, input: { requirementId: string; content: string }) => {
+    async (
+      _e,
+      input: { requirementId: string; content: string; attachments?: ImageAttachment[] }
+    ) => {
       if (hubClient.isActive()) {
         const baseline = input.content.includes('@') ? await resolveSendBaseline(input) : null;
         if (baseline && 'blocked' in baseline) throw new Error(baseline.blocked);
         return hubClient.request(
           'POST',
           `/api/requirements/${encodeURIComponent(input.requirementId)}/messages`,
-          { content: input.content, ...(baseline ? { baseline } : {}) }
+          {
+            content: input.content,
+            ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+            ...(baseline ? { baseline } : {}),
+          }
         );
       }
       const orch = await initOrchestrator();
@@ -1092,6 +1107,36 @@ function registerIpcHandlers(): void {
     return orch.interruptRun(requirementId);
   });
 
+  ipcMain.handle(
+    'relay:setPlanMode',
+    async (_e, input: { requirementId: string; active: boolean }) => {
+      if (hubClient.isActive()) {
+        return hubClient.request<{ ok: boolean; planModeActive: boolean }>(
+          'POST',
+          `/api/requirements/${encodeURIComponent(input.requirementId)}/plan-mode`,
+          { active: input.active }
+        );
+      }
+      const orch = await initOrchestrator();
+      orch.setPlanMode(input.requirementId, input.active);
+      return { ok: true, planModeActive: orch.isPlanModeActive(input.requirementId) };
+    }
+  );
+
+  ipcMain.handle('relay:resumeLastRun', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      await hubClient.request(
+        'POST',
+        `/api/requirements/${encodeURIComponent(requirementId)}/resume`,
+        {}
+      );
+      return { ok: true };
+    }
+    const orch = await initOrchestrator();
+    void orch.resumeLastRun(requirementId);
+    return { ok: true };
+  });
+
   ipcMain.handle('relay:ensureWorktree', async (_e, requirementId: string) => {
     if (hubClient.isActive()) throw new Error(HUB_LOCAL_ONLY);
     const orch = await initOrchestrator();
@@ -1103,6 +1148,89 @@ function registerIpcHandlers(): void {
     const orch = await initOrchestrator();
     return orch.getWorktreeDiff(requirementId);
   });
+
+  ipcMain.handle('relay:checkMergeClean', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      return { ok: false, clean: false, conflictingFiles: [], message: HUB_LOCAL_ONLY };
+    }
+    const orch = await initOrchestrator();
+    return orch.checkRequirementMergeClean(requirementId);
+  });
+
+  ipcMain.handle('relay:getBgSessionState', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      return { defaultCommand: 'npm run dev', sessions: [] };
+    }
+    const orch = await initOrchestrator();
+    return {
+      defaultCommand: orch.getDefaultDevCommand(requirementId),
+      sessions: orch.listRequirementBgSessions(requirementId),
+    };
+  });
+
+  ipcMain.handle(
+    'relay:startBgSession',
+    async (_e, input: { requirementId: string; command?: string }) => {
+      if (hubClient.isActive()) throw new Error(HUB_LOCAL_ONLY);
+      const orch = await initOrchestrator();
+      return orch.startRequirementBgSession(input.requirementId, input.command);
+    }
+  );
+
+  ipcMain.handle('relay:readBgSession', async (_e, sessionId: string) => {
+    const orch = await initOrchestrator();
+    return orch.readRequirementBgSession(sessionId);
+  });
+
+  ipcMain.handle('relay:stopBgSession', async (_e, sessionId: string) => {
+    const orch = await initOrchestrator();
+    return orch.stopRequirementBgSession(sessionId);
+  });
+
+  ipcMain.handle('relay:openExternalUrl', async (_e, rawUrl: string) => {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new Error(`Unsupported URL protocol: ${parsed.protocol}`);
+    }
+    await shell.openExternal(parsed.toString());
+    return { ok: true };
+  });
+
+  ipcMain.handle('relay:listExternalApps', async () => {
+    return detectAvailableExternalApps();
+  });
+
+  ipcMain.handle(
+    'relay:openInExternalApp',
+    async (
+      _e,
+      input: { workspaceId: string; requirementId?: string | null; appId: ExternalAppId }
+    ): Promise<{ ok: boolean; message: string }> => {
+      if (hubClient.isActive()) {
+        return { ok: false, message: HUB_LOCAL_ONLY };
+      }
+      try {
+        const orch = await initOrchestrator();
+        let targetDir = await resolveWorkspaceRepo(input.workspaceId);
+        if (input.requirementId) {
+          const { requirement } = orch.getRequirementDetail(input.requirementId);
+          if (requirement.worktreePath && fs.existsSync(requirement.worktreePath)) {
+            targetDir = requirement.worktreePath;
+          }
+        }
+        const { command, args } = buildOpenInAppArgs(input.appId, targetDir);
+        await execFileAsync(command, args);
+        const appLabel =
+          detectAvailableExternalApps().find((a) => a.id === input.appId)?.label ?? input.appId;
+        return { ok: true, message: `已在 ${appLabel} 中打开工作目录` };
+      } catch (err) {
+        return {
+          ok: false,
+          message: `打开失败：${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+  );
 
   // ── Skills & MCP Workspace Management IPCs ──
   const resolveWorkspaceRepo = async (workspaceId: string): Promise<string> => {
@@ -1116,6 +1244,25 @@ function registerIpcHandlers(): void {
     const repoPath = await resolveWorkspaceRepo(workspaceId);
     return loadWorkspaceSkills(repoPath);
   });
+
+  ipcMain.handle(
+    'relay:listWorkspaceFiles',
+    async (_e, input: { workspaceId: string; requirementId?: string | null }) => {
+      const orch = await initOrchestrator();
+      if (!hubClient.isActive() && input.requirementId) {
+        try {
+          const { requirement } = orch.getRequirementDetail(input.requirementId);
+          if (requirement.worktreePath && fs.existsSync(requirement.worktreePath)) {
+            return listWorkspaceFiles(requirement.worktreePath);
+          }
+        } catch {
+          // fall back to workspace root
+        }
+      }
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      return listWorkspaceFiles(repoPath);
+    }
+  );
 
   ipcMain.handle(
     'relay:saveWorkspaceSkill',
@@ -1245,6 +1392,19 @@ function registerIpcHandlers(): void {
         }
       }
       return loadWorkspaceMcpConfigs(repoPath);
+    }
+  );
+
+  ipcMain.handle('relay:listStarterTemplates', async () => listStarterTemplates());
+
+  ipcMain.handle(
+    'relay:applyStarterTemplate',
+    async (
+      _e,
+      input: { workspaceId: string; templateId: StarterTemplateId; overwrite?: boolean }
+    ) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      return applyStarterTemplate(repoPath, input.templateId, { overwrite: input.overwrite });
     }
   );
 

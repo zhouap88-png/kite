@@ -289,7 +289,7 @@ export const NewRequirementModal: React.FC<{
   const [projectId, setProjectId] = useState<string>(defaultProjectId ?? '');
   const [milestoneId, setMilestoneId] = useState<string>('');
   const [priority, setPriority] = useState<RequirementPriority>('p1');
-  const [workflowTier, setWorkflowTier] = useState<'auto' | 'lite' | 'full'>('auto');
+  const [workflowTier, setWorkflowTier] = useState<'auto' | 'lite' | 'full'>('lite');
   const [dueDate, setDueDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -298,7 +298,7 @@ export const NewRequirementModal: React.FC<{
       setProjectId(defaultProjectId ?? '');
       setMilestoneId('');
       setKind('feature');
-      setWorkflowTier('auto');
+      setWorkflowTier('lite');
     }
   }, [open, defaultProjectId]);
 
@@ -312,7 +312,7 @@ export const NewRequirementModal: React.FC<{
       await onCreate({
         title: title.trim(),
         kind,
-        initialPrompt: prompt.trim(),
+        initialPrompt: prompt.trim() || title.trim(),
         projectId: projectId || null,
         milestoneId: milestoneId || null,
         priority,
@@ -422,13 +422,13 @@ export const NewRequirementModal: React.FC<{
 
         <div>
           <label className="mb-1.5 block font-medium text-zinc-500">
-            工作流分级（按需求复杂度自动分流）
+            推进模式（默认极速直出，复杂跨角色任务可选规格接力）
           </label>
           <div className="grid grid-cols-3 gap-1.5">
             {[
-              { key: 'auto', label: '自动识别', desc: '按意图智能判断' },
-              { key: 'lite', label: '轻量直通', desc: '跳过澄清直达研发' },
-              { key: 'full', label: '标准全流程', desc: 'Spec→Task→编码验收' },
+              { key: 'lite', label: '极速直出', desc: '单 Agent 直接编码跑门禁' },
+              { key: 'full', label: '规格接力', desc: '澄清→方案→编码→验收' },
+              { key: 'auto', label: '自动分级', desc: '按意图自动识别' },
             ].map((t) => (
               <button
                 key={t.key}
@@ -455,13 +455,17 @@ export const NewRequirementModal: React.FC<{
 
         <div>
           <label className="mb-1.5 block font-medium text-zinc-500">
-            背景与想法（可选）
+            补充描述（可选，留空即按标题直接启动）
           </label>
           <textarea
             rows={3}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder="随便聊聊你想实现的效果，产品经理会结合你的代码库开始澄清..."
+            placeholder={
+              workflowTier === 'lite'
+                ? '补充报错栈、目标文件或验收条件，研发 Agent 将在独立 Worktree 直接开工...'
+                : '描述你想实现的效果与边界，产品经理与架构师将协同拆解 Living Spec...'
+            }
             className="input-field w-full rounded-xl px-3.5 py-2.5 text-[14px] text-ink outline-none"
           />
         </div>
@@ -480,7 +484,7 @@ export const NewRequirementModal: React.FC<{
           disabled={submitting || !title.trim()}
           className="btn-primary rounded-full px-5 py-2 text-[12px] font-medium"
         >
-          {submitting ? '创建中...' : '开始讨论'}
+          {submitting ? '创建中...' : workflowTier === 'lite' ? '立即开工' : '开始推进'}
         </button>
       </div>
     </ModalShell>

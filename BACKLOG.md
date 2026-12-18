@@ -286,3 +286,68 @@
   - **证据**：`tool-policy.ts` 的 `git` 分支未覆盖 `worktree` 子命令，探针 `p1.mjs` 显示 `git worktree remove --force .relay-worktrees/req-1` 判 `caution` 放行；调研 R-W01 指出该命令 "deletes a worktree with its uncommitted changes"。Kite 的 worktree 是**每需求共享的仓库级资源**，Agent 在 req-1 的工作区里可删掉 req-2 正在进行的工作。
   - **实现**：`git worktree remove` 仅在带 `-f` / `--force` 时判 `dangerous`（普通 `remove` 会拒绝删除脏工作区，保留放行）。
   - **验证**：`pnpm test`（core 116/116 + server 12/12）、`pnpm typecheck`、`pnpm build` 全绿；首跑 `expected 'caution' to be 'dangerous'`。
+
+
+## 可用性与超越国内 Harness 攻坚条目（分支 `iter/v3-usability-harness`，U 系列）
+
+- [x] **[U-01] `[体验修复]` Worktree 孤儿目录未 `prune` 导致重建崩溃，且 `.kite/traces/` 污染客户仓库 `git status`** — `已完成`
+  - **证据**：① `WorktreeManager.ensureWorktree`（`packages/core/src/worktree/worktree-manager.ts:76-93`）未执行 `git worktree prune`，当旧工作树目录被外力删除后重建同分支抛 `fatal: 'req/...' is already used by worktree`；② `.gitignore` 与 `excludeFromStatus` 仅排除了 `.relay-worktrees/`，未排除 `.kite/traces/`，导致 `RunTraceRecorder` 落盘的 `run_*.jsonl` 出现在仓库 `git status` 中甚至被 `commitAndPush`（`git add -A`）提交。调研依据 R-U03。
+  - **改动与验收**：`.gitignore` 与 `ensureWorktree` 的 `excludeFromStatus` 同步排除 `.kite/traces/`，并在 `git worktree add` 前执行 `git worktree prune`；新增 `worktree-hygiene.test.ts` 2 项集成测试通过。
+
+- [x] **[U-02] `[可用性跃迁]` 新建需求默认切换为「极速直出 (`lite`)」并提供 `⌘K` 一句话极速建任务入口** — `已完成`
+  - **证据**：`packages/desktop/src/renderer/src/components/Modals.tsx:292` 默认 `workflowTier = 'auto'`，常规开发标题经常进入 4 角色全流程（澄清 → G1 → 方案 → G2 → 开发 → 验收 → G3），首分钟无法直接改代码；且留空描述提交时未生成初始人类消息。调研依据 R-U01。
+  - **改动与验收**：将 `NewRequirementModal` 默认档位改为 `'lite'`（极速直出，直达 `@研发`），重塑三档卡片（`极速直出 / 规格接力 / 自动分级`）并在描述留空时自动回填标题作为首条人类消息；在 `CommandPalette`（`⌘K`）支持输入任意一句话回车一键创建隔离 Worktree 极速直出任务；新增 `DirectModeCreation.test.tsx` 3 项 jsdom 单测通过。
+
+- [x] **[U-03] `[可用性跃迁]` 输入框 `@文件` 模糊搜索自动补全与 `/技能` 斜杠菜单** — `已完成`
+  - **证据**：`context-compiler.ts` 已支持解析 `@path/to/file.ts#L10-50` 代码切片且工作区已加载 `Skill`，但 `App.tsx:1774-1820` 输入框仅能点按钮 `@角色`，无法输入 `@` 搜索仓库文件或输入 `/` 唤起已装技能，用户必须手敲完整相对路径。调研依据 R-U01。
+  - **改动与验收**：新增 `packages/core/src/runtime/workspace-files.ts`（`listWorkspaceFiles` 跳过符号链接与构建/依赖/traces 目录）、`relay:listWorkspaceFiles` IPC 与 `ComposerAutocomplete.tsx`（支持键盘 `↑↓ / Tab / Enter / Esc` 选择 `@角色`、`@文件` 与 `/技能`）；新增 `workspace-files.test.ts`（2 项）与 `ComposerAutocomplete.test.tsx`（3 项）通过。
+
+- [x] **[U-04] `[可用性跃迁]` 输入框 `⌘V` 剪贴板截图直粘与多模态图片消息透传** — `已完成`
+  - **证据**：前端报错/UI 走查最自然的交互是直接截图 `⌘V` 粘进输入框，但 `App.tsx` 的 `textarea` 未处理剪贴板图片，`Message` 与 `NativeRuntime.buildCoreMessages` 也仅发送纯文本，无法将图片传给多模态模型。调研依据 R-U01。
+  - **改动与验收**：定义 `ImageAttachment` 与防 XSS 的 `sanitizeImageAttachments` / `readImageAttachments`（仅允许 `data:image/(png|jpeg|webp|gif);base64,...` 且单张 ≤2MB、最多 4 张），支持 `App.tsx` 输入框 `onPaste` 截图预览与纯图发送、气泡内渲染图片、`ContextCompiler` 按固定视觉成本计入对话预算不驱逐历史文本、以及 `buildCoreMessagesForContext` 生成 AI SDK 多模态 `image` 分片；新增 `multimodal-vision.test.ts`（2 项）与 `MessageImageAttachments.test.tsx`（1 项）通过。
+
+- [x] **[U-05] `[战略演进]` 桌面端透出 Plan-First 只读规划锁开关与异常中断一键 JSONL 断点续跑** — `已完成`
+  - **证据**：`orchestrator.ts` 已实现 `setPlanMode(reqId, enabled)`（锁定写工具直至 `submit_plan`）与 `resumeLastRun(reqId)`（从 `.kite/traces/<runId>.jsonl` 恢复断点），但 `main/index.ts`、`preload/index.ts`、`server/src/index.ts` 与渲染层零调用，用户无法在界面开启只读规划锁或一键续跑失败/中断的任务。调研依据 R-U01 / R-U04。
+  - **改动与验收**：`getRequirementDetail` 返回 `planModeActive`，补齐 `/plan-mode` 与 `/resume` HTTP 路由及 `relay:setPlanMode` / `relay:resumeLastRun` IPC，在 `ComposerControls` 增加「规划锁 / 规划只读」切换胶囊，并在上次运行 `interrupted / failed` 时在输入框上方展示「从检查点续跑」恢复横幅；新增 `plan-resume-surface.test.ts`（1 项）与 `PlanModeControls.test.tsx`（1 项）通过。
+
+- [x] **[U-06] `[战略演进]` 交接单醒目渲染宿主实测印章（`harnessAttestation`）、计划审批卡专门化与真实美元成本遥测** — `已完成`
+  - **证据**：`attemptVerifiedHandoff` 已生成 `HandoffCardPayload.harnessAttestation`（`verifiedByHarness`、`verificationRuns`、`touchedFiles`、`diffStat`），且 `AgentRun` 已计算 `costUsd`，但 `MessageCards.tsx` 的 `HandoffCard` 完全未展示宿主实证，且 `execution_plan` 门控卡沿用了阶段交接选人界面。调研依据 R-U03 / R-U04。
+  - **改动与验收**：在 `HandoffCard` 渲染绿底「宿主实测通过」印章、校验命令 `exit 0` 耗时与 `diffStat`；针对 `gateKind === 'execution_plan'` 专门化 `GateCard`（「批准计划并解锁编码」）；导出 `formatRunTelemetrySummary` 并在会话顶栏展示累计 Token 与真实美元成本；新增 `HarnessAttestationAndCost.test.tsx` 3 项 jsdom 单测通过。
+
+- [x] **[U-07] `[战略演进]` `ContextCompiler` 自动注入相关性排序的轻量级仓库符号地图（Repo Map）** — `已完成`
+  - **证据**：`packages/core/src/runtime/context-compiler.ts` 未注入任何仓库目录与导出符号骨架，导致 `NativeRuntime` 开局盲跑多次 `list_dir / grep_search`。调研依据 R-U02。
+  - **改动与验收**：新增 `packages/core/src/runtime/repo-map.ts`（`buildRepoMap` 提取 TS/JS/Py/Go/Rust 导出函数、类与接口签名，按需求标题与近期消息关键词打分并在字符预算内输出），接入 `collectPinnedSections` 与 `measurePinnedContextChars` 共享统计；新增 `repo-map.test.ts` 2 项集成测试通过。
+
+- [x] **[U-08] `[战略演进]` `write_file` / `edit_file` 落盘后毫秒级内存语法实时诊断（Auto-Diagnostics）** — `已完成`
+  - **证据**：`packages/core/src/runtime/tools.ts` 中 `write_file` 与 `edit_file` 写入 TS/JS/JSON 文件后不检查语法错误，Agent 改漏括号或写坏 JSON 需等到后续跑命令才暴露；且 `typescript` 属于 `devDependencies`，静态引用会导致生产 `.dmg` 缺包崩溃。调研依据 R-U02 / R-U05。
+  - **改动与验收**：新增 `packages/core/src/runtime/diagnostics.ts`（动态安全加载工作区/宿主 `typescript` 执行 `transpileModule` 语法检查，缺失时降级为零依赖词法括号/字符串平衡检查 + `JSON.parse`），在 `write_file` / `edit_file` 出现语法错误时附带 `diagnostics` 与 `diagnosticNotice`；新增 `write-diagnostics.test.ts` 3 项单测通过。
+
+- [x] **[U-09] `[可用性跃迁]` 右侧面板支持一键在本地 IDE（Qoder / Trae / Cursor / VS Code）或终端打开隔离 Worktree** — `已完成`
+  - **证据**：本机 `/Applications` 实测装有 `Qoder CN IDE`、`Trae CN` 等应用但未配置 CLI `PATH`；`SpecRightPanel.tsx:738-785` 仅显示分支名与回滚按钮，用户想在熟悉编辑器或终端查看当前需求独立 `.relay-worktrees/<req>` 目录时无处可点。调研依据 R-U01。
+  - **改动与验收**：新增 `packages/core/src/runtime/external-editors.ts`（`detectAvailableExternalApps` 自动识别 macOS `/Applications` 中含国内版名称的 `Qoder / Trae / Cursor / VS Code / iTerm / Warp / 终端 / 访达`，`buildOpenInAppArgs` 构造零 Shell 注入的 `open -a` 参数），新增 `relay:listExternalApps`、`relay:openInExternalApp` IPC 与 `SpecRightPanel`「本地打开」快捷栏；新增 `external-editors.test.ts`（2 项）与 `WorktreeQuickOpen.test.tsx`（1 项）通过。
+
+- [x] **[U-10] `[战略演进]` 多 Worktree 并行调度状态微徽章与 `git merge-tree` 零破坏合并冲突预检** — `已完成`
+  - **证据**：① 侧边栏需求列表仅有一个纯色小圆点，并行跑多个需求时看不出哪个需求卡在「待拍板」或「运行中」；② `mergeBranchToDefault` 直接在主工作区执行 `git merge`，用户在点「合并主分支」前无法预知是否存在冲突文件。调研依据 R-U03。
+  - **改动与验收**：`WorktreeManager` 新增 `checkMergeClean(repoPath, branchName, defaultBranch)`（基于 `git merge-tree --write-tree --name-only` 内存三方合并零破坏检测冲突文件列表，低版本 Git 自动降级三参数 `merge-tree`），经 `relay:checkMergeClean` IPC 在右侧变更面板展示合并预检徽章；`brigade-workflow.ts` 新增 `deriveParallelMissionBadge` 接入侧边栏需求列表与活跃并行计数胶囊；新增 `merge-preflight.test.ts`（2 项）与 `MergePreflightPanel.test.tsx`（1 项）通过。
+
+
+- [x] **[U-11] `[审查修复]` 统一代码审查修复：权限审批恢复 `running` 态、未提交改动自动落提交再合并/提 PR、Hub 纯截图粘贴 400 拦截及 PG 派发排序** — `已完成`
+  - **证据**：① `orchestrator.ts:2729` 在审批通过后误查 `activeControllers.get(requirementId)`（实际键为 `requirementId:actorId`），导致审批放行后需求状态卡在 `waiting_human`、暂停按钮消失；② `checkMergeClean` 与 `mergeBranchToDefault` / `createPullRequest` 未处理 Agent 在隔离 Worktree 内未 `git commit` 的脏文件，导致点「合并主分支」提示 `Already up to date` 却未合并改动；③ Hub `POST /api/requirements/:id/messages` 拒绝纯图片粘贴（`content === ''` 返回 400）且 2MB 请求体限制无法容纳多张截图；④ `pg-store.ts` 对 `remote_dispatches` 缺少 `ORDER BY created_at ASC` 与联合索引。
+  - **改动与验收**：修复为 `ownsController()` 校验；在 `checkMergeClean / mergeBranchToDefault / createPullRequest` 感知并自动提交 `req/*` 隔离分支未提交改动；Hub 支持纯图粘贴并放宽请求体上限至 8MB；补齐 PG 索引与排序；新增 `unified-review-fixes.test.ts`（2 项）与 `validation.test.mjs` 断言通过。
+
+
+- [x] **[U-12] `[可用性跃迁]` 右侧面板打通后台预览进程一键启停、ANSI 清洗端口探测与实时日志查看** — `已完成`
+  - **证据**：`background-sessions.ts` 仅向 Agent 暴露后台进程工具，桌面端用户无法查看 Agent 拉起的开发服务，也无法一键启动 `pnpm dev` 并点击预览链接。调研依据 R-U06。
+  - **改动与验收**：实现 `stripAnsiCodes`、`extractPreviewUrls`（自动将 `0.0.0.0` 归一化为 `localhost`）与 `detectDefaultDevCommand`；在 `orchestrator.ts` 增加带 `evaluateCommandPolicy` 安全校验的后台会话管理接口并透出 IPC；在 `SpecRightPanel.tsx` 增加后台预览进程卡片（命令启动、预览 URL 一键打开浏览器、实时日志展开与停止）；新增 `background-preview.test.ts`（3 项）与 `BackgroundSessionPanel.test.tsx`（1 项）通过。
+
+- [x] **[U-13] `[战略演进]` 扩展 `@relay-space/eval` 至 8 项回归基准 + `--live` 真实模型微仓库修复跑分器，并修复 CI `macos-latest` 排队超时饥饿** — `已完成`
+  - **证据**：① `@relay-space/eval` 原仅有 5 项离线基准，尚未覆盖 Repo Map 预算排序、写时语法诊断与 `git merge-tree` 冲突预检，且缺乏针对真实 LLM（Claude / DeepSeek / Qwen / GPT）的端到端微仓库修复跑分入口；② GitHub Actions `.github/workflows/ci.yml` 使用 `macos-latest`，触发 15 分钟队列超时被取消（`steps: []`, `runner_name: ""`）。调研依据 R-U06。
+  - **改动与验收**：在保持默认 `runEvalSuite()` 5 项兼容原测试不变的前提下，新增 `EXTENDED_EVAL_TASKS`（`eval-06..08`，`--all` 共 8/8 通过）与 `live-bench.ts`（`runLiveModelEval` + `LIVE_BENCH_TASKS`，强制以宿主 `.kite/verify.json` 独立核验防模型虚报完成）；将 `ci.yml` 切换至秒级启动的 `ubuntu-latest` 并纳入 `pnpm eval -- --all`；新增 `eval.test.mjs` 3 组断言通过。
+
+- [x] **[U-14] `[战略演进]` `kite-server` 内置零安装浏览器 Web 协同工作台（`GET /`）并补齐 Runner 心跳超时清理（关闭 `GAP-04`）** — `已完成`
+  - **证据**：① 产品经理、架构师、评审人员及 Windows/移动端同事在未装 macOS 桌面端时无法访问 `http://<hub>:7878` 参与规格共编与门控拍板；② `FEATURE_MAP.md` `GAP-04` 指出 `/api/runners/register` 无心跳超时驱逐。调研依据 R-U06。
+  - **改动与验收**：新增零外部依赖单页工作台 `packages/server/src/web-ui.ts`（支持口令注册/登录、SSE 实时消息流、Living Spec 编辑、澄清卡作答、门控审批、宿主实测印章与持棒人分支 Diff 查看），在 `enforceHost` 校验后放行同源 `Origin` 请求并严格拦截跨站 `Origin`（403）；新增 `runnerTtlMs` 与 `pruneStaleRunners()` 关闭 `GAP-04`；新增 `web-and-runners.test.mjs` 2 项集成测试通过（server 20/20 全绿）。
+
+- [x] **[U-15] `[战略演进]` 内置 `.kite/` 工程规范一键初始化模板（`verify.json + hooks.json + skills + agents`）并补齐中台部署文档（关闭 `GAP-08`）** — `已完成`
+  - **证据**：① 新接入仓库需手动创建 `.kite/verify.json`、`.kite/skills/` 与 `.kite/agents/`，上手门槛偏高；② `FEATURE_MAP.md` `GAP-08` 指出 `README*.md` 缺少 `packages/server` 全部 `KITE_*` 环境变量与部署说明。
+  - **改动与验收**：新增 `packages/core/src/runtime/starter-templates.ts`（内置 `fullstack-ts`、`python-service`、`go-rust-service` 三套模板，自动识别仓库包管理器与测试命令，默认无损跳过已存在文件），在 `SettingsView`「工作区与 Git」新增一键写入面板；在 `README.md` 与 `README.zh-CN.md` 完整补齐 13 个 `KITE_*` 环境变量对照表、Web 工作台访问说明与 `--all / --live` 跑分命令（关闭 `GAP-08`）；新增 `starter-templates.test.ts`（2 项）与 `StarterTemplatesSettings.test.tsx`（1 项）通过。

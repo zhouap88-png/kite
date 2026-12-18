@@ -8,6 +8,7 @@ import { isProtectedWritePath, resolveSafePath, WorktreeManager } from '../workt
 import { evaluateCommandPolicy } from './tool-policy.js';
 import { execInSeatbeltSandbox } from './seatbelt-sandbox.js';
 import { runLifecycleHooks } from './hooks-runner.js';
+import { checkWrittenFileDiagnostics } from './diagnostics.js';
 import { backgroundSessionManager } from './background-sessions.js';
 import { appendProjectMemory, findWorkspaceSkill, readSkillFile } from './skills-memory.js';
 import type { CompiledRunContext, RuntimeToolCallbacks } from '../types.js';
@@ -557,7 +558,18 @@ export function createRuntimeTools(
             requirementId: ctx.requirement.id,
             actorRole: ctx.actor.roleKey ?? undefined,
           });
-          return { ok: true, filePath, bytes: Buffer.byteLength(content, 'utf-8') };
+          const diagnostics = checkWrittenFileDiagnostics(filePath, content, { workingDir });
+          return {
+            ok: true,
+            filePath,
+            bytes: Buffer.byteLength(content, 'utf-8'),
+            ...(diagnostics.length > 0
+              ? {
+                  diagnostics,
+                  diagnosticNotice: `文件已写入，但检测到 ${diagnostics.length} 处语法错误，请立即修复后再继续。`,
+                }
+              : {}),
+          };
         } catch (err) {
           return {
             ok: false,
@@ -655,7 +667,18 @@ export function createRuntimeTools(
             requirementId: ctx.requirement.id,
             actorRole: ctx.actor.roleKey ?? undefined,
           });
-          return { ok: true, filePath, appliedEdits: editList.length };
+          const diagnostics = checkWrittenFileDiagnostics(filePath, updated, { workingDir });
+          return {
+            ok: true,
+            filePath,
+            appliedEdits: editList.length,
+            ...(diagnostics.length > 0
+              ? {
+                  diagnostics,
+                  diagnosticNotice: `修改已落盘，但检测到 ${diagnostics.length} 处语法错误，请立即修复后再继续。`,
+                }
+              : {}),
+          };
         } catch (err) {
           return {
             ok: false,
