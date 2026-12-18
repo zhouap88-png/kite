@@ -635,6 +635,33 @@ function createWindow(): void {
   }
 }
 
+async function ensureHubWorkspaceId(requestedWorkspaceId?: string): Promise<string> {
+  const hubWorkspaces = await hubClient.request<Workspace[]>('GET', '/api/workspaces');
+  if (requestedWorkspaceId && hubWorkspaces.some((w) => w.id === requestedWorkspaceId)) {
+    return requestedWorkspaceId;
+  }
+  const orch = await initOrchestrator();
+  const localWs = requestedWorkspaceId
+    ? orch.db.getWorkspace(requestedWorkspaceId)
+    : (orch.listWorkspaces()[0] ?? null);
+  if (localWs) {
+    const synced = await hubClient.request<Workspace>('POST', '/api/workspaces', {
+      name: localWs.name,
+      repoPath: localWs.repoPath,
+      remoteUrl: localWs.remoteUrl,
+    });
+    return synced.id;
+  }
+  if (hubWorkspaces.length > 0) {
+    return hubWorkspaces[0].id;
+  }
+  const created = await hubClient.request<Workspace>('POST', '/api/workspaces', {
+    name: hubClient.getStatus().companyName || '默认工作区',
+    repoPath: process.cwd(),
+  });
+  return created.id;
+}
+
 function registerIpcHandlers(): void {
   ipcMain.handle('relay:getSettings', async () => {
     const orch = await initOrchestrator();
@@ -677,7 +704,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('relay:listProjects', async (_e, workspaceId?: string) => {
     if (hubClient.isActive()) {
-      const q = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
+      const resolvedWsId = workspaceId ? await ensureHubWorkspaceId(workspaceId) : undefined;
+      const q = resolvedWsId ? `?workspaceId=${encodeURIComponent(resolvedWsId)}` : '';
       return hubClient.request('GET', `/api/projects${q}`);
     }
     const orch = await initOrchestrator();
@@ -690,16 +718,153 @@ function registerIpcHandlers(): void {
       _e,
       input: {
         workspaceId: string;
+        keyPrefix?: string;
         name: string;
         description?: string;
+        goalMd?: string;
+        leadActorId?: string | null;
+        health?: 'on_track' | 'at_risk' | 'off_track';
+        startDate?: string | null;
         targetDate?: string | null;
+        budgetUsd?: number | null;
       }
     ) => {
-      if (hubClient.isActive()) return hubClient.request('POST', '/api/projects', input);
+      if (hubClient.isActive()) {
+        const workspaceId = await ensureHubWorkspaceId(input.workspaceId);
+        return hubClient.request('POST', '/api/projects', { ...input, workspaceId });
+      }
       const orch = await initOrchestrator();
-      return orch.createProject(input);
+      let workspaceId = input.workspaceId;
+      if (!workspaceId || !orch.db.getWorkspace(workspaceId)) {
+        const existing = orch.listWorkspaces()[0];
+        const ws =
+          existing ??
+          (await orch.createWorkspace({
+            name: path.basename(process.cwd()) || '默认工作区',
+            repoPath: process.cwd(),
+          }));
+        workspaceId = ws.id;
+      }
+      return orch.createProject({ ...input, workspaceId });
     }
   );
+
+  ipcMain.handle(
+    'relay:updateProject',
+    async (
+      _e,
+      projectId: string,
+      patch: Partial<{
+        keyPrefix: string;
+        name: string;
+        description: string;
+        goalMd: string;
+        leadActorId: string | null;
+        health: 'on_track' | 'at_risk' | 'off_track';
+        startDate: string | null;
+        targetDate: string | null;
+        budgetUsd: number | null;
+        status: 'active' | 'completed' | 'archived';
+      }>
+    ) => {
+      if (hubClient.isActive()) {
+        return hubClient.request('PATCH', `/api/projects/${encodeURIComponent(projectId)}`, patch);
+      }
+      const orch = await initOrchestrator();
+      return orch.updateProject(projectId, patch);
+    }
+  );
+
+  ipcMain.handle('relay:deleteProject', async (_e, projectId: string) => {
+    if (hubClient.isActive()) {
+      const res = await hubClient.request<{ ok: boolean }>(
+        'DELETE',
+        `/api/projects/${encodeURIComponent(projectId)}`
+      );
+      return Boolean(res.ok);
+    }
+    const orch = await initOrchestrator();
+    return orch.deleteProject(projectId);
+  });
+
+  ipcMain.handle(
+    'relay:listCycles',
+    async (_e, input?: { workspaceId?: string; projectId?: string }) => {
+      if (hubClient.isActive()) {
+        const resolvedWsId = input?.workspaceId
+          ? await ensureHubWorkspaceId(input.workspaceId)
+          : undefined;
+        const params = new URLSearchParams();
+        if (resolvedWsId) params.set('workspaceId', resolvedWsId);
+        if (input?.projectId) params.set('projectId', input.projectId);
+        const q = params.toString() ? `?${params.toString()}` : '';
+        return hubClient.request('GET', `/api/cycles${q}`);
+      }
+      const orch = await initOrchestrator();
+      return orch.listCycles(input?.workspaceId, input?.projectId);
+    }
+  );
+
+  ipcMain.handle(
+    'relay:createCycle',
+    async (
+      _e,
+      input: {
+        workspaceId: string;
+        projectId?: string | null;
+        name: string;
+        goal?: string;
+        startDate?: string | null;
+        endDate?: string | null;
+        status?: 'upcoming' | 'active' | 'completed';
+      }
+    ) => {
+      if (hubClient.isActive()) {
+        const workspaceId = await ensureHubWorkspaceId(input.workspaceId);
+        return hubClient.request('POST', '/api/cycles', { ...input, workspaceId });
+      }
+      const orch = await initOrchestrator();
+      let workspaceId = input.workspaceId;
+      if (!workspaceId || !orch.db.getWorkspace(workspaceId)) {
+        workspaceId = orch.listWorkspaces()[0]?.id ?? workspaceId;
+      }
+      return orch.createCycle({ ...input, workspaceId });
+    }
+  );
+
+  ipcMain.handle(
+    'relay:updateCycle',
+    async (
+      _e,
+      cycleId: string,
+      patch: Partial<{
+        projectId: string | null;
+        name: string;
+        goal: string;
+        startDate: string | null;
+        endDate: string | null;
+        status: 'upcoming' | 'active' | 'completed';
+      }>
+    ) => {
+      if (hubClient.isActive()) {
+        return hubClient.request('PATCH', `/api/cycles/${encodeURIComponent(cycleId)}`, patch);
+      }
+      const orch = await initOrchestrator();
+      return orch.updateCycle(cycleId, patch);
+    }
+  );
+
+  ipcMain.handle('relay:deleteCycle', async (_e, cycleId: string) => {
+    if (hubClient.isActive()) {
+      const res = await hubClient.request<{ ok: boolean }>(
+        'DELETE',
+        `/api/cycles/${encodeURIComponent(cycleId)}`
+      );
+      return Boolean(res.ok);
+    }
+    const orch = await initOrchestrator();
+    return orch.deleteCycle(cycleId);
+  });
 
   ipcMain.handle('relay:listMilestones', async (_e, projectId?: string) => {
     if (hubClient.isActive()) {
@@ -720,8 +885,17 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle('relay:generateReleaseNotes', async (_e, milestoneId: string) => {
-    const orch = await initOrchestrator();
-    const notes = orch.generateReleaseNotes(milestoneId);
+    let notes: string;
+    if (hubClient.isActive()) {
+      const remote = await hubClient.request<{ content: string }>(
+        'GET',
+        `/api/milestones/${encodeURIComponent(milestoneId)}/release-notes`
+      );
+      notes = remote.content;
+    } else {
+      const orch = await initOrchestrator();
+      notes = orch.generateReleaseNotes(milestoneId);
+    }
     const res = await dialog.showSaveDialog({
       title: '导出版本发版说明 (Release Notes)',
       defaultPath: `release-notes-${milestoneId}.md`,
@@ -805,7 +979,8 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('relay:listRequirements', async (_e, workspaceId?: string) => {
     if (hubClient.isActive()) {
-      const q = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
+      const resolvedWsId = workspaceId ? await ensureHubWorkspaceId(workspaceId) : undefined;
+      const q = resolvedWsId ? `?workspaceId=${encodeURIComponent(resolvedWsId)}` : '';
       return hubClient.request('GET', `/api/requirements${q}`);
     }
     const orch = await initOrchestrator();
@@ -819,10 +994,17 @@ function registerIpcHandlers(): void {
       requirementId: string,
       patch: Partial<{
         projectId: string | null;
+        milestoneId: string | null;
+        cycleId: string | null;
+        kind: 'feature' | 'bug' | 'chore' | 'chat';
         title: string;
         priority: 'p0' | 'p1' | 'p2';
+        estimatePoints: number | null;
+        triageStatus: 'triage' | 'accepted' | 'declined';
+        blockedByIds: string[];
         dueDate: string | null;
         stage: 'clarify' | 'design' | 'build' | 'verify' | 'done' | 'archived';
+        batonActorId: string | null;
       }>
     ) => {
       if (hubClient.isActive()) {
@@ -900,17 +1082,35 @@ function registerIpcHandlers(): void {
         workspaceId: string;
         projectId?: string | null;
         milestoneId?: string | null;
+        cycleId?: string | null;
         kind?: 'feature' | 'bug' | 'chore' | 'chat';
         title: string;
         priority?: 'p0' | 'p1' | 'p2';
         workflowTier?: 'lite' | 'full' | 'auto';
+        estimatePoints?: number | null;
+        triageStatus?: 'triage' | 'accepted' | 'declined';
+        blockedByIds?: string[];
         dueDate?: string | null;
         initialPrompt?: string;
       }
     ) => {
-      if (hubClient.isActive()) return hubClient.request('POST', '/api/requirements', input);
+      if (hubClient.isActive()) {
+        const workspaceId = await ensureHubWorkspaceId(input.workspaceId);
+        return hubClient.request('POST', '/api/requirements', { ...input, workspaceId });
+      }
       const orch = await initOrchestrator();
-      return orch.createRequirement(input);
+      let workspaceId = input.workspaceId;
+      if (!workspaceId || !orch.db.getWorkspace(workspaceId)) {
+        const existing = orch.listWorkspaces()[0];
+        const ws =
+          existing ??
+          (await orch.createWorkspace({
+            name: path.basename(process.cwd()) || '默认工作区',
+            repoPath: process.cwd(),
+          }));
+        workspaceId = ws.id;
+      }
+      return orch.createRequirement({ ...input, workspaceId });
     }
   );
 

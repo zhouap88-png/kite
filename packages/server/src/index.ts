@@ -913,13 +913,114 @@ export async function createKiteSyncServer(options?: {
       if (req.method === 'POST' && pathname === '/api/projects') {
         const body = await readJsonBody<{
           workspaceId: string;
+          keyPrefix?: string;
           name: string;
           description?: string;
+          goalMd?: string;
+          leadActorId?: string | null;
+          health?: 'on_track' | 'at_risk' | 'off_track';
+          startDate?: string | null;
           targetDate?: string | null;
+          budgetUsd?: number | null;
         }>(req, ['workspaceId', 'name']);
         requireWorkspace(body.workspaceId);
         sendJson(res, 201, orchestrator.createProject(body));
         return;
+      }
+
+      const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)$/);
+      if (projectMatch) {
+        let projectId: string;
+        try {
+          projectId = decodeURIComponent(projectMatch[1]);
+        } catch {
+          throw new HttpError(400, 'Malformed percent-encoding in project id');
+        }
+        if (req.method === 'PATCH') {
+          if (!orchestrator.getProject(projectId)) {
+            throw new HttpError(404, `Project not found: ${projectId}`);
+          }
+          const patch = await readJsonBody<{
+            keyPrefix?: string;
+            name?: string;
+            description?: string;
+            goalMd?: string;
+            leadActorId?: string | null;
+            health?: 'on_track' | 'at_risk' | 'off_track';
+            startDate?: string | null;
+            targetDate?: string | null;
+            budgetUsd?: number | null;
+            status?: 'active' | 'completed' | 'archived';
+          }>(req);
+          sendJson(res, 200, orchestrator.updateProject(projectId, patch));
+          return;
+        }
+        if (req.method === 'DELETE') {
+          if (!orchestrator.deleteProject(projectId)) {
+            throw new HttpError(404, `Project not found: ${projectId}`);
+          }
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+      }
+
+      if (req.method === 'GET' && pathname === '/api/cycles') {
+        sendJson(
+          res,
+          200,
+          orchestrator.listCycles(
+            url.searchParams.get('workspaceId') ?? undefined,
+            url.searchParams.get('projectId') ?? undefined
+          )
+        );
+        return;
+      }
+
+      if (req.method === 'POST' && pathname === '/api/cycles') {
+        const body = await readJsonBody<{
+          workspaceId: string;
+          projectId?: string | null;
+          name: string;
+          goal?: string;
+          startDate?: string | null;
+          endDate?: string | null;
+          status?: 'upcoming' | 'active' | 'completed';
+        }>(req, ['workspaceId', 'name']);
+        requireWorkspace(body.workspaceId);
+        sendJson(res, 201, orchestrator.createCycle(body));
+        return;
+      }
+
+      const cycleMatch = pathname.match(/^\/api\/cycles\/([^/]+)$/);
+      if (cycleMatch) {
+        let cycleId: string;
+        try {
+          cycleId = decodeURIComponent(cycleMatch[1]);
+        } catch {
+          throw new HttpError(400, 'Malformed percent-encoding in cycle id');
+        }
+        if (req.method === 'PATCH') {
+          if (!db.getCycle(cycleId)) {
+            throw new HttpError(404, `Cycle not found: ${cycleId}`);
+          }
+          const patch = await readJsonBody<{
+            projectId?: string | null;
+            name?: string;
+            goal?: string;
+            startDate?: string | null;
+            endDate?: string | null;
+            status?: 'upcoming' | 'active' | 'completed';
+          }>(req);
+          sendJson(res, 200, orchestrator.updateCycle(cycleId, patch));
+          return;
+        }
+        if (req.method === 'DELETE') {
+          if (!orchestrator.deleteCycle(cycleId)) {
+            throw new HttpError(404, `Cycle not found: ${cycleId}`);
+          }
+          sendJson(res, 200, { ok: true });
+          return;
+        }
       }
 
       if (req.method === 'GET' && pathname === '/api/milestones') {
@@ -938,6 +1039,22 @@ export async function createKiteSyncServer(options?: {
           targetDate?: string | null;
         }>(req, ['projectId', 'name']);
         sendJson(res, 201, orchestrator.createMilestone(body));
+        return;
+      }
+
+      const releaseNotesMatch = pathname.match(/^\/api\/milestones\/([^/]+)\/release-notes$/);
+      if (req.method === 'GET' && releaseNotesMatch) {
+        let milestoneId: string;
+        try {
+          milestoneId = decodeURIComponent(releaseNotesMatch[1]);
+        } catch {
+          throw new HttpError(400, 'Malformed percent-encoding in milestone id');
+        }
+        try {
+          sendJson(res, 200, { content: orchestrator.generateReleaseNotes(milestoneId) });
+        } catch {
+          throw new HttpError(404, `Milestone not found: ${milestoneId}`);
+        }
         return;
       }
 
@@ -966,10 +1083,14 @@ export async function createKiteSyncServer(options?: {
           workspaceId: string;
           projectId?: string | null;
           milestoneId?: string | null;
+          cycleId?: string | null;
           kind?: 'feature' | 'bug' | 'chore' | 'chat';
           workflowTier?: 'lite' | 'full';
           title: string;
           priority?: 'p0' | 'p1' | 'p2';
+          estimatePoints?: number | null;
+          triageStatus?: 'triage' | 'accepted' | 'declined';
+          blockedByIds?: string[];
           dueDate?: string | null;
           initialPrompt?: string;
           autoStartClarify?: boolean;
@@ -989,12 +1110,19 @@ export async function createKiteSyncServer(options?: {
         const requirementId = requireRequirement(detailMatch[1]);
         const patch = await readJsonBody<{
           projectId?: string | null;
+          milestoneId?: string | null;
+          cycleId?: string | null;
+          kind?: 'feature' | 'bug' | 'chore' | 'chat';
           title?: string;
           priority?: 'p0' | 'p1' | 'p2';
+          estimatePoints?: number | null;
+          triageStatus?: 'triage' | 'accepted' | 'declined';
+          blockedByIds?: string[];
           dueDate?: string | null;
           stage?: 'clarify' | 'design' | 'build' | 'verify' | 'done' | 'archived';
+          batonActorId?: string | null;
         }>(req);
-        sendJson(res, 200, orchestrator.updateRequirementMeta(requirementId, patch));
+        sendJson(res, 200, await orchestrator.updateRequirementMeta(requirementId, patch));
         return;
       }
 

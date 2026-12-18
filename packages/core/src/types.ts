@@ -12,6 +12,26 @@ export type DefectSource = 'prod' | 'qa' | 'uat' | 'user';
 
 export type EvidenceKind = 'test_log' | 'api_snapshot' | 'screenshot' | 'command_output';
 
+export type ProjectHealth = 'on_track' | 'at_risk' | 'off_track';
+
+export type CycleStatus = 'upcoming' | 'active' | 'completed';
+
+export type TriageStatus = 'triage' | 'accepted' | 'declined';
+
+export interface Cycle {
+  id: string;
+  workspaceId: string;
+  projectId: string | null;
+  name: string;
+  goal: string;
+  startDate: string | null;
+  endDate: string | null;
+  status: CycleStatus;
+  createdAt: number;
+  spentUsd?: number;
+  spentTokens?: number;
+}
+
 export interface Milestone {
   id: string;
   projectId: string;
@@ -66,9 +86,17 @@ export type BallInCourt = 'human' | 'agent' | 'idle';
 export interface Project {
   id: string;
   workspaceId: string;
+  keyPrefix?: string;
   name: string;
   description: string;
+  goalMd?: string;
+  leadActorId?: string | null;
+  health?: ProjectHealth;
+  startDate?: string | null;
   targetDate: string | null;
+  budgetUsd?: number | null;
+  spentUsd?: number;
+  spentTokens?: number;
   status: 'active' | 'completed' | 'archived';
   createdAt: number;
 }
@@ -145,6 +173,7 @@ export interface Requirement {
   workspaceId: string;
   projectId: string | null;
   milestoneId: string | null;
+  cycleId?: string | null;
   kind: WorkItemKind;
   parentRequirementId: string | null;
   defectCode: string | null;
@@ -152,6 +181,9 @@ export interface Requirement {
   title: string;
   priority: RequirementPriority;
   workflowTier: WorkflowTier;
+  estimatePoints?: number | null;
+  triageStatus?: TriageStatus;
+  blockedByIds?: string[];
   dueDate: string | null;
   stage: RequirementStage;
   batonActorId: string | null;
@@ -438,6 +470,7 @@ export interface ContextBudgetEstimate {
 export interface CompiledRunContext {
   requirement: Requirement;
   workspace: Workspace;
+  project?: Project | null;
   actor: Actor;
   latestSpec: RequirementSpec | null;
   lastHandoff: HandoffCardPayload | null;
@@ -617,6 +650,11 @@ export type RuntimeEvent =
   | { type: 'message_created'; requirementId: string; message: Message }
   | { type: 'spec_updated'; requirementId: string; spec: RequirementSpec }
   | { type: 'requirement_updated'; requirement: Requirement }
+  | { type: 'project_updated'; project: Project }
+  | { type: 'project_deleted'; projectId: string }
+  | { type: 'cycle_updated'; cycle: Cycle }
+  | { type: 'cycle_deleted'; cycleId: string }
+  | { type: 'milestone_updated'; milestone: Milestone }
   | { type: 'run_started'; run: AgentRun }
   | { type: 'run_finished'; run: AgentRun }
   | { type: 'actor_joined'; actor: Actor; user?: HubUser }
