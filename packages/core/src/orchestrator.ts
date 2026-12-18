@@ -73,6 +73,8 @@ import type {
   ClarificationCardPayload,
   ContextBudgetEstimate,
   ClarificationQuestion,
+  Cycle,
+  CycleStatus,
   DefectSource,
   DerivedWorkflowState,
   ImageAttachment,
@@ -89,6 +91,7 @@ import type {
   Message,
   Milestone,
   Project,
+  ProjectHealth,
   RemoteDispatch,
   RemoteRunEvent,
   RemoteToolName,
@@ -108,6 +111,7 @@ import type {
   TaskDispatchEnvelope,
   ToolApprovalCardPayload,
   ToolTracePayload,
+  TriageStatus,
   TwinMessagePayload,
   VerificationEvidence,
   WorkflowLogEntry,
@@ -465,19 +469,101 @@ export class RelayOrchestrator {
     return this.db.deleteActor(id);
   }
 
-  // --- Projects & Requirements ---
+  // --- Projects, Cycles & Requirements ---
 
   listProjects(workspaceId?: string): Project[] {
     return this.db.listProjects(workspaceId);
   }
 
+  getProject(id: string): Project | null {
+    return this.db.getProject(id);
+  }
+
   createProject(input: {
     workspaceId: string;
+    keyPrefix?: string;
     name: string;
     description?: string;
+    goalMd?: string;
+    leadActorId?: string | null;
+    health?: ProjectHealth;
+    startDate?: string | null;
     targetDate?: string | null;
+    budgetUsd?: number | null;
   }): Project {
-    return this.db.createProject(input);
+    const project = this.db.createProject(input);
+    this.emit({ type: 'project_updated', project });
+    return project;
+  }
+
+  updateProject(
+    id: string,
+    patch: Partial<{
+      keyPrefix: string;
+      name: string;
+      description: string;
+      goalMd: string;
+      leadActorId: string | null;
+      health: ProjectHealth;
+      startDate: string | null;
+      targetDate: string | null;
+      budgetUsd: number | null;
+      status: Project['status'];
+    }>
+  ): Project {
+    const project = this.db.updateProject(id, patch);
+    this.emit({ type: 'project_updated', project });
+    return project;
+  }
+
+  deleteProject(id: string): boolean {
+    const ok = this.db.deleteProject(id);
+    if (ok) {
+      this.emit({ type: 'project_deleted', projectId: id });
+    }
+    return ok;
+  }
+
+  listCycles(workspaceId?: string, projectId?: string): Cycle[] {
+    return this.db.listCycles(workspaceId, projectId);
+  }
+
+  createCycle(input: {
+    workspaceId: string;
+    projectId?: string | null;
+    name: string;
+    goal?: string;
+    startDate?: string | null;
+    endDate?: string | null;
+    status?: CycleStatus;
+  }): Cycle {
+    const cycle = this.db.createCycle(input);
+    this.emit({ type: 'cycle_updated', cycle });
+    return cycle;
+  }
+
+  updateCycle(
+    id: string,
+    patch: Partial<{
+      projectId: string | null;
+      name: string;
+      goal: string;
+      startDate: string | null;
+      endDate: string | null;
+      status: CycleStatus;
+    }>
+  ): Cycle {
+    const cycle = this.db.updateCycle(id, patch);
+    this.emit({ type: 'cycle_updated', cycle });
+    return cycle;
+  }
+
+  deleteCycle(id: string): boolean {
+    const ok = this.db.deleteCycle(id);
+    if (ok) {
+      this.emit({ type: 'cycle_deleted', cycleId: id });
+    }
+    return ok;
   }
 
   listMilestones(projectId?: string): Milestone[] {
@@ -489,7 +575,9 @@ export class RelayOrchestrator {
     name: string;
     targetDate?: string | null;
   }): Milestone {
-    return this.db.createMilestone(input);
+    const milestone = this.db.createMilestone(input);
+    this.emit({ type: 'milestone_updated', milestone });
+    return milestone;
   }
 
   generateReleaseNotes(milestoneId: string): string {
@@ -990,10 +1078,14 @@ export class RelayOrchestrator {
     workspaceId: string;
     projectId?: string | null;
     milestoneId?: string | null;
+    cycleId?: string | null;
     kind?: WorkItemKind;
     title: string;
     priority?: RequirementPriority;
     workflowTier?: WorkflowTier | 'auto';
+    estimatePoints?: number | null;
+    triageStatus?: TriageStatus;
+    blockedByIds?: string[];
     dueDate?: string | null;
     initialPrompt?: string;
     autoStartClarify?: boolean;
@@ -1001,6 +1093,7 @@ export class RelayOrchestrator {
   }): Promise<Requirement> {
     const kind: WorkItemKind = input.kind ?? 'feature';
     const isQuickChat = kind === 'chat';
+    const isTriageCapture = input.triageStatus === 'triage' && !isQuickChat;
     const autoClassified = classifyRequirementIntent(input.title, input.initialPrompt ?? '');
     const explicitTier = Boolean(input.workflowTier && input.workflowTier !== 'auto');
     const resolvedTier: WorkflowTier = isQuickChat
@@ -1020,10 +1113,14 @@ export class RelayOrchestrator {
       workspaceId: input.workspaceId,
       projectId: isQuickChat ? null : (input.projectId ?? null),
       milestoneId: isQuickChat ? null : (input.milestoneId ?? null),
+      cycleId: isQuickChat ? null : (input.cycleId ?? null),
       kind,
       title: input.title,
       priority: input.priority ?? (kind === 'bug' ? 'p0' : 'p2'),
       workflowTier: resolvedTier,
+      estimatePoints: isQuickChat ? null : (input.estimatePoints ?? null),
+      triageStatus: isQuickChat ? 'accepted' : (input.triageStatus ?? 'accepted'),
+      blockedByIds: isQuickChat ? [] : (input.blockedByIds ?? []),
       dueDate: isQuickChat ? null : (input.dueDate ?? null),
       initialStage: resolvedTier === 'lite' ? 'build' : 'clarify',
       initialBatonActorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
@@ -1033,7 +1130,7 @@ export class RelayOrchestrator {
       req = this.db.updateRequirement(req.id, { feishuChatId: input.feishuChatId });
     }
 
-    if (resolvedTier === 'lite' && !isQuickChat) {
+    if (resolvedTier === 'lite' && !isQuickChat && !isTriageCapture) {
       req = await this.ensureRequirementWorktree(req.id);
     }
 
@@ -1056,8 +1153,9 @@ export class RelayOrchestrator {
         requirementId: req.id,
         actorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
         msgType: 'text',
-        content:
-          resolvedTier === 'lite'
+        content: isTriageCapture
+          ? `已进入「需求分诊池 (Intake)」，待团队评估优先级与所属迭代后正式排期推进。`
+          : resolvedTier === 'lite'
             ? `已识别为「轻量直通」需求（${tierReason}），跳过澄清与方案设计，直接由研发在隔离工作区开干。如需升级为完整流程，可点顶部「升级全流程」。`
             : `已进入「标准全流程」（${tierReason}）：需求澄清 → 锁定 Spec → 方案拆解 → 编码 → 验收。`,
         syncToIm: false,
@@ -1081,7 +1179,10 @@ export class RelayOrchestrator {
       }
     }
 
-    if (input.autoStartClarify !== false && (!isQuickChat || Boolean(input.initialPrompt?.trim()))) {
+    const shouldAutoStart = isTriageCapture
+      ? input.autoStartClarify === true
+      : input.autoStartClarify !== false && (!isQuickChat || Boolean(input.initialPrompt?.trim()));
+    if (shouldAutoStart) {
       void this.triggerBatonRun(req.id);
     }
 
@@ -1587,11 +1688,16 @@ export class RelayOrchestrator {
     patch: Partial<{
       projectId: string | null;
       milestoneId: string | null;
+      cycleId: string | null;
       kind: WorkItemKind;
       title: string;
       priority: RequirementPriority;
+      estimatePoints: number | null;
+      triageStatus: TriageStatus;
+      blockedByIds: string[];
       dueDate: string | null;
       stage: RequirementStage;
+      batonActorId: string | null;
     }>
   ): Promise<Requirement> {
     const current = this.db.getRequirement(requirementId);
@@ -1600,15 +1706,15 @@ export class RelayOrchestrator {
       this.interruptRun(requirementId);
     }
     let updated = this.db.updateRequirement(requirementId, patch);
-    if (patch.stage) {
+    if (patch.stage && patch.batonActorId === undefined) {
       const defaultRole = STAGE_DEFAULT_ROLE[patch.stage];
       const nextActor = defaultRole ? this.db.getActorByRole(defaultRole) : null;
       updated = this.db.updateRequirement(requirementId, {
         batonActorId: patch.stage === 'done' || patch.stage === 'archived' ? null : nextActor?.id ?? updated.batonActorId,
       });
-      if (patch.stage === 'build' && !updated.worktreePath) {
-        updated = await this.ensureRequirementWorktree(requirementId);
-      }
+    }
+    if (patch.stage === 'build' && !updated.worktreePath && this.executionLocation === 'local') {
+      updated = await this.ensureRequirementWorktree(requirementId);
     }
     this.emit({ type: 'requirement_updated', requirement: updated });
     return updated;
@@ -2397,6 +2503,7 @@ export class RelayOrchestrator {
         const ctx = compileRunContext({
           requirement: req,
           workspace,
+          project: req.projectId ? this.db.getProject(req.projectId) : null,
           actor: twinActor,
           latestSpec,
           allMessages: this.db.listMessages(requirementId),
@@ -3198,6 +3305,7 @@ export class RelayOrchestrator {
       ...compileRunContext({
         requirement: hubCodeView ? { ...runningReq, worktreePath: hubCodeView.dir } : runningReq,
         workspace,
+        project: runningReq.projectId ? this.db.getProject(runningReq.projectId) : null,
         actor: runActor,
         latestSpec: this.db.getLatestSpec(requirementId),
         allMessages,

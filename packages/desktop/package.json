@@ -1,6 +1,6 @@
 {
   "name": "@relay-space/desktop",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "private": true,
   "description": "RelaySpace macOS Desktop App",
   "main": "./out/main/index.js",

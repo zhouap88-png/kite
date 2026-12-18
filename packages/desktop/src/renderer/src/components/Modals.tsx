@@ -3,11 +3,14 @@ import { Plus, Trash2, X } from 'lucide-react';
 import type {
   Actor,
   AppSettings,
+  Cycle,
   DefectSource,
   Milestone,
   Project,
+  ProjectHealth,
   RequirementPriority,
   RuntimeType,
+  TriageStatus,
   WorkItemKind,
 } from '@relay-space/core/shared';
 import { ROLE_ICON_PRESETS, resolveRoleIconKey, RoleAvatarBadge } from './SFIcons';
@@ -85,13 +88,78 @@ const CloseButton: React.FC<{ onClose: () => void }> = ({ onClose }) => (
 
 export const NewProjectModal: React.FC<{
   open: boolean;
+  actors?: Actor[];
+  editingProject?: Project | null;
   onClose: () => void;
-  onCreate: (input: { name: string; description: string; targetDate: string | null }) => Promise<void>;
-}> = ({ open, onClose, onCreate }) => {
+  onCreate: (input: {
+    keyPrefix?: string;
+    name: string;
+    description: string;
+    goalMd?: string;
+    leadActorId?: string | null;
+    health?: ProjectHealth;
+    startDate?: string | null;
+    targetDate: string | null;
+    budgetUsd?: number | null;
+  }) => Promise<void>;
+  onUpdate?: (
+    projectId: string,
+    patch: Partial<{
+      keyPrefix: string;
+      name: string;
+      description: string;
+      goalMd: string;
+      leadActorId: string | null;
+      health: ProjectHealth;
+      startDate: string | null;
+      targetDate: string | null;
+      budgetUsd: number | null;
+      status: Project['status'];
+    }>
+  ) => Promise<void>;
+  onDelete?: (projectId: string) => Promise<void>;
+}> = ({ open, actors = [], editingProject = null, onClose, onCreate, onUpdate, onDelete }) => {
   const [name, setName] = useState('');
+  const [keyPrefix, setKeyPrefix] = useState('');
   const [description, setDescription] = useState('');
+  const [goalMd, setGoalMd] = useState('');
+  const [leadActorId, setLeadActorId] = useState('');
+  const [health, setHealth] = useState<ProjectHealth>('on_track');
+  const [startDate, setStartDate] = useState('');
   const [targetDate, setTargetDate] = useState('');
+  const [budgetUsd, setBudgetUsd] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setErrorMsg(null);
+    if (editingProject) {
+      setName(editingProject.name);
+      setKeyPrefix(editingProject.keyPrefix ?? '');
+      setDescription(editingProject.description ?? '');
+      setGoalMd(editingProject.goalMd ?? '');
+      setLeadActorId(editingProject.leadActorId ?? '');
+      setHealth(editingProject.health ?? 'on_track');
+      setStartDate(editingProject.startDate ?? '');
+      setTargetDate(editingProject.targetDate ?? '');
+      setBudgetUsd(
+        editingProject.budgetUsd !== null && editingProject.budgetUsd !== undefined
+          ? String(editingProject.budgetUsd)
+          : ''
+      );
+    } else {
+      setName('');
+      setKeyPrefix('');
+      setDescription('');
+      setGoalMd('');
+      setLeadActorId('');
+      setHealth('on_track');
+      setStartDate(new Date().toISOString().slice(0, 10));
+      setTargetDate('');
+      setBudgetUsd('');
+    }
+  }, [open, editingProject]);
 
   if (!open) return null;
 
@@ -99,76 +167,217 @@ export const NewProjectModal: React.FC<{
     e.preventDefault();
     if (!name.trim()) return;
     setSubmitting(true);
+    setErrorMsg(null);
+    const parsedBudget =
+      budgetUsd.trim() !== '' && Number.isFinite(Number(budgetUsd))
+        ? Math.max(0, Number(budgetUsd))
+        : null;
     try {
-      await onCreate({
-        name: name.trim(),
-        description: description.trim(),
-        targetDate: targetDate || null,
-      });
-      setName('');
-      setDescription('');
-      setTargetDate('');
+      if (editingProject && onUpdate) {
+        await onUpdate(editingProject.id, {
+          keyPrefix: keyPrefix.trim().toUpperCase(),
+          name: name.trim(),
+          description: description.trim(),
+          goalMd: goalMd.trim(),
+          leadActorId: leadActorId || null,
+          health,
+          startDate: startDate || null,
+          targetDate: targetDate || null,
+          budgetUsd: parsedBudget,
+        });
+      } else {
+        await onCreate({
+          keyPrefix: keyPrefix.trim().toUpperCase() || undefined,
+          name: name.trim(),
+          description: description.trim(),
+          goalMd: goalMd.trim(),
+          leadActorId: leadActorId || null,
+          health,
+          startDate: startDate || null,
+          targetDate: targetDate || null,
+          budgetUsd: parsedBudget,
+        });
+      }
       onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="w-[440px] rounded-[24px] p-6">
+    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="w-[520px] rounded-[24px] p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-[15px] font-semibold text-ink">新建项目</h2>
+        <div>
+          <h2 className="text-[15px] font-semibold text-ink">
+            {editingProject ? '项目治理设置' : '新建研发项目'}
+          </h2>
+          <p className="mt-0.5 text-[11.5px] text-zinc-400">
+            设定项目代号、负责人、里程碑周期与 AI 北极星目标对齐
+          </p>
+        </div>
         <CloseButton onClose={onClose} />
       </div>
 
+      {errorMsg && (
+        <div className="mb-3.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[12px] text-rose-700">
+          操作失败：{errorMsg}
+        </div>
+      )}
+
       <div className="space-y-3.5 text-[12px]">
-        <div>
-          <label className="mb-1.5 block font-medium text-zinc-500">项目名称</label>
-          <input
-            autoFocus
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="例如：v1.2 支付重构 / Q4 性能优化"
-            className="input-field w-full rounded-xl px-3.5 py-2.5 text-[14px] text-ink outline-none"
-          />
+        <div className="grid grid-cols-3 gap-2.5">
+          <div className="col-span-2">
+            <label className="mb-1 block font-medium text-zinc-500">项目名称</label>
+            <input
+              autoFocus
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="例如：支付清结算中台 v2.0"
+              className="input-field w-full rounded-xl px-3.5 py-2 text-[13.5px] text-ink outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-zinc-500">项目代号 (Key)</label>
+            <input
+              value={keyPrefix}
+              onChange={(e) => setKeyPrefix(e.target.value.toUpperCase().slice(0, 8))}
+              placeholder="如 PAY / KITE"
+              className="input-field w-full rounded-xl px-3 py-2 font-mono text-[13px] uppercase text-ink outline-none"
+            />
+          </div>
         </div>
-        <div>
-          <label className="mb-1.5 block font-medium text-zinc-500">目标截止日期（可选）</label>
-          <input
-            type="date"
-            value={targetDate}
-            onChange={(e) => setTargetDate(e.target.value)}
-            className="input-field w-full rounded-xl px-3.5 py-2 text-[13px] text-ink outline-none"
-          />
+
+        <div className="grid grid-cols-3 gap-2.5">
+          <div>
+            <label className="mb-1 block font-medium text-zinc-500">项目负责人 (Lead)</label>
+            <select
+              value={leadActorId}
+              onChange={(e) => setLeadActorId(e.target.value)}
+              className="input-field w-full cursor-pointer rounded-xl px-2.5 py-2 text-[12px] text-ink outline-none"
+            >
+              <option value="">未指定</option>
+              {actors.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-zinc-500">健康度状态</label>
+            <select
+              value={health}
+              onChange={(e) => setHealth(e.target.value as ProjectHealth)}
+              className="input-field w-full cursor-pointer rounded-xl px-2.5 py-2 text-[12px] text-ink outline-none"
+            >
+              <option value="on_track">🟢 正常推进</option>
+              <option value="at_risk">🟡 存在风险</option>
+              <option value="off_track">🔴 延期 / 阻塞</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-zinc-500">AI 预算上限 ($)</label>
+            <input
+              type="number"
+              min="0"
+              step="1"
+              value={budgetUsd}
+              onChange={(e) => setBudgetUsd(e.target.value)}
+              placeholder="不限 (如 50)"
+              className="input-field w-full rounded-xl px-3 py-2 font-mono text-[12.5px] text-ink outline-none"
+            />
+          </div>
         </div>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <div>
+            <label className="mb-1 block font-medium text-zinc-500">启动日期</label>
+            <input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="input-field w-full rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+            />
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-zinc-500">目标交付日期</label>
+            <input
+              type="date"
+              value={targetDate}
+              onChange={(e) => setTargetDate(e.target.value)}
+              className="input-field w-full rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+            />
+          </div>
+        </div>
+
         <div>
-          <label className="mb-1.5 block font-medium text-zinc-500">一句话目标（可选）</label>
-          <textarea
-            rows={2}
+          <label className="mb-1 block font-medium text-zinc-500">一句话定位（可选）</label>
+          <input
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="这个阶段要交付什么核心目标..."
+            placeholder="简述项目核心范围与受众..."
             className="input-field w-full rounded-xl px-3.5 py-2 text-[13px] text-ink outline-none"
+          />
+        </div>
+
+        <div>
+          <label className="mb-1 block font-medium text-zinc-500">
+            北极星目标与架构约束（自动注入该项目下所有 AI Agent 上下文）
+          </label>
+          <textarea
+            rows={3}
+            value={goalMd}
+            onChange={(e) => setGoalMd(e.target.value)}
+            placeholder="例如：1) 核心接口 P99 < 80ms；2) 严禁破坏旧版 Webhook 签名兼容；3) 所有涉及金额计算必须附单测..."
+            className="input-field w-full rounded-xl px-3.5 py-2 text-[12.5px] leading-relaxed text-ink outline-none"
           />
         </div>
       </div>
 
-      <div className="mt-6 flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-full px-4 py-2 text-[12px] font-medium text-zinc-600 transition-colors duration-150 hover:bg-black/[0.05]"
-        >
-          取消
-        </button>
-        <button
-          type="submit"
-          disabled={submitting || !name.trim()}
-          className="btn-primary rounded-full px-5 py-2 text-[12px] font-medium"
-        >
-          {submitting ? '创建中...' : '创建项目'}
-        </button>
+      <div className="mt-6 flex items-center justify-between">
+        <div>
+          {editingProject && onDelete && (
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={async () => {
+                setSubmitting(true);
+                setErrorMsg(null);
+                try {
+                  await onDelete(editingProject.id);
+                  onClose();
+                } catch (err) {
+                  setErrorMsg(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setSubmitting(false);
+                }
+              }}
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[12px] font-medium text-rose-600 transition-colors hover:bg-rose-50"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>删除项目</span>
+            </button>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full px-4 py-2 text-[12px] font-medium text-zinc-600 transition-colors duration-150 hover:bg-black/[0.05]"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            disabled={submitting || !name.trim()}
+            className="btn-primary rounded-full px-5 py-2 text-[12px] font-medium"
+          >
+            {submitting ? '保存中...' : editingProject ? '保存设置' : '创建项目'}
+          </button>
+        </div>
       </div>
     </ModalShell>
   );
@@ -287,8 +496,11 @@ export const FixForwardBugModal: React.FC<{
 export const NewRequirementModal: React.FC<{
   open: boolean;
   projects: Project[];
+  cycles?: Cycle[];
   milestones: Milestone[];
   defaultProjectId: string | null;
+  defaultCycleId?: string | null;
+  defaultTriageStatus?: TriageStatus;
   onClose: () => void;
   onCreate: (input: {
     title: string;
@@ -296,29 +508,50 @@ export const NewRequirementModal: React.FC<{
     initialPrompt: string;
     projectId: string | null;
     milestoneId: string | null;
+    cycleId?: string | null;
     priority: RequirementPriority;
     workflowTier: 'auto' | 'lite' | 'full';
+    estimatePoints?: number | null;
+    triageStatus?: TriageStatus;
     dueDate: string | null;
   }) => Promise<void>;
-}> = ({ open, projects, milestones, defaultProjectId, onClose, onCreate }) => {
+}> = ({
+  open,
+  projects,
+  cycles = [],
+  milestones,
+  defaultProjectId,
+  defaultCycleId = null,
+  defaultTriageStatus = 'accepted',
+  onClose,
+  onCreate,
+}) => {
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<WorkItemKind>('feature');
   const [prompt, setPrompt] = useState('');
   const [projectId, setProjectId] = useState<string>(defaultProjectId ?? '');
+  const [cycleId, setCycleId] = useState<string>(defaultCycleId ?? '');
   const [milestoneId, setMilestoneId] = useState<string>('');
   const [priority, setPriority] = useState<RequirementPriority>('p1');
+  const [estimatePoints, setEstimatePoints] = useState<string>('');
+  const [triageMode, setTriageMode] = useState<boolean>(defaultTriageStatus === 'triage');
   const [workflowTier, setWorkflowTier] = useState<'auto' | 'lite' | 'full'>('lite');
   const [dueDate, setDueDate] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (open) {
+      setErrorMsg(null);
       setProjectId(defaultProjectId ?? '');
+      setCycleId(defaultCycleId ?? '');
       setMilestoneId('');
+      setEstimatePoints('');
+      setTriageMode(defaultTriageStatus === 'triage');
       setKind('feature');
       setWorkflowTier('lite');
     }
-  }, [open, defaultProjectId]);
+  }, [open, defaultProjectId, defaultCycleId, defaultTriageStatus]);
 
   if (!open) return null;
 
@@ -326,6 +559,7 @@ export const NewRequirementModal: React.FC<{
     e.preventDefault();
     if (!title.trim()) return;
     setSubmitting(true);
+    setErrorMsg(null);
     try {
       await onCreate({
         title: title.trim(),
@@ -333,50 +567,74 @@ export const NewRequirementModal: React.FC<{
         initialPrompt: prompt.trim() || title.trim(),
         projectId: projectId || null,
         milestoneId: milestoneId || null,
+        cycleId: cycleId || null,
         priority,
         workflowTier,
+        estimatePoints: estimatePoints !== '' ? Number(estimatePoints) : null,
+        triageStatus: triageMode ? 'triage' : 'accepted',
         dueDate: dueDate || null,
       });
       setTitle('');
       setPrompt('');
       setDueDate('');
+      setEstimatePoints('');
       onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="w-[480px] rounded-[24px] p-6">
+    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="w-[520px] rounded-[24px] p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-[15px] font-semibold text-ink">新建需求</h2>
+        <h2 className="text-[15px] font-semibold text-ink">新建工作项</h2>
         <CloseButton onClose={onClose} />
       </div>
 
+      {errorMsg && (
+        <div className="mb-3.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-[12px] text-rose-700">
+          创建失败：{errorMsg}
+        </div>
+      )}
+
       <div className="space-y-3.5 text-[12px]">
-        <div className="flex items-center gap-1.5">
-          {(
-            [
-              { k: 'feature', l: '需求 Feature' },
-              { k: 'bug', l: '缺陷 Bug' },
-              { k: 'chore', l: '优化 Chore' },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.k}
-              type="button"
-              onClick={() => setKind(item.k)}
-              className={`rounded-full px-3 py-1 text-[11px] font-medium transition-all duration-200 ease-spring active:scale-95 ${
-                kind === item.k
-                  ? item.k === 'bug'
-                    ? 'btn-danger'
-                    : 'btn-primary'
-                  : 'bg-inset text-zinc-600 hover:bg-white hover:shadow-[0_1px_4px_rgba(0,0,0,0.07)]'
-              }`}
-            >
-              {item.l}
-            </button>
-          ))}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                { k: 'feature', l: '需求 Feature' },
+                { k: 'bug', l: '缺陷 Bug' },
+                { k: 'chore', l: '优化 Chore' },
+              ] as const
+            ).map((item) => (
+              <button
+                key={item.k}
+                type="button"
+                onClick={() => setKind(item.k)}
+                className={`rounded-full px-3 py-1 text-[11px] font-medium transition-all duration-200 ease-spring active:scale-95 ${
+                  kind === item.k
+                    ? item.k === 'bug'
+                      ? 'btn-danger'
+                      : 'btn-primary'
+                    : 'bg-inset text-zinc-600 hover:bg-white hover:shadow-[0_1px_4px_rgba(0,0,0,0.07)]'
+                }`}
+              >
+                {item.l}
+              </button>
+            ))}
+          </div>
+
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-inset px-2.5 py-1 text-[11px] font-medium text-zinc-600">
+            <input
+              type="checkbox"
+              checked={triageMode}
+              onChange={(e) => setTriageMode(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-zinc-900"
+            />
+            <span>先入分诊池（暂不启动 AI）</span>
+          </label>
         </div>
 
         <div>
@@ -399,12 +657,31 @@ export const NewRequirementModal: React.FC<{
               onChange={(e) => setProjectId(e.target.value)}
               className="input-field w-full cursor-pointer rounded-xl px-2.5 py-2 text-[12px] text-ink outline-none"
             >
-              <option value="">需求池</option>
+              <option value="">未归属项目</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
+                  {p.keyPrefix ? `[${p.keyPrefix}] ` : ''}
                   {p.name}
                 </option>
               ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-zinc-500">迭代冲刺 (Cycle)</label>
+            <select
+              value={cycleId}
+              onChange={(e) => setCycleId(e.target.value)}
+              className="input-field w-full cursor-pointer rounded-xl px-2.5 py-2 text-[12px] text-ink outline-none"
+            >
+              <option value="">待排期 Backlog</option>
+              {cycles
+                .filter((c) => c.status !== 'completed' && (!projectId || !c.projectId || c.projectId === projectId))
+                .map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.status === 'active' ? '⚡ ' : ''}
+                    {c.name}
+                  </option>
+                ))}
             </select>
           </div>
           <div>
@@ -424,6 +701,9 @@ export const NewRequirementModal: React.FC<{
                 ))}
             </select>
           </div>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2.5">
           <div>
             <label className="mb-1 block font-medium text-zinc-500">优先级</label>
             <select
@@ -435,6 +715,30 @@ export const NewRequirementModal: React.FC<{
               <option value="p1">P1 高</option>
               <option value="p2">P2 普通</option>
             </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-zinc-500">预估点数 (Points)</label>
+            <select
+              value={estimatePoints}
+              onChange={(e) => setEstimatePoints(e.target.value)}
+              className="input-field w-full cursor-pointer rounded-xl px-2.5 py-2 text-[12px] text-ink outline-none"
+            >
+              <option value="">未估算</option>
+              <option value="1">1 pt（极简）</option>
+              <option value="2">2 pts（半天）</option>
+              <option value="3">3 pts（1天）</option>
+              <option value="5">5 pts（中等）</option>
+              <option value="8">8 pts（复杂）</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block font-medium text-zinc-500">截止日期</label>
+            <input
+              type="date"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+              className="input-field w-full rounded-xl px-2.5 py-2 text-[12px] text-ink outline-none"
+            />
           </div>
         </div>
 
@@ -502,7 +806,13 @@ export const NewRequirementModal: React.FC<{
           disabled={submitting || !title.trim()}
           className="btn-primary rounded-full px-5 py-2 text-[12px] font-medium"
         >
-          {submitting ? '创建中...' : workflowTier === 'lite' ? '立即开工' : '开始推进'}
+          {submitting
+            ? '创建中...'
+            : triageMode
+              ? '收入分诊池'
+              : workflowTier === 'lite'
+                ? '立即开工'
+                : '开始推进'}
         </button>
       </div>
     </ModalShell>

@@ -9,6 +9,8 @@ import type {
   AgentRun,
   AppSettings,
   BranchReport,
+  Cycle,
+  CycleStatus,
   DefectSource,
   EvidenceKind,
   GitCheckpoint,
@@ -17,10 +19,12 @@ import type {
   Message,
   RemoteDispatch,
   RemoteDispatchStatus,
+  TriageStatus,
   TwinMode,
   MessageType,
   Milestone,
   Project,
+  ProjectHealth,
   Requirement,
   RequirementPriority,
   RequirementSpec,
@@ -76,10 +80,28 @@ CREATE TABLE IF NOT EXISTS workspaces (
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,
+  key_prefix TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
+  goal_md TEXT NOT NULL DEFAULT '',
+  lead_actor_id TEXT,
+  health TEXT NOT NULL DEFAULT 'on_track',
+  start_date TEXT,
   target_date TEXT,
+  budget_usd REAL,
   status TEXT NOT NULL DEFAULT 'active',
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cycles (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  project_id TEXT,
+  name TEXT NOT NULL,
+  goal TEXT NOT NULL DEFAULT '',
+  start_date TEXT,
+  end_date TEXT,
+  status TEXT NOT NULL DEFAULT 'upcoming',
   created_at INTEGER NOT NULL
 );
 
@@ -118,6 +140,7 @@ CREATE TABLE IF NOT EXISTS requirements (
   workspace_id TEXT NOT NULL,
   project_id TEXT,
   milestone_id TEXT,
+  cycle_id TEXT,
   kind TEXT NOT NULL DEFAULT 'feature',
   parent_requirement_id TEXT,
   forked_from_id TEXT,
@@ -127,6 +150,9 @@ CREATE TABLE IF NOT EXISTS requirements (
   title TEXT NOT NULL,
   priority TEXT NOT NULL DEFAULT 'p2',
   workflow_tier TEXT NOT NULL DEFAULT 'full',
+  estimate_points INTEGER,
+  triage_status TEXT NOT NULL DEFAULT 'accepted',
+  blocked_by_ids TEXT NOT NULL DEFAULT '[]',
   due_date TEXT,
   stage TEXT NOT NULL,
   baton_actor_id TEXT,
@@ -355,11 +381,44 @@ export class RelayDatabase {
     if (!cols.includes('pr_url')) {
       this.db.run('ALTER TABLE requirements ADD COLUMN pr_url TEXT');
     }
+    if (!cols.includes('cycle_id')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN cycle_id TEXT');
+    }
+    if (!cols.includes('estimate_points')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN estimate_points INTEGER');
+    }
+    if (!cols.includes('triage_status')) {
+      this.db.run("ALTER TABLE requirements ADD COLUMN triage_status TEXT NOT NULL DEFAULT 'accepted'");
+    }
+    if (!cols.includes('blocked_by_ids')) {
+      this.db.run("ALTER TABLE requirements ADD COLUMN blocked_by_ids TEXT NOT NULL DEFAULT '[]'");
+    }
     if (!cols.includes('forked_from_id')) {
       this.db.run('ALTER TABLE requirements ADD COLUMN forked_from_id TEXT');
     }
     if (!cols.includes('forked_from_message_id')) {
       this.db.run('ALTER TABLE requirements ADD COLUMN forked_from_message_id TEXT');
+    }
+    const projectCols = this.queryAll<{ name: string }>('PRAGMA table_info(projects)').map((c) =>
+      String(c.name)
+    );
+    if (!projectCols.includes('key_prefix')) {
+      this.db.run("ALTER TABLE projects ADD COLUMN key_prefix TEXT NOT NULL DEFAULT ''");
+    }
+    if (!projectCols.includes('goal_md')) {
+      this.db.run("ALTER TABLE projects ADD COLUMN goal_md TEXT NOT NULL DEFAULT ''");
+    }
+    if (!projectCols.includes('lead_actor_id')) {
+      this.db.run('ALTER TABLE projects ADD COLUMN lead_actor_id TEXT');
+    }
+    if (!projectCols.includes('health')) {
+      this.db.run("ALTER TABLE projects ADD COLUMN health TEXT NOT NULL DEFAULT 'on_track'");
+    }
+    if (!projectCols.includes('start_date')) {
+      this.db.run('ALTER TABLE projects ADD COLUMN start_date TEXT');
+    }
+    if (!projectCols.includes('budget_usd')) {
+      this.db.run('ALTER TABLE projects ADD COLUMN budget_usd REAL');
     }
     const workspaceCols = this.queryAll<{ name: string }>('PRAGMA table_info(workspaces)').map((c) =>
       String(c.name)
@@ -687,7 +746,63 @@ export class RelayDatabase {
     };
   }
 
-  // --- Projects ---
+  // --- Projects & Cycles ---
+
+  private aggregateProjectSpend(): Map<string, { costUsd: number; tokens: number }> {
+    const rows = this.queryAll<{ pid: string; cost_usd: number; tokens: number }>(
+      `SELECT r.project_id AS pid,
+              COALESCE(SUM(ar.cost_usd), 0) AS cost_usd,
+              COALESCE(SUM(ar.input_tokens + ar.output_tokens), 0) AS tokens
+       FROM requirements r
+       LEFT JOIN agent_runs ar ON ar.requirement_id = r.id
+       WHERE r.project_id IS NOT NULL
+       GROUP BY r.project_id`
+    );
+    const map = new Map<string, { costUsd: number; tokens: number }>();
+    for (const row of rows) {
+      if (row.pid) {
+        map.set(String(row.pid), {
+          costUsd: Number(row.cost_usd || 0),
+          tokens: Number(row.tokens || 0),
+        });
+      }
+    }
+    return map;
+  }
+
+  private mapProject(
+    r: Record<string, SqlValue>,
+    spend?: { costUsd: number; tokens: number }
+  ): Project {
+    const rawHealth = r.health ? String(r.health) : 'on_track';
+    const health: ProjectHealth =
+      rawHealth === 'at_risk' || rawHealth === 'off_track' ? rawHealth : 'on_track';
+    return {
+      id: String(r.id),
+      workspaceId: String(r.workspace_id),
+      keyPrefix: String(r.key_prefix || ''),
+      name: String(r.name),
+      description: String(r.description || ''),
+      goalMd: String(r.goal_md || ''),
+      leadActorId: r.lead_actor_id ? String(r.lead_actor_id) : null,
+      health,
+      startDate: r.start_date ? String(r.start_date) : null,
+      targetDate: r.target_date ? String(r.target_date) : null,
+      budgetUsd:
+        r.budget_usd !== null && r.budget_usd !== undefined ? Number(r.budget_usd) : null,
+      spentUsd: spend?.costUsd ?? 0,
+      spentTokens: spend?.tokens ?? 0,
+      status: String(r.status) as Project['status'],
+      createdAt: Number(r.created_at),
+    };
+  }
+
+  getProject(id: string): Project | null {
+    const r = this.queryOne('SELECT * FROM projects WHERE id = ?', [id]);
+    if (!r) return null;
+    const spend = this.aggregateProjectSpend().get(id);
+    return this.mapProject(r, spend);
+  }
 
   listProjects(workspaceId?: string): Project[] {
     const rows = workspaceId
@@ -695,45 +810,297 @@ export class RelayDatabase {
           workspaceId,
         ])
       : this.queryAll('SELECT * FROM projects ORDER BY created_at DESC');
-    return rows.map((r) => ({
-      id: String(r.id),
-      workspaceId: String(r.workspace_id),
-      name: String(r.name),
-      description: String(r.description || ''),
-      targetDate: r.target_date ? String(r.target_date) : null,
-      status: String(r.status) as Project['status'],
-      createdAt: Number(r.created_at),
-    }));
+    const spendByProject = this.aggregateProjectSpend();
+    return rows.map((r) => this.mapProject(r, spendByProject.get(String(r.id))));
   }
 
   createProject(input: {
     workspaceId: string;
+    keyPrefix?: string;
     name: string;
     description?: string;
+    goalMd?: string;
+    leadActorId?: string | null;
+    health?: ProjectHealth;
+    startDate?: string | null;
     targetDate?: string | null;
+    budgetUsd?: number | null;
   }): Project {
+    const cleanName = singleLine(input.name);
+    const derivedKey = (
+      input.keyPrefix?.trim() ||
+      cleanName
+        .replace(/[^A-Za-z0-9]/g, '')
+        .toUpperCase()
+        .slice(0, 5) ||
+      `P${this.listProjects(input.workspaceId).length + 1}`
+    ).toUpperCase();
+    const health: ProjectHealth =
+      input.health === 'at_risk' || input.health === 'off_track' ? input.health : 'on_track';
     const proj: Project = {
       id: `proj_${nanoid(8)}`,
       workspaceId: input.workspaceId,
-      name: input.name.trim(),
+      keyPrefix: derivedKey,
+      name: cleanName,
       description: input.description?.trim() ?? '',
+      goalMd: input.goalMd?.trim() ?? '',
+      leadActorId: input.leadActorId ?? null,
+      health,
+      startDate: input.startDate ?? null,
       targetDate: input.targetDate ?? null,
+      budgetUsd:
+        input.budgetUsd !== null && input.budgetUsd !== undefined && Number.isFinite(input.budgetUsd)
+          ? Number(input.budgetUsd)
+          : null,
+      spentUsd: 0,
+      spentTokens: 0,
       status: 'active',
       createdAt: Date.now(),
     };
     this.exec(
-      'INSERT INTO projects (id, workspace_id, name, description, target_date, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      `INSERT INTO projects
+       (id, workspace_id, key_prefix, name, description, goal_md, lead_actor_id, health, start_date, target_date, budget_usd, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         proj.id,
         proj.workspaceId,
+        proj.keyPrefix ?? '',
         proj.name,
         proj.description,
+        proj.goalMd ?? '',
+        proj.leadActorId ?? null,
+        proj.health ?? 'on_track',
+        proj.startDate ?? null,
         proj.targetDate,
+        proj.budgetUsd ?? null,
         proj.status,
         proj.createdAt,
       ]
     );
     return proj;
+  }
+
+  updateProject(
+    id: string,
+    patch: Partial<{
+      keyPrefix: string;
+      name: string;
+      description: string;
+      goalMd: string;
+      leadActorId: string | null;
+      health: ProjectHealth;
+      startDate: string | null;
+      targetDate: string | null;
+      budgetUsd: number | null;
+      status: Project['status'];
+    }>
+  ): Project {
+    const current = this.getProject(id);
+    if (!current) throw new Error(`Project not found: ${id}`);
+    const next: Project = {
+      ...current,
+      ...patch,
+      name: patch.name !== undefined ? singleLine(patch.name) : current.name,
+      keyPrefix:
+        patch.keyPrefix !== undefined
+          ? patch.keyPrefix.trim().toUpperCase()
+          : (current.keyPrefix ?? ''),
+      description:
+        patch.description !== undefined ? patch.description.trim() : current.description,
+      goalMd: patch.goalMd !== undefined ? patch.goalMd.trim() : (current.goalMd ?? ''),
+      budgetUsd:
+        patch.budgetUsd !== undefined
+          ? patch.budgetUsd !== null && Number.isFinite(patch.budgetUsd)
+            ? Number(patch.budgetUsd)
+            : null
+          : (current.budgetUsd ?? null),
+    };
+    this.exec(
+      `UPDATE projects
+       SET key_prefix = ?, name = ?, description = ?, goal_md = ?, lead_actor_id = ?, health = ?, start_date = ?, target_date = ?, budget_usd = ?, status = ?
+       WHERE id = ?`,
+      [
+        next.keyPrefix ?? '',
+        next.name,
+        next.description,
+        next.goalMd ?? '',
+        next.leadActorId ?? null,
+        next.health ?? 'on_track',
+        next.startDate ?? null,
+        next.targetDate ?? null,
+        next.budgetUsd ?? null,
+        next.status,
+        next.id,
+      ]
+    );
+    return next;
+  }
+
+  deleteProject(id: string): boolean {
+    const current = this.getProject(id);
+    if (!current) return false;
+    this.exec('UPDATE requirements SET project_id = NULL WHERE project_id = ?', [id]);
+    this.exec('UPDATE cycles SET project_id = NULL WHERE project_id = ?', [id]);
+    this.exec('DELETE FROM milestones WHERE project_id = ?', [id]);
+    this.exec('DELETE FROM projects WHERE id = ?', [id]);
+    return true;
+  }
+
+  private aggregateCycleSpend(): Map<string, { costUsd: number; tokens: number }> {
+    const rows = this.queryAll<{ cid: string; cost_usd: number; tokens: number }>(
+      `SELECT r.cycle_id AS cid,
+              COALESCE(SUM(ar.cost_usd), 0) AS cost_usd,
+              COALESCE(SUM(ar.input_tokens + ar.output_tokens), 0) AS tokens
+       FROM requirements r
+       LEFT JOIN agent_runs ar ON ar.requirement_id = r.id
+       WHERE r.cycle_id IS NOT NULL
+       GROUP BY r.cycle_id`
+    );
+    const map = new Map<string, { costUsd: number; tokens: number }>();
+    for (const row of rows) {
+      if (row.cid) {
+        map.set(String(row.cid), {
+          costUsd: Number(row.cost_usd || 0),
+          tokens: Number(row.tokens || 0),
+        });
+      }
+    }
+    return map;
+  }
+
+  private mapCycle(
+    r: Record<string, SqlValue>,
+    spend?: { costUsd: number; tokens: number }
+  ): Cycle {
+    const rawStatus = r.status ? String(r.status) : 'upcoming';
+    const status: CycleStatus =
+      rawStatus === 'active' || rawStatus === 'completed' ? rawStatus : 'upcoming';
+    return {
+      id: String(r.id),
+      workspaceId: String(r.workspace_id),
+      projectId: r.project_id ? String(r.project_id) : null,
+      name: String(r.name),
+      goal: String(r.goal || ''),
+      startDate: r.start_date ? String(r.start_date) : null,
+      endDate: r.end_date ? String(r.end_date) : null,
+      status,
+      createdAt: Number(r.created_at),
+      spentUsd: spend?.costUsd ?? 0,
+      spentTokens: spend?.tokens ?? 0,
+    };
+  }
+
+  getCycle(id: string): Cycle | null {
+    const r = this.queryOne('SELECT * FROM cycles WHERE id = ?', [id]);
+    if (!r) return null;
+    return this.mapCycle(r, this.aggregateCycleSpend().get(id));
+  }
+
+  listCycles(workspaceId?: string, projectId?: string): Cycle[] {
+    let rows: Array<Record<string, SqlValue>>;
+    if (workspaceId && projectId) {
+      rows = this.queryAll(
+        'SELECT * FROM cycles WHERE workspace_id = ? AND (project_id = ? OR project_id IS NULL) ORDER BY created_at DESC',
+        [workspaceId, projectId]
+      );
+    } else if (workspaceId) {
+      rows = this.queryAll(
+        'SELECT * FROM cycles WHERE workspace_id = ? ORDER BY created_at DESC',
+        [workspaceId]
+      );
+    } else if (projectId) {
+      rows = this.queryAll('SELECT * FROM cycles WHERE project_id = ? ORDER BY created_at DESC', [
+        projectId,
+      ]);
+    } else {
+      rows = this.queryAll('SELECT * FROM cycles ORDER BY created_at DESC');
+    }
+    const spendByCycle = this.aggregateCycleSpend();
+    return rows.map((r) => this.mapCycle(r, spendByCycle.get(String(r.id))));
+  }
+
+  createCycle(input: {
+    workspaceId: string;
+    projectId?: string | null;
+    name: string;
+    goal?: string;
+    startDate?: string | null;
+    endDate?: string | null;
+    status?: CycleStatus;
+  }): Cycle {
+    const status: CycleStatus =
+      input.status === 'active' || input.status === 'completed' ? input.status : 'upcoming';
+    const cyc: Cycle = {
+      id: `cyc_${nanoid(8)}`,
+      workspaceId: input.workspaceId,
+      projectId: input.projectId ?? null,
+      name: singleLine(input.name),
+      goal: input.goal?.trim() ?? '',
+      startDate: input.startDate ?? null,
+      endDate: input.endDate ?? null,
+      status,
+      createdAt: Date.now(),
+      spentUsd: 0,
+      spentTokens: 0,
+    };
+    this.exec(
+      `INSERT INTO cycles (id, workspace_id, project_id, name, goal, start_date, end_date, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        cyc.id,
+        cyc.workspaceId,
+        cyc.projectId,
+        cyc.name,
+        cyc.goal,
+        cyc.startDate,
+        cyc.endDate,
+        cyc.status,
+        cyc.createdAt,
+      ]
+    );
+    return cyc;
+  }
+
+  updateCycle(
+    id: string,
+    patch: Partial<{
+      projectId: string | null;
+      name: string;
+      goal: string;
+      startDate: string | null;
+      endDate: string | null;
+      status: CycleStatus;
+    }>
+  ): Cycle {
+    const current = this.getCycle(id);
+    if (!current) throw new Error(`Cycle not found: ${id}`);
+    const next: Cycle = {
+      ...current,
+      ...patch,
+      name: patch.name !== undefined ? singleLine(patch.name) : current.name,
+      goal: patch.goal !== undefined ? patch.goal.trim() : current.goal,
+    };
+    this.exec(
+      `UPDATE cycles SET project_id = ?, name = ?, goal = ?, start_date = ?, end_date = ?, status = ? WHERE id = ?`,
+      [
+        next.projectId,
+        next.name,
+        next.goal,
+        next.startDate,
+        next.endDate,
+        next.status,
+        next.id,
+      ]
+    );
+    return next;
+  }
+
+  deleteCycle(id: string): boolean {
+    const current = this.getCycle(id);
+    if (!current) return false;
+    this.exec('UPDATE requirements SET cycle_id = NULL WHERE cycle_id = ?', [id]);
+    this.exec('DELETE FROM cycles WHERE id = ?', [id]);
+    return true;
   }
 
   // --- Milestones ---
@@ -1029,6 +1396,7 @@ export class RelayDatabase {
     workspaceId: string;
     projectId?: string | null;
     milestoneId?: string | null;
+    cycleId?: string | null;
     kind?: WorkItemKind;
     parentRequirementId?: string | null;
     forkedFromId?: string | null;
@@ -1038,6 +1406,9 @@ export class RelayDatabase {
     title: string;
     priority?: RequirementPriority;
     workflowTier?: WorkflowTier;
+    estimatePoints?: number | null;
+    triageStatus?: TriageStatus;
+    blockedByIds?: string[];
     initialStage?: RequirementStage;
     dueDate?: string | null;
     initialBatonActorId?: string | null;
@@ -1057,11 +1428,19 @@ export class RelayDatabase {
     const tier: WorkflowTier = input.workflowTier ?? (kind === 'bug' ? 'lite' : 'full');
     const stage: RequirementStage = input.initialStage ?? (tier === 'lite' ? 'build' : 'clarify');
     const defaultBaton = tier === 'lite' ? 'actor_dev' : 'actor_clarifier';
+    const triageStatus: TriageStatus =
+      input.triageStatus === 'triage' || input.triageStatus === 'declined'
+        ? input.triageStatus
+        : 'accepted';
+    const blockedByIds = Array.isArray(input.blockedByIds)
+      ? input.blockedByIds.map((x) => String(x).trim()).filter(Boolean)
+      : [];
     const req: Requirement = {
       id: kind === 'bug' ? `BUG-${seq}` : `REQ-${seq}`,
       workspaceId: input.workspaceId,
       projectId: input.projectId ?? null,
       milestoneId: input.milestoneId ?? null,
+      cycleId: input.cycleId ?? null,
       kind,
       parentRequirementId: input.parentRequirementId ?? null,
       forkedFromId: input.forkedFromId ?? null,
@@ -1071,6 +1450,14 @@ export class RelayDatabase {
       title: singleLine(input.title),
       priority: input.priority ?? (kind === 'bug' ? 'p0' : 'p2'),
       workflowTier: tier,
+      estimatePoints:
+        input.estimatePoints !== null &&
+        input.estimatePoints !== undefined &&
+        Number.isFinite(input.estimatePoints)
+          ? Math.max(0, Math.round(Number(input.estimatePoints)))
+          : null,
+      triageStatus,
+      blockedByIds,
       dueDate: input.dueDate ?? null,
       stage,
       batonActorId: input.initialBatonActorId ?? defaultBaton,
@@ -1084,13 +1471,14 @@ export class RelayDatabase {
     };
     this.exec(
       `INSERT INTO requirements
-       (id, workspace_id, project_id, milestone_id, kind, parent_requirement_id, forked_from_id, forked_from_message_id, defect_code, defect_source, title, priority, workflow_tier, due_date, stage, baton_actor_id, status, worktree_path, branch_name, pr_url, feishu_chat_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, workspace_id, project_id, milestone_id, cycle_id, kind, parent_requirement_id, forked_from_id, forked_from_message_id, defect_code, defect_source, title, priority, workflow_tier, estimate_points, triage_status, blocked_by_ids, due_date, stage, baton_actor_id, status, worktree_path, branch_name, pr_url, feishu_chat_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.id,
         req.workspaceId,
         req.projectId,
         req.milestoneId,
+        req.cycleId ?? null,
         req.kind,
         req.parentRequirementId,
         req.forkedFromId ?? null,
@@ -1100,6 +1488,9 @@ export class RelayDatabase {
         req.title,
         req.priority,
         req.workflowTier,
+        req.estimatePoints ?? null,
+        req.triageStatus ?? 'accepted',
+        JSON.stringify(req.blockedByIds ?? []),
         req.dueDate,
         req.stage,
         req.batonActorId,
@@ -1125,10 +1516,14 @@ export class RelayDatabase {
     patch: Partial<{
       projectId: string | null;
       milestoneId: string | null;
+      cycleId: string | null;
       kind: WorkItemKind;
       title: string;
       priority: RequirementPriority;
       workflowTier: WorkflowTier;
+      estimatePoints: number | null;
+      triageStatus: TriageStatus;
+      blockedByIds: string[];
       dueDate: string | null;
       stage: RequirementStage;
       batonActorId: string | null;
@@ -1148,18 +1543,32 @@ export class RelayDatabase {
       ...patch,
       updatedAt: Date.now(),
       title: singleLine(patch.title ?? current.title),
+      estimatePoints:
+        patch.estimatePoints !== undefined
+          ? patch.estimatePoints !== null && Number.isFinite(patch.estimatePoints)
+            ? Math.max(0, Math.round(Number(patch.estimatePoints)))
+            : null
+          : (current.estimatePoints ?? null),
+      blockedByIds:
+        patch.blockedByIds !== undefined
+          ? patch.blockedByIds.map((x) => String(x).trim()).filter((x) => Boolean(x) && x !== id)
+          : (current.blockedByIds ?? []),
     };
     this.exec(
       `UPDATE requirements
-       SET project_id = ?, milestone_id = ?, kind = ?, title = ?, priority = ?, workflow_tier = ?, due_date = ?, stage = ?, baton_actor_id = ?, status = ?, worktree_path = ?, branch_name = ?, pr_url = ?, feishu_chat_id = ?, updated_at = ?
+       SET project_id = ?, milestone_id = ?, cycle_id = ?, kind = ?, title = ?, priority = ?, workflow_tier = ?, estimate_points = ?, triage_status = ?, blocked_by_ids = ?, due_date = ?, stage = ?, baton_actor_id = ?, status = ?, worktree_path = ?, branch_name = ?, pr_url = ?, feishu_chat_id = ?, updated_at = ?
        WHERE id = ?`,
       [
         next.projectId,
         next.milestoneId,
+        next.cycleId ?? null,
         next.kind,
         next.title,
         next.priority,
         next.workflowTier,
+        next.estimatePoints ?? null,
+        next.triageStatus ?? 'accepted',
+        JSON.stringify(next.blockedByIds ?? []),
         next.dueDate,
         next.stage,
         next.batonActorId,
@@ -1179,11 +1588,15 @@ export class RelayDatabase {
   }
 
   private mapRequirement(r: Record<string, SqlValue>): Requirement {
+    const rawTriage = r.triage_status ? String(r.triage_status) : 'accepted';
+    const triageStatus: TriageStatus =
+      rawTriage === 'triage' || rawTriage === 'declined' ? rawTriage : 'accepted';
     return {
       id: String(r.id),
       workspaceId: String(r.workspace_id),
       projectId: r.project_id ? String(r.project_id) : null,
       milestoneId: r.milestone_id ? String(r.milestone_id) : null,
+      cycleId: r.cycle_id ? String(r.cycle_id) : null,
       kind: (r.kind ? String(r.kind) : 'feature') as WorkItemKind,
       parentRequirementId: r.parent_requirement_id ? String(r.parent_requirement_id) : null,
       forkedFromId: r.forked_from_id ? String(r.forked_from_id) : null,
@@ -1193,6 +1606,12 @@ export class RelayDatabase {
       title: String(r.title),
       priority: (r.priority ? String(r.priority) : 'p2') as RequirementPriority,
       workflowTier: (r.workflow_tier ? String(r.workflow_tier) : 'full') as WorkflowTier,
+      estimatePoints:
+        r.estimate_points !== null && r.estimate_points !== undefined
+          ? Number(r.estimate_points)
+          : null,
+      triageStatus,
+      blockedByIds: safeJsonParse<string[]>(r.blocked_by_ids, []),
       dueDate: r.due_date ? String(r.due_date) : null,
       stage: String(r.stage) as RequirementStage,
       batonActorId: r.baton_actor_id ? String(r.baton_actor_id) : null,

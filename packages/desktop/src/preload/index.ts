@@ -6,6 +6,8 @@ import type {
   AgentRun,
   AppSettings,
   ContextBudgetEstimate,
+  Cycle,
+  CycleStatus,
   DefectSource,
   DerivedWorkflowState,
   EvidenceKind,
@@ -17,6 +19,7 @@ import type {
   Message,
   Milestone,
   Project,
+  ProjectHealth,
   Requirement,
   RequirementPriority,
   RequirementSpec,
@@ -29,6 +32,7 @@ import type {
   StarterTemplateMeta,
   Subtask,
   TaskDispatchEnvelope,
+  TriageStatus,
   VerificationEvidence,
   WorkflowLogEntry,
   WorkItemKind,
@@ -63,10 +67,54 @@ export interface RelayDesktopApi {
   listProjects: (workspaceId?: string) => Promise<Project[]>;
   createProject: (input: {
     workspaceId: string;
+    keyPrefix?: string;
     name: string;
     description?: string;
+    goalMd?: string;
+    leadActorId?: string | null;
+    health?: ProjectHealth;
+    startDate?: string | null;
     targetDate?: string | null;
+    budgetUsd?: number | null;
   }) => Promise<Project>;
+  updateProject: (
+    projectId: string,
+    patch: Partial<{
+      keyPrefix: string;
+      name: string;
+      description: string;
+      goalMd: string;
+      leadActorId: string | null;
+      health: ProjectHealth;
+      startDate: string | null;
+      targetDate: string | null;
+      budgetUsd: number | null;
+      status: 'active' | 'completed' | 'archived';
+    }>
+  ) => Promise<Project>;
+  deleteProject: (projectId: string) => Promise<boolean>;
+  listCycles: (input?: { workspaceId?: string; projectId?: string }) => Promise<Cycle[]>;
+  createCycle: (input: {
+    workspaceId: string;
+    projectId?: string | null;
+    name: string;
+    goal?: string;
+    startDate?: string | null;
+    endDate?: string | null;
+    status?: CycleStatus;
+  }) => Promise<Cycle>;
+  updateCycle: (
+    cycleId: string,
+    patch: Partial<{
+      projectId: string | null;
+      name: string;
+      goal: string;
+      startDate: string | null;
+      endDate: string | null;
+      status: CycleStatus;
+    }>
+  ) => Promise<Cycle>;
+  deleteCycle: (cycleId: string) => Promise<boolean>;
   listMilestones: (projectId?: string) => Promise<Milestone[]>;
   createMilestone: (input: {
     projectId: string;
@@ -107,10 +155,17 @@ export interface RelayDesktopApi {
     requirementId: string,
     patch: Partial<{
       projectId: string | null;
+      milestoneId: string | null;
+      cycleId: string | null;
+      kind: WorkItemKind;
       title: string;
       priority: RequirementPriority;
+      estimatePoints: number | null;
+      triageStatus: TriageStatus;
+      blockedByIds: string[];
       dueDate: string | null;
       stage: RequirementStage;
+      batonActorId: string | null;
     }>
   ) => Promise<Requirement>;
   listActors: () => Promise<Actor[]>;
@@ -142,10 +197,14 @@ export interface RelayDesktopApi {
     workspaceId: string;
     projectId?: string | null;
     milestoneId?: string | null;
+    cycleId?: string | null;
     kind?: WorkItemKind;
     title: string;
     priority?: RequirementPriority;
     workflowTier?: 'lite' | 'full' | 'auto';
+    estimatePoints?: number | null;
+    triageStatus?: TriageStatus;
+    blockedByIds?: string[];
     dueDate?: string | null;
     initialPrompt?: string;
   }) => Promise<Requirement>;
@@ -484,6 +543,13 @@ const api: RelayDesktopApi = {
   pickAndCreateWorkspace: () => ipcRenderer.invoke('relay:pickAndCreateWorkspace'),
   listProjects: (workspaceId) => ipcRenderer.invoke('relay:listProjects', workspaceId),
   createProject: (input) => ipcRenderer.invoke('relay:createProject', input),
+  updateProject: (projectId, patch) =>
+    ipcRenderer.invoke('relay:updateProject', projectId, patch),
+  deleteProject: (projectId) => ipcRenderer.invoke('relay:deleteProject', projectId),
+  listCycles: (input) => ipcRenderer.invoke('relay:listCycles', input),
+  createCycle: (input) => ipcRenderer.invoke('relay:createCycle', input),
+  updateCycle: (cycleId, patch) => ipcRenderer.invoke('relay:updateCycle', cycleId, patch),
+  deleteCycle: (cycleId) => ipcRenderer.invoke('relay:deleteCycle', cycleId),
   listMilestones: (projectId) => ipcRenderer.invoke('relay:listMilestones', projectId),
   createMilestone: (input) => ipcRenderer.invoke('relay:createMilestone', input),
   generateReleaseNotes: (milestoneId) =>
