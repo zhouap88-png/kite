@@ -383,6 +383,28 @@
   - **证据**：`packages/core/src/channels/channel-adapter.ts:45` 原为 `// v0.2` 空实现，`RelayOrchestrator` 未挂载，`FEATURE_MAP.md` 列为唯一 P0 缺口。
   - **改动与验收**：实现 `FeishuChannelBridge`、`computeFeishuWebhookSign`、`buildFeishuInteractiveCard`，挂载至 `RelayOrchestrator.emit` 自动投影消息（严格过滤 `tool_trace` 与飞书来源防环路）；在 `kite-server` 新增带 `feishuVerificationToken` 验签的 `POST /api/webhooks/feishu`（支持 `url_verification`、门控卡片按钮回调与群消息 `externalMsgId` 幂等回流），补齐设置页表单；新增 `feishu-bridge.test.ts`（2 项）与 `feishu-webhook.test.mjs`（1 项）全绿。
 
-- [ ] **[P-08] `[真机交付]` 同步 `/Users/gavin/Documents/Fosun-AI/kite` 主仓、重启本机 `7878` 中台并重编安装 `/Applications/Kite.app`** — `进行中`
+- [x] **[P-08] `[真机交付]` 同步 `/Users/gavin/Documents/Fosun-AI/kite` 主仓、重启本机 `7878` 中台并重编安装 `/Applications/Kite.app`** — `已完成`
   - **证据**：本机 `/Users/gavin/Documents/Fosun-AI/kite` 停留在旧提交 `0b3bfcb`，`7878` 服务与 `/Applications/Kite.app` 尚未包含新功能。
   - **验收标准**：`main` 合入后同步主仓，重启 `7878` 并用 `curl` 验证 `/` 返回 `200 text/html`，构建并替换安装 `/Applications/Kite.app` 且核验产物完整性。
+
+## 全站交互异常专项排查与修复（分支 `iter/v7-interaction-polish`，I-01 ~ I-05）
+
+- [x] **[I-01] `[外链点击异常]` Electron 主窗口点击 PR/MR 或 Markdown 外链弹出空白内部窗口而非系统浏览器** — `已完成`
+  - **证据**：`packages/desktop/src/main/index.ts:595-617` `createWindow()` 未注册 `setWindowOpenHandler` 与 `will-navigate` 拦截，点击 `<a target="_blank">` 默认拉起 Electron 子窗口。
+  - **改动与验收**：新增 `resolveExternalUrlAction`（仅允许 `http:/https:` 调 `shell.openExternal`，拦截 `file:/javascript:`），接入 Electron `mainWindow.webContents` 与 `MarkdownView`；新增 `external-url-guard.test.ts` 通过。
+
+- [x] **[I-02] `[遮罩/ESC 失灵]` 模态弹窗点击外部遮罩无反应 + 多处弹窗与全屏视图按 `ESC` 无法关闭** — `已完成`
+  - **证据**：`Modals.tsx:32-56` `ModalShell` 漏绑外层 `onClick={onClose}` 与 `Escape` 监听；`SettingsView`、全屏 Spec 画布、`updateModalOpen` 均无法按 `ESC` 退出。
+  - **改动与验收**：统一在 `ModalShell` 补齐遮罩点击与输入法安全的 `ESC` 关闭，为 `SettingsView`（优先退二级编辑表单，再退回主界面）、全屏文档画布、更新弹窗补齐 `ESC`；`SettingsModal.esc.test.tsx`（10 项）与 `InteractionPolish.test.tsx` 全绿。
+
+- [x] **[I-03] `[弹层遮挡/穿透]` `⌘K` 命令面板层级被 `z-50` 弹窗遮挡，且 `Tab` 切焦点后按 `ESC` 穿透误关底层弹窗** — `已完成`
+  - **证据**：`App.tsx:2532` 中 `CommandPalette` 早于后续 `z-50` 弹窗渲染，同开时被遮挡；`CommandPalette.tsx:163` 仅在 `<input>` 监听 `ESC`，焦点移至结果按钮时按 `ESC` 冒泡关闭底层弹窗。
+  - **改动与验收**：`CommandPalette` 移至 `App.tsx` 最顶层并升为 `z-[70]`，采用 `window` 捕获阶段拦截 `ESC`（`preventDefault + stopPropagation`）；由 `InteractionPolish.test.tsx` 验证。
+
+- [x] **[I-04] `[气泡粘滞/未读残留]` 「上下文窗口」气泡点外部/按 `ESC` 不关闭、与模型/模式下拉重叠，且侧边栏未读点不清除** — `已完成`
+  - **证据**：`App.tsx:2252` `contextPopoverOpen` 缺少外部 `mousedown` / `Escape` 收起及与 `ComposerControls` 互斥收起；`unreadReqIds` 仅在点 Toast 时清除，从侧边栏/看板进入需求不清除。
+  - **改动与验收**：新增 `contextPopoverRef` 外部点击与捕获期 `ESC` 关闭，打开 `ComposerControls` 菜单自动互斥收起；切换 `activeReqId` 自动清除未读并在侧边栏展示未读绿点。
+
+- [x] **[I-05] `[点击异常/防连点]` 看板拖拽误触打开详情、看板优先级点不动、顶栏优先级/升级状态不同步、预览态勾选 AC 强跳源码态及 Git/门禁按钮无防连点锁** — `已完成`
+  - **证据**：`ProjectBoardView.tsx:414,423` 拖拽松手偶发紧跟 click 且漏绑 `PriorityPill.onClick`；`App.tsx:1388,1411` 未同步更新 `requirements`；`SpecRightPanel.tsx:399,872` 渲染态点 AC 强切 `source` 未保存，且 4 个耗时按钮无 `disabled` 防重入锁。
+  - **改动与验收**：增加拖拽结束 180ms 防幽灵点击与看板优先级直点；修复顶栏 `requirements` 状态同步；渲染态点 AC 直接持久化不跳源码框；右侧 4 个 Git/门禁按钮增加 `gitActionBusy` 防连点锁并支持预览命令回车启动；由 `InteractionPolish.test.tsx` 实测通过。

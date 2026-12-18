@@ -16,12 +16,24 @@ function renderCodeAndLinks(text: string, keyPrefix: string): React.ReactNode[] 
     }
     const linkMatch = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
     if (linkMatch) {
+      const targetUrl = linkMatch[2];
       return (
         <a
           key={key}
-          href={linkMatch[2]}
+          href={targetUrl}
           target="_blank"
           rel="noreferrer"
+          onClick={(e) => {
+            const api = (
+              window as unknown as {
+                relayApi?: { openExternalUrl?: (url: string) => Promise<unknown> };
+              }
+            ).relayApi;
+            if (typeof api?.openExternalUrl === 'function') {
+              e.preventDefault();
+              void api.openExternalUrl(targetUrl);
+            }
+          }}
           className="font-medium text-accent underline decoration-accent/35 underline-offset-2 transition hover:decoration-accent"
         >
           {linkMatch[1]}

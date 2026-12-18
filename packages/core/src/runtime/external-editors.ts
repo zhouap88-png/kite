@@ -113,3 +113,33 @@ export function buildOpenInAppArgs(
     args: ['-a', bundlePath, resolvedTarget],
   };
 }
+
+/**
+ * Classifies an outgoing link or window-open URL in Electron so external HTTP(S) links
+ * (PRs, docs, preview URLs) open in the system browser instead of spawning blank Electron windows,
+ * while unsafe schemes (`file:`, `javascript:`, `data:`) are blocked.
+ */
+export function resolveExternalUrlAction(
+  targetUrl: string,
+  appRendererOrigin?: string
+): 'open_external' | 'allow_in_app' | 'block' {
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    return 'block';
+  }
+  if (appRendererOrigin) {
+    try {
+      if (parsed.origin === new URL(appRendererOrigin).origin) {
+        return 'allow_in_app';
+      }
+    } catch {
+      // Ignore malformed dev renderer origin
+    }
+  }
+  if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+    return 'open_external';
+  }
+  return 'block';
+}

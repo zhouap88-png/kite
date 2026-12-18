@@ -555,3 +555,12 @@
   - `P-06`：右侧「代码变更」面板新增一键「运行宿主门禁」按钮，真实在 Seatbelt 沙箱跑 `.kite/verify.json` 并探测活跃本地预览服务（校验 HTTP 200 与提取 `<title>`），自动落库 `VerificationEvidence`；
   - `P-07`：移除全仓最后一处 `// v0.2` 占位，实现 `FeishuChannelBridge`（Webhook HMAC-SHA256 加签交互卡片 + OpenAPI `tenant_access_token` 投递）与 `POST /api/webhooks/feishu`（验签、`url_verification`、门控按钮审批回调、群回复 `externalMsgId` 幂等回流），将 `FEATURE_MAP.md` 中 13/13 模块全部推进至 `稳定`、P0 缺口归零。
 - **TDD 实测验证**：新增 `work-mode-routing.test.ts`（2 项）、`WorkModeComposer.test.tsx`（2 项）、`manual-verification.test.ts`（1 项）、`ManualVerifyButton.test.tsx`（1 项）、`feishu-bridge.test.ts`（2 项）、`feishu-webhook.test.mjs`（1 项），全仓 `pnpm build && pnpm typecheck && pnpm test && pnpm eval -- --all` 全绿。
+
+## I-Round 1~5 · [I-01 ~ I-05] 全站点击与交互异常专项排查修复（分支 `iter/v7-interaction-polish`，2026-12-18）
+- **排查范围与问题证据**：逐文件审查 `main/index.ts`、`App.tsx`、`Modals.tsx`、`CommandPalette.tsx`、`ComposerControls.tsx`、`SettingsView.tsx`、`SpecRightPanel.tsx`、`ProjectBoardView.tsx`、`MarkdownView.tsx`、`web-ui.ts`，定位并先写 5 项失败复现单测（RED 5/5 失败）：
+  - `I-01`：Electron 主窗口缺 `setWindowOpenHandler` / `will-navigate`，点 PR 链接或 Markdown 外链弹出空白 Electron 子窗口；
+  - `I-02`：`ModalShell` 外层遮罩漏绑 `onClick={onClose}` 与 `Escape`，`SettingsView` / 全屏文档画布 / 更新弹窗按 `ESC` 无反应；
+  - `I-03`：`CommandPalette` 渲染顺序早于 `z-50` 弹窗导致同开被遮挡，且 `Tab` 聚焦结果按钮按 `ESC` 穿透误关底层弹窗；
+  - `I-04`：「上下文窗口」气泡点外部/按 `ESC` 不收起、与模型/模式下拉重叠，且侧边栏未读提示点切入会话后不清除；
+  - `I-05`：阶段看板拖拽结束偶发误触 click、看板卡片优先级不可点、顶栏切换优先级/升级全流程未同步 `requirements`、渲染态点 AC 强跳源码态未自动保存、右侧 4 个耗时 Git/门禁按钮无防连点锁、Web 工作台 `/` 不支持 `HEAD` 探活。
+- **TDD 修复与验证**：新增 `external-url-guard.test.ts`（1 项）与 `InteractionPolish.test.tsx`（4 项），连同原 `SettingsModal.esc.test.tsx`（10 项）与全仓门禁全绿通过。

@@ -29,7 +29,7 @@
 
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
-| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（52 个文件 / 246 项）、`packages/server`（11 个文件 / 21 项）与 `packages/eval`（3 项）均有自动化测试；`packages/desktop` 的 `vitest` 现有 15 个组件测试文件（34 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
+| **GAP-05** | ② 缺自动化测试 | `M-10` / `M-11` / `M-12` 桌面端全模块 | `packages/core`（53 个文件 / 247 项）、`packages/server`（11 个文件 / 21 项）与 `packages/eval`（3 项）均有自动化测试；`packages/desktop` 的 `vitest` 现有 16 个组件测试文件（38 项）。Electron Main IPC 层（含本机执行派发、仓库匹配 / 克隆 / 选目录弹窗、@研发 发送前的推送校验、交棒自动提交推送、分支状态定时上报）暂无自动化测试，需两台机器人工验证。 |
 
 ### P2 · 文档缺失与反向检查悬空项（地图/文档/声明写了但代码里找不到）
 
@@ -125,7 +125,7 @@
 - **职责**：统一实现 `AgentRuntime` 流式执行接口：(1) `NativeRuntime` 基于 Vercel AI SDK 驱动多模型配置（`ModelProfile`）与零配置 Demo 接力演示，默认 40 步工具上限并在 `finishReason === 'tool-calls'` 撞上限或无文字时自动补发无工具收尾总结轮，支持 `runIsolatedSubagent()` 在洁净上下文派生子智能体（严格受父角色 `allowedTools` 权限交集约束，并支持 `.kite/agents` 自定义专家配置进一步收窄工具与系统提示词），真实 Provider 分支会合并工作区 MCP 工具并保证结束/失败/中止时关闭连接；(2) `ExternalCliRuntime` 无头调用本机 `Claude Code`、`Codex` 与 `Qoder CN` CLI，按角色写/Shell 权限自动映射 `--permission-mode`、`--sandbox` 与安全测试命令白名单，并在 `每次询问` 模式下启动前触发交互式权限审批卡。
 - **入口文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`
 - **关键文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`、`packages/core/src/runtime/external-editors.ts`、`packages/core/src/runtime/model-pricing.ts`
-- **对外接口**：`NativeRuntime`（三重预算 `maxSteps/maxTokens/maxDurationMs` 分批循环 + 触顶优雅降级总结 + `drainSteerMessages` 中途实时插话 + 429/5xx 指数退避重试与 `fallbackModel` 降级）、`buildCoreMessagesForContext(ctx)`（支持 `ImageAttachment` 多模态 `image` content part）、`calculateModelCostUsd`、`withRetryAndFallback`、`resolveSubagentTools(parentAllowed, readOnly, profileTools?)`、`buildSubagentActorContext(parentCtx, input)`、`ExternalCliRuntime`、`detectInstalledRuntimes()`、`buildExternalCliArgs(type, prompt, options)`、`detectAvailableExternalApps(searchDirs?, platform?)`、`buildOpenInAppArgs(appId, targetDir, searchDirs?, platform?)`。
+- **对外接口**：`NativeRuntime`（三重预算 `maxSteps/maxTokens/maxDurationMs` 分批循环 + 触顶优雅降级总结 + `drainSteerMessages` 中途实时插话 + 429/5xx 指数退避重试与 `fallbackModel` 降级）、`buildCoreMessagesForContext(ctx)`（支持 `ImageAttachment` 多模态 `image` content part）、`calculateModelCostUsd`、`withRetryAndFallback`、`resolveSubagentTools(parentAllowed, readOnly, profileTools?)`、`buildSubagentActorContext(parentCtx, input)`、`ExternalCliRuntime`、`detectInstalledRuntimes()`、`buildExternalCliArgs(type, prompt, options)`、`detectAvailableExternalApps(searchDirs?, platform?)`、`buildOpenInAppArgs(appId, targetDir, searchDirs?, platform?)`、`resolveExternalUrlAction(targetUrl, appRendererOrigin?)`。
 - **依赖**：`ai`、`@ai-sdk/anthropic`、`@ai-sdk/openai`、`M-04`（MCP 客户端/自定义 Agent 配置/技能工具）、`M-06`、`M-07`、Node `node:child_process`。
 - **状态**：`稳定`（由 `relay.test.ts`、`runtime.test.ts`、`runtime-cli.test.ts`、`custom-agents.test.ts`、`harness-phase2a.test.ts` 覆盖）。
 - **已知缺口**：无。
@@ -204,7 +204,7 @@
 - **上下文健康度胶囊口径**：`pinnedChars` 取自 `window.relayApi.getContextBudget()`（`M-03` 的 `getLastContextBudget`，Node 侧才读得到 `.kite/*`），在切换需求与 `run_started` 时刷新；点击百分比胶囊向上弹出「上下文窗口」分段明细卡，清晰展示技能/记忆/MCP 清单、Living Spec 与群聊历史各自占比及已自动折叠条数。
 - **状态**：`稳定`
 - **已知缺口**：
-  - **GAP-05**：前端核心交互组件已有 13 个 jsdom 测试文件（31 项）覆盖，Electron Main/Preload IPC 集成仍需人工或无头联调验证。
+  - **GAP-05**：前端核心交互组件已有 16 个 jsdom 测试文件（38 项）覆盖，Electron Main/Preload IPC 集成仍需人工或无头联调验证。
 
 ---
 

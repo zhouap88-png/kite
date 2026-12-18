@@ -97,6 +97,7 @@ interface ComposerControlsProps {
   onSelectWorkMode?: (mode: RoleKey) => void;
   planModeActive?: boolean;
   onTogglePlanMode?: (next: boolean) => Promise<void>;
+  onMenuOpen?: () => void;
 }
 
 export const ComposerControls: React.FC<ComposerControlsProps> = ({
@@ -107,6 +108,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
   onSelectWorkMode,
   planModeActive = false,
   onTogglePlanMode,
+  onMenuOpen,
 }) => {
   const [openMenu, setOpenMenu] = useState<'model' | 'mode' | 'permission' | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -121,15 +123,27 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenu(null);
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpenMenu(null);
+      }
     };
     window.addEventListener('mousedown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       window.removeEventListener('mousedown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [openMenu]);
+
+  const toggleMenu = (target: 'model' | 'mode' | 'permission') => {
+    setOpenMenu((prev) => {
+      const next = prev === target ? null : target;
+      if (next) onMenuOpen?.();
+      return next;
+    });
+  };
 
   const currentMode: PermissionMode = settings?.permissionMode ?? 'auto_approve';
   const activePerm =
@@ -158,7 +172,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
       {/* Model Selector Trigger */}
       <button
         type="button"
-        onClick={() => setOpenMenu((m) => (m === 'model' ? null : 'model'))}
+        onClick={() => toggleMenu('model')}
         title="切换已配置的执行模型"
         className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
           openMenu === 'model'
@@ -181,7 +195,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
         <button
           type="button"
           data-testid="work-mode-trigger"
-          onClick={() => setOpenMenu((m) => (m === 'mode' ? null : 'mode'))}
+          onClick={() => toggleMenu('mode')}
           title="切换当前 AI 工作模式（也可在输入框敲 /编码 /方案 /澄清 /评审）"
           className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
             openMenu === 'mode'
@@ -212,7 +226,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
       {/* Permission Mode Selector Trigger */}
       <button
         type="button"
-        onClick={() => setOpenMenu((m) => (m === 'permission' ? null : 'permission'))}
+        onClick={() => toggleMenu('permission')}
         title="切换 Agent 执行权限策略"
         className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
           currentMode === 'full_access'

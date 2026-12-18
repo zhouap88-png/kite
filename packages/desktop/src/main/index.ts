@@ -21,6 +21,7 @@ import {
   normalizeRemoteUrl,
   RelayDatabase,
   RelayOrchestrator,
+  resolveExternalUrlAction,
   resolveSafePath,
   sameRemote,
   sharedMcpConnectionPool,
@@ -607,6 +608,24 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: false,
     },
+  });
+
+  const rendererOrigin = process.env.ELECTRON_RENDERER_URL;
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (resolveExternalUrlAction(url, rendererOrigin) === 'open_external') {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!rendererOrigin && url.startsWith('file://')) return;
+    const action = resolveExternalUrlAction(url, rendererOrigin);
+    if (action !== 'allow_in_app') {
+      event.preventDefault();
+      if (action === 'open_external') {
+        void shell.openExternal(url);
+      }
+    }
   });
 
   if (process.env.ELECTRON_RENDERER_URL) {

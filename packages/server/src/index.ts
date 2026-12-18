@@ -497,14 +497,14 @@ export async function createKiteSyncServer(options?: {
 
     try {
       // --- Zero-Install Browser Web Workbench ---
-      if (req.method === 'GET' && (pathname === '/' || pathname === '/app')) {
+      if ((req.method === 'GET' || req.method === 'HEAD') && (pathname === '/' || pathname === '/app')) {
         res.writeHead(200, {
           'Content-Type': 'text/html; charset=utf-8',
           'X-Frame-Options': 'DENY',
           'Content-Security-Policy':
             "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
         });
-        res.end(renderWebWorkbenchHtml(companyName));
+        res.end(req.method === 'HEAD' ? undefined : renderWebWorkbenchHtml(companyName));
         return;
       }
 

@@ -58,12 +58,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (open) {
       setQuery('');
       setActiveIdx(0);
     }
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    // Capture-phase ESC interception ensures CommandPalette closes cleanly even if focus moved
+    // via Tab onto a result button, without leaking ESC to underlying modals/settings.
+    const onCaptureKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return;
+      e.preventDefault();
+      e.stopPropagation();
+      onCloseRef.current();
+    };
+    window.addEventListener('keydown', onCaptureKeyDown, true);
+    return () => window.removeEventListener('keydown', onCaptureKeyDown, true);
   }, [open]);
 
   const q = query.trim().toLowerCase();
@@ -161,13 +177,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      // 输入法组合态按 ESC 是取消候选词，不视为关闭命令面板
-      if (e.nativeEvent.isComposing) return;
-      // 阻止冒泡到 window：避免命令面板与下层弹层（如设置弹窗）的 ESC 监听同时触发
-      e.stopPropagation();
-      onClose();
-    } else if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIdx((i) => (flat.length ? (i + 1) % flat.length : 0));
     } else if (e.key === 'ArrowUp') {
@@ -184,8 +194,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
+      data-testid="command-palette-backdrop"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex animate-fade-in items-start justify-center bg-black/20 pt-[14vh] backdrop-blur-xs"
+      className="fixed inset-0 z-[70] flex animate-fade-in items-start justify-center bg-black/20 pt-[14vh] backdrop-blur-xs"
     >
       <div
         onClick={(e) => e.stopPropagation()}
