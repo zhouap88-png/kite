@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Download,
   Folder,
-  FolderOpen,
   GitMerge,
   GitPullRequest,
   Home,
@@ -79,6 +78,7 @@ import { SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
 import { CommandPalette } from './components/CommandPalette';
 import { HubAuthModal } from './components/HubAuthModal';
+import { WorkspaceSwitcher } from './components/WorkspaceSwitcher';
 import {
   OnboardingGuideCard,
   isDemoModeUnconfigured,
@@ -1329,53 +1329,24 @@ export default function App() {
           </div>
         </div>
 
-        {/* Bottom Workspace Switcher Footer (matches "SM Studio Member >") */}
+        {/* Bottom Repository Workspace Switcher */}
         <div className="border-t border-black/[0.06] p-2.5">
-          {sidebarCollapsed ? (
-            <button
-              type="button"
-              onClick={handlePickWorkspace}
-              title={`切换工作区 (${activeWorkspace?.name ?? '本地仓库'})`}
-              className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-white/75 text-[12px] font-semibold text-ink shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06] transition hover:bg-white active:scale-95"
-            >
-              {(activeWorkspace?.name ?? 'K').slice(0, 2).toUpperCase()}
-            </button>
-          ) : (
-            <div className="flex items-center gap-2 rounded-[14px] px-2 py-1.5 transition hover:bg-white/45">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/80 text-[11px] font-semibold text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06]">
-                {(activeWorkspace?.name ?? 'KW').slice(0, 2).toUpperCase()}
-              </div>
-              <div className="min-w-0 flex-1">
-                <select
-                  value={activeWorkspaceId}
-                  onChange={(e) => setActiveWorkspaceId(e.target.value)}
-                  className="w-full cursor-pointer truncate bg-transparent text-[12.5px] font-semibold text-ink outline-none"
-                >
-                  {Array.from(new Map(workspaces.map((w) => [w.id, w])).values()).map((ws) => (
-                    <option key={ws.id} value={ws.id}>
-                      {ws.name}
-                    </option>
-                  ))}
-                </select>
-                <div
-                  title={activeWorkspace?.repoPath ?? ''}
-                  className="truncate font-mono text-[10px] text-zinc-500"
-                >
-                  {activeWorkspace?.repoPath
-                    ? activeWorkspace.repoPath.replace(/^\/Users\/[^/]+/, '~')
-                    : '代码仓库工作区'}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handlePickWorkspace}
-                title="打开其他本地仓库"
-                className="rounded-lg p-1 text-zinc-400 transition hover:bg-white/75 hover:text-ink active:scale-90"
-              >
-                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.5} />
-              </button>
-            </div>
-          )}
+          <WorkspaceSwitcher
+            workspaces={workspaces}
+            activeWorkspaceId={activeWorkspaceId}
+            collapsed={sidebarCollapsed}
+            onSelectWorkspace={(wsId) => {
+              setActiveWorkspaceId(wsId);
+              setSelectedProjectId(null);
+            }}
+            onPickWorkspace={handlePickWorkspace}
+            onRevealInFinder={(wsId) => {
+              void window.relayApi.openInExternalApp({
+                workspaceId: wsId,
+                appId: 'finder',
+              });
+            }}
+          />
         </div>
       </aside>
 
