@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { resolveAcpBinary } from './acp-runtime.js';
 import { buildSystemPrompt } from './context-compiler.js';
 import type {
   AgentRuntime,
@@ -114,17 +115,33 @@ async function isGitRepo(dir: string): Promise<boolean> {
 }
 
 export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> {
-  const [claudePath, codexPath, qoderPath] = await Promise.all([
-    whichBinary('claude'),
-    whichBinary('codex'),
-    resolveQoderBinary(),
-  ]);
+  const [claudePath, codexPath, qoderPath, workbuddySpec, codebuddySpec, acpSpec] =
+    await Promise.all([
+      whichBinary('claude'),
+      whichBinary('codex'),
+      resolveQoderBinary(),
+      resolveAcpBinary('workbuddy'),
+      resolveAcpBinary('codebuddy'),
+      resolveAcpBinary('acp'),
+    ]);
 
   return [
     {
       type: 'native',
       label: 'Kite 内置原生 Runtime（推荐）',
       available: true,
+    },
+    {
+      type: 'workbuddy',
+      label: 'WorkBuddy (ACP 协议)',
+      available: Boolean(workbuddySpec),
+      binaryPath: workbuddySpec?.command,
+    },
+    {
+      type: 'codebuddy',
+      label: 'CodeBuddy CLI (ACP 协议)',
+      available: Boolean(codebuddySpec),
+      binaryPath: codebuddySpec?.command,
     },
     {
       type: 'claude_code',
@@ -143,6 +160,12 @@ export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> 
       label: 'Qoder CN CLI',
       available: Boolean(qoderPath),
       binaryPath: qoderPath ?? undefined,
+    },
+    {
+      type: 'acp',
+      label: '通用 ACP 引擎 (FreeHand / OpenCode)',
+      available: Boolean(acpSpec),
+      binaryPath: acpSpec?.command,
     },
   ];
 }

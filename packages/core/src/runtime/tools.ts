@@ -13,12 +13,14 @@ import { backgroundSessionManager } from './background-sessions.js';
 import {
   appendProjectMemory,
   findWorkspaceSkill,
+  isTransientRuntimeErrorNoise,
   readSkillFile,
   upsertMcpServerConfig,
   upsertSkillFile,
 } from './skills-memory.js';
 import { sharedMcpConnectionPool } from './mcp-client.js';
-import type { CompiledRunContext, RuntimeToolCallbacks } from '../types.js';
+import { redactPiiValue } from './pii-redactor.js';
+import type { AppSettings, CompiledRunContext, PermissionMode, RuntimeToolCallbacks } from '../types.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -57,10 +59,27 @@ function formatValidationError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * Monotonic Security Posture (`M6`, inspired by `yc-software/qm`):
+ * When the organization sets `orgSecurityPosture: 'strict'`, local scopes cannot relax
+ * permissions to `full_access` and are clamped to `ask_every_time` (or `auto_approve` is kept only when not strict).
+ */
+export function resolveEffectivePermissionMode(settings?: Partial<AppSettings>): PermissionMode {
+  const requested = settings?.permissionMode ?? 'auto_approve';
+  if (settings?.orgSecurityPosture === 'strict') {
+    return 'ask_every_time';
+  }
+  return requested;
+}
+
 // The AI SDK treats a schema-invalid tool call as a fatal stream error, so one bad argument from the
 // model (e.g. contextLines=6) killed the whole run. Validation is moved into execute instead, and the
 // failure is returned as a tool result so the model can correct itself on the next step.
-export function tolerateInvalidToolArgs(tools: Record<string, CoreTool>): Record<string, CoreTool> {
+export function tolerateInvalidToolArgs(
+  tools: Record<string, CoreTool>,
+  options?: { redactOutput?: boolean }
+): Record<string, CoreTool> {
+  const shouldRedact = options?.redactOutput ?? false;
   const wrapped: Record<string, CoreTool> = {};
   for (const [name, original] of Object.entries(tools)) {
     const execute = original.execute;
@@ -75,7 +94,7 @@ export function tolerateInvalidToolArgs(tools: Record<string, CoreTool>): Record
     wrapped[name] = {
       ...original,
       parameters: jsonSchema(schema.jsonSchema, { validate: (value) => ({ success: true, value }) }),
-      execute: async (args: unknown, options) => {
+      execute: async (args: unknown, execOptions) => {
         let parsed = args;
         if (schema.validate) {
           const res = schema.validate(args);
@@ -88,7 +107,8 @@ export function tolerateInvalidToolArgs(tools: Record<string, CoreTool>): Record
           }
           parsed = res.value;
         }
-        return execute(parsed as never, options);
+        const out = await execute(parsed as never, execOptions);
+        return shouldRedact ? redactPiiValue(out) : out;
       },
     } as CoreTool;
   }
@@ -101,8 +121,10 @@ export function createRuntimeTools(
   worktreeManager: WorktreeManager
 ): Record<string, CoreTool> {
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
-  const allowed = new Set(ctx.actor.allowedTools);
-  const permissionMode = ctx.settings?.permissionMode ?? 'auto_approve';
+  const effectiveList = ctx.effectiveAllowedTools ?? ctx.actor.allowedTools;
+  const hasExplicitCeiling = Array.isArray(ctx.effectiveAllowedTools);
+  const allowed = new Set(effectiveList);
+  const permissionMode = resolveEffectivePermissionMode(ctx.settings);
 
   const askModeBlocked = (actionDesc: string) => ({
     ok: false,
@@ -1082,12 +1104,22 @@ export function createRuntimeTools(
       parameters: z.object({
         title: z.string().describe('经验简短标题'),
         detail: z.string().describe('具体约束、根因或规范细节'),
+        roleScoped: z.boolean().optional().default(false).describe('是否仅针对当前角色生效'),
       }),
-      execute: async ({ title, detail }) => {
+      execute: async ({ title, detail, roleScoped }) => {
+        if (isTransientRuntimeErrorNoise(title, detail)) {
+          return {
+            ok: false,
+            rejectedAsTransientError: true,
+            error:
+              '已拦截瞬态运行时报错（如网络超时/限流原始堆栈）直接写入长期记忆，防止污染后续会话。如确属可复用经验，请提炼明确的规避约定或架构规则后重试。',
+          };
+        }
         const memPath = appendProjectMemory(ctx.workspace.repoPath, {
           title,
           detail,
           author: ctx.actor.name,
+          roleTag: roleScoped ? ctx.actor.roleKey : null,
         });
         return { ok: true, savedTo: memPath };
       },
@@ -1156,9 +1188,9 @@ export function createRuntimeTools(
     }
     if (
       allowed.has(name) ||
-      name === 'read_skill' ||
-      (isFreeChat && (name === 'upsert_skill' || name === 'upsert_mcp_server')) ||
-      (name === 'submit_plan' && ctx.planMode) ||
+      (name === 'read_skill' && !hasExplicitCeiling) ||
+      (!hasExplicitCeiling && isFreeChat && (name === 'upsert_skill' || name === 'upsert_mcp_server')) ||
+      (name === 'submit_plan' && ctx.planMode && (!hasExplicitCeiling || allowed.has('submit_plan'))) ||
       (BG_SESSION_TOOLS.has(name) && allowed.has('run_command'))
     ) {
       filtered[name] = definition;

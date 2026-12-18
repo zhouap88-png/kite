@@ -113,7 +113,7 @@ export interface RelayDesktopApi {
   ) => Promise<Requirement>;
   listActors: () => Promise<Actor[]>;
   detectRuntimes: () => Promise<
-    Array<{ type: 'native' | 'claude_code' | 'codex' | 'qoder'; label: string; available: boolean; binaryPath?: string }>
+    Array<{ type: import('@relay-space/core').RuntimeType; label: string; available: boolean; binaryPath?: string }>
   >;
   getActorsPresence: () => Promise<ActorPresenceInfo[]>;
   createActor: (input: {
@@ -122,7 +122,7 @@ export interface RelayDesktopApi {
     avatar: string;
     systemPrompt: string;
     allowedTools: string[];
-    runtimeType?: 'native' | 'claude_code' | 'codex' | 'qoder';
+    runtimeType?: import('@relay-space/core').RuntimeType;
   }) => Promise<Actor>;
   updateActor: (
     id: string,
@@ -132,7 +132,7 @@ export interface RelayDesktopApi {
       avatar: string;
       systemPrompt: string;
       allowedTools: string[];
-      runtimeType: 'native' | 'claude_code' | 'codex' | 'qoder';
+      runtimeType: import('@relay-space/core').RuntimeType;
     }>
   ) => Promise<Actor>;
   deleteActor: (id: string) => Promise<boolean>;

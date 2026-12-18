@@ -4,14 +4,21 @@ import { generateText, streamText, type CoreMessage, type LanguageModel } from '
 import { buildSystemPrompt } from './context-compiler.js';
 import { readImageAttachments } from '../state-machine/relay-rules.js';
 import { createRuntimeTools, tolerateInvalidToolArgs } from './tools.js';
-import { isRetryableProviderError, withRetryAndFallback } from './model-pricing.js';
+import {
+  formatRuntimeMeter,
+  inferModelTier,
+  isRetryableProviderError,
+  withRetryAndFallback,
+} from './model-pricing.js';
 import { buildMcpRuntimeTools, sharedMcpConnectionPool } from './mcp-client.js';
+import { redactPiiText } from './pii-redactor.js';
 import { resolveCustomAgent } from './agent-profiles.js';
 import { WorktreeManager } from '../worktree/worktree-manager.js';
 import type {
   AgentRuntime,
   CompiledRunContext,
   InternalRuntimeChunk,
+  MemoryProxyConfig,
   RuntimeToolCallbacks,
 } from '../types.js';
 
@@ -96,6 +103,8 @@ export class NativeRuntime implements AgentRuntime {
       baseUrl: ctx.actor.modelConfig?.baseUrl || activeProfile?.baseUrl || ctx.settings.baseUrl,
       modelName:
         ctx.actor.modelConfig?.model || activeProfile?.modelId || ctx.settings.defaultModel,
+      tierOverride: activeProfile?.tierOverride,
+      memoryProxy: activeProfile?.memoryProxy ?? ctx.settings.memoryProxy,
     };
   }
 
@@ -120,14 +129,21 @@ export class NativeRuntime implements AgentRuntime {
     const startedAt = Date.now();
 
     let model = this.resolveModel(ctx);
+    const activeSettings = this.resolveActiveSettings(ctx);
+    const modelTier = inferModelTier(activeSettings.modelName, activeSettings.tierOverride);
+    const requestHeaders = buildMemoryProxyHeaders(
+      activeSettings.memoryProxy,
+      ctx.actor.id,
+      ctx.requirement.id
+    );
+    const redactOutput = ctx.settings?.piiRedactionEnabled !== false;
     const fallbackModelName = ctx.actor.modelConfig?.fallbackModel;
-    const system = buildSystemPrompt(ctx);
+    const system = buildSystemPrompt(ctx, { prefixCacheSafe: true, modelTier });
     const localTools = createRuntimeTools(ctx, callbacks, this.worktreeManager);
     const mcp = await buildMcpRuntimeTools(ctx, { pool: sharedMcpConnectionPool });
     for (const error of mcp.errors) {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
     }
-    const tools = tolerateInvalidToolArgs({ ...localTools, ...mcp.tools });
     const messages: CoreMessage[] = [...this.buildCoreMessages(ctx)];
 
     let stepsUsed = 0;
@@ -159,6 +175,11 @@ export class NativeRuntime implements AgentRuntime {
           break;
         }
 
+        const activeMcpTools = mcp.getActiveTools ? mcp.getActiveTools() : mcp.tools;
+        const tools = tolerateInvalidToolArgs(
+          { ...localTools, ...activeMcpTools },
+          { redactOutput }
+        );
         const batchMaxSteps = Math.min(6, maxSteps - stepsUsed);
         let finishReason = 'stop';
         let batchToolCalls = 0;
@@ -170,6 +191,7 @@ export class NativeRuntime implements AgentRuntime {
             system,
             messages,
             tools,
+            ...(requestHeaders ? { headers: requestHeaders } : {}),
             maxSteps: batchMaxSteps,
             abortSignal: signal,
           });
@@ -263,6 +285,24 @@ export class NativeRuntime implements AgentRuntime {
         }
         if (batchToolCalls === 0) {
           break;
+        }
+
+        // Between multi-step batches, inject compact self-meter (`M6` FreeHand pattern) when >25% budget used
+        // or on frontier models so the agent tracks its own step/token consumption without guesswork.
+        if (
+          stepsUsed > 0 &&
+          (modelTier === 'frontier' || stepsUsed >= Math.ceil(maxSteps * 0.35) || tokensUsed >= maxTokens * 0.35)
+        ) {
+          messages.push({
+            role: 'user',
+            content: formatRuntimeMeter({
+              stepsUsed,
+              maxSteps,
+              tokensUsed,
+              maxTokens,
+              elapsedMs: Date.now() - startedAt,
+            }),
+          });
         }
       }
     } finally {
@@ -402,11 +442,13 @@ export class NativeRuntime implements AgentRuntime {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
     }
     try {
+      const redactSubOutput = subCtx.settings?.piiRedactionEnabled !== false;
+      const activeSubMcp = mcp.getActiveTools ? mcp.getActiveTools() : mcp.tools;
       const { text } = await generateText({
         model,
         system: buildSystemPrompt(subCtx),
-        prompt: input.task,
-        tools: tolerateInvalidToolArgs({ ...localTools, ...mcp.tools }),
+        prompt: redactSubOutput ? redactPiiText(input.task) : input.task,
+        tools: tolerateInvalidToolArgs({ ...localTools, ...activeSubMcp }, { redactOutput: redactSubOutput }),
         maxSteps: 16,
         abortSignal: signal,
       });
@@ -621,25 +663,55 @@ export class NativeRuntime implements AgentRuntime {
   }
 }
 
+export function buildMemoryProxyHeaders(
+  memoryProxy: MemoryProxyConfig | undefined,
+  actorId: string,
+  sessionId: string
+): Record<string, string> | undefined {
+  if (!memoryProxy?.enabled || !memoryProxy.userKey?.trim()) return undefined;
+  const headers: Record<string, string> = {
+    'X-Memory-User-Key': memoryProxy.userKey.trim(),
+    'X-Memory-Session-Id': sessionId,
+  };
+  if (memoryProxy.teamId?.trim()) {
+    headers['X-Memory-Team-Id'] = memoryProxy.teamId.trim();
+  }
+  const agentKey = memoryProxy.agentId?.trim() || actorId;
+  if (agentKey) {
+    headers['X-Memory-Agent-Id'] = agentKey;
+  }
+  return headers;
+}
+
 export function buildCoreMessagesForContext(ctx: CompiledRunContext): CoreMessage[] {
+  const shouldRedact = ctx.settings?.piiRedactionEnabled !== false;
+  const sanitize = (s: string) => (shouldRedact ? redactPiiText(s) : s);
+  const dynamicTail = ctx.dynamicTurnContext ? `\n\n${sanitize(ctx.dynamicTurnContext)}` : '';
+
   if (ctx.recentMessages.length === 0) {
     return [
       {
         role: 'user',
-        content: `请开始处理需求 ${ctx.requirement.id}「${ctx.requirement.title}」，当前阶段为 ${ctx.requirement.stage}。`,
+        content:
+          sanitize(
+            `请开始处理需求 ${ctx.requirement.id}「${ctx.requirement.title}」，当前阶段为 ${ctx.requirement.stage}。`
+          ) + dynamicTail,
       },
     ];
   }
 
-  return ctx.recentMessages.map((m): CoreMessage => {
+  const mapped = ctx.recentMessages.map((m, idx): CoreMessage => {
+    const isLast = idx === ctx.recentMessages.length - 1;
     const isSelfAssistant = m.actorKind === 'agent' && m.actorName === ctx.actor.name;
-    const textContent =
+    const rawTextContent =
       m.msgType === 'text'
         ? `[${m.actorName}]: ${m.content}`
         : `[${m.actorName} · ${m.msgType}]: ${m.content}\n${m.payload ? JSON.stringify(m.payload) : ''}`;
+    const baseText = sanitize(rawTextContent);
+    const textContent = isLast && !isSelfAssistant ? `${baseText}${dynamicTail}` : baseText;
 
     if (isSelfAssistant) {
-      return { role: 'assistant', content: textContent };
+      return { role: 'assistant', content: baseText };
     }
 
     const images = m.msgType === 'text' ? readImageAttachments(m.payload) : [];
@@ -659,4 +731,17 @@ export function buildCoreMessagesForContext(ctx: CompiledRunContext): CoreMessag
 
     return { role: 'user', content: textContent };
   });
+
+  // If the last message in history was the assistant's own turn and we still have dynamicTurnContext,
+  // append a lightweight user continuation turn carrying the dynamic turn context.
+  const lastRaw = ctx.recentMessages[ctx.recentMessages.length - 1];
+  const lastWasSelf = lastRaw && lastRaw.actorKind === 'agent' && lastRaw.actorName === ctx.actor.name;
+  if (lastWasSelf && dynamicTail) {
+    mapped.push({
+      role: 'user',
+      content: `请基于最新上下文继续推进当前需求。${dynamicTail}`,
+    });
+  }
+
+  return mapped;
 }

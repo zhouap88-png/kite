@@ -942,7 +942,7 @@ function registerIpcHandlers(): void {
         avatar: string;
         systemPrompt: string;
         allowedTools: string[];
-        runtimeType?: 'native' | 'claude_code' | 'codex' | 'qoder';
+        runtimeType?: import('@relay-space/core').RuntimeType;
       }
     ) => {
       const orch = await initOrchestrator();
@@ -961,7 +961,7 @@ function registerIpcHandlers(): void {
         avatar: string;
         systemPrompt: string;
         allowedTools: string[];
-        runtimeType: 'native' | 'claude_code' | 'codex' | 'qoder';
+        runtimeType: import('@relay-space/core').RuntimeType;
       }>
     ) => {
       const orch = await initOrchestrator();

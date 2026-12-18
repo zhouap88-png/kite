@@ -44,7 +44,7 @@ interface OnboardingGuideCardProps {
   activeWorkspace: Workspace | null;
   detectedRuntimes: DetectedRuntimeOption[];
   onPickWorkspace: () => Promise<void> | void;
-  onBindCliToDev: (runtimeType: 'claude_code' | 'codex' | 'qoder') => Promise<void>;
+  onBindCliToDev: (runtimeType: Exclude<RuntimeType, 'native'>) => Promise<void>;
   onOpenModelSettings: () => void;
   onOpenHubModal: () => void;
   onOpenWorkspaceSettings: () => void;
@@ -63,7 +63,7 @@ export const OnboardingGuideCard: React.FC<OnboardingGuideCardProps> = ({
 }) => {
   const [bindingCli, setBindingCli] = useState<string | null>(null);
   const availableClis = detectedRuntimes.filter(
-    (r): r is DetectedRuntimeOption & { type: 'claude_code' | 'codex' | 'qoder' } =>
+    (r): r is DetectedRuntimeOption & { type: Exclude<RuntimeType, 'native'> } =>
       r.type !== 'native' && r.available
   );
 
