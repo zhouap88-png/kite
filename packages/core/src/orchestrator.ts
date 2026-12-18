@@ -4,7 +4,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
 import { compileRunContext } from './runtime/context-compiler.js';
-import { runHarnessVerificationGate } from './runtime/harness-gate.js';
+import { probeLocalPreviewUrl, runHarnessVerificationGate } from './runtime/harness-gate.js';
 import { calculateModelCostUsd } from './runtime/model-pricing.js';
 import { appendRunTraceEvent, buildResumeContextFromTrace } from './runtime/run-trace.js';
 import {
@@ -664,6 +664,97 @@ export class RelayOrchestrator {
 
   stopRequirementBgSession(sessionId: string) {
     return backgroundSessionManager.stop(sessionId);
+  }
+
+  async runRequirementVerification(
+    requirementId: string,
+    options?: { previewUrls?: string[] }
+  ): Promise<import('./types.js').ManualVerificationResult> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const workingDir = req.worktreePath ?? ws.repoPath;
+
+    const gate = await runHarnessVerificationGate(
+      ws.repoPath,
+      workingDir,
+      requirementId,
+      'human_verify'
+    );
+
+    const candidateUrls =
+      options?.previewUrls ??
+      Array.from(
+        new Set(
+          backgroundSessionManager
+            .list(requirementId)
+            .filter((s) => s.status === 'running')
+            .flatMap((s) => s.previewUrls ?? [])
+        )
+      );
+
+    const previewChecks = await Promise.all(
+      candidateUrls.map((u) => probeLocalPreviewUrl(u))
+    );
+
+    const firstAcId =
+      this.db.getLatestSpec(requirementId)?.acChecklist[0]?.id ?? 'HARNESS-GATE';
+
+    if (gate.configured && gate.passed && gate.runs.length > 0) {
+      this.db.createEvidence({
+        requirementId,
+        acId: firstAcId,
+        kind: 'test_log',
+        title: `[宿主实测通过] ${gate.runs.map((r) => r.command).join(' && ')}`,
+        content: gate.runs
+          .map((r) => `$ ${r.command} (exit=${r.exitCode}, ${r.durationMs}ms)\n${r.outputSnippet}`)
+          .join('\n\n'),
+        createdBy: 'Kite Harness',
+      });
+    }
+
+    for (const check of previewChecks) {
+      if (check.ok) {
+        this.db.createEvidence({
+          requirementId,
+          acId: firstAcId,
+          kind: 'test_log',
+          title: `[预览端口实测 ${check.status}] ${check.url}`,
+          content: `URL: ${check.url}\nHTTP Status: ${check.status}\nPage Title: ${check.title || '（无标题）'}`,
+          createdBy: 'Kite Harness',
+        });
+      }
+    }
+
+    const allPreviewsOk = previewChecks.every((p) => p.ok);
+    const ok = gate.passed && allPreviewsOk;
+
+    const message = !gate.passed
+      ? `门禁命令未通过（${gate.failedCommand ?? 'verify'}）`
+      : !allPreviewsOk
+        ? `预览服务探活失败（${previewChecks.find((p) => !p.ok)?.url ?? ''}）`
+        : gate.configured
+          ? `宿主门禁通过（${gate.runs.length} 条校验命令 exit 0${previewChecks.length > 0 ? ` · ${previewChecks.length} 个预览端口 200` : ''}）`
+          : previewChecks.length > 0
+            ? `预览端口探活通过（${previewChecks.length} 个地址 HTTP 200；尚未配置 .kite/verify.json）`
+            : '当前仓库尚未配置 .kite/verify.json（可在「设置 → 工作区与 Git」一键初始化）';
+
+    this.db.appendWorkflowLog(
+      requirementId,
+      ok ? '[宿主实测]' : '[宿主实测未过]',
+      message
+    );
+
+    return {
+      ok,
+      configured: gate.configured,
+      failedCommand: gate.failedCommand,
+      failureOutput: gate.failureOutput,
+      runs: gate.runs,
+      previewChecks,
+      message,
+    };
   }
 
   async checkRequirementMergeClean(requirementId: string): Promise<MergePreflightResult> {

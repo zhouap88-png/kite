@@ -1180,6 +1180,20 @@ function registerIpcHandlers(): void {
     return orch.ensureRequirementWorktree(requirementId);
   });
 
+  ipcMain.handle('relay:runVerificationGate', async (_e, requirementId: string) => {
+    if (hubClient.isActive()) {
+      return {
+        ok: false,
+        configured: false,
+        runs: [],
+        previewChecks: [],
+        message: HUB_LOCAL_ONLY,
+      };
+    }
+    const orch = await initOrchestrator();
+    return orch.runRequirementVerification(requirementId);
+  });
+
   ipcMain.handle('relay:getWorktreeDiff', async (_e, requirementId: string) => {
     if (hubClient.isActive()) return HUB_LOCAL_ONLY;
     const orch = await initOrchestrator();

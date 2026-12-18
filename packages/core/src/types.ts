@@ -235,6 +235,24 @@ export interface HarnessAttestation {
   attestedAt: number;
 }
 
+export interface PreviewProbeResult {
+  url: string;
+  ok: boolean;
+  status: number;
+  title: string;
+  error?: string;
+}
+
+export interface ManualVerificationResult {
+  ok: boolean;
+  configured: boolean;
+  failedCommand?: string;
+  failureOutput?: string;
+  runs: HarnessCommandRun[];
+  previewChecks: PreviewProbeResult[];
+  message: string;
+}
+
 export interface HandoffCardPayload {
   fromRole: string;
   toRole: RoleKey;

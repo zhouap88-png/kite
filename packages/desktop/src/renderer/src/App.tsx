@@ -2510,6 +2510,11 @@ export default function App() {
                     await reloadDetail(activeReq.id);
                     return res;
                   }}
+                  onRunVerificationGate={async () => {
+                    const res = await window.relayApi.runVerificationGate(activeReq.id);
+                    await reloadDetail(activeReq.id);
+                    return res;
+                  }}
                   onExportSpec={() => window.relayApi.exportSpecMarkdown(activeReq.id)}
                   onExportReport={() => window.relayApi.exportDeliveryReport(activeReq.id)}
                   onFetchDiff={() => window.relayApi.getWorktreeDiff(activeReq.id)}
