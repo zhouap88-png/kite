@@ -6,6 +6,7 @@ import {
   RelayDatabase,
   RelayOrchestrator,
   RemoteDispatchClosedError,
+  sameRemote,
   type Actor,
   type HubAuthInfo,
   type HubUser,
@@ -201,7 +202,9 @@ export async function createKiteSyncServer(options?: {
   const databaseUrl =
     options?.databaseUrl !== undefined
       ? options.databaseUrl
-      : process.env.KITE_DATABASE_URL || process.env.DATABASE_URL || '';
+      : options?.dbPath === null
+        ? ''
+        : process.env.KITE_DATABASE_URL || process.env.DATABASE_URL || '';
   const allowedEmailDomains = (
     options?.allowedEmailDomains ?? listFromEnv(process.env.KITE_ALLOWED_EMAIL_DOMAINS)
   ).map((d) => d.toLowerCase().replace(/^@/, ''));
@@ -877,6 +880,16 @@ export async function createKiteSyncServer(options?: {
           'name',
           'repoPath',
         ]);
+        const existing = orchestrator.listWorkspaces().find((w) => {
+          if (body.remoteUrl && w.remoteUrl && sameRemote(w.remoteUrl, body.remoteUrl)) {
+            return true;
+          }
+          return !body.remoteUrl && !w.remoteUrl && w.repoPath === body.repoPath;
+        });
+        if (existing) {
+          sendJson(res, 200, existing);
+          return;
+        }
         const ws = await orchestrator.createWorkspace(body);
         sendJson(res, 201, ws);
         return;

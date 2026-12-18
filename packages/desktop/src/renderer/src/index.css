@@ -175,7 +175,14 @@
   }
 
   ::selection {
-    background: rgb(0 122 255 / 0.18);
+    background: rgb(0 122 255 / 0.28);
+    color: #1d1d1f;
+  }
+
+  .bg-zinc-900 ::selection,
+  .bg-zinc-900::selection {
+    background: rgb(96 165 250 / 0.45);
+    color: #ffffff;
   }
 
   button {
