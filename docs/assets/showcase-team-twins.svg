@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" width="1200" height="480">
+  <defs>
+    <linearGradient id="bg1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F5F7FC" />
+      <stop offset="100%" stop-color="#EEF2FF" />
+    </linearGradient>
+    <filter id="sh1" x="-5%" y="-6%" width="110%" height="116%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#0F172A" flood-opacity="0.07" />
+    </filter>
+  </defs>
+
+  <rect width="1200" height="480" rx="24" fill="url(#bg1)" />
+
+  <!-- Left Panel: Pluggable Multi-Runtime + MCP + Skills Roster -->
+  <g filter="url(#sh1)">
+    <rect x="36" y="34" width="548" height="412" rx="20" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="64" y="72" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700" fill="#18181B">多运行时角色混编 · 不绑死任何一家模型或 CLI</text>
+    <text x="64" y="94" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#64748B">本机装好的编程 CLI 自动探测接入，不同角色各用最擅长的引擎</text>
+
+    <!-- Role 1 -->
+    <rect x="64" y="116" width="492" height="58" rx="14" fill="#F8FAFC" stroke="#E2E8F0" />
+    <circle cx="94" cy="145" r="16" fill="#FEF3C7" />
+    <text x="87" y="150" font-family="-apple-system, sans-serif" font-size="14">🧭</text>
+    <text x="120" y="141" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#18181B">@产品经理 · 需求澄清与 Spec 起草</text>
+    <text x="120" y="160" font-family="ui-monospace, monospace" font-size="11" fill="#64748B">Native SDK · DeepSeek / OpenAI / Anthropic · MCP 知识库</text>
+    <rect x="476" y="133" width="64" height="22" rx="11" fill="#DCFCE7" />
+    <text x="492" y="148" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#15803D">● 就绪</text>
+
+    <!-- Role 2 -->
+    <rect x="64" y="186" width="492" height="58" rx="14" fill="#F8FAFC" stroke="#E2E8F0" />
+    <circle cx="94" cy="215" r="16" fill="#E0F2FE" />
+    <text x="86" y="220" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#0369A1">&gt;_</text>
+    <text x="120" y="211" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#18181B">@研发 · 隔离 Worktree 编码与门禁自测</text>
+    <text x="120" y="230" font-family="ui-monospace, monospace" font-size="11" fill="#0369A1">Claude Code (claude) / Codex (codex) / Qoder CN (qoderclicn)</text>
+    <rect x="476" y="203" width="64" height="22" rx="11" fill="#DCFCE7" />
+    <text x="492" y="218" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#15803D">● 就绪</text>
+
+    <!-- Role 3 -->
+    <rect x="64" y="256" width="492" height="58" rx="14" fill="#F8FAFC" stroke="#E2E8F0" />
+    <circle cx="94" cy="285" r="16" fill="#ECFDF5" />
+    <text x="87" y="290" font-family="-apple-system, sans-serif" font-size="14">🛡</text>
+    <text x="120" y="281" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="600" fill="#18181B">@评审 · 独立只读对抗审查 + AC 核验</text>
+    <text x="120" y="300" font-family="ui-monospace, monospace" font-size="11" fill="#64748B">跨模型交叉复核 · 严格校验 git_diff 与宿主测试证据</text>
+    <rect x="476" y="273" width="64" height="22" rx="11" fill="#DCFCE7" />
+    <text x="492" y="288" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#15803D">● 就绪</text>
+
+    <!-- Skills & MCP Footer Bar -->
+    <rect x="64" y="332" width="492" height="90" rx="14" fill="#EEF2FF" stroke="#C7D2FE" />
+    <text x="82" y="358" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#3730A3">渐进式 Skills + 真 MCP 生态直连（仓库级 &amp; 用户全局级共享）</text>
+    <text x="82" y="381" font-family="ui-monospace, monospace" font-size="11" fill="#4338CA">• .kite/skills · .claude/skills · ~/.agents/skills (SKILL.md 按需披露)</text>
+    <text x="82" y="402" font-family="ui-monospace, monospace" font-size="11" fill="#4338CA">• .kite/mcp.json (JSON-RPC 2.0 stdio &amp; HTTP/SSE 热连接池 + 一键测通)</text>
+  </g>
+
+  <!-- Right Panel: Enterprise Colleagues & Employee AI Digital Twins -->
+  <g filter="url(#sh1)">
+    <rect x="616" y="34" width="548" height="412" rx="20" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="644" y="72" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700" fill="#18181B">企业协同中台 + 员工 AI 数字分身</text>
+    <text x="644" y="94" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#64748B">群内 @真人同事时，对方分身先识别意图分流，写代码严格落回对方本机</text>
+
+    <!-- Incoming Mention -->
+    <rect x="730" y="116" width="406" height="46" rx="15" fill="#EAF2FF" stroke="#BFDBFE" />
+    <text x="748" y="144" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" fill="#1D1D1F">@小六子 接口契约已定，帮我把支付回调幂等实现一下</text>
+
+    <!-- Arrow Down -->
+    <line x1="933" y1="164" x2="933" y2="188" stroke="#8B5CF6" stroke-width="2" />
+
+    <!-- Twin Router Box -->
+    <rect x="644" y="190" width="492" height="72" rx="14" fill="#F5F3FF" stroke="#DDD6FE" />
+    <text x="664" y="216" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="700" fill="#5B21B6">✦ 小六子 · AI 数字分身（支持：关闭 / 副驾待确认 / 自动托管）</text>
+    <text x="664" y="240" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" fill="#6D28D9">实时识别 @ 提及意图 → 自动注入当前 Living Spec、AC 清单与最近上下文</text>
+
+    <!-- 3 Triage Branches -->
+    <rect x="644" y="280" width="154" height="142" rx="14" fill="#F8FAFC" stroke="#E2E8F0" />
+    <rect x="658" y="296" width="84" height="20" rx="10" fill="#E0E7FF" />
+    <text x="668" y="310" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#3730A3">1. 轻咨询代答</text>
+    <text x="658" y="336" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#475569">查进度、问目录、</text>
+    <text x="658" y="354" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#475569">对齐规则：分身秒回</text>
+    <text x="658" y="372" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#475569">草稿，不打断同事</text>
+    <text x="658" y="390" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#475569">深度心流。</text>
+
+    <rect x="813" y="280" width="154" height="142" rx="14" fill="#ECFDF5" stroke="#A7F3D0" />
+    <rect x="827" y="296" width="94" height="20" rx="10" fill="#D1FAE5" />
+    <text x="837" y="310" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#047857">2. 本机派发开工</text>
+    <text x="827" y="336" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#065F46">编码任务直派对方</text>
+    <text x="827" y="354" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#065F46">Mac 独立 Worktree，</text>
+    <text x="827" y="372" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#065F46">轨迹与分支状态实</text>
+    <text x="827" y="390" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#065F46">时回传群聊。</text>
+
+    <rect x="982" y="280" width="154" height="142" rx="14" fill="#FFFBEB" stroke="#FDE68A" />
+    <rect x="996" y="296" width="94" height="20" rx="10" fill="#FEF3C7" />
+    <text x="1006" y="310" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#B45309">3. 本人拍板门控</text>
+    <text x="996" y="336" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#92400E">涉及生产发布、范</text>
+    <text x="996" y="354" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#92400E">围变更或风险取舍，</text>
+    <text x="996" y="372" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#92400E">立即拦截并推送原</text>
+    <text x="996" y="390" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#92400E">生桌面提醒。</text>
+  </g>
+</svg>
