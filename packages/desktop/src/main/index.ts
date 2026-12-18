@@ -661,12 +661,18 @@ function registerIpcHandlers(): void {
     if (res.canceled || res.filePaths.length === 0) return null;
     const repoPath = res.filePaths[0];
     const name = path.basename(repoPath);
+    const wm = new WorktreeManager();
+    const remoteUrl = await wm.getRemoteUrl(repoPath);
+    const orch = await initOrchestrator();
+    const existingLocal = orch.listWorkspaces().find((w) => {
+      if (w.repoPath === repoPath) return true;
+      return Boolean(remoteUrl && w.remoteUrl && sameRemote(w.remoteUrl, remoteUrl));
+    });
+    const localWs = existingLocal ?? (await orch.createWorkspace({ name, repoPath, remoteUrl }));
     if (hubClient.isActive()) {
-      const remoteUrl = await new WorktreeManager().getRemoteUrl(repoPath);
       return hubClient.request('POST', '/api/workspaces', { name, repoPath, remoteUrl });
     }
-    const orch = await initOrchestrator();
-    return orch.createWorkspace({ name, repoPath });
+    return localWs;
   });
 
   ipcMain.handle('relay:listProjects', async (_e, workspaceId?: string) => {

@@ -255,8 +255,9 @@ export async function createKiteSyncServer(options?: {
   if (mirrorsDir) orchestrator.setReadOnlyMirrorsRoot(mirrorsDir);
 
   if (options?.autoSeedWorkspace && orchestrator.listWorkspaces().length === 0) {
+    const defaultRepoName = path.basename(process.cwd()) || companyName;
     await orchestrator.createWorkspace({
-      name: companyName,
+      name: defaultRepoName,
       repoPath: process.cwd(),
     });
     if (pgStore) await pgStore.flush();
@@ -887,7 +888,12 @@ export async function createKiteSyncServer(options?: {
           return !body.remoteUrl && !w.remoteUrl && w.repoPath === body.repoPath;
         });
         if (existing) {
-          sendJson(res, 200, existing);
+          const requestedName = body.name.trim();
+          const upgraded =
+            existing.name === companyName && requestedName && requestedName !== companyName
+              ? (db.updateWorkspaceName(existing.id, requestedName) ?? existing)
+              : existing;
+          sendJson(res, 200, upgraded);
           return;
         }
         const ws = await orchestrator.createWorkspace(body);

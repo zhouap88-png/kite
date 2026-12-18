@@ -562,7 +562,7 @@ export default function App() {
   const handlePickWorkspace = async () => {
     const created = await window.relayApi.pickAndCreateWorkspace();
     if (created) {
-      setWorkspaces((prev) => [created, ...prev]);
+      setWorkspaces((prev) => [created, ...prev.filter((w) => w.id !== created.id)]);
       setActiveWorkspaceId(created.id);
       setSelectedProjectId(null);
       setMainMode('board');
@@ -1351,13 +1351,20 @@ export default function App() {
                   onChange={(e) => setActiveWorkspaceId(e.target.value)}
                   className="w-full cursor-pointer truncate bg-transparent text-[12.5px] font-semibold text-ink outline-none"
                 >
-                  {workspaces.map((ws) => (
+                  {Array.from(new Map(workspaces.map((w) => [w.id, w])).values()).map((ws) => (
                     <option key={ws.id} value={ws.id}>
                       {ws.name}
                     </option>
                   ))}
                 </select>
-                <div className="truncate text-[10.5px] text-zinc-500">本地仓库工作区</div>
+                <div
+                  title={activeWorkspace?.repoPath ?? ''}
+                  className="truncate font-mono text-[10px] text-zinc-500"
+                >
+                  {activeWorkspace?.repoPath
+                    ? activeWorkspace.repoPath.replace(/^\/Users\/[^/]+/, '~')
+                    : '代码仓库工作区'}
+                </div>
               </div>
               <button
                 type="button"
@@ -1367,7 +1374,6 @@ export default function App() {
               >
                 <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.5} />
               </button>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.5} />
             </div>
           )}
         </div>
