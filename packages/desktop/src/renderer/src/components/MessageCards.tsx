@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowRight, Check, ChevronRight, FolderGit2, GitFork, Loader2, ShieldAlert, Terminal, Wrench, X } from 'lucide-react';
 import type {
   Actor,
@@ -79,17 +80,55 @@ export const ForkModeMenu: React.FC<{
 }) => {
   const [open, setOpen] = useState(false);
   const [busyMode, setBusyMode] = useState<ForkMode | null>(null);
-  const rootRef = useRef<HTMLDivElement>(null);
+  const [coords, setCoords] = useState<{
+    left: number;
+    top?: number;
+    bottom?: number;
+  }>({ left: 12, top: 48 });
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
 
-  const setMenuOpen = (next: boolean) => {
-    setOpen(next);
-    onOpenChange?.(next);
-  };
+  const setMenuOpen = useCallback(
+    (next: boolean) => {
+      setOpen(next);
+      onOpenChange?.(next);
+    },
+    [onOpenChange]
+  );
+
+  const recomputePosition = useCallback(() => {
+    const btn = triggerRef.current;
+    if (!btn) return;
+    const rect = btn.getBoundingClientRect();
+    const menuWidth = 272;
+    const estHeight = menuRef.current?.offsetHeight || 152;
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+
+    const desiredLeft = align === 'right' ? rect.right - menuWidth : rect.left;
+    const left = Math.max(12, Math.min(desiredLeft, Math.max(12, vw - menuWidth - 12)));
+
+    const spaceBelow = vh - rect.bottom;
+    if (spaceBelow < estHeight + 24 && rect.top > estHeight + 24) {
+      setCoords({ left, bottom: vh - rect.top + 6 });
+    } else {
+      setCoords({ left, top: rect.bottom + 6 });
+    }
+  }, [align]);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    recomputePosition();
+  }, [open, recomputePosition]);
 
   useEffect(() => {
     if (!open) return;
     const onMouseDown = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        !triggerRef.current?.contains(target) &&
+        !menuRef.current?.contains(target)
+      ) {
         setMenuOpen(false);
       }
     };
@@ -99,13 +138,20 @@ export const ForkModeMenu: React.FC<{
         setMenuOpen(false);
       }
     };
+    const onScrollOrResize = () => {
+      recomputePosition();
+    };
     document.addEventListener('mousedown', onMouseDown);
     window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('resize', onScrollOrResize);
+    window.addEventListener('scroll', onScrollOrResize, true);
     return () => {
       document.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('resize', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize, true);
     };
-  }, [open]);
+  }, [open, recomputePosition, setMenuOpen]);
 
   const handleChoose = async (mode: ForkMode) => {
     if (busyMode) return;
@@ -119,8 +165,9 @@ export const ForkModeMenu: React.FC<{
   };
 
   return (
-    <div ref={rootRef} className="relative inline-flex">
+    <div className="relative inline-flex">
       <button
+        ref={triggerRef}
         type="button"
         data-testid={testId ?? (compact ? 'fork-message-btn' : 'header-fork-btn')}
         disabled={busyMode !== null}
@@ -140,65 +187,72 @@ export const ForkModeMenu: React.FC<{
         <span>{triggerLabel ?? (compact ? '从此处分叉' : '分叉')}</span>
       </button>
 
-      {open && (
-        <div
-          role="menu"
-          data-testid="fork-mode-menu"
-          className={`absolute top-full z-40 mt-1.5 w-[268px] rounded-[16px] bg-white/98 p-1.5 text-left shadow-[0_14px_34px_rgba(0,0,0,0.14)] ring-1 ring-black/[0.08] backdrop-blur-xl ${
-            align === 'right' ? 'right-0' : 'left-0'
-          }`}
-        >
-          <div className="px-2.5 py-1 text-[10px] font-semibold tracking-tight text-zinc-400">
-            选择会话分叉方式
-          </div>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="fork-mode-context"
-            disabled={busyMode !== null}
-            onClick={() => void handleChoose('context_only')}
-            className="flex w-full items-start gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors hover:bg-zinc-100/90 disabled:opacity-50"
+      {open &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            data-testid="fork-mode-menu"
+            style={{
+              position: 'fixed',
+              left: coords.left,
+              ...(coords.bottom !== undefined ? { bottom: coords.bottom } : { top: coords.top }),
+            }}
+            className="z-[90] w-[272px] rounded-[16px] bg-white p-1.5 text-left shadow-[0_16px_38px_rgba(0,0,0,0.16)] ring-1 ring-black/[0.08]"
           >
-            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700 ring-1 ring-black/[0.05]">
-              {busyMode === 'context_only' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <GitFork className="h-3.5 w-3.5" />
-              )}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[12px] font-semibold text-ink">在此目录分叉对话</span>
-              <span className="mt-0.5 block text-[10.5px] leading-snug text-zinc-500">
-                复制截至此处的对话与 Spec，共享当前目录
+            <div className="px-2.5 py-1 text-[10px] font-semibold tracking-tight text-zinc-400">
+              选择会话分叉方式
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="fork-mode-context"
+              disabled={busyMode !== null}
+              onClick={() => void handleChoose('context_only')}
+              className="flex w-full items-start gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors hover:bg-zinc-100/90 disabled:opacity-50"
+            >
+              <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700 ring-1 ring-black/[0.05]">
+                {busyMode === 'context_only' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <GitFork className="h-3.5 w-3.5" />
+                )}
               </span>
-            </span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            data-testid="fork-mode-worktree"
-            disabled={busyMode !== null}
-            onClick={() => void handleChoose('new_worktree')}
-            className="mt-0.5 flex w-full items-start gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors hover:bg-indigo-50/70 disabled:opacity-50"
-          >
-            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-indigo-500/15">
-              {busyMode === 'new_worktree' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <FolderGit2 className="h-3.5 w-3.5" />
-              )}
-            </span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[12px] font-semibold text-ink">
-                分叉到新建隔离 Worktree
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12px] font-semibold text-ink">在此目录分叉对话</span>
+                <span className="mt-0.5 block text-[10.5px] leading-snug text-zinc-500">
+                  复制截至此处的对话与 Spec，共享当前目录
+                </span>
               </span>
-              <span className="mt-0.5 block text-[10.5px] leading-snug text-zinc-500">
-                新建独立分支并同步未提交改动，互不干扰
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              data-testid="fork-mode-worktree"
+              disabled={busyMode !== null}
+              onClick={() => void handleChoose('new_worktree')}
+              className="mt-0.5 flex w-full items-start gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors hover:bg-indigo-50/70 disabled:opacity-50"
+            >
+              <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-indigo-500/15">
+                {busyMode === 'new_worktree' ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <FolderGit2 className="h-3.5 w-3.5" />
+                )}
               </span>
-            </span>
-          </button>
-        </div>
-      )}
+              <span className="min-w-0 flex-1">
+                <span className="block text-[12px] font-semibold text-ink">
+                  分叉到新建隔离 Worktree
+                </span>
+                <span className="mt-0.5 block text-[10.5px] leading-snug text-zinc-500">
+                  新建独立分支并同步未提交改动，互不干扰
+                </span>
+              </span>
+            </button>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };
