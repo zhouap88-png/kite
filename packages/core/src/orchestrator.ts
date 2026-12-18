@@ -975,6 +975,24 @@ export class RelayOrchestrator {
     return res;
   }
 
+  async discardRequirementFile(
+    requirementId: string,
+    filePath: string
+  ): Promise<{ ok: boolean; message: string }> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const res = await this.worktreeManager.discardFileChanges(
+      req.worktreePath ?? ws.repoPath,
+      filePath
+    );
+    if (res.ok) {
+      this.db.appendWorkflowLog(requirementId, '[单文件回滚]', res.message);
+    }
+    return res;
+  }
+
   async buildDeliveryReportMarkdown(requirementId: string): Promise<string> {
     const detail = this.getRequirementDetail(requirementId);
     const { requirement: req, specs, subtasks, logs, runs, actors } = detail;
