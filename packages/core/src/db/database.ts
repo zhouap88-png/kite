@@ -116,6 +116,8 @@ CREATE TABLE IF NOT EXISTS requirements (
   milestone_id TEXT,
   kind TEXT NOT NULL DEFAULT 'feature',
   parent_requirement_id TEXT,
+  forked_from_id TEXT,
+  forked_from_message_id TEXT,
   defect_code TEXT,
   defect_source TEXT,
   title TEXT NOT NULL,
@@ -348,6 +350,12 @@ export class RelayDatabase {
     }
     if (!cols.includes('pr_url')) {
       this.db.run('ALTER TABLE requirements ADD COLUMN pr_url TEXT');
+    }
+    if (!cols.includes('forked_from_id')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN forked_from_id TEXT');
+    }
+    if (!cols.includes('forked_from_message_id')) {
+      this.db.run('ALTER TABLE requirements ADD COLUMN forked_from_message_id TEXT');
     }
     const workspaceCols = this.queryAll<{ name: string }>('PRAGMA table_info(workspaces)').map((c) =>
       String(c.name)
@@ -996,6 +1004,8 @@ export class RelayDatabase {
     milestoneId?: string | null;
     kind?: WorkItemKind;
     parentRequirementId?: string | null;
+    forkedFromId?: string | null;
+    forkedFromMessageId?: string | null;
     defectCode?: string | null;
     defectSource?: DefectSource | null;
     title: string;
@@ -1006,8 +1016,15 @@ export class RelayDatabase {
     initialBatonActorId?: string | null;
     feishuChatId?: string | null;
   }): Requirement {
-    const existingCount = this.queryOne<{ cnt: number }>('SELECT COUNT(*) as cnt FROM requirements')?.cnt ?? 0;
-    const seq = 101 + Number(existingCount);
+    const existingIds = this.queryAll<{ id: string }>('SELECT id FROM requirements');
+    let maxExistingNum = 100;
+    for (const row of existingIds) {
+      const m = String(row.id).match(/^(?:REQ|BUG)-(\d+)$/i);
+      if (m) {
+        maxExistingNum = Math.max(maxExistingNum, Number(m[1]));
+      }
+    }
+    const seq = Math.max(101 + existingIds.length, maxExistingNum + 1);
     const now = Date.now();
     const kind: WorkItemKind = input.kind ?? 'feature';
     const tier: WorkflowTier = input.workflowTier ?? (kind === 'bug' ? 'lite' : 'full');
@@ -1020,6 +1037,8 @@ export class RelayDatabase {
       milestoneId: input.milestoneId ?? null,
       kind,
       parentRequirementId: input.parentRequirementId ?? null,
+      forkedFromId: input.forkedFromId ?? null,
+      forkedFromMessageId: input.forkedFromMessageId ?? null,
       defectCode: input.defectCode ?? null,
       defectSource: input.defectSource ?? null,
       title: singleLine(input.title),
@@ -1038,8 +1057,8 @@ export class RelayDatabase {
     };
     this.exec(
       `INSERT INTO requirements
-       (id, workspace_id, project_id, milestone_id, kind, parent_requirement_id, defect_code, defect_source, title, priority, workflow_tier, due_date, stage, baton_actor_id, status, worktree_path, branch_name, pr_url, feishu_chat_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, workspace_id, project_id, milestone_id, kind, parent_requirement_id, forked_from_id, forked_from_message_id, defect_code, defect_source, title, priority, workflow_tier, due_date, stage, baton_actor_id, status, worktree_path, branch_name, pr_url, feishu_chat_id, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         req.id,
         req.workspaceId,
@@ -1047,6 +1066,8 @@ export class RelayDatabase {
         req.milestoneId,
         req.kind,
         req.parentRequirementId,
+        req.forkedFromId ?? null,
+        req.forkedFromMessageId ?? null,
         req.defectCode,
         req.defectSource,
         req.title,
@@ -1138,6 +1159,8 @@ export class RelayDatabase {
       milestoneId: r.milestone_id ? String(r.milestone_id) : null,
       kind: (r.kind ? String(r.kind) : 'feature') as WorkItemKind,
       parentRequirementId: r.parent_requirement_id ? String(r.parent_requirement_id) : null,
+      forkedFromId: r.forked_from_id ? String(r.forked_from_id) : null,
+      forkedFromMessageId: r.forked_from_message_id ? String(r.forked_from_message_id) : null,
       defectCode: r.defect_code ? String(r.defect_code) : null,
       defectSource: r.defect_source ? (String(r.defect_source) as DefectSource) : null,
       title: String(r.title),
@@ -1256,6 +1279,7 @@ export class RelayDatabase {
     sourceChannel?: SourceChannel;
     externalMsgId?: string | null;
     syncToIm?: boolean;
+    createdAt?: number;
   }): Message {
     const msg: Message = {
       id: `msg_${nanoid(10)}`,
@@ -1267,7 +1291,7 @@ export class RelayDatabase {
       sourceChannel: input.sourceChannel ?? 'desktop',
       externalMsgId: input.externalMsgId ?? null,
       syncToIm: input.syncToIm ?? input.msgType !== 'tool_trace',
-      createdAt: Date.now(),
+      createdAt: input.createdAt ?? Date.now(),
     };
     this.exec(
       `INSERT INTO messages

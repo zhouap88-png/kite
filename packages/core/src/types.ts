@@ -140,6 +140,8 @@ export interface Workspace {
   createdAt: number;
 }
 
+export type ForkMode = 'context_only' | 'new_worktree';
+
 export interface Requirement {
   id: string;
   workspaceId: string;
@@ -147,6 +149,8 @@ export interface Requirement {
   milestoneId: string | null;
   kind: WorkItemKind;
   parentRequirementId: string | null;
+  forkedFromId?: string | null;
+  forkedFromMessageId?: string | null;
   defectCode: string | null;
   defectSource: DefectSource | null;
   title: string;

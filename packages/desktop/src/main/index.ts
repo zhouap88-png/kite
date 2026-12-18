@@ -258,6 +258,30 @@ async function executeDispatchedTaskLocally(
   let finalText = '';
   let failed = false;
   const controller = new AbortController();
+  const promptLocalDispatchToolApproval: NonNullable<
+    Parameters<typeof createRemoteDispatchBridge>[0]['requestToolApproval']
+  > = async (reqInfo) => {
+    const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    if (win) {
+      win.show();
+      win.focus();
+    }
+    const detailText = `${envelope.requirementId} · ${envelope.requirementTitle}\n发起人：${envelope.fromActorName}\n工作目录：${workDir}\n\n${reqInfo.detail}`.slice(
+      0,
+      1600
+    );
+    const boxOpts = {
+      type: reqInfo.riskLevel === 'caution' ? ('warning' as const) : ('question' as const),
+      buttons: ['允许本机执行', '拒绝'],
+      defaultId: 0,
+      cancelId: 1,
+      title: 'Kite · 协同任务权限确认',
+      message: `是否允许执行：${reqInfo.title}`,
+      detail: detailText,
+    };
+    const res = win ? await dialog.showMessageBox(win, boxOpts) : await dialog.showMessageBox(boxOpts);
+    return res.response === 0;
+  };
   const bridge = tracked
     ? createRemoteDispatchBridge({
         requirementId: envelope.requirementId,
@@ -271,6 +295,7 @@ async function executeDispatchedTaskLocally(
             : null,
         isClosedError: (err) => err instanceof HubRequestError && err.status === 409,
         onClosed: () => controller.abort(),
+        requestToolApproval: promptLocalDispatchToolApproval,
       })
     : null;
 
@@ -372,6 +397,7 @@ async function executeDispatchedTaskLocally(
           attachEvidence: async () => {
             throw new Error('unused');
           },
+          requestToolApproval: promptLocalDispatchToolApproval,
         },
         controller.signal
       )) {
@@ -937,6 +963,73 @@ function registerIpcHandlers(): void {
     const orch = await initOrchestrator();
     return orch.promoteChatToRequirement(requirementId);
   });
+
+  ipcMain.handle(
+    'relay:forkRequirement',
+    async (
+      _e,
+      input: {
+        sourceRequirementId: string;
+        upToMessageId?: string | null;
+        mode?: 'context_only' | 'new_worktree';
+        title?: string;
+      }
+    ) => {
+      if (hubClient.isActive()) {
+        const forked = await hubClient.request<Requirement>(
+          'POST',
+          `/api/requirements/${encodeURIComponent(input.sourceRequirementId)}/fork`,
+          {
+            upToMessageId: input.upToMessageId ?? null,
+            mode: input.mode ?? 'context_only',
+            title: input.title,
+          }
+        );
+        // When a colleague forks into a new worktree on their own Mac while connected to Hub,
+        // also prepare the isolated worktree locally if this Mac has a checkout of the workspace repo.
+        if (input.mode === 'new_worktree') {
+          try {
+            const orch = await initOrchestrator();
+            const hubWorkspaces = await hubClient.request<Workspace[]>('GET', '/api/workspaces');
+            const hubWs = hubWorkspaces.find((w) => w.id === forked.workspaceId);
+            let localRepoPath: string | null = null;
+            if (hubWs?.remoteUrl) {
+              const wm = new WorktreeManager();
+              for (const lws of orch.listWorkspaces()) {
+                const lRemote = lws.remoteUrl ?? (await wm.getRemoteUrl(lws.repoPath));
+                if (sameRemote(lRemote, hubWs.remoteUrl) && fs.existsSync(lws.repoPath)) {
+                  localRepoPath = lws.repoPath;
+                  break;
+                }
+              }
+            } else if (hubWs?.repoPath && fs.existsSync(hubWs.repoPath)) {
+              localRepoPath = hubWs.repoPath;
+            }
+            if (localRepoPath) {
+              const wm = new WorktreeManager();
+              const sourceSafeId = input.sourceRequirementId
+                .toLowerCase()
+                .replace(/[^a-z0-9-]/g, '-');
+              const candidateSourceWt = path.join(
+                localRepoPath,
+                '.relay-worktrees',
+                sourceSafeId
+              );
+              const sourceDir = fs.existsSync(candidateSourceWt)
+                ? candidateSourceWt
+                : localRepoPath;
+              await wm.forkWorktree(localRepoPath, forked.id, forked.title, sourceDir);
+            }
+          } catch {
+            // Non-fatal if this machine has not bound a local repository checkout yet
+          }
+        }
+        return forked;
+      }
+      const orch = await initOrchestrator();
+      return orch.forkRequirement(input);
+    }
+  );
 
   ipcMain.handle('relay:rollbackWorktree', async (_e, requirementId: string) => {
     if (hubClient.isActive()) return { ok: false, message: HUB_LOCAL_ONLY };

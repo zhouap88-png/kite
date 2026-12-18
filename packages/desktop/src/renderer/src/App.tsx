@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Download,
   Folder,
+  GitFork,
   GitMerge,
   GitPullRequest,
   Home,
@@ -42,6 +43,7 @@ import {
   type BackgroundSessionInfo,
   type BranchReport,
   type ExternalAppOption,
+  type ForkMode,
   type GitCheckpoint,
   type HubConnectionStatus,
   type ImageAttachment,
@@ -62,7 +64,7 @@ import {
   type WorkItemKind,
   type Workspace,
 } from '@relay-space/core/shared';
-import { MessageItem } from './components/MessageCards';
+import { ForkModeMenu, MessageItem } from './components/MessageCards';
 import { AgentTraceCard, formatRunTelemetrySummary } from './components/AgentTraceCard';
 import {
   applyComposerSuggestion,
@@ -731,6 +733,19 @@ export default function App() {
     await reloadDetail(activeReqId);
   };
 
+  const handleForkRequirement = async (mode: ForkMode, upToMessageId?: string | null) => {
+    if (!activeReq) return;
+    const forked = await window.relayApi.forkRequirement({
+      sourceRequirementId: activeReq.id,
+      upToMessageId: upToMessageId ?? null,
+      mode,
+    });
+    setRequirements((prev) => [forked, ...prev.filter((r) => r.id !== forked.id)]);
+    setActiveReqId(forked.id);
+    setMainMode('room');
+    await reloadDetail(forked.id);
+  };
+
   const handleResolveGate = async (
     messageId: string,
     decision: 'approved' | 'rejected',
@@ -1166,11 +1181,19 @@ export default function App() {
                       <>
                         <div className="flex items-center justify-between gap-2">
                           <span
-                            className={`truncate text-[12.5px] ${
+                            className={`inline-flex min-w-0 items-center gap-1 text-[12.5px] ${
                               selected ? 'font-semibold text-ink' : 'font-medium text-zinc-700'
                             }`}
                           >
-                            {req.title}
+                            {req.forkedFromId && (
+                              <span
+                                title={`分叉自 ${req.forkedFromId}`}
+                                className="inline-flex shrink-0"
+                              >
+                                <GitFork className="h-3 w-3 text-indigo-500" />
+                              </span>
+                            )}
+                            <span className="truncate">{req.title}</span>
                           </span>
                           <span className="inline-flex shrink-0 items-center gap-1">
                             {unreadReqIds.has(req.id) && (
@@ -1487,6 +1510,14 @@ export default function App() {
               )}
 
               <div className="no-drag flex shrink-0 items-center gap-2">
+                {activeReq && (
+                  <ForkModeMenu
+                    align="right"
+                    triggerLabel="分叉"
+                    testId="header-fork-btn"
+                    onSelect={(mode) => handleForkRequirement(mode, null)}
+                  />
+                )}
                 {(() => {
                   const telemetry = formatRunTelemetrySummary(runs);
                   if (!telemetry) return null;
@@ -1644,6 +1675,46 @@ export default function App() {
                         className="flex-1 overflow-y-auto px-8 py-5"
                       >
                         <div className="mx-auto max-w-2xl">
+                          {activeReq.forkedFromId && (() => {
+                            const forkParent = requirements.find(
+                              (r) => r.id === activeReq.forkedFromId
+                            );
+                            const hasIsolatedBranch = Boolean(
+                              activeReq.branchName && activeReq.branchName !== 'local'
+                            );
+                            return (
+                              <div
+                                data-testid="fork-lineage-banner"
+                                className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[14px] bg-indigo-50/65 px-3.5 py-2 text-[11.5px] text-indigo-950 ring-1 ring-inset ring-indigo-500/15"
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <GitFork className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                                  <span className="truncate">
+                                    分叉自{' '}
+                                    <strong className="font-semibold">
+                                      {activeReq.forkedFromId}
+                                    </strong>
+                                    {forkParent ? ` · ${forkParent.title}` : ''}
+                                  </span>
+                                  <span className="shrink-0 rounded-full bg-white/85 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-700 ring-1 ring-indigo-500/15">
+                                    {hasIsolatedBranch
+                                      ? `隔离分支 ${activeReq.branchName}`
+                                      : '共享目录上下文'}
+                                  </span>
+                                </div>
+                                {forkParent && (
+                                  <button
+                                    type="button"
+                                    data-testid="fork-jump-parent-btn"
+                                    onClick={() => setActiveReqId(forkParent.id)}
+                                    className="shrink-0 rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-medium text-indigo-700 shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-indigo-500/20 transition hover:bg-indigo-600 hover:text-white active:scale-95"
+                                  >
+                                    返回原会话
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
                           {!onboardingDismissed &&
                             isDemoModeUnconfigured(
                               settings,
@@ -1721,6 +1792,9 @@ export default function App() {
                                     );
                                     await reloadDetail(activeReq.id);
                                   }}
+                                  onForkFromMessage={(msgId, mode) =>
+                                    handleForkRequirement(mode, msgId)
+                                  }
                                 />
                               </div>
                             )

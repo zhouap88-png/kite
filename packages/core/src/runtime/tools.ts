@@ -334,7 +334,7 @@ export function createRuntimeTools(
           .int()
           .optional()
           .default(0)
-          .describe('每个命中前后附带的上下文行数 (0-5，超出按 5 处理)'),
+          .describe('每个命中前后附带的上下文行数 (0-20，超出按 20 处理)'),
         maxMatches: z
           .number()
           .int()
@@ -349,7 +349,7 @@ export function createRuntimeTools(
           const target = isFileTarget ? path.dirname(resolved) : resolved;
           const searchPath = isFileTarget ? path.basename(resolved) : '.';
           const cap = Math.max(1, Math.min(maxMatches ?? 50, 100));
-          const ctxLines = Math.max(0, Math.min(contextLines ?? 0, 5));
+          const ctxLines = Math.max(0, Math.min(contextLines ?? 0, 20));
 
           // 1) Prefer ripgrep (rg) if installed on host
           try {

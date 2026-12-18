@@ -117,6 +117,8 @@ CREATE TABLE IF NOT EXISTS requirements (
   milestone_id TEXT,
   kind TEXT NOT NULL DEFAULT 'feature',
   parent_requirement_id TEXT,
+  forked_from_id TEXT,
+  forked_from_message_id TEXT,
   defect_code TEXT,
   defect_source TEXT,
   title TEXT NOT NULL,
@@ -133,6 +135,8 @@ CREATE TABLE IF NOT EXISTS requirements (
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
+ALTER TABLE requirements ADD COLUMN IF NOT EXISTS forked_from_id TEXT;
+ALTER TABLE requirements ADD COLUMN IF NOT EXISTS forked_from_message_id TEXT;
 
 CREATE TABLE IF NOT EXISTS subtasks (
   id TEXT NOT NULL,
