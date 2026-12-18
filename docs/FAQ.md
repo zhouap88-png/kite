@@ -14,7 +14,7 @@ Cursor and Windsurf are single-developer AI IDEs, and Claude Code / Codex are si
 - It anchors a live **Living Spec + AC Checklist** (`.kite/specs/<REQ>.md`) beside every thread so requirements never drift.
 - It orchestrates **multiple runtimes in one workflow** (e.g., Native DeepSeek/Claude for Product & Architecture, Codex or Qoder CLI for Dev, and a separate Reviewer with host-enforced `.kite/verify.json` gates).
 - It adds **deterministic safety** (macOS Seatbelt OS sandbox, automatic Git Checkpoints, atomic multi-block edits, and 3-tier tool approval cards).
-- It supports **real team collaboration** via a self-hosted **PostgreSQL 16 Team Hub** and **Employee AI Digital Twins**.
+- It supports **real team collaboration** via a self-hosted **PostgreSQL 16 Team Hub**, **owner-machine local Git Worktree execution**, a **Zero-Install Browser Web Workbench (`GET /`)** for PMs/reviewers, and **Employee AI Digital Twins**.
 
 ### How does Kite stop AI agents from breaking code or faking test results?
 Kite enforces four deterministic host-level guardrails:
@@ -52,4 +52,4 @@ Kite 不是替代你的代码编辑器，而是**站在 IDE 与终端 Agent 之�
 - **渐进式 Skills**：同时支持仓库级（`.kite/skills` 等）与用户全局级（`~/.kite/skills`、`~/.claude/skills`、`~/.agents/skills`）的 `SKILL.md` 技能目录，按需读取不浪费上下文窗口。
 
 ### 企业团队如何私有化部署 Kite？必须上 K8s 吗？
-不需要一上来就上 K8s。Kite 企业轻中台采用 **「Docker + PostgreSQL 16 轻中台 + 员工本机算力」** 架构：一台普通内网主机跑 `docker compose up -d` 即可启动共享中台（支持公司邀请口令 + `scrypt` 加密账号 + macOS 钥匙串登录态），研发代码与编译环境留在员工本机沙箱内运行，零额外云算力负担。企业私有化部署需商业授权，请联系 `zhouap88@gmail.com`。
+不需要一上来就上 K8s。Kite 企业轻中台采用 **「Docker + PostgreSQL 16 轻中台 + 持棒人本机算力 + 零安装 Web 工作台」** 架构：一台普通内网主机跑 `docker compose up -d` 即可启动共享中台（支持公司邀请口令 + `scrypt` 加密账号 + macOS 钥匙串登录态），研发代码严格留在持棒员工本机隔离 Worktree 内运行，产品与评审直接浏览器打开 `http://<中台IP>:7878/` 即可协同，零额外云开发机算力负担。企业私有化部署需商业授权，请联系 `zhouap88@gmail.com`。

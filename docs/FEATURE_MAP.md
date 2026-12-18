@@ -36,11 +36,10 @@
 
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
-| **GAP-07** | ③ 反向检查（声明依赖在代码中不存在） | `M-11` / `M-12` 桌面渲染层 | `packages/desktop/package.json:18` 声明了 `"zustand": "^5.0.5"`，但全仓源码零引用。 |
-| **GAP-09** | ③ 反向检查（README 提及资源不存在） | 全局工程文档 | `README.zh-CN.md:39-41` 设有「演示视频（30 秒完整闭环）」区块，但 `docs/assets/` 下仅有 `kite-logo.png` 与 `hero-banner.svg`，无视频/动图文件。 |
+| **GAP-07** | ③ 反向检查（声明依赖在代码中不存在） | `M-11` / `M-12` 桌面渲染层 | `packages/desktop/package.json:19` 声明了 `"zustand": "^5.0.5"`，但全仓源码零引用（待清理）。 |
 | **GAP-10** | ① 代码内 `TODO/FIXME` 扫描基线 | 全仓 | 全仓源码检索 `TODO\|FIXME\|XXX\|HACK` 当前为 **0 条**；仅有 1 处 `// v0.2` 占位注释位于 `channel-adapter.ts:45`（见 **GAP-01**）。 |
 
-> 注：**GAP-08（服务端缺少环境变量与部署说明文档）已关闭**——`README.md` 与 `README.zh-CN.md` 已完整补充 `packages/server` 全部 `KITE_*` 环境变量对照表、PostgreSQL 启动命令、零安装 Web 工作台访问方式及 `@relay-space/eval` CLI 参数。
+> 注：**GAP-08（服务端缺少环境变量与部署说明文档）与 GAP-09（README 旧视频占位引用）均已关闭**——`README.md` 与 `README.zh-CN.md` 已替换为实测架构预览图 `docs/assets/hero-banner.svg`，并完整补充 `packages/server` 全部 13 个 `KITE_*` 环境变量对照表、PostgreSQL 启动命令、零安装 Web 工作台访问方式及 `@relay-space/eval` CLI 参数。
 
 ---
 
@@ -207,9 +206,10 @@
 - **依赖**：`react`、`lucide-react`、`@relay-space/core/shared`（`M-01`, `M-02`）、`window.relayApi`（`M-10`）。
 - **上下文健康度胶囊口径**：`pinnedChars` 取自 `window.relayApi.getContextBudget()`（`M-03` 的 `getLastContextBudget`，Node 侧才读得到 `.kite/*`），在切换需求与 `run_started` 时刷新；点击百分比胶囊向上弹出「上下文窗口」分段明细卡，清晰展示技能/记忆/MCP 清单、Living Spec 与群聊历史各自占比及已自动折叠条数。
 - **状态**：`稳定`
-- **已知缺口**：
-  - **GAP-05**：前端核心交互组件已有 9 个 jsdom 测试文件覆盖，Main/Preload IPC 集成仍需人工联调验证；
-  - **GAP-07**：`packages/desktop/package.json` 声明的 `zustand` 未被使用。
+- **已知缺口与后续打磨项**：
+  - **GAP-05**：前端核心交互组件已有 11 个 jsdom 测试文件（28 项）覆盖，Electron Main/Preload IPC 集成仍需人工或无头联调验证；
+  - **GAP-07**：`packages/desktop/package.json` 声明的 `zustand` 未被使用；
+  - **体验打磨点**：`SpecRightPanel.tsx:1079` 当前以纯文本 `<pre>` 展示 Git Diff，后续可升级为按文件折叠、红绿增删行高亮与点击行号一键引用 `@file#L` 的结构化审阅组件（见 `ROADMAP.md` Phase A1）。
 
 ---
 

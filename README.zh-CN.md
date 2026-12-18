@@ -62,8 +62,8 @@
 - **执行级生命周期钩子**（`hooks-runner.ts`）：支持 `.kite/hooks.json` 配置 `preToolUse`、`postToolUse`、`preHandoff` 确定性脚本。
 - **Plan-First 读写双态锁**：只读规划模式下锁定写文件权限，Agent 探索完代码调用 `submit_plan` 经人工批准后自动解锁。
 - **三重预算控制、运行中实时插话与 JSONL 断点续跑**：支持 `maxSteps / maxTokens / maxDurationMs` 三重预算与触顶优雅总结；支持运行中实时插话纠偏（Streaming Steer）不杀进程；支持真实 USD 成本核算、429/5xx 指数退避重试与 `fallbackModel` 自动降级；自动落盘 `.kite/traces/<runId>.jsonl` 支持断点续跑。
-- **工业级工具内核**：优先调用 `rg`（ripgrep）支持正则/glob/上下文行的 `grep_search`、失败全量回滚的多块原子 `edit_file`、`@path/to/file.ts#L10-50` 精准代码行切片自动注入，以及支持起 dev server / watch 测试的 `BackgroundSessionManager` 后台长驻会话管理。
-- **内部 Eval 回归评测套件（`packages/eval`）**：执行 `pnpm eval` 运行 5 项隔离微仓库基准任务，输出量化 Markdown / JSON 记分卡。
+- **工业级代码智商与工具内核**：自动注入按任务相关性排序的轻量 **Repo Map（仓库符号骨架地图）**；`write_file / edit_file` 落盘即跑毫秒级语法实时诊断（当步自愈）；优先调用 `rg`（ripgrep）支持正则/glob/上下文行的 `grep_search`、失败全量回滚的多块原子 `edit_file`、`@path/to/file.ts#L10-50` 精准代码行切片自动注入，以及带 ANSI 清洗端口探测的 `BackgroundSessionManager` 后台预览会话管理。
+- **双层 Eval 基准评测套件（`packages/eval`）**：支持 `pnpm eval -- --all` 运行 8 项确定性防线回归评测，并支持 `pnpm eval -- --live` 驱动真实大模型修复微仓库缺陷（经宿主 `.kite/verify.json` 独立核验输出通过率、步数与美元成本记分卡）。
 
 ### 2. 多运行时、真 MCP 与渐进式技能库
 - **多运行时热插拔**：内置 Vercel AI SDK 多模型配置 + 本机 **Claude Code**、**Codex**、**Qoder CN** CLI 无头适配器。
@@ -71,13 +71,14 @@
 - **渐进式 `SKILL.md` 与自定义子智能体**：同时支持仓库级（`.kite/skills` / `.claude/skills` / `.agents/skills`）与用户全局级（`~/.kite/skills` / `~/.claude/skills` / `~/.agents/skills`），系统提示词仅注入索引并按需 `read_skill` 读取；支持 `.kite/agents/*.md` 隔离派生专家子智能体。
 - **三档执行权限与交互审批卡**：`每次询问` / `自动审批安全操作` / `完全访问`，写文件与高危命令触发群内交互式 `tool_approval_card` 审批（同时覆盖内置工具与外部 CLI）。
 
-### 3. macOS 原生毛玻璃桌面端与项目管理
-- **克制优雅的桌面体验**：贴边液态玻璃可折叠侧边栏、瀑布流 `AgentTraceCard`、完整 GFM Markdown 渲染、上下文窗口分段占用明细弹窗、右侧对话刻度尺快速跳转、群内一键 GitHub PR / 零 `glab` GitLab MR / 本地合并主分支。
-- **轻量闭环项目管理**：聚焦视图、拖拽阶段看板、版本里程碑与发版说明导出、线上 Bug 修复前滚（`D1/D2`）、每日站会摘要与全局 `⌘K` 命令面板。
-- **内置 GitHub Releases 在线自动更新**：启动后自动检测新版，一键流式下载、自动清 `xattr` 隔离标记并原子替换重启。
+### 3. macOS 原生毛玻璃桌面端、极速手感与多路并行
+- **首分钟极速手感**：新建需求默认走「极速直出 (`lite`)」直达编码，`⌘K` 支持输入一句话秒建隔离 Worktree 开工；输入框内置 `@文件 / @角色` 模糊补全、`/` 斜杠技能菜单、`⌘V` 剪贴板截图多模态直传、Plan-First 规划锁与一键从检查点续跑。
+- **多路并行指挥与本地联跳**：贴边液态玻璃侧边栏实时展示并行任务状态胶囊，右侧面板支持一键在本地 **Qoder / Trae / Cursor / VS Code / 终端** 打开隔离目录、`git merge-tree` 零破坏合并冲突预检、后台预览服务一键启停、交接卡「宿主实测通过」印章、顶栏真实美元成本遥测，以及设置页一键无损初始化 `.kite/` 工程规范套件。
+- **轻量闭环项目管理与在线更新**：聚焦视图、拖拽阶段看板、版本里程碑与发版说明导出、线上 Bug 修复前滚（`D1/D2`）、每日站会摘要，以及 GitHub Releases 一键流式下载更新重启。
 
-### 4. 企业轻中台与员工 AI 数字分身（`@relay-space/server`）
-- **PostgreSQL 16 + SSE 实时中台**：一行 `docker compose up -d` 拉起 PostgreSQL 16，通过 `KITE_DATABASE_URL` 启用企业级规范化存储（个人单机版仍保留零配置 `sql.js`）。
+### 4. 企业轻中台、本机代码隔离与零安装 Web 工作台（`@relay-space/server`）
+- **PostgreSQL 16 + 本机执行安全模型**：一行 `docker compose up -d` 拉起 PostgreSQL 16 协同中台；**写代码严格留在持棒人本机隔离 Worktree 执行**，中台只负责状态同步、只读澄清/方案/评审与持棒人上报的需求分支状态板（`branch_reports`）。
+- **零安装浏览器 Web 协同台（`GET /`）**：产品、架构与评审人员无需安装桌面端，浏览器打开中台地址即可登录参与 Living Spec 共编、澄清作答、门控拍板与分支 Diff 审阅。
 - **企业级身份与会话安全**：公司邀请口令（`KITE_INVITE_CODE`）+ `scrypt` 加盐密码哈希 + 可选企业邮箱域名白名单 + macOS 钥匙串（`safeStorage`）加密保存登录态 + 全员实时在线状态同步。
 - **员工 AI 数字分身**：每位加入中台的员工自动拥有专属 AI 分身，被 `@` 时自动执行意图识别（轻咨询 / 需求与研发委派 / 敏感决策拦截），支持在客户端随时切换「关闭 / 副驾起草 / 自动托管」并自定义分身指令。
 
@@ -185,7 +186,7 @@ Kite 采用 **Open-Core** 策略：**个人本地使用与开源社区共创完�
 
 - **Claude Code / Codex / Qoder CLI 开源 macOS 可视化桌面端**：在一个桌面空间里按角色混用多种编码 CLI 与自配模型，配合隔离 Git Worktree、瀑布流执行轨迹、三档权限审批卡与一键提 PR/MR。
 - **规格驱动开发（Spec-Driven Development）**：Living Spec 与 AC 清单双向同步 `.kite/specs/<REQ>.md`，由宿主强制跑通 `.kite/verify.json` 测试门禁才允许流转交付。
-- **工程级 AI Agent Harness 底座**：内置 macOS Seatbelt 内核级写沙箱、`.kite/hooks.json` 确定性钩子、真 stdio/HTTP MCP 客户端、仓库/全局渐进式 `SKILL.md` 与 `@relay-space/eval` 回归评测（全仓 **217+ 项自动化测试通过**）。
+- **工程级 AI Agent Harness 底座**：内置 macOS Seatbelt 内核级写沙箱、Repo Map 符号索引、写时即时语法诊断、`.kite/hooks.json` 确定性钩子、真 stdio/HTTP MCP 客户端、仓库/全局渐进式 `SKILL.md` 与 `@relay-space/eval` 回归及真实模型评测（全仓 **289+ 项自动化测试通过**）。
 - **多员工企业私有化协同**：一台主机 `docker compose up -d` 拉起 **PostgreSQL 16 轻中台**，结合 **员工 AI 数字分身** 实现群内 `@同事` 自动意图分流与跨机协作。
 
 ---
