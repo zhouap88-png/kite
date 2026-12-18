@@ -339,6 +339,7 @@ export interface RelayDesktopApi {
   saveWorkspaceMcpServer: (input: {
     workspaceId: string;
     name: string;
+    scope?: 'workspace' | 'global';
     transport: 'stdio' | 'http';
     command?: string;
     args?: string[];
@@ -357,7 +358,12 @@ export interface RelayDesktopApi {
       headers?: Record<string, string>;
     }>
   >;
-  deleteWorkspaceMcpServer: (input: { workspaceId: string; name: string }) => Promise<
+  deleteWorkspaceMcpServer: (input: {
+    workspaceId: string;
+    name: string;
+    scope?: 'workspace' | 'global';
+    sourceFile?: string;
+  }) => Promise<
     Array<{
       name: string;
       sourceFile: string;
@@ -369,7 +375,11 @@ export interface RelayDesktopApi {
       headers?: Record<string, string>;
     }>
   >;
-  testMcpServer: (input: { workspaceId: string; name: string }) => Promise<{
+  testMcpServer: (input: {
+    workspaceId: string;
+    name: string;
+    sourceFile?: string;
+  }) => Promise<{
     ok: boolean;
     tools: Array<{ name: string; description: string }>;
     error?: string;

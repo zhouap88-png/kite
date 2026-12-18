@@ -162,6 +162,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [mcpServers, setMcpServers] = useState<McpServerItem[]>([]);
   const [editingMcp, setEditingMcp] = useState<{
     name: string;
+    scope: 'global' | 'workspace';
     transport: 'stdio' | 'http';
     command: string;
     argsText: string;
@@ -1065,8 +1066,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div>
                   <h1 className="text-[22px] font-semibold tracking-tight text-ink">MCP 服务</h1>
                   <p className="mt-1 text-[13px] text-zinc-500">
-                    管理当前仓库 <code className="font-mono">.kite/mcp.json</code> 中的外部 MCP
-                    工具服务（支持 stdio 与 HTTP/SSE），可一键测试连通并查看暴露的工具列表。
+                    支持用户级全局 <code className="font-mono">~/.kite/mcp.json</code>（所有仓库通用）与当前仓库{' '}
+                    <code className="font-mono">.kite/mcp.json</code>，支持 stdio 与 HTTP/SSE 并可一键测试连通。
                   </p>
                 </div>
                 {activeWorkspace && (
@@ -1075,7 +1076,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onClick={() =>
                       setEditingMcp({
                         name: '',
-                        transport: 'stdio',
+                        scope: 'global',
+                        transport: 'http',
                         command: 'npx',
                         argsText: '-y @modelcontextprotocol/server-filesystem .',
                         envText: '',
@@ -1107,6 +1109,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     const updated = await window.relayApi.saveWorkspaceMcpServer({
                       workspaceId: activeWorkspace.id,
                       name: editingMcp.name.trim(),
+                      scope: editingMcp.scope,
                       transport: editingMcp.transport,
                       command: editingMcp.command.trim(),
                       args: editingMcp.argsText.trim()
@@ -1116,8 +1119,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       url: editingMcp.url.trim(),
                     });
                     setMcpServers(updated);
+                    const targetFile =
+                      editingMcp.scope === 'global' ? '~/.kite/mcp.json' : '.kite/mcp.json';
                     setEditingMcp(null);
-                    showToast(`已保存 MCP 服务「${editingMcp.name.trim()}」到 .kite/mcp.json`);
+                    showToast(`已保存 MCP 服务「${editingMcp.name.trim()}」到 ${targetFile}`);
                   }}
                   className="animate-pop-in space-y-3 rounded-[20px] bg-canvas p-5 ring-1 ring-black/[0.08]"
                 >
@@ -1130,6 +1135,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     >
                       取消
                     </button>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                      生效范围
+                    </label>
+                    <SegmentedControl
+                      options={[
+                        { key: 'global', label: '用户级全局 (~/.kite/mcp.json)' },
+                        { key: 'workspace', label: '当前仓库 (.kite/mcp.json)' },
+                      ]}
+                      value={editingMcp.scope}
+                      onChange={(scope) => setEditingMcp({ ...editingMcp, scope })}
+                    />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -1237,7 +1255,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="submit"
                       className="btn-primary rounded-full px-5 py-1.5 text-[12px] font-medium"
                     >
-                      保存到 .kite/mcp.json
+                      {editingMcp.scope === 'global'
+                        ? '保存到全局 ~/.kite/mcp.json'
+                        : '保存到当前仓库 .kite/mcp.json'}
                     </button>
                   </div>
                 </form>
@@ -1246,13 +1266,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="space-y-2.5">
                 {mcpServers.length === 0 ? (
                   <div className="rounded-[18px] border border-dashed border-black/[0.1] bg-canvas p-8 text-center text-[13px] text-zinc-400">
-                    当前仓库未配置 MCP 服务，点击右上角「添加 MCP」接入外部工具（研发角色默认已开启 MCP 权限）。
+                    尚未配置 MCP 服务，点击右上角「添加 MCP」或在自由对话中直接让助手帮你安装用户级/仓库级 MCP。
                   </div>
                 ) : (
                   mcpServers.map((srv) => {
-                    const trusted = srv.sourceFile === '.kite/mcp.json';
-                    const testRes = mcpTestResult[srv.name];
-                    const testing = testingMcpName === srv.name;
+                    const trusted =
+                      srv.sourceFile === '.kite/mcp.json' ||
+                      srv.sourceFile === '~/.kite/mcp.json';
+                    const testKey = `${srv.sourceFile}:${srv.name}`;
+                    const testRes = mcpTestResult[testKey] ?? mcpTestResult[srv.name];
+                    const testing = testingMcpName === testKey;
                     return (
                       <div
                         key={`${srv.sourceFile}-${srv.name}`}
@@ -1275,7 +1298,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     : 'bg-warning-soft text-warning'
                                 }`}
                               >
-                                {trusted ? '已信任 · .kite/mcp.json' : `仅发现 (${srv.sourceFile})`}
+                                {srv.sourceFile === '~/.kite/mcp.json'
+                                  ? '用户级全局 · ~/.kite/mcp.json'
+                                  : trusted
+                                    ? '工作区 · .kite/mcp.json'
+                                    : `仅发现 (${srv.sourceFile})`}
                               </span>
                             </div>
                             <div className="mt-1 truncate font-mono text-[11.5px] text-zinc-500">
@@ -1291,13 +1318,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 type="button"
                                 disabled={testing}
                                 onClick={async () => {
-                                  setTestingMcpName(srv.name);
+                                  setTestingMcpName(testKey);
                                   try {
                                     const res = await window.relayApi.testMcpServer({
                                       workspaceId: activeWorkspace.id,
                                       name: srv.name,
+                                      sourceFile: srv.sourceFile,
                                     });
-                                    setMcpTestResult((prev) => ({ ...prev, [srv.name]: res }));
+                                    setMcpTestResult((prev) => ({ ...prev, [testKey]: res }));
                                   } finally {
                                     setTestingMcpName(null);
                                   }
@@ -1315,6 +1343,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     const updated = await window.relayApi.saveWorkspaceMcpServer({
                                       workspaceId: activeWorkspace.id,
                                       name: srv.name,
+                                      scope: 'workspace',
                                       transport: srv.transport,
                                       command: srv.command,
                                       args: srv.args,
@@ -1338,6 +1367,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   const updated = await window.relayApi.deleteWorkspaceMcpServer({
                                     workspaceId: activeWorkspace.id,
                                     name: srv.name,
+                                    sourceFile: srv.sourceFile,
                                   });
                                   setMcpServers(updated);
                                   showToast(`已移除 MCP 服务「${srv.name}」`);

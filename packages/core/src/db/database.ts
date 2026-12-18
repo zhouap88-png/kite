@@ -402,6 +402,29 @@ export class RelayDatabase {
         });
       }
     }
+    this.upgradeBuiltinActorCapabilities();
+  }
+
+  /**
+   * Ensures built-in agent roles (`actor_clarifier`, `actor_arch`, `actor_dev`, `actor_reviewer`)
+   * in existing SQLite / PostgreSQL databases receive newly added core capabilities
+   * (`mcp`, `upsert_skill`, `upsert_mcp_server`) without clobbering custom prompts or models.
+   */
+  upgradeBuiltinActorCapabilities(): void {
+    const requiredCapabilities = ['mcp', 'upsert_skill', 'upsert_mcp_server'];
+    const builtinIds = new Set(DEFAULT_AGENT_ACTORS.map((a) => a.id));
+    for (const actor of this.listActors()) {
+      if (!builtinIds.has(actor.id) || actor.kind !== 'agent') continue;
+      // Skip intentionally empty or corrupted-fallback tool lists (`[]`)
+      if (actor.allowedTools.length === 0) continue;
+      const missing = requiredCapabilities.filter((t) => !actor.allowedTools.includes(t));
+      if (missing.length > 0) {
+        this.upsertActor({
+          ...actor,
+          allowedTools: [...actor.allowedTools, ...missing],
+        });
+      }
+    }
   }
 
   private persist(): void {

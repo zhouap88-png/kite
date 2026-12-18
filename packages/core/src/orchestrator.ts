@@ -1643,6 +1643,7 @@ export class RelayOrchestrator {
                 dispatchId: `disp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
                 requirementId: req.id,
                 requirementTitle: req.title,
+                requirementKind: req.kind,
                 stage: req.stage,
                 fromActorName: senderActor?.name ?? '同事',
                 targetActorId: target.id,
@@ -2463,6 +2464,7 @@ export class RelayOrchestrator {
             dispatchId: `disp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
             requirementId: updatedReq.id,
             requirementTitle: updatedReq.title,
+            requirementKind: updatedReq.kind,
             stage: updatedReq.stage,
             fromActorName: sender?.name ?? '同事',
             targetActorId: nextActor.id,
@@ -2566,6 +2568,18 @@ export class RelayOrchestrator {
     if (!workspace) throw new Error(`Workspace not found: ${currentReq.workspaceId}`);
     const actor = this.db.getActor(actorId);
     const workingDir = currentReq.worktreePath ?? workspace.repoPath;
+
+    if (currentReq.kind === 'chat') {
+      this.db.appendWorkflowLog(
+        requirementId,
+        '[自由对话拦截]',
+        `${actor?.name ?? actorId} 在自由对话中调用了 handoff_baton，已忽略阶段流转`
+      );
+      return {
+        ok: false,
+        output: '当前处于自由对话模式，无需调用 handoff_baton 交棒或推进阶段，请直接回复用户即可。',
+      };
+    }
 
     if (!canTransitionStage(currentReq.stage, input.toStage)) {
       this.db.appendWorkflowLog(
@@ -2831,7 +2845,9 @@ export class RelayOrchestrator {
     if (!workspace) return null;
 
     const onHub = this.executionLocation === 'hub';
-    if (onHub && mustRunOnOwnerMachine(actor)) {
+    const isHubChatWithOwner =
+      onHub && req.kind === 'chat' && Boolean(this.resolveRunOwner(req.id));
+    if (onHub && (mustRunOnOwnerMachine(actor) || isHubChatWithOwner)) {
       await this.dispatchCodeModeToOwner(req, actor);
       return null;
     }
@@ -3516,10 +3532,12 @@ export class RelayOrchestrator {
     this.emit({ type: 'run_started', run });
 
     const autoStart = opts.autoStart ?? true;
+    const isFreeChat = req.kind === 'chat';
     const envelope: TaskDispatchEnvelope = {
       dispatchId: d.id,
       requirementId: req.id,
       requirementTitle: req.title,
+      requirementKind: req.kind,
       stage: req.stage,
       fromActorName: opts.fromActorName ?? owner.name,
       targetActorId: owner.id,
@@ -3527,12 +3545,12 @@ export class RelayOrchestrator {
       targetRoleTitle: hubUser?.roleTitle ?? '开发负责人',
       twinMode: autoStart ? 'autopilot' : (hubUser?.twinMode ?? 'copilot'),
       twinPrompt: hubUser?.twinPrompt ?? '',
-      intent: 'task_delegate',
-      suggestedWorkflow: 'code_build',
-      intentReason: `${modeLabel}只在开发负责人本机执行`,
+      intent: isFreeChat ? 'quick_reply' : 'task_delegate',
+      suggestedWorkflow: isFreeChat ? 'chat_reply' : 'code_build',
+      intentReason: isFreeChat ? '自由对话在发起人本机直接执行' : `${modeLabel}只在开发负责人本机执行`,
       triggerText: opts.triggerText ?? lastHumanText?.content ?? `请按当前需求规格以${modeLabel}推进`,
-      specMd: latestSpec?.contentMd ?? null,
-      acChecklist: latestSpec?.acChecklist ?? [],
+      specMd: isFreeChat ? null : (latestSpec?.contentMd ?? null),
+      acChecklist: isFreeChat ? [] : (latestSpec?.acChecklist ?? []),
       recentDialogue: textMessages.slice(-12).map((m) => ({
         actorName: actorsMap.get(m.actorId)?.name ?? m.actorId,
         content: m.content.slice(0, 600),
@@ -3543,12 +3561,22 @@ export class RelayOrchestrator {
       workspaceName: workspace?.name,
       repoRemoteUrl,
       baseBranch,
-      baseCommit: d.baselineCommit,
-      requirementBranch,
+      baseCommit: isFreeChat ? null : d.baselineCommit,
+      requirementBranch: isFreeChat ? null : requirementBranch,
       modeActorId: agent.id,
       hubRunId: run.id,
     };
     this.emit({ type: 'task_dispatch', envelope });
+    if (isFreeChat) {
+      const updated = this.db.updateRequirement(req.id, { status: 'running' });
+      this.emit({ type: 'requirement_updated', requirement: updated });
+      this.db.appendWorkflowLog(
+        req.id,
+        '[本机自由对话]',
+        `已在「${owner.name}」本机直连执行自由对话（免建分支）`
+      );
+      return;
+    }
     const base = requirementBranch
       ? `需求分支 ${requirementBranch}（远程已有则接着写，否则从 ${d.baselineCommit ? `${baseBranch}@${d.baselineCommit.slice(0, 8)}` : baseBranch} 新建）`
       : d.baselineCommit
