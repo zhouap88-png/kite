@@ -19,6 +19,7 @@ import type {
   RequirementPriority,
   RequirementSpec,
   RequirementStage,
+  RoleKey,
   RuntimeEvent,
   StandupSummary,
   StarterTemplateApplyResult,
@@ -179,6 +180,7 @@ export interface RelayDesktopApi {
   sendHumanMessage: (input: {
     requirementId: string;
     content: string;
+    preferredMode?: RoleKey;
     attachments?: Array<{
       name: string;
       mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';

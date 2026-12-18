@@ -27,6 +27,7 @@ import {
   matchMentionedActors,
   nextAcId,
   parseMentionedRole,
+  parseSlashModeCommand,
   requiresHumanGate,
   sanitizeImageAttachments,
   STAGE_DEFAULT_ROLE,
@@ -1237,6 +1238,7 @@ export class RelayOrchestrator {
     sourceChannel?: SourceChannel;
     attachments?: ImageAttachment[];
     baseline?: DispatchBaseline;
+    preferredMode?: RoleKey;
   }): Promise<Message> {
     const req = this.db.getRequirement(input.requirementId);
     if (!req) throw new Error(`Requirement not found: ${input.requirementId}`);
@@ -1244,20 +1246,27 @@ export class RelayOrchestrator {
     if (input.baseline) this.requirementBaselines.set(req.id, input.baseline);
 
     const safeAttachments = sanitizeImageAttachments(input.attachments);
+    const rawTrimmed = input.content.trim();
+    const slashCmd = parseSlashModeCommand(rawTrimmed);
     const effectiveContent =
-      input.content.trim() || (safeAttachments.length > 0 ? '（附截图）' : '');
+      (slashCmd ? slashCmd.strippedText : rawTrimmed) ||
+      (safeAttachments.length > 0 ? '（附截图）' : '');
     const msgPayload = safeAttachments.length > 0 ? { attachments: safeAttachments } : null;
 
     // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
     const allRoleActors = this.db
       .listActors()
       .filter((a) => a.id !== 'actor_human_local');
-    const matchedActors = matchMentionedActors(effectiveContent, allRoleActors);
-    const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(effectiveContent) : null;
-    const explicitRoleActor = mentionedRole ? this.db.getActorByRole(mentionedRole) : null;
+    const matchedActors = matchMentionedActors(rawTrimmed, allRoleActors);
+    const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(rawTrimmed) : null;
+    const explicitRoleKey =
+      matchedActors.length === 0
+        ? (slashCmd?.mode ?? mentionedRole ?? null)
+        : null;
+    const explicitRoleActor = explicitRoleKey ? this.db.getActorByRole(explicitRoleKey) : null;
 
     // Mid-run Streaming Steer: if an agent is actively running and human didn't explicitly @mention
-    // an actor to re-dispatch/reassign, inject the message live into the running control loop!
+    // or /mode switch, inject the message live into the running control loop!
     const hasExplicitMention = matchedActors.length > 0 || Boolean(explicitRoleActor);
 
     if (this.hasActiveRun(req.id) && !hasExplicitMention) {
@@ -1413,13 +1422,36 @@ export class RelayOrchestrator {
     }
 
     let targetActorId = req.batonActorId;
-    if (explicitRoleActor) {
-      targetActorId = explicitRoleActor.id;
+    const preferredRoleActor =
+      explicitRoleActor ??
+      (input.preferredMode ? this.db.getActorByRole(input.preferredMode) : null);
+
+    if (preferredRoleActor) {
+      targetActorId = preferredRoleActor.id;
       const updated = this.db.updateRequirement(req.id, {
-        batonActorId: explicitRoleActor.id,
+        batonActorId: preferredRoleActor.id,
         status: 'idle',
       });
       this.emit({ type: 'requirement_updated', requirement: updated });
+    } else {
+      const senderId = input.actorId ?? 'actor_human_local';
+      const currentBaton = targetActorId ? this.db.getActor(targetActorId) : null;
+      if (
+        !currentBaton ||
+        (currentBaton.kind !== 'agent' &&
+          (currentBaton.id === 'actor_human_local' || currentBaton.id === senderId))
+      ) {
+        const fallbackRole = STAGE_DEFAULT_ROLE[req.stage] ?? 'dev';
+        const fallbackActor = this.db.getActorByRole(fallbackRole);
+        if (fallbackActor) {
+          targetActorId = fallbackActor.id;
+          const updated = this.db.updateRequirement(req.id, {
+            batonActorId: fallbackActor.id,
+            status: 'idle',
+          });
+          this.emit({ type: 'requirement_updated', requirement: updated });
+        }
+      }
     }
 
     if (targetActorId) {

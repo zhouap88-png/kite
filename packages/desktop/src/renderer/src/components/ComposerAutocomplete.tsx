@@ -1,5 +1,6 @@
 import React from 'react';
-import { FileCode2, Sparkles, User } from 'lucide-react';
+import { Code2, FileCode2, Sparkles, User } from 'lucide-react';
+import { WORK_MODE_OPTIONS } from '@relay-space/core/shared';
 
 export interface ComposerTrigger {
   kind: 'mention' | 'skill';
@@ -10,7 +11,7 @@ export interface ComposerTrigger {
 
 export interface ComposerSuggestion {
   key: string;
-  category: 'actor' | 'file' | 'skill';
+  category: 'actor' | 'file' | 'skill' | 'mode';
   label: string;
   subtitle?: string;
   insertText: string;
@@ -54,7 +55,20 @@ export function buildComposerSuggestions(
   const q = trigger.query.trim().toLowerCase();
 
   if (trigger.kind === 'skill') {
-    return skills
+    const modeMatches: ComposerSuggestion[] = WORK_MODE_OPTIONS.filter(
+      (m) =>
+        !q ||
+        m.slash.slice(1).toLowerCase().includes(q) ||
+        m.label.toLowerCase().includes(q)
+    ).map((m) => ({
+      key: `mode:${m.mode}`,
+      category: 'mode' as const,
+      label: m.slash,
+      subtitle: `${m.label} · ${m.subtitle}`,
+      insertText: `${m.slash} `,
+    }));
+
+    const skillMatches: ComposerSuggestion[] = skills
       .filter(
         (s) =>
           !q ||
@@ -69,6 +83,8 @@ export function buildComposerSuggestions(
         subtitle: s.description || '工作区技能',
         insertText: `/${s.name} `,
       }));
+
+    return [...modeMatches, ...skillMatches].slice(0, limit);
   }
 
   const actorMatches: ComposerSuggestion[] = actors
@@ -153,7 +169,13 @@ export const ComposerAutocomplete: React.FC<{
       {suggestions.map((item, idx) => {
         const active = idx === activeIndex;
         const Icon =
-          item.category === 'file' ? FileCode2 : item.category === 'skill' ? Sparkles : User;
+          item.category === 'file'
+            ? FileCode2
+            : item.category === 'mode'
+              ? Code2
+              : item.category === 'skill'
+                ? Sparkles
+                : User;
         return (
           <button
             key={item.key}
@@ -175,11 +197,13 @@ export const ComposerAutocomplete: React.FC<{
                 className={`h-3.5 w-3.5 shrink-0 ${
                   active
                     ? 'text-white/90'
-                    : item.category === 'skill'
-                      ? 'text-amber-500'
-                      : item.category === 'file'
-                        ? 'text-sky-600'
-                        : 'text-emerald-600'
+                    : item.category === 'mode'
+                      ? 'text-emerald-600'
+                      : item.category === 'skill'
+                        ? 'text-amber-500'
+                        : item.category === 'file'
+                          ? 'text-sky-600'
+                          : 'text-emerald-600'
                 }`}
               />
               <span className="truncate font-medium">{item.label}</span>

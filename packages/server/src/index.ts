@@ -890,6 +890,7 @@ export async function createKiteSyncServer(options?: {
           actorId?: string;
           attachments?: unknown;
           baseline?: { branch?: unknown; commit?: unknown };
+          preferredMode?: unknown;
         }>(req);
         const contentStr = typeof body.content === 'string' ? body.content : '';
         const hasAttachments = Array.isArray(body.attachments) && body.attachments.length > 0;
@@ -902,12 +903,14 @@ export async function createKiteSyncServer(options?: {
           typeof body.baseline?.branch === 'string' && typeof body.baseline?.commit === 'string'
             ? { branch: body.baseline.branch, commit: body.baseline.commit }
             : undefined;
+        const preferredMode = isRoleKey(body.preferredMode) ? body.preferredMode : undefined;
         const msg = await orchestrator.sendHumanMessage({
           requirementId,
           content: contentStr,
           actorId: effectiveActorId,
           attachments: hasAttachments ? (body.attachments as never) : undefined,
           baseline,
+          preferredMode,
         });
         sendJson(res, 201, msg);
         return;

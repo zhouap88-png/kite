@@ -33,6 +33,7 @@ import {
   estimateContextBudget,
   MAX_IMAGE_ATTACHMENTS,
   MAX_IMAGE_DATA_URL_CHARS,
+  STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
   WORKFLOW_TIER_LABELS,
   type Actor,
@@ -53,6 +54,7 @@ import {
   type RequirementPriority,
   type RequirementSpec,
   type RequirementStage,
+  type RoleKey,
   type RuntimeEvent,
   type Subtask,
   type TaskDispatchEnvelope,
@@ -162,7 +164,7 @@ export default function App() {
   const [pendingDispatch, setPendingDispatch] = useState<TaskDispatchEnvelope | null>(null);
   const [dispatchRunning, setDispatchRunning] = useState(false);
   const [unreadReqIds, setUnreadReqIds] = useState<Set<string>>(() => new Set());
-  const [showPublicAgentsInHub, setShowPublicAgentsInHub] = useState(false);
+  const [selectedWorkMode, setSelectedWorkMode] = useState<RoleKey>('dev');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'general' | 'models' | 'workspace'>('general');
   const [detectedRuntimes, setDetectedRuntimes] = useState<DetectedRuntimeOption[]>([]);
@@ -211,6 +213,10 @@ export default function App() {
     () => requirements.find((r) => r.id === activeReqId) ?? null,
     [requirements, activeReqId]
   );
+  useEffect(() => {
+    if (!activeReq) return;
+    setSelectedWorkMode(STAGE_DEFAULT_ROLE[activeReq.stage] ?? 'dev');
+  }, [activeReq?.id, activeReq?.stage]);
   const activeProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId]
@@ -598,6 +604,7 @@ export default function App() {
     await window.relayApi.sendHumanMessage({
       requirementId: activeReqId,
       content: text,
+      ...(activeReq?.kind !== 'chat' ? { preferredMode: selectedWorkMode } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
     });
   };
@@ -1996,17 +2003,20 @@ export default function App() {
                         })()}
                         <div className="mb-2 flex flex-wrap items-center gap-1.5 px-1">
                           {(() => {
-                            const isHub = hubStatus?.mode === 'hub';
+                            const builtinModeIds = new Set([
+                              'actor_clarifier',
+                              'actor_arch',
+                              'actor_dev',
+                              'actor_reviewer',
+                            ]);
                             const myId = hubStatus?.actor?.id;
                             const colleagues = agentActors.filter(
                               (a) => a.kind !== 'agent' && a.id !== myId
                             );
-                            const publicAgents = agentActors.filter((a) => a.kind === 'agent');
-                            const visibleList = isHub
-                              ? showPublicAgentsInHub
-                                ? [...colleagues, ...publicAgents]
-                                : colleagues
-                              : agentActors;
+                            const customSpecialists = agentActors.filter(
+                              (a) => a.kind === 'agent' && !builtinModeIds.has(a.id)
+                            );
+                            const visibleList = [...colleagues, ...customSpecialists];
                             return (
                               <>
                                 {visibleList.map((a) => {
@@ -2041,38 +2051,20 @@ export default function App() {
                                           {pres?.presence === 'online' ? '在线' : '离线'}
                                         </span>
                                       )}
-                                      {isHub && a.kind === 'agent' && (
-                                        <span className="rounded-full bg-violet-50 px-1.5 text-[9px] text-violet-600">
-                                          公共AI
-                                        </span>
-                                      )}
                                     </button>
                                   );
                                 })}
-                                {isHub && publicAgents.length > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setShowPublicAgentsInHub((v) => !v)}
-                                    className="inline-flex items-center gap-1 rounded-full bg-zinc-100/80 px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition hover:bg-zinc-200/70 hover:text-zinc-800"
-                                  >
-                                    <span>
-                                      {showPublicAgentsInHub
-                                        ? '收起公共 AI'
-                                        : `公共 AI (${publicAgents.length})`}
-                                    </span>
-                                  </button>
-                                )}
                               </>
                             );
                           })()}
                           <button
                             type="button"
                             onClick={() => setRolesOpen(true)}
-                            title="自定义成员角色"
+                            title="添加真实同事或自定义专家智能体"
                             className="inline-flex items-center gap-1 rounded-full border border-dashed border-black/15 px-2.5 py-1 text-[11px] font-medium text-zinc-500 transition-all duration-150 hover:border-accent/50 hover:bg-white hover:text-accent active:scale-95"
                           >
                             <Plus className="h-3 w-3" strokeWidth={1.75} />
-                            <span>角色</span>
+                            <span>添加成员 / 专家</span>
                           </button>
                         </div>
 
@@ -2191,6 +2183,10 @@ export default function App() {
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[24px] border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2">
                             <ComposerControls
                               settings={settings}
+                              workMode={activeReq.kind !== 'chat' ? selectedWorkMode : undefined}
+                              onSelectWorkMode={
+                                activeReq.kind !== 'chat' ? setSelectedWorkMode : undefined
+                              }
                               onUpdateSettings={async (partial) => {
                                 const saved = await window.relayApi.saveSettings(partial);
                                 setSettings(saved);

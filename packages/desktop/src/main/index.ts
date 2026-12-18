@@ -34,6 +34,7 @@ import {
   type HubConnectionStatus,
   type ImageAttachment,
   type RuntimeEvent,
+  type RoleKey,
   type StarterTemplateId,
   type TaskDispatchEnvelope,
   type Requirement,
@@ -550,6 +551,16 @@ const hubClient = new DesktopHubClient({
   },
 });
 
+function resolveDefaultPlaygroundDir(): string {
+  const cwd = process.cwd();
+  if (cwd && cwd !== '/' && !cwd.includes('.app/Contents')) {
+    return cwd;
+  }
+  const playground = path.join(os.homedir(), '.relay-space', 'playground');
+  fs.mkdirSync(playground, { recursive: true });
+  return playground;
+}
+
 async function initOrchestrator(): Promise<RelayOrchestrator> {
   if (orchestrator) return orchestrator;
   const dbPath = path.join(os.homedir(), '.relay-space', 'relay-space.sqlite');
@@ -559,8 +570,8 @@ async function initOrchestrator(): Promise<RelayOrchestrator> {
   // Ensure at least one default workspace exists on first launch for instant Demo experience
   if (orchestrator.listWorkspaces().length === 0) {
     await orchestrator.createWorkspace({
-      name: 'Demo Workspace',
-      repoPath: process.cwd(),
+      name: 'Kite Playground',
+      repoPath: resolveDefaultPlaygroundDir(),
     });
   }
 
@@ -1014,10 +1025,25 @@ function registerIpcHandlers(): void {
     'relay:sendHumanMessage',
     async (
       _e,
-      input: { requirementId: string; content: string; attachments?: ImageAttachment[] }
+      input: {
+        requirementId: string;
+        content: string;
+        attachments?: ImageAttachment[];
+        preferredMode?: RoleKey;
+      }
     ) => {
       if (hubClient.isActive()) {
-        const baseline = input.content.includes('@') ? await resolveSendBaseline(input) : null;
+        const needsBaseline =
+          input.content.includes('@') || input.preferredMode === 'dev';
+        const baseline = needsBaseline
+          ? await resolveSendBaseline({
+              requirementId: input.requirementId,
+              content:
+                input.preferredMode === 'dev' && !input.content.includes('@')
+                  ? `@研发 ${input.content}`
+                  : input.content,
+            })
+          : null;
         if (baseline && 'blocked' in baseline) throw new Error(baseline.blocked);
         return hubClient.request(
           'POST',
@@ -1025,6 +1051,7 @@ function registerIpcHandlers(): void {
           {
             content: input.content,
             ...(input.attachments?.length ? { attachments: input.attachments } : {}),
+            ...(input.preferredMode ? { preferredMode: input.preferredMode } : {}),
             ...(baseline ? { baseline } : {}),
           }
         );

@@ -369,3 +369,21 @@
 - [x] **[P-04] `[性能优化]` MCP Server 会话级热连接池复用与子进程崩溃自动自愈** — `已完成`
   - **证据**：`FEATURE_MAP.md` `M-04` 指出每次 `run()` 均冷启动 spawn 并关闭 stdio MCP 子进程，连续对话重复消耗握手时间。
   - **改动与验收**：在 `mcp-client.ts` 新增 `McpConnectionPool` 与 `sharedMcpConnectionPool`（默认 5 分钟空闲 TTL、配置变更自动隔离、子进程异常退出即时剔除并在下轮自动重连，`interruptAllRunsAndWait` 与设置页修改 MCP 配置时确定性回收），接入 `NativeRuntime`；新增 `mcp-pool.test.ts` 通过且原 `mcp-client.test.ts` 10 项全绿。
+
+## 完美开箱 Harness 攻坚条目（分支 `iter/v6-perfect-harness`，P-05 ~ P-08）
+
+- [ ] **[P-05] `[核心体验]` 工作模式直选器 + 移除「公共 AI」噪音 + 免 `@` 自然消息自动路由** — `进行中`
+  - **证据**：`App.tsx:1998-2065` 仍展示 `公共 AI (4)` 与虚拟角色按钮；`orchestrator.ts:1415-1428` 在 `batonActorId` 为真人（如门控后或被移交后）且用户未手敲 `@研发` 时，调用 `triggerBatonRun` 命中 `actor.kind !== 'agent'` 直接返回 `null` 不干活。
+  - **验收标准**：`sendHumanMessage` 支持 `preferredMode?: RoleKey`，且当未 `@真人` 且当前 `batonActorId` 非 AI 时自动回落到阶段默认工作模式执行；`ComposerControls` 新增四档工作模式选择胶囊，`ComposerAutocomplete` 支持 `/编码 /方案 /澄清 /评审`，`App.tsx` 移除 `公共AI` 冗余按钮。
+
+- [ ] **[P-06] `[确定性验证]` 右侧面板「运行宿主门禁」一键实测 + 本地预览端口 HTTP 探活实证挂载** — `待处理`
+  - **证据**：`runHarnessVerificationGate` 目前仅在 AI 调 `handoff_baton` 时被动触发，人类无法主动点按钮跑 `.kite/verify.json`；后台预览进程端口未纳入验证实证。
+  - **验收标准**：`orchestrator.runRequirementVerification(reqId)` 真实执行 `.kite/verify.json` 并探测活跃预览 URL（抓取 HTTP 状态码与 `<title>`），自动落库 `VerificationEvidence`；暴露 `relay:runVerificationGate` IPC 与 `SpecRightPanel` 一键按钮。
+
+- [ ] **[P-07] `[P0 缺口清零]` 真实实现 `FeishuChannelBridge`（Webhook + OpenAPI 卡片 + HMAC 签名）与 `/api/webhooks/feishu` 双向回调（关闭 `GAP-01` & `GAP-06`）** — `待处理`
+  - **证据**：`packages/core/src/channels/channel-adapter.ts:45` 仍为 `// v0.2` 空实现，`RelayOrchestrator` 未挂载，`FEATURE_MAP.md` 列为唯一 P0 缺口。
+  - **验收标准**：实现真实 HTTP 发送与签名，接入 `RelayOrchestrator` 消息投影（过滤 `tool_trace`），在 `kite-server` 新增 `/api/webhooks/feishu` 处理 `url_verification`、文本回复与门控审批动作，用真实本地 HTTP 服务完成端到端收发闭环测试。
+
+- [ ] **[P-08] `[真机交付]` 同步 `/Users/gavin/Documents/Fosun-AI/kite` 主仓、重启本机 `7878` 中台并重编安装 `/Applications/Kite.app`** — `待处理`
+  - **证据**：本机 `/Users/gavin/Documents/Fosun-AI/kite` 停留在旧提交 `0b3bfcb`，`7878` 服务与 `/Applications/Kite.app` 尚未包含新功能。
+  - **验收标准**：`main` 合入后同步主仓，重启 `7878` 并用 `curl` 验证 `/` 返回 `200 text/html`，构建并替换安装 `/Applications/Kite.app` 且核验产物完整性。
