@@ -240,7 +240,10 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   if (isHuman && isMe && message.msgType === 'text') {
     return (
       <div className="group my-3.5 flex animate-msg-in flex-col items-end">
-        <div className="max-w-[76%] rounded-[18px] rounded-br-[6px] bg-ink px-4 py-2.5 text-[14px] leading-[1.6] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_2px_10px_rgba(0,0,0,0.1)]">
+        <div
+          data-testid="my-message-bubble"
+          className="max-w-[76%] select-text rounded-[18px] rounded-br-[6px] bg-[#EAF2FF] px-4 py-2.5 text-[14px] leading-[1.6] text-[#1D1D1F] shadow-[inset_0_1px_0_rgba(255,255,255,0.88),0_2px_8px_rgba(0,122,255,0.08)] ring-1 ring-[#007AFF]/18"
+        >
           {imageAttachments.length > 0 && (
             <div className="mb-2 flex flex-wrap gap-2">
               {imageAttachments.map((img, i) => (
@@ -248,13 +251,13 @@ export const MessageItem: React.FC<MessageCardProps> = ({
                   key={`${img.name}-${i}`}
                   src={img.dataUrl}
                   alt={img.name}
-                  className="max-h-52 max-w-full rounded-xl object-contain ring-1 ring-white/15"
+                  className="max-h-52 max-w-full rounded-xl object-contain ring-1 ring-black/[0.08]"
                 />
               ))}
             </div>
           )}
           <div className="whitespace-pre-wrap">{message.content}</div>
-          <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-white/50">
+          <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-zinc-500">
             {message.sourceChannel === 'feishu' && <span>飞书</span>}
             <span className="tabular-nums">
               {new Date(message.createdAt).toLocaleTimeString([], {

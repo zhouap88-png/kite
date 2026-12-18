@@ -335,7 +335,11 @@ export default function App() {
     setHubStatus(hub);
     setActiveReqId(null);
     setSelectedProjectId(null);
-    setActiveWorkspaceId(wsList[0]?.id ?? null);
+    const preferredWs =
+      hub.mode === 'hub' && hub.companyName
+        ? (wsList.find((w) => w.name === hub.companyName) ?? wsList[0])
+        : wsList[0];
+    setActiveWorkspaceId(preferredWs?.id ?? '');
   };
 
   // Boot
@@ -351,9 +355,11 @@ export default function App() {
         void Promise.all([
           window.relayApi.listActors(),
           window.relayApi.getActorsPresence(),
-        ]).then(([actorList, presence]) => {
+          window.relayApi.listWorkspaces(),
+        ]).then(([actorList, presence, wsList]) => {
           setActors(actorList);
           setPresenceList(presence);
+          setWorkspaces(wsList);
         });
       }
     });
@@ -397,6 +403,14 @@ export default function App() {
 
   const reloadDetail = async (reqId: string) => {
     const detail = await window.relayApi.getRequirementDetail(reqId);
+    if (detail.requirement.workspaceId && detail.requirement.workspaceId !== activeWorkspaceId) {
+      setActiveWorkspaceId(detail.requirement.workspaceId);
+    }
+    setRequirements((prev) =>
+      prev.some((r) => r.id === detail.requirement.id)
+        ? prev.map((r) => (r.id === detail.requirement.id ? detail.requirement : r))
+        : [detail.requirement, ...prev]
+    );
     setSpecs(detail.specs);
     setMessages(detail.messages);
     setRuns(detail.runs);

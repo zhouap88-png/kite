@@ -85,3 +85,43 @@ test('kite-server supports ephemeral port, REST sync, runner registration, and S
     await hub.close();
   }
 });
+
+test('dbPath: null stays isolated in-memory even when KITE_DATABASE_URL is set, and POST /api/workspaces deduplicates same Git remote across colleagues', async () => {
+  const prevDbUrl = process.env.KITE_DATABASE_URL;
+  process.env.KITE_DATABASE_URL = 'postgres://invalid-host-do-not-connect:5432/pollute';
+  let hub;
+  try {
+    hub = await createKiteSyncServer({ dbPath: null, port: 0 });
+    assert.equal(hub.storageEngine, 'sqlite');
+    const base = `http://127.0.0.1:${hub.port}`;
+
+    const ws1Res = await fetch(`${base}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'kite',
+        repoPath: '/Users/gavin/Documents/Fosun-AI/kite',
+        remoteUrl: 'https://github.com/zhouap88-png/kite.git',
+      }),
+    });
+    assert.equal(ws1Res.status, 201);
+    const ws1 = await ws1Res.json();
+
+    const ws2Res = await fetch(`${base}/api/workspaces`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'kite-colleague',
+        repoPath: '/Users/xiaoliu/Code/kite',
+        remoteUrl: 'git@github.com:zhouap88-png/kite.git',
+      }),
+    });
+    assert.equal(ws2Res.status, 200);
+    const ws2 = await ws2Res.json();
+    assert.equal(ws2.id, ws1.id);
+  } finally {
+    if (prevDbUrl === undefined) delete process.env.KITE_DATABASE_URL;
+    else process.env.KITE_DATABASE_URL = prevDbUrl;
+    if (hub) await hub.close();
+  }
+});
