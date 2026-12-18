@@ -637,6 +637,15 @@ export default function App() {
     textareaRef.current?.focus();
   };
 
+  const insertDiffReference = (refToken: string) => {
+    setComposerText((prev) => {
+      const next = `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${refToken} `;
+      setComposerCaret(next.length);
+      return next;
+    });
+    textareaRef.current?.focus();
+  };
+
   const handleSubmitClarification = async (messageId: string, answers: Record<string, string>) => {
     if (!activeReqId) return;
     await window.relayApi.submitClarificationAnswers({
@@ -2393,6 +2402,13 @@ export default function App() {
                     })
                   }
                   onRollbackWorktree={() => window.relayApi.rollbackWorktree(activeReq.id)}
+                  onDiscardFile={(filePath) =>
+                    window.relayApi.discardWorktreeFile({
+                      requirementId: activeReq.id,
+                      filePath,
+                    })
+                  }
+                  onQuoteDiffRef={insertDiffReference}
                   onRestoreCheckpoint={async (cpId) => {
                     const res = await window.relayApi.restoreCheckpoint(activeReq.id, cpId);
                     await reloadDetail(activeReq.id);

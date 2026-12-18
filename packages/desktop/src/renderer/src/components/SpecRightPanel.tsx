@@ -51,6 +51,7 @@ import {
 import { RoleAvatarBadge, SFBranchIcon, SFDocIcon } from './SFIcons';
 import { SegmentedControl } from './ui';
 import { MarkdownView } from './MarkdownView';
+import { StructuredDiffViewer } from './StructuredDiffViewer';
 
 interface SpecRightPanelProps {
   requirement: Requirement;
@@ -77,6 +78,8 @@ interface SpecRightPanelProps {
   }) => Promise<void>;
   onEnsureWorktree: () => Promise<void>;
   onRollbackWorktree: () => Promise<{ ok: boolean; message: string }>;
+  onDiscardFile?: (filePath: string) => Promise<{ ok: boolean; message: string }>;
+  onQuoteDiffRef?: (ref: string) => void;
   onRestoreCheckpoint: (checkpointId: string) => Promise<{ ok: boolean; message: string }>;
   onCreatePr: () => Promise<{ ok: boolean; prUrl?: string; message: string }>;
   onMergeToMain?: () => Promise<{ ok: boolean; message: string }>;
@@ -186,6 +189,8 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onAttachEvidence,
   onEnsureWorktree,
   onRollbackWorktree,
+  onDiscardFile,
+  onQuoteDiffRef,
   onRestoreCheckpoint,
   onCreatePr,
   onMergeToMain,
@@ -1076,9 +1081,21 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 </div>
               </div>
 
-              <pre className="max-h-[520px] overflow-auto rounded-[18px] bg-white p-3.5 font-mono text-[11px] leading-relaxed text-zinc-700 shadow-card ring-1 ring-black/[0.05]">
-                {diffText || '暂无未提交变更'}
-              </pre>
+              <StructuredDiffViewer
+                rawDiff={diffText}
+                emptyFallback="暂无未提交变更"
+                onQuoteRef={onQuoteDiffRef}
+                onDiscardFile={
+                  onDiscardFile
+                    ? async (filePath) => {
+                        const res = await onDiscardFile(filePath);
+                        showToast(res.message);
+                        await refreshDiff();
+                        return res;
+                      }
+                    : undefined
+                }
+              />
               </>)}
 
               {codeIsRemote && (
@@ -1091,9 +1108,15 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       {branchReport.diffStat}
                     </pre>
                   )}
-                  <pre className="max-h-[520px] overflow-auto rounded-[18px] bg-white p-3.5 font-mono text-[11px] leading-relaxed text-zinc-700 shadow-card ring-1 ring-black/[0.05]">
-                    {branchReport ? branchReport.diff || '相对分叉点没有改动' : '持棒人本机还没有上传需求分支的改动'}
-                  </pre>
+                  <StructuredDiffViewer
+                    rawDiff={branchReport?.diff ?? ''}
+                    emptyFallback={
+                      branchReport
+                        ? '相对分叉点没有改动'
+                        : '持棒人本机还没有上传需求分支的改动'
+                    }
+                    onQuoteRef={onQuoteDiffRef}
+                  />
                 </>
               )}
             </div>

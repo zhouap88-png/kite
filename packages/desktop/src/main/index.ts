@@ -907,6 +907,15 @@ function registerIpcHandlers(): void {
     return orch.rollbackRequirementWorktree(requirementId);
   });
 
+  ipcMain.handle(
+    'relay:discardWorktreeFile',
+    async (_e, input: { requirementId: string; filePath: string }) => {
+      if (hubClient.isActive()) return { ok: false, message: HUB_LOCAL_ONLY };
+      const orch = await initOrchestrator();
+      return orch.discardRequirementFile(input.requirementId, input.filePath);
+    }
+  );
+
   ipcMain.handle('relay:exportSpecMarkdown', async (_e, requirementId: string) => {
     const orch = await initOrchestrator();
     const detail = orch.getRequirementDetail(requirementId);
