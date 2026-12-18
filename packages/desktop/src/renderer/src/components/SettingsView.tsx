@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
@@ -207,6 +207,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [feishuAppId, setFeishuAppId] = useState(settings.feishuAppId);
   const [feishuAppSecret, setFeishuAppSecret] = useState(settings.feishuAppSecret);
   const [syncServerUrl, setSyncServerUrl] = useState(settings.syncServerUrl);
+
+  const escStateRef = useRef({
+    onBack,
+    hasEditingProfile: Boolean(editingProfile),
+    hasEditingSkill: Boolean(editingSkill),
+    hasEditingMcp: Boolean(editingMcp),
+  });
+  escStateRef.current = {
+    onBack,
+    hasEditingProfile: Boolean(editingProfile),
+    hasEditingSkill: Boolean(editingSkill),
+    hasEditingMcp: Boolean(editingMcp),
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      // Do not exit SettingsView if an upper modal (e.g. RolesManagerModal) is currently mounted
+      if (document.querySelector('[data-modal-backdrop="true"]')) return;
+      if (escStateRef.current.hasEditingProfile) {
+        setEditingProfile(null);
+        setIsAddingModel(false);
+        return;
+      }
+      if (escStateRef.current.hasEditingSkill) {
+        setEditingSkill(null);
+        return;
+      }
+      if (escStateRef.current.hasEditingMcp) {
+        setEditingMcp(null);
+        return;
+      }
+      escStateRef.current.onBack();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   const showToast = (msg: string) => {
     setToast(msg);

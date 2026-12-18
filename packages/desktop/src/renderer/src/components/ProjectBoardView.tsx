@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bug,
@@ -92,6 +92,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
   const [kindFilter, setKindFilter] = useState<'all' | WorkItemKind>('all');
   const [draggedReqId, setDraggedReqId] = useState<string | null>(null);
   const [dragOverStage, setDragOverStage] = useState<RequirementStage | null>(null);
+  const lastDragEndedAtRef = useRef(0);
 
   // Milestone quick creator
   const [msName, setMsName] = useState('');
@@ -408,10 +409,15 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                           e.dataTransfer.effectAllowed = 'move';
                         }}
                         onDragEnd={() => {
+                          lastDragEndedAtRef.current = Date.now();
                           setDraggedReqId(null);
                           setDragOverStage(null);
                         }}
-                        onClick={() => onOpenRequirement(req.id)}
+                        onClick={() => {
+                          // Prevent synthetic click immediately following a cancelled/completed drag gesture
+                          if (Date.now() - lastDragEndedAtRef.current < 180) return;
+                          onOpenRequirement(req.id);
+                        }}
                         className={`cursor-pointer rounded-[14px] bg-white p-3.5 shadow-card ring-1 ring-black/[0.05] transition-all duration-200 ease-spring hover:-translate-y-0.5 hover:shadow-card-hover active:scale-[0.985] ${
                           isDragging ? 'rotate-1 scale-[0.97] opacity-60 shadow-card-hover' : ''
                         }`}
@@ -420,7 +426,11 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                           <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${kindInfo.cls}`}>
                             {kindInfo.label} · {req.id}
                           </span>
-                          <PriorityPill priority={req.priority} />
+                          <PriorityPill
+                            priority={req.priority}
+                            title="点击切换优先级"
+                            onClick={(e) => void cyclePriority(req, e)}
+                          />
                         </div>
                         <div className="text-[13px] font-medium leading-snug text-ink">
                           {req.title}

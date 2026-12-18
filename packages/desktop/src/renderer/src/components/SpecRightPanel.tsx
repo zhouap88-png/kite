@@ -250,6 +250,17 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   const [draftAc, setDraftAc] = useState<AcItem[]>([]);
   const [newAcText, setNewAcText] = useState('');
   const [saving, setSaving] = useState(false);
+  const [gitActionBusy, setGitActionBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      setFullscreen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [fullscreen]);
 
   const isSourceActive = docMode === 'source' || docMode === 'split';
 
@@ -396,9 +407,25 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
             <li key={ac.id} className="group flex items-start gap-2.5 text-[12px]">
               <button
                 type="button"
-                onClick={() => {
-                  if (!isSourceActive) setDocMode('source');
-                  cycleAcStatus(idx);
+                onClick={async () => {
+                  const nextList = draftAc.map((item, i) => {
+                    if (i !== idx) return item;
+                    const nextStatus: AcItem['status'] =
+                      item.status === 'todo'
+                        ? 'passed'
+                        : item.status === 'passed'
+                          ? 'failed'
+                          : 'todo';
+                    return { ...item, status: nextStatus };
+                  });
+                  setDraftAc(nextList);
+                  if (!isSourceActive) {
+                    await onSaveSpec({
+                      contentMd: latestSpec?.contentMd ?? draftMd,
+                      acChecklist: nextList,
+                      changeSummary: `更新验收项 ${ac.id} 状态`,
+                    });
+                  }
                 }}
                 title="点击切换验收状态"
                 className="mt-0.5 shrink-0 transition-transform duration-150 ease-spring active:scale-90"
@@ -870,53 +897,80 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 {!codeIsRemote && (
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   <button
+                    type="button"
+                    disabled={gitActionBusy !== null}
                     onClick={async () => {
-                      const res = await onCreatePr();
-                      showToast(res.message);
+                      setGitActionBusy('pr');
+                      try {
+                        const res = await onCreatePr();
+                        showToast(res.message);
+                      } finally {
+                        setGitActionBusy(null);
+                      }
                     }}
                     title="GitHub 自动走 gh；GitLab 无需 glab，自动通过 git push -o merge_request.create 创建 MR"
-                    className="btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
+                    className="btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-60"
                   >
                     <GitPullRequest className="h-3 w-3" />
-                    <span>一键提 PR / MR</span>
+                    <span>{gitActionBusy === 'pr' ? '创建中...' : '一键提 PR / MR'}</span>
                   </button>
                   {onMergeToMain && requirement.branchName && (
                     <button
+                      type="button"
+                      disabled={gitActionBusy !== null}
                       onClick={async () => {
-                        const res = await onMergeToMain();
-                        showToast(res.message);
+                        setGitActionBusy('merge');
+                        try {
+                          const res = await onMergeToMain();
+                          showToast(res.message);
+                        } finally {
+                          setGitActionBusy(null);
+                        }
                       }}
                       title="直接把当前需求分支合并回本地主分支"
-                      className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
+                      className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-60"
                     >
                       <GitMerge className="h-3 w-3" />
-                      <span>合并主分支</span>
+                      <span>{gitActionBusy === 'merge' ? '合并中...' : '合并主分支'}</span>
                     </button>
                   )}
                   <button
+                    type="button"
+                    disabled={gitActionBusy !== null}
                     onClick={async () => {
-                      const res = await onSyncPrComments();
-                      showToast(res.message);
+                      setGitActionBusy('sync');
+                      try {
+                        const res = await onSyncPrComments();
+                        showToast(res.message);
+                      } finally {
+                        setGitActionBusy(null);
+                      }
                     }}
-                    className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
+                    className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-60"
                   >
                     <MessageSquarePlus className="h-3 w-3" />
-                    <span>拉取 PR 评论</span>
+                    <span>{gitActionBusy === 'sync' ? '拉取中...' : '拉取 PR 评论'}</span>
                   </button>
                   {onRunVerificationGate && (
                     <button
                       type="button"
+                      disabled={gitActionBusy !== null}
                       data-testid="run-verify-gate-btn"
                       onClick={async () => {
-                        showToast('正在运行宿主门禁与预览探活…');
-                        const res = await onRunVerificationGate();
-                        showToast(res.message);
+                        setGitActionBusy('verify');
+                        try {
+                          showToast('正在运行宿主门禁与预览探活…');
+                          const res = await onRunVerificationGate();
+                          showToast(res.message);
+                        } finally {
+                          setGitActionBusy(null);
+                        }
                       }}
                       title="由宿主在 Seatbelt 沙箱内立即运行 .kite/verify.json 并探活本地预览端口"
-                      className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200/80 hover:bg-emerald-50"
+                      className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200/80 hover:bg-emerald-50 disabled:opacity-60"
                     >
                       <ShieldCheck className="h-3 w-3 text-emerald-600" />
-                      <span>运行宿主门禁</span>
+                      <span>{gitActionBusy === 'verify' ? '实测中...' : '运行宿主门禁'}</span>
                     </button>
                   )}
                 </div>
@@ -943,6 +997,19 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       type="text"
                       value={devCommandInput}
                       onChange={(e) => setDevCommandInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void (async () => {
+                            try {
+                              await onStartBgSession(devCommandInput);
+                              showToast('已启动后台预览进程');
+                            } catch (err) {
+                              showToast(err instanceof Error ? err.message : String(err));
+                            }
+                          })();
+                        }
+                      }}
                       placeholder="例如：pnpm dev"
                       className="input-field min-w-0 flex-1 rounded-xl px-2.5 py-1.5 font-mono text-[11px] text-ink outline-none"
                     />
@@ -1252,7 +1319,10 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
       {/* Fullscreen Muse Document Canvas Modal */}
       {fullscreen && (
-        <div className="fixed inset-0 z-50 flex animate-fade-in flex-col bg-[#F7F7F8]/98 backdrop-blur-xl">
+        <div
+          data-modal-backdrop="true"
+          className="fixed inset-0 z-50 flex animate-fade-in flex-col bg-[#F7F7F8]/98 backdrop-blur-xl"
+        >
           <div className="flex h-13 items-center justify-between border-b border-black/[0.06] bg-white/80 px-6">
             <div className="flex items-center gap-2.5">
               <SFDocIcon className="h-4 w-4 text-zinc-500" />

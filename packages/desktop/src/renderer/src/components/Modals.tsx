@@ -32,8 +32,22 @@ const ALL_TOOL_OPTIONS = [
 const ModalShell: React.FC<{
   children: React.ReactNode;
   className?: string;
+  onClose?: () => void;
   onSubmit?: (e: React.FormEvent) => void;
-}> = ({ children, className = '', onSubmit }) => {
+}> = ({ children, className = '', onClose, onSubmit }) => {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!onCloseRef.current) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      onCloseRef.current?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const inner = (
     <div
       onClick={(e) => e.stopPropagation()}
@@ -43,7 +57,11 @@ const ModalShell: React.FC<{
     </div>
   );
   return (
-    <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-black/20 backdrop-blur-xs">
+    <div
+      data-modal-backdrop="true"
+      onClick={() => onClose?.()}
+      className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-black/20 backdrop-blur-xs"
+    >
       {onSubmit ? (
         <form onSubmit={onSubmit} className="contents">
           {inner}
@@ -97,7 +115,7 @@ export const NewProjectModal: React.FC<{
   };
 
   return (
-    <ModalShell onSubmit={handleSubmit} className="w-[440px] rounded-[24px] p-6">
+    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="w-[440px] rounded-[24px] p-6">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-[15px] font-semibold text-ink">新建项目</h2>
         <CloseButton onClose={onClose} />
@@ -189,7 +207,7 @@ export const FixForwardBugModal: React.FC<{
   };
 
   return (
-    <ModalShell onSubmit={handleSubmit} className="w-[460px] rounded-[24px] p-6">
+    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="w-[460px] rounded-[24px] p-6">
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-[15px] font-semibold text-ink">线上缺陷 · 修复前滚</h2>
         <CloseButton onClose={onClose} />
@@ -329,7 +347,7 @@ export const NewRequirementModal: React.FC<{
   };
 
   return (
-    <ModalShell onSubmit={handleSubmit} className="w-[480px] rounded-[24px] p-6">
+    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="w-[480px] rounded-[24px] p-6">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-[15px] font-semibold text-ink">新建需求</h2>
         <CloseButton onClose={onClose} />
@@ -618,7 +636,7 @@ export const RolesManagerModal: React.FC<{
   };
 
   return (
-    <ModalShell className="flex h-[580px] w-[740px] overflow-hidden rounded-[24px]">
+    <ModalShell onClose={onClose} className="flex h-[580px] w-[740px] overflow-hidden rounded-[24px]">
       {/* Left Role List */}
       <div className="flex w-52 flex-col border-r border-black/[0.06] bg-inset/70 p-3">
         <div className="mb-2 flex items-center justify-between px-2">
@@ -869,21 +887,6 @@ export const SettingsModal: React.FC<{
     if (open) setForm(settings);
   }, [open, settings]);
 
-  // 按 ESC 关闭设置弹窗（仅弹窗打开时挂载全局监听；用 ref 保存 onClose 避免父级重渲染导致反复解绑）
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      // isComposing：中文/日文输入法组合态按 ESC 是取消候选词，不应关闭弹窗
-      // defaultPrevented：上层弹层（如 CommandPalette）已处理该 ESC，不再重复响应
-      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
-      onCloseRef.current();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
-
   if (!open) return null;
 
   const handleSave = async (e: React.FormEvent) => {
@@ -898,7 +901,7 @@ export const SettingsModal: React.FC<{
   };
 
   return (
-    <ModalShell onSubmit={handleSave} className="w-[480px] rounded-[24px] p-6">
+    <ModalShell onClose={onClose} onSubmit={handleSave} className="w-[480px] rounded-[24px] p-6">
       <div className="mb-5 flex items-center justify-between">
         <h2 className="text-[15px] font-semibold text-ink">模型与通道设置</h2>
         <CloseButton onClose={onClose} />

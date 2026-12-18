@@ -179,9 +179,43 @@ export default function App() {
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const contextPopoverRef = useRef<HTMLDivElement>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [hoveredTurnId, setHoveredTurnId] = useState<string | null>(null);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+
+  useEffect(() => {
+    if (!contextPopoverOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (contextPopoverRef.current && !contextPopoverRef.current.contains(e.target as Node)) {
+        setContextPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        setContextPopoverOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [contextPopoverOpen]);
+
+  useEffect(() => {
+    if (!updateModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
+        setUpdateModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [updateModalOpen]);
   const [deliveryActionMsg, setDeliveryActionMsg] = useState<string | null>(null);
   const [deliveryBusy, setDeliveryBusy] = useState(false);
 
@@ -415,6 +449,12 @@ export default function App() {
       return;
     }
     setStreamingText(null);
+    setUnreadReqIds((prev) => {
+      if (!prev.has(activeReqId)) return prev;
+      const next = new Set(prev);
+      next.delete(activeReqId);
+      return next;
+    });
     void reloadDetail(activeReqId);
     void reloadContextBudget(activeReqId);
   }, [activeReqId]);
@@ -1118,7 +1158,15 @@ export default function App() {
                           >
                             {req.title}
                           </span>
-                          <StatusDot tone={tone} size="sm" />
+                          <span className="inline-flex shrink-0 items-center gap-1">
+                            {unreadReqIds.has(req.id) && (
+                              <span
+                                title="有未读 @ 提醒"
+                                className="h-2 w-2 rounded-full bg-emerald-500 ring-2 ring-emerald-200"
+                              />
+                            )}
+                            <StatusDot tone={tone} size="sm" />
+                          </span>
                         </div>
                         <div className="mt-0.5 flex items-center justify-between gap-1.5 text-[10.5px] text-zinc-400">
                           <span className="truncate">{holder ? holder.name : '已完成'}</span>
@@ -1387,7 +1435,7 @@ export default function App() {
                           title="点击切换优先级 (P0 / P1 / P2)"
                           onClick={async () => {
                             const next = cyclePriority(activeReq.priority);
-                            await window.relayApi.updateRequirementMeta(activeReq.id, {
+                            await handleUpdateRequirementMeta(activeReq.id, {
                               priority: next,
                             });
                             await reloadDetail(activeReq.id);
@@ -1408,8 +1456,16 @@ export default function App() {
                       </span>
                       {activeReq.workflowTier === 'lite' && activeReq.stage !== 'done' && (
                         <button
+                          type="button"
                           onClick={async () => {
-                            await window.relayApi.upgradeToFullWorkflow(activeReq.id);
+                            const upgraded = await window.relayApi.upgradeToFullWorkflow(
+                              activeReq.id
+                            );
+                            if (upgraded && upgraded.id) {
+                              setRequirements((prev) =>
+                                prev.map((r) => (r.id === upgraded.id ? upgraded : r))
+                              );
+                            }
                             await reloadDetail(activeReq.id);
                           }}
                           className="shrink-0 whitespace-nowrap rounded-full border border-black/10 px-2 py-0.5 text-[10px] font-medium text-zinc-600 transition-all duration-150 hover:border-ink hover:bg-ink hover:text-white active:scale-95"
@@ -2187,6 +2243,7 @@ export default function App() {
                               onSelectWorkMode={
                                 activeReq.kind !== 'chat' ? setSelectedWorkMode : undefined
                               }
+                              onMenuOpen={() => setContextPopoverOpen(false)}
                               onUpdateSettings={async (partial) => {
                                 const saved = await window.relayApi.saveSettings(partial);
                                 setSettings(saved);
@@ -2249,7 +2306,7 @@ export default function App() {
                                       ? 'waiting'
                                       : 'done';
                                 return (
-                                  <div className="relative">
+                                  <div ref={contextPopoverRef} className="relative">
                                     <button
                                       type="button"
                                       onClick={() => setContextPopoverOpen((v) => !v)}
@@ -2528,36 +2585,6 @@ export default function App() {
         </>
       )}
 
-      {/* Global Cmd+K Command Palette */}
-      <CommandPalette
-        open={cmdOpen}
-        onClose={() => setCmdOpen(false)}
-        projects={projects}
-        requirements={requirements}
-        activeReqId={activeReqId}
-        onSelectRequirement={(reqId) => {
-          setActiveReqId(reqId);
-          setMainMode('room');
-        }}
-        onSelectProject={(projId) => {
-          setSelectedProjectId(projId);
-          setMainMode('board');
-        }}
-        onNewRequirement={() => setNewReqOpen(true)}
-        onQuickCreateRequirement={(title) => {
-          void handleQuickCreateLiteRequirement(title);
-        }}
-        onNewProject={() => setNewProjectOpen(true)}
-        onExportReport={() => {
-          if (activeReqId) void window.relayApi.exportDeliveryReport(activeReqId);
-        }}
-        onOpenRoles={() => setRolesOpen(true)}
-        onOpenSettings={() => {
-          setSettingsTab('general');
-          setSettingsOpen(true);
-        }}
-      />
-
       {/* Modals */}
       <NewProjectModal
         open={newProjectOpen}
@@ -2701,6 +2728,7 @@ export default function App() {
       )}
       {updateModalOpen && updateState && (
         <div
+          data-modal-backdrop="true"
           onClick={() => setUpdateModalOpen(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-xs"
         >
@@ -2843,6 +2871,36 @@ export default function App() {
         onDelete={async (id) => {
           await window.relayApi.deleteActor(id);
           await refreshActors();
+        }}
+      />
+
+      {/* Global Cmd+K Command Palette — rendered last at z-[70] so it always floats above all modals & settings */}
+      <CommandPalette
+        open={cmdOpen}
+        onClose={() => setCmdOpen(false)}
+        projects={projects}
+        requirements={requirements}
+        activeReqId={activeReqId}
+        onSelectRequirement={(reqId) => {
+          setActiveReqId(reqId);
+          setMainMode('room');
+        }}
+        onSelectProject={(projId) => {
+          setSelectedProjectId(projId);
+          setMainMode('board');
+        }}
+        onNewRequirement={() => setNewReqOpen(true)}
+        onQuickCreateRequirement={(title) => {
+          void handleQuickCreateLiteRequirement(title);
+        }}
+        onNewProject={() => setNewProjectOpen(true)}
+        onExportReport={() => {
+          if (activeReqId) void window.relayApi.exportDeliveryReport(activeReqId);
+        }}
+        onOpenRoles={() => setRolesOpen(true)}
+        onOpenSettings={() => {
+          setSettingsTab('general');
+          setSettingsOpen(true);
         }}
       />
     </div>

@@ -136,6 +136,7 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
 
   return (
     <div
+      data-modal-backdrop="true"
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-xs"
     >
