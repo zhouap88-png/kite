@@ -10,10 +10,11 @@ import {
   ChevronRight,
   Download,
   Folder,
-  FolderOpen,
+  GitFork,
   GitMerge,
   GitPullRequest,
   Home,
+  Inbox,
   LayoutGrid,
   Loader2,
   MessageSquare,
@@ -45,9 +46,11 @@ import {
   type Cycle,
   type CycleStatus,
   type ExternalAppOption,
+  type ForkMode,
   type GitCheckpoint,
   type HubConnectionStatus,
   type ImageAttachment,
+  type InboxItem,
   type MergePreflightResult,
   type Message,
   type Milestone,
@@ -67,7 +70,7 @@ import {
   type WorkItemKind,
   type Workspace,
 } from '@relay-space/core/shared';
-import { MessageItem } from './components/MessageCards';
+import { ForkModeMenu, MessageItem } from './components/MessageCards';
 import { AgentTraceCard, formatRunTelemetrySummary } from './components/AgentTraceCard';
 import {
   applyComposerSuggestion,
@@ -81,8 +84,10 @@ import { MarkdownView } from './components/MarkdownView';
 import { SettingsView } from './components/SettingsView';
 import { SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
+import { InboxView } from './components/InboxView';
 import { CommandPalette } from './components/CommandPalette';
 import { HubAuthModal } from './components/HubAuthModal';
+import { WorkspaceSwitcher } from './components/WorkspaceSwitcher';
 import {
   OnboardingGuideCard,
   isDemoModeUnconfigured,
@@ -110,7 +115,9 @@ export default function App() {
     cycleId?: string | null;
     triageStatus?: TriageStatus;
   }>({});
-  const [mainMode, setMainMode] = useState<'board' | 'room'>('board');
+  const [mainMode, setMainMode] = useState<'inbox' | 'board' | 'room'>('board');
+  const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
+  const [pendingScrollMessageId, setPendingScrollMessageId] = useState<string | null>(null);
 
   const [requirements, setRequirements] = useState<Requirement[]>([]);
   const [activeReqId, setActiveReqId] = useState<string | null>(null);
@@ -267,7 +274,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!activeWorkspaceId || mainMode !== 'room') return;
+    if (!activeWorkspaceId || mainMode !== 'room' || settingsOpen) return;
     let cancelled = false;
     void Promise.all([
       window.relayApi.listWorkspaceFiles({
@@ -285,7 +292,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeWorkspaceId, activeReqId, mainMode]);
+  }, [activeWorkspaceId, activeReqId, mainMode, settingsOpen]);
 
   const rawComposerTrigger = useMemo(
     () => (composerFocused ? detectComposerTrigger(composerText, composerCaret) : null),
@@ -404,6 +411,15 @@ export default function App() {
     };
   }, []);
 
+  const refreshInbox = (wsId?: string) => {
+    const targetWs = wsId ?? activeWorkspaceId;
+    if (!targetWs || typeof window.relayApi.listInboxItems !== 'function') return;
+    void window.relayApi
+      .listInboxItems(targetWs)
+      .then(setInboxItems)
+      .catch(() => {});
+  };
+
   // Load workspace projects, cycles, milestones & requirements
   useEffect(() => {
     if (!activeWorkspaceId) return;
@@ -418,6 +434,7 @@ export default function App() {
       setMilestones(msList);
       setRequirements(reqList);
     });
+    refreshInbox(activeWorkspaceId);
   }, [activeWorkspaceId]);
 
   const reloadDetail = async (reqId: string) => {
@@ -595,9 +612,26 @@ export default function App() {
           }
         }
       }
+      if (
+        event.type === 'requirement_updated' ||
+        event.type === 'message_created' ||
+        event.type === 'run_finished' ||
+        event.type === 'human_mentioned'
+      ) {
+        refreshInbox();
+      }
     });
     return unsubscribe;
-  }, [activeReqId, hubStatus?.mode, hubStatus?.actor?.id]);
+  }, [activeReqId, activeWorkspaceId, hubStatus?.mode, hubStatus?.actor?.id]);
+
+  useEffect(() => {
+    if (!pendingScrollMessageId || mainMode !== 'room') return;
+    const el = document.getElementById(`msg-${pendingScrollMessageId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setPendingScrollMessageId(null);
+    }
+  }, [pendingScrollMessageId, mainMode, messages]);
 
   useEffect(() => {
     if (settingsOpen || mainMode !== 'room') return;
@@ -828,6 +862,7 @@ export default function App() {
       ...(activeReq?.kind !== 'chat' ? { preferredMode: selectedWorkMode } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
     });
+    refreshInbox();
   };
 
   const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -896,6 +931,20 @@ export default function App() {
       answers,
     });
     await reloadDetail(activeReqId);
+    refreshInbox();
+  };
+
+  const handleForkRequirement = async (mode: ForkMode, upToMessageId?: string | null) => {
+    if (!activeReq) return;
+    const forked = await window.relayApi.forkRequirement({
+      sourceRequirementId: activeReq.id,
+      upToMessageId: upToMessageId ?? null,
+      mode,
+    });
+    setRequirements((prev) => [forked, ...prev.filter((r) => r.id !== forked.id)]);
+    setActiveReqId(forked.id);
+    setMainMode('room');
+    await reloadDetail(forked.id);
   };
 
   const handleResolveGate = async (
@@ -916,6 +965,7 @@ export default function App() {
       setRequirements((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     }
     await reloadDetail(activeReqId);
+    refreshInbox();
   };
 
   const refreshActors = async () => {
@@ -1102,6 +1152,53 @@ export default function App() {
               </div>
             )}
             <div className="space-y-0.5">
+              {/* Actionable Inbox ("待我处理") */}
+              <button
+                type="button"
+                data-testid="sidebar-inbox-btn"
+                onClick={() => {
+                  setMainMode('inbox');
+                }}
+                title="待我处理 (Inbox)"
+                className={`flex w-full items-center rounded-[14px] py-2 text-[13px] transition-all duration-200 ease-spring active:scale-[0.98] ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+                } ${
+                  mainMode === 'inbox'
+                    ? 'liquid-glass-pill font-semibold text-ink'
+                    : 'liquid-glass-hover font-medium text-zinc-700'
+                }`}
+              >
+                <span className="relative inline-flex items-center gap-2.5">
+                  <Inbox
+                    className={`h-[17px] w-[17px] shrink-0 ${
+                      mainMode === 'inbox'
+                        ? 'text-ink'
+                        : inboxItems.length > 0
+                          ? 'text-amber-600'
+                          : 'text-zinc-600'
+                    }`}
+                    strokeWidth={1.5}
+                  />
+                  {sidebarCollapsed && inboxItems.length > 0 && (
+                    <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white" />
+                  )}
+                  {!sidebarCollapsed && <span>待我处理</span>}
+                </span>
+                {!sidebarCollapsed &&
+                  (inboxItems.length > 0 ? (
+                    <span
+                      data-testid="sidebar-inbox-count"
+                      className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-white shadow-xs"
+                    >
+                      {inboxItems.length}
+                    </span>
+                  ) : mainMode === 'inbox' ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-ink" />
+                  ) : (
+                    <span className="text-[11px] tabular-nums text-zinc-400">0</span>
+                  ))}
+              </button>
+
               {/* Home / All Requirements */}
               <button
                 type="button"
@@ -1345,11 +1442,19 @@ export default function App() {
                       <>
                         <div className="flex items-center justify-between gap-2">
                           <span
-                            className={`truncate text-[12.5px] ${
+                            className={`inline-flex min-w-0 items-center gap-1 text-[12.5px] ${
                               selected ? 'font-semibold text-ink' : 'font-medium text-zinc-700'
                             }`}
                           >
-                            {req.title}
+                            {req.forkedFromId && (
+                              <span
+                                title={`分叉自 ${req.forkedFromId}`}
+                                className="inline-flex shrink-0"
+                              >
+                                <GitFork className="h-3 w-3 text-indigo-500" />
+                              </span>
+                            )}
+                            <span className="truncate">{req.title}</span>
                           </span>
                           <span className="inline-flex shrink-0 items-center gap-1">
                             {unreadReqIds.has(req.id) && (
@@ -1508,59 +1613,43 @@ export default function App() {
           </div>
         </div>
 
-        {/* Bottom Workspace Switcher Footer (matches "SM Studio Member >") */}
+        {/* Bottom Repository Workspace Switcher */}
         <div className="border-t border-black/[0.06] p-2.5">
-          {sidebarCollapsed ? (
-            <button
-              type="button"
-              onClick={handlePickWorkspace}
-              title={`切换工作区 (${activeWorkspace?.name ?? '本地仓库'})`}
-              className="mx-auto flex h-9 w-9 items-center justify-center rounded-full bg-white/75 text-[12px] font-semibold text-ink shadow-[0_1px_3px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06] transition hover:bg-white active:scale-95"
-            >
-              {(activeWorkspace?.name ?? 'K').slice(0, 2).toUpperCase()}
-            </button>
-          ) : (
-            <div className="flex items-center gap-2 rounded-[14px] px-2 py-1.5 transition hover:bg-white/45">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/80 text-[11px] font-semibold text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06]">
-                {(activeWorkspace?.name ?? 'KW').slice(0, 2).toUpperCase()}
-              </div>
-              <div className="min-w-0 flex-1">
-                <select
-                  value={activeWorkspaceId}
-                  onChange={(e) => setActiveWorkspaceId(e.target.value)}
-                  className="w-full cursor-pointer truncate bg-transparent text-[12.5px] font-semibold text-ink outline-none"
-                >
-                  {Array.from(new Map(workspaces.map((w) => [w.id, w])).values()).map((ws) => (
-                    <option key={ws.id} value={ws.id}>
-                      {ws.name}
-                    </option>
-                  ))}
-                </select>
-                <div
-                  title={activeWorkspace?.repoPath ?? ''}
-                  className="truncate font-mono text-[10px] text-zinc-500"
-                >
-                  {activeWorkspace?.repoPath
-                    ? activeWorkspace.repoPath.replace(/^\/Users\/[^/]+/, '~')
-                    : '代码仓库工作区'}
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handlePickWorkspace}
-                title="打开其他本地仓库"
-                className="rounded-lg p-1 text-zinc-400 transition hover:bg-white/75 hover:text-ink active:scale-90"
-              >
-                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.5} />
-              </button>
-            </div>
-          )}
+          <WorkspaceSwitcher
+            workspaces={workspaces}
+            activeWorkspaceId={activeWorkspaceId}
+            collapsed={sidebarCollapsed}
+            onSelectWorkspace={(wsId) => {
+              setActiveWorkspaceId(wsId);
+              setSelectedProjectId(null);
+            }}
+            onPickWorkspace={handlePickWorkspace}
+            onRevealInFinder={(wsId) => {
+              void window.relayApi.openInExternalApp({
+                workspaceId: wsId,
+                appId: 'finder',
+              });
+            }}
+          />
         </div>
       </aside>
 
       {/* Main Content Area — Full-Bleed Crisp White Canvas */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
-        {mainMode === 'board' ? (
+        {mainMode === 'inbox' ? (
+          <div key="inbox" className="flex min-h-0 flex-1 animate-fade-in flex-col">
+            <InboxView
+              items={inboxItems}
+              onOpenItem={(reqId, msgId) => {
+                setActiveReqId(reqId);
+                setPendingScrollMessageId(msgId);
+                setMainMode('room');
+              }}
+              onOpenBoard={() => setMainMode('board')}
+              onNewRequirement={() => setNewReqOpen(true)}
+            />
+          </div>
+        ) : mainMode === 'board' ? (
           <div key="board" className="flex min-h-0 flex-1 animate-fade-in flex-col">
             <ProjectBoardView
               workspaceId={activeWorkspaceId}
@@ -1716,6 +1805,14 @@ export default function App() {
               )}
 
               <div className="no-drag flex shrink-0 items-center gap-2">
+                {activeReq && (
+                  <ForkModeMenu
+                    align="right"
+                    triggerLabel="分叉"
+                    testId="header-fork-btn"
+                    onSelect={(mode) => handleForkRequirement(mode, null)}
+                  />
+                )}
                 {(() => {
                   const telemetry = formatRunTelemetrySummary(runs);
                   if (!telemetry) return null;
@@ -1873,6 +1970,46 @@ export default function App() {
                         className="flex-1 overflow-y-auto px-8 py-5"
                       >
                         <div className="mx-auto max-w-2xl">
+                          {activeReq.forkedFromId && (() => {
+                            const forkParent = requirements.find(
+                              (r) => r.id === activeReq.forkedFromId
+                            );
+                            const hasIsolatedBranch = Boolean(
+                              activeReq.branchName && activeReq.branchName !== 'local'
+                            );
+                            return (
+                              <div
+                                data-testid="fork-lineage-banner"
+                                className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[14px] bg-indigo-50/65 px-3.5 py-2 text-[11.5px] text-indigo-950 ring-1 ring-inset ring-indigo-500/15"
+                              >
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <GitFork className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                                  <span className="truncate">
+                                    分叉自{' '}
+                                    <strong className="font-semibold">
+                                      {activeReq.forkedFromId}
+                                    </strong>
+                                    {forkParent ? ` · ${forkParent.title}` : ''}
+                                  </span>
+                                  <span className="shrink-0 rounded-full bg-white/85 px-2 py-0.5 font-mono text-[10px] font-medium text-indigo-700 ring-1 ring-indigo-500/15">
+                                    {hasIsolatedBranch
+                                      ? `隔离分支 ${activeReq.branchName}`
+                                      : '共享目录上下文'}
+                                  </span>
+                                </div>
+                                {forkParent && (
+                                  <button
+                                    type="button"
+                                    data-testid="fork-jump-parent-btn"
+                                    onClick={() => setActiveReqId(forkParent.id)}
+                                    className="shrink-0 rounded-full bg-white px-2.5 py-0.5 text-[10.5px] font-medium text-indigo-700 shadow-[0_1px_2px_rgba(0,0,0,0.04)] ring-1 ring-indigo-500/20 transition hover:bg-indigo-600 hover:text-white active:scale-95"
+                                  >
+                                    返回原会话
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })()}
                           {!onboardingDismissed &&
                             isDemoModeUnconfigured(
                               settings,
@@ -1938,6 +2075,7 @@ export default function App() {
                                       decision,
                                     });
                                     await reloadDetail(activeReq.id);
+                                    refreshInbox();
                                   }}
                                   onPromoteToAc={async (msgId) => {
                                     await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
@@ -1950,6 +2088,9 @@ export default function App() {
                                     );
                                     await reloadDetail(activeReq.id);
                                   }}
+                                  onForkFromMessage={(msgId, mode) =>
+                                    handleForkRequirement(mode, msgId)
+                                  }
                                 />
                               </div>
                             )
@@ -3134,6 +3275,8 @@ export default function App() {
           if (activeReqId) void window.relayApi.exportDeliveryReport(activeReqId);
         }}
         onOpenRoles={() => setRolesOpen(true)}
+        onOpenInbox={() => setMainMode('inbox')}
+        inboxCount={inboxItems.length}
         onOpenSettings={() => {
           setSettingsTab('general');
           setSettingsOpen(true);

@@ -5,13 +5,16 @@ import {
   BookOpen,
   Check,
   Cpu,
+  Download,
   FolderGit2,
+  FolderOpen,
   Hand,
   Link2,
   Loader2,
   Pencil,
   Plug,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   ShieldAlert,
@@ -50,6 +53,8 @@ interface LoadedSkillItem {
   baseDir: string;
   sourceDir: string;
   resources: string[];
+  originUrl?: string;
+  canRefresh?: boolean;
 }
 
 interface McpServerItem {
@@ -158,10 +163,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     content: string;
     scope: 'global' | 'workspace';
   } | null>(null);
+  const [importingSkill, setImportingSkill] = useState(false);
+  const [skillImportScope, setSkillImportScope] = useState<'global' | 'workspace'>('global');
+  const [skillImportUrl, setSkillImportUrl] = useState('');
+  const [skillActionBusy, setSkillActionBusy] = useState<string | null>(null);
+  const [skillActionError, setSkillActionError] = useState<string | null>(null);
 
   const [mcpServers, setMcpServers] = useState<McpServerItem[]>([]);
   const [editingMcp, setEditingMcp] = useState<{
     name: string;
+    scope: 'global' | 'workspace';
     transport: 'stdio' | 'http';
     command: string;
     argsText: string;
@@ -206,7 +217,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const [feishuAppId, setFeishuAppId] = useState(settings.feishuAppId);
   const [feishuAppSecret, setFeishuAppSecret] = useState(settings.feishuAppSecret);
+  const [feishuConnectionMode, setFeishuConnectionMode] = useState<'webhook' | 'websocket'>(
+    settings.feishuConnectionMode ?? 'websocket'
+  );
+  const [feishuGroupOwnerToolsOnly, setFeishuGroupOwnerToolsOnly] = useState<boolean>(
+    settings.feishuGroupOwnerToolsOnly !== false
+  );
   const [syncServerUrl, setSyncServerUrl] = useState(settings.syncServerUrl);
+  const [memoryProxyEnabled, setMemoryProxyEnabled] = useState<boolean>(
+    Boolean(settings.memoryProxy?.enabled)
+  );
+  const [memoryProxyUserKey, setMemoryProxyUserKey] = useState<string>(
+    settings.memoryProxy?.userKey ?? ''
+  );
+  const [memoryProxyTeamId, setMemoryProxyTeamId] = useState<string>(
+    settings.memoryProxy?.teamId ?? ''
+  );
 
   const escStateRef = useRef({
     onBack,
@@ -353,7 +379,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     })).filter((g) => g.items.length > 0);
   }, [query]);
 
-  const currentMode: PermissionMode = settings.permissionMode ?? 'auto_approve';
+  const isStrictOrg = settings.orgSecurityPosture === 'strict';
+  const currentMode: PermissionMode = isStrictOrg
+    ? 'ask_every_time'
+    : (settings.permissionMode ?? 'auto_approve');
 
   return (
     <div className="flex h-screen w-full text-ink">
@@ -480,19 +509,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ).map((opt) => {
                     const Icon = opt.icon;
                     const active = currentMode === opt.mode;
+                    const lockedByOrg = isStrictOrg && opt.mode !== 'ask_every_time';
                     return (
                       <button
                         key={opt.mode}
                         type="button"
+                        disabled={lockedByOrg}
                         onClick={() =>
+                          !lockedByOrg &&
                           void persistPatch({ permissionMode: opt.mode }, `权限已切换为「${opt.title}」`)
                         }
                         className={`flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition ${
-                          active
-                            ? 'danger' in opt && opt.danger
-                              ? 'bg-[#f6ede8]'
-                              : 'bg-white'
-                            : 'hover:bg-white/60'
+                          lockedByOrg
+                            ? 'cursor-not-allowed opacity-45'
+                            : active
+                              ? 'danger' in opt && opt.danger
+                                ? 'bg-[#f6ede8]'
+                                : 'bg-white'
+                              : 'hover:bg-white/60'
                         }`}
                       >
                         <div className="flex items-start gap-3">
@@ -529,6 +563,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </button>
                     );
                   })}
+                </div>
+              </section>
+
+              {/* Data Privacy & Org Security Baseline (M2 & M6) */}
+              <section className="space-y-2.5">
+                <h2 className="text-[13px] font-semibold text-ink">企业安全与隐私防线</h2>
+                <div className="divide-y divide-black/[0.05] rounded-[18px] bg-canvas ring-1 ring-black/[0.06]">
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-[13.5px] font-medium text-ink">
+                        出站敏感数据自动脱敏（PII 网关）
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-zinc-500">
+                        发往外部模型前自动掩码 API Key、大陆 11 位手机号与 18 位身份证（含国标校验位核验，不影响本地写盘）
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.piiRedactionEnabled !== false}
+                      onChange={(e) =>
+                        void persistPatch(
+                          { piiRedactionEnabled: e.target.checked },
+                          e.target.checked ? '已开启出站 PII 自动脱敏' : '已关闭出站 PII 自动脱敏（仅建议内网私有模型使用）'
+                        )
+                      }
+                      className="h-4 w-4 cursor-pointer accent-ink"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-[13.5px] font-medium text-ink">
+                        组织级单调安全基线（Strict Posture）
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-zinc-500">
+                        开启后强制锁定「每次询问」审批底线，禁止切至免审批完全访问
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.orgSecurityPosture === 'strict'}
+                      onChange={(e) =>
+                        void persistPatch(
+                          {
+                            orgSecurityPosture: e.target.checked ? 'strict' : 'auto',
+                            ...(e.target.checked ? { permissionMode: 'ask_every_time' } : {}),
+                          },
+                          e.target.checked ? '已启用组织严格安全基线' : '已恢复弹性安全基线'
+                        )
+                      }
+                      className="h-4 w-4 cursor-pointer accent-ink"
+                    />
+                  </div>
                 </div>
               </section>
 
@@ -865,23 +951,177 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 </div>
                 {activeWorkspace && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditingSkill({
-                        name: '',
-                        description: '',
-                        content: '## 适用场景\n\n## 执行规范\n- ',
-                        scope: 'global',
-                      })
-                    }
-                    className="btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium"
-                  >
-                    <Plus className="h-4 w-4" strokeWidth={1.8} />
-                    <span>新建 Skill</span>
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="open-import-skill-btn"
+                      onClick={() => {
+                        setSkillActionError(null);
+                        setEditingSkill(null);
+                        setImportingSkill((v) => !v);
+                      }}
+                      className="btn-soft inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[12.5px] font-medium"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.8} />
+                      <span>导入 Skill</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportingSkill(false);
+                        setEditingSkill({
+                          name: '',
+                          description: '',
+                          content: '## 适用场景\n\n## 执行规范\n- ',
+                          scope: 'global',
+                        });
+                      }}
+                      className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium"
+                    >
+                      <Plus className="h-4 w-4" strokeWidth={1.8} />
+                      <span>新建 Skill</span>
+                    </button>
+                  </div>
                 )}
               </div>
+
+              {importingSkill && activeWorkspace && (
+                <div
+                  data-testid="import-skill-panel"
+                  className="animate-pop-in space-y-3.5 rounded-[20px] bg-canvas p-5 ring-1 ring-black/[0.08]"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[14px] font-semibold text-ink">
+                      导入已有 Skill（保留附属 references / scripts）
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <div className="w-[220px]">
+                        <SegmentedControl
+                          options={[
+                            { key: 'global', label: '全局 (~/.kite)' },
+                            { key: 'workspace', label: '当前仓库' },
+                          ]}
+                          value={skillImportScope}
+                          onChange={(s) => setSkillImportScope(s)}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setImportingSkill(false)}
+                        className="text-[12px] text-zinc-400 hover:text-ink"
+                      >
+                        收起
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={skillActionBusy !== null}
+                      onClick={async () => {
+                        setSkillActionError(null);
+                        setSkillActionBusy('dir');
+                        try {
+                          const res = await window.relayApi.pickAndImportSkill({
+                            workspaceId: activeWorkspace.id,
+                            mode: 'directory',
+                            scope: skillImportScope,
+                          });
+                          if (res.imported) {
+                            setSkills(res.skills);
+                            setImportingSkill(false);
+                            showToast(`已从文件夹导入 Skill「${res.skillName ?? ''}」`);
+                          }
+                        } catch (err) {
+                          setSkillActionError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setSkillActionBusy(null);
+                        }
+                      }}
+                      className="btn-soft inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>选择本地文件夹</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={skillActionBusy !== null}
+                      onClick={async () => {
+                        setSkillActionError(null);
+                        setSkillActionBusy('archive');
+                        try {
+                          const res = await window.relayApi.pickAndImportSkill({
+                            workspaceId: activeWorkspace.id,
+                            mode: 'archive',
+                            scope: skillImportScope,
+                          });
+                          if (res.imported) {
+                            setSkills(res.skills);
+                            setImportingSkill(false);
+                            showToast(`已从压缩包导入 Skill「${res.skillName ?? ''}」`);
+                          }
+                        } catch (err) {
+                          setSkillActionError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setSkillActionBusy(null);
+                        }
+                      }}
+                      className="btn-soft inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>选择 .zip / .skill 压缩包</span>
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!skillImportUrl.trim()) return;
+                      setSkillActionError(null);
+                      setSkillActionBusy('url');
+                      try {
+                        const res = await window.relayApi.importSkillFromUrl({
+                          workspaceId: activeWorkspace.id,
+                          url: skillImportUrl.trim(),
+                          scope: skillImportScope,
+                        });
+                        setSkills(res.skills);
+                        setSkillImportUrl('');
+                        setImportingSkill(false);
+                        showToast(`已从远程链接导入 Skill「${res.skillName}」（支持后续一键同步更新）`);
+                      } catch (err) {
+                        setSkillActionError(err instanceof Error ? err.message : String(err));
+                      } finally {
+                        setSkillActionBusy(null);
+                      }
+                    }}
+                    className="flex items-center gap-2 border-t border-black/[0.06] pt-3"
+                  >
+                    <input
+                      value={skillImportUrl}
+                      onChange={(e) => setSkillImportUrl(e.target.value)}
+                      placeholder="粘贴 GitHub / GitLab 目录链接或 SKILL.md 链接（如 https://github.com/org/repo/tree/main/skills/my-skill）"
+                      className="input-field flex-1 rounded-xl px-3 py-2 font-mono text-[12px] text-ink outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!skillImportUrl.trim() || skillActionBusy !== null}
+                      className="btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[12px] font-medium"
+                    >
+                      {skillActionBusy === 'url' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>链接导入</span>
+                    </button>
+                  </form>
+
+                  {skillActionError && (
+                    <div className="rounded-xl bg-danger-soft px-3 py-2 text-[12px] text-danger">
+                      {skillActionError}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {editingSkill && activeWorkspace && (
                 <form
@@ -1008,6 +1248,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 {s.resources.length} 个附属资源
                               </span>
                             )}
+                            {s.originUrl && (
+                              <span
+                                title={s.originUrl}
+                                className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700"
+                              >
+                                已关联远程来源
+                              </span>
+                            )}
                           </div>
                           {s.description && (
                             <p className="mt-1 text-[12.5px] text-zinc-600">{s.description}</p>
@@ -1017,6 +1265,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
+                          {isKiteOwned && s.canRefresh && activeWorkspace && (
+                            <button
+                              type="button"
+                              disabled={skillActionBusy === s.filePath}
+                              onClick={async () => {
+                                setSkillActionBusy(s.filePath);
+                                try {
+                                  const res = await window.relayApi.refreshWorkspaceSkill({
+                                    workspaceId: activeWorkspace.id,
+                                    filePath: s.filePath,
+                                  });
+                                  setSkills(res.skills);
+                                  showToast(`已从远程来源同步更新「${res.skillName}」`);
+                                } catch (err) {
+                                  showToast(
+                                    `同步失败：${err instanceof Error ? err.message : String(err)}`
+                                  );
+                                } finally {
+                                  setSkillActionBusy(null);
+                                }
+                              }}
+                              title={`从 ${s.originUrl ?? '远程来源'} 拉取最新版本`}
+                              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-600 ring-1 ring-black/[0.06] transition hover:text-ink"
+                            >
+                              <RefreshCw
+                                className={`h-3 w-3 ${skillActionBusy === s.filePath ? 'animate-spin' : ''}`}
+                                strokeWidth={1.7}
+                              />
+                              <span>同步更新</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>
@@ -1065,8 +1344,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div>
                   <h1 className="text-[22px] font-semibold tracking-tight text-ink">MCP 服务</h1>
                   <p className="mt-1 text-[13px] text-zinc-500">
-                    管理当前仓库 <code className="font-mono">.kite/mcp.json</code> 中的外部 MCP
-                    工具服务（支持 stdio 与 HTTP/SSE），可一键测试连通并查看暴露的工具列表。
+                    支持用户级全局 <code className="font-mono">~/.kite/mcp.json</code>（所有仓库通用）与当前仓库{' '}
+                    <code className="font-mono">.kite/mcp.json</code>，支持 stdio 与 HTTP/SSE 并可一键测试连通。
                   </p>
                 </div>
                 {activeWorkspace && (
@@ -1075,7 +1354,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     onClick={() =>
                       setEditingMcp({
                         name: '',
-                        transport: 'stdio',
+                        scope: 'global',
+                        transport: 'http',
                         command: 'npx',
                         argsText: '-y @modelcontextprotocol/server-filesystem .',
                         envText: '',
@@ -1107,6 +1387,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     const updated = await window.relayApi.saveWorkspaceMcpServer({
                       workspaceId: activeWorkspace.id,
                       name: editingMcp.name.trim(),
+                      scope: editingMcp.scope,
                       transport: editingMcp.transport,
                       command: editingMcp.command.trim(),
                       args: editingMcp.argsText.trim()
@@ -1116,8 +1397,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       url: editingMcp.url.trim(),
                     });
                     setMcpServers(updated);
+                    const targetFile =
+                      editingMcp.scope === 'global' ? '~/.kite/mcp.json' : '.kite/mcp.json';
                     setEditingMcp(null);
-                    showToast(`已保存 MCP 服务「${editingMcp.name.trim()}」到 .kite/mcp.json`);
+                    showToast(`已保存 MCP 服务「${editingMcp.name.trim()}」到 ${targetFile}`);
                   }}
                   className="animate-pop-in space-y-3 rounded-[20px] bg-canvas p-5 ring-1 ring-black/[0.08]"
                 >
@@ -1130,6 +1413,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     >
                       取消
                     </button>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11.5px] font-medium text-zinc-500">
+                      生效范围
+                    </label>
+                    <SegmentedControl
+                      options={[
+                        { key: 'global', label: '用户级全局 (~/.kite/mcp.json)' },
+                        { key: 'workspace', label: '当前仓库 (.kite/mcp.json)' },
+                      ]}
+                      value={editingMcp.scope}
+                      onChange={(scope) => setEditingMcp({ ...editingMcp, scope })}
+                    />
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
@@ -1237,7 +1533,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       type="submit"
                       className="btn-primary rounded-full px-5 py-1.5 text-[12px] font-medium"
                     >
-                      保存到 .kite/mcp.json
+                      {editingMcp.scope === 'global'
+                        ? '保存到全局 ~/.kite/mcp.json'
+                        : '保存到当前仓库 .kite/mcp.json'}
                     </button>
                   </div>
                 </form>
@@ -1246,13 +1544,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="space-y-2.5">
                 {mcpServers.length === 0 ? (
                   <div className="rounded-[18px] border border-dashed border-black/[0.1] bg-canvas p-8 text-center text-[13px] text-zinc-400">
-                    当前仓库未配置 MCP 服务，点击右上角「添加 MCP」接入外部工具（研发角色默认已开启 MCP 权限）。
+                    尚未配置 MCP 服务，点击右上角「添加 MCP」或在自由对话中直接让助手帮你安装用户级/仓库级 MCP。
                   </div>
                 ) : (
                   mcpServers.map((srv) => {
-                    const trusted = srv.sourceFile === '.kite/mcp.json';
-                    const testRes = mcpTestResult[srv.name];
-                    const testing = testingMcpName === srv.name;
+                    const trusted =
+                      srv.sourceFile === '.kite/mcp.json' ||
+                      srv.sourceFile === '~/.kite/mcp.json';
+                    const testKey = `${srv.sourceFile}:${srv.name}`;
+                    const testRes = mcpTestResult[testKey] ?? mcpTestResult[srv.name];
+                    const testing = testingMcpName === testKey;
                     return (
                       <div
                         key={`${srv.sourceFile}-${srv.name}`}
@@ -1275,7 +1576,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     : 'bg-warning-soft text-warning'
                                 }`}
                               >
-                                {trusted ? '已信任 · .kite/mcp.json' : `仅发现 (${srv.sourceFile})`}
+                                {srv.sourceFile === '~/.kite/mcp.json'
+                                  ? '用户级全局 · ~/.kite/mcp.json'
+                                  : trusted
+                                    ? '工作区 · .kite/mcp.json'
+                                    : `仅发现 (${srv.sourceFile})`}
                               </span>
                             </div>
                             <div className="mt-1 truncate font-mono text-[11.5px] text-zinc-500">
@@ -1291,13 +1596,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 type="button"
                                 disabled={testing}
                                 onClick={async () => {
-                                  setTestingMcpName(srv.name);
+                                  setTestingMcpName(testKey);
                                   try {
                                     const res = await window.relayApi.testMcpServer({
                                       workspaceId: activeWorkspace.id,
                                       name: srv.name,
+                                      sourceFile: srv.sourceFile,
                                     });
-                                    setMcpTestResult((prev) => ({ ...prev, [srv.name]: res }));
+                                    setMcpTestResult((prev) => ({ ...prev, [testKey]: res }));
                                   } finally {
                                     setTestingMcpName(null);
                                   }
@@ -1315,6 +1621,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                     const updated = await window.relayApi.saveWorkspaceMcpServer({
                                       workspaceId: activeWorkspace.id,
                                       name: srv.name,
+                                      scope: 'workspace',
                                       transport: srv.transport,
                                       command: srv.command,
                                       args: srv.args,
@@ -1338,6 +1645,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                   const updated = await window.relayApi.deleteWorkspaceMcpServer({
                                     workspaceId: activeWorkspace.id,
                                     name: srv.name,
+                                    sourceFile: srv.sourceFile,
                                   });
                                   setMcpServers(updated);
                                   showToast(`已移除 MCP 服务「${srv.name}」`);
@@ -1549,9 +1857,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-2 border-t border-black/[0.06] pt-4">
-                  <div className="text-[12px] font-medium text-zinc-600">
-                    方式二：飞书企业自建应用 OpenAPI（按需求绑定群 Chat ID 双向收发）
+                <div className="space-y-2.5 border-t border-black/[0.06] pt-4">
+                  <div className="flex items-center justify-between">
+                    <div className="text-[12px] font-medium text-zinc-600">
+                      方式二：飞书企业自建应用（支持免公网 IP WebSocket 长连接）
+                    </div>
+                    <select
+                      value={feishuConnectionMode}
+                      onChange={(e) =>
+                        setFeishuConnectionMode(e.target.value as 'webhook' | 'websocket')
+                      }
+                      className="input-field rounded-lg px-2.5 py-1 text-[11.5px] text-ink outline-none"
+                    >
+                      <option value="websocket">WebSocket 长连接（免公网 IP 推荐）</option>
+                      <option value="webhook">HTTP Webhook 回调</option>
+                    </select>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <input
@@ -1568,6 +1888,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
                     />
                   </div>
+                  <label className="flex cursor-pointer items-center justify-between rounded-xl bg-white/70 px-3 py-2 text-[12px] text-zinc-600 ring-1 ring-black/[0.04]">
+                    <span>群聊非 Owner 成员安全熔断（群成员 @分身 仅允许只读查进度，禁止写代码/跑命令）</span>
+                    <input
+                      type="checkbox"
+                      checked={feishuGroupOwnerToolsOnly}
+                      onChange={(e) => setFeishuGroupOwnerToolsOnly(e.target.checked)}
+                      className="h-4 w-4 accent-ink"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-2 border-t border-black/[0.06] pt-4">
+                  <label className="flex cursor-pointer items-center justify-between text-[12px] font-medium text-zinc-700">
+                    <span>跨工具共享记忆中台（TencentDB-Agent-Memory Proxy 头注入）</span>
+                    <input
+                      type="checkbox"
+                      checked={memoryProxyEnabled}
+                      onChange={(e) => setMemoryProxyEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-ink"
+                    />
+                  </label>
+                  {memoryProxyEnabled && (
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <input
+                        type="password"
+                        value={memoryProxyUserKey}
+                        onChange={(e) => setMemoryProxyUserKey(e.target.value)}
+                        placeholder="X-Memory-User-Key"
+                        className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                      />
+                      <input
+                        value={memoryProxyTeamId}
+                        onChange={(e) => setMemoryProxyTeamId(e.target.value)}
+                        placeholder="X-Memory-Team-Id（可选）"
+                        className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="border-t border-black/[0.06] pt-4">
@@ -1594,6 +1952,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           feishuVerificationToken: feishuVerificationToken.trim(),
                           feishuAppId: feishuAppId.trim(),
                           feishuAppSecret: feishuAppSecret.trim(),
+                          feishuConnectionMode,
+                          feishuGroupOwnerToolsOnly,
+                          memoryProxy: {
+                            enabled: memoryProxyEnabled,
+                            userKey: memoryProxyUserKey.trim(),
+                            teamId: memoryProxyTeamId.trim(),
+                          },
                           syncServerUrl: syncServerUrl.trim(),
                         },
                         '已保存连接与协同配置'

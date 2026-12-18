@@ -136,7 +136,14 @@ export type ActorKind = 'human_local' | 'human_feishu' | 'agent';
 
 export type RoleKey = 'clarifier' | 'arch' | 'dev' | 'reviewer';
 
-export type RuntimeType = 'native' | 'claude_code' | 'codex' | 'qoder';
+export type RuntimeType =
+  | 'native'
+  | 'claude_code'
+  | 'codex'
+  | 'qoder'
+  | 'workbuddy'
+  | 'codebuddy'
+  | 'acp';
 
 export type MessageType =
   | 'text'
@@ -168,6 +175,8 @@ export interface Workspace {
   createdAt: number;
 }
 
+export type ForkMode = 'context_only' | 'new_worktree';
+
 export interface Requirement {
   id: string;
   workspaceId: string;
@@ -176,6 +185,8 @@ export interface Requirement {
   cycleId?: string | null;
   kind: WorkItemKind;
   parentRequirementId: string | null;
+  forkedFromId?: string | null;
+  forkedFromMessageId?: string | null;
   defectCode: string | null;
   defectSource: DefectSource | null;
   title: string;
@@ -365,6 +376,27 @@ export interface MergePreflightResult {
   message?: string;
 }
 
+export type InboxItemKind =
+  | 'tool_approval'
+  | 'gate_approval'
+  | 'clarification'
+  | 'baton_assigned';
+
+export interface InboxItem {
+  id: string;
+  kind: InboxItemKind;
+  requirementId: string;
+  requirementTitle: string;
+  requirementKind: WorkItemKind;
+  stage: RequirementStage;
+  priority: RequirementPriority;
+  messageId: string | null;
+  title: string;
+  summary: string;
+  fromActorName: string;
+  createdAt: number;
+}
+
 export interface BackgroundSessionInfo {
   sessionId: string;
   requirementId: string;
@@ -378,7 +410,11 @@ export interface BackgroundSessionInfo {
   previewUrls?: string[];
 }
 
-export type StarterTemplateId = 'fullstack-ts' | 'python-service' | 'go-rust-service';
+export type StarterTemplateId =
+  | 'fullstack-ts'
+  | 'python-service'
+  | 'go-rust-service'
+  | 'tencent-memory-pack';
 
 export interface StarterTemplateMeta {
   id: StarterTemplateId;
@@ -425,6 +461,17 @@ export interface AgentRun {
 
 export type PermissionMode = 'ask_every_time' | 'auto_approve' | 'full_access';
 
+export type OrgSecurityPosture = 'strict' | 'auto';
+
+export type ModelTier = 'frontier' | 'standard' | 'flash';
+
+export interface MemoryProxyConfig {
+  enabled?: boolean;
+  userKey?: string;
+  teamId?: string;
+  agentId?: string;
+}
+
 export interface ModelProfile {
   id: string;
   name: string;
@@ -432,6 +479,8 @@ export interface ModelProfile {
   modelId: string;
   apiKey: string;
   baseUrl: string;
+  tierOverride?: ModelTier;
+  memoryProxy?: MemoryProxyConfig;
 }
 
 export interface AppSettings {
@@ -442,6 +491,9 @@ export interface AppSettings {
   modelProfiles?: ModelProfile[];
   activeModelProfileId?: string;
   permissionMode?: PermissionMode;
+  orgSecurityPosture?: OrgSecurityPosture;
+  piiRedactionEnabled?: boolean;
+  memoryProxy?: MemoryProxyConfig;
   sendKey?: 'enter' | 'cmd_enter';
   notifyOnTurnComplete?: boolean;
   notifyOnHumanWait?: boolean;
@@ -450,6 +502,8 @@ export interface AppSettings {
   feishuWebhookUrl?: string;
   feishuSignSecret?: string;
   feishuVerificationToken?: string;
+  feishuConnectionMode?: 'webhook' | 'websocket';
+  feishuGroupOwnerToolsOnly?: boolean;
   feishuEnabled: boolean;
   syncServerUrl: string;
   userDisplayName: string;
@@ -487,6 +541,10 @@ export interface CompiledRunContext {
   planMode?: boolean;
   runBudget?: RunBudget;
   resumeContext?: string;
+  /** Per-invocation tool ceiling (e.g. non-owner IM group messages restricted to read-only tools). */
+  effectiveAllowedTools?: string[];
+  /** Dynamic per-turn context (recalled memory, live git status, repo map, @file slices) appended to user turn tail to preserve System Prompt KV cache. */
+  dynamicTurnContext?: string;
 }
 
 export type ActorPresence = 'online' | 'busy' | 'offline';
@@ -530,6 +588,7 @@ export interface TaskDispatchEnvelope {
   dispatchId: string;
   requirementId: string;
   requirementTitle: string;
+  requirementKind?: WorkItemKind;
   stage: RequirementStage;
   fromActorName: string;
   targetActorId: string;

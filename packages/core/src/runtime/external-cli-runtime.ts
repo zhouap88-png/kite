@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { buildAugmentedCliPath, resolveAcpBinary } from './acp-runtime.js';
 import { buildSystemPrompt } from './context-compiler.js';
+import { resolveEffectivePermissionMode } from './tools.js';
 import type {
   AgentRuntime,
   CompiledRunContext,
@@ -23,7 +25,9 @@ export interface DetectedRuntimeInfo {
 
 async function whichBinary(bin: string): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync('which', [bin]);
+    const { stdout } = await execFileAsync('which', [bin], {
+      env: { ...process.env, PATH: buildAugmentedCliPath(process.env.PATH) },
+    });
     const resolved = stdout.trim();
     return resolved || null;
   } catch {
@@ -41,6 +45,8 @@ async function resolveQoderBinary(): Promise<string | null> {
     path.join(home, '.qoderwake-cn', 'bin', 'qodercli-cn-wake'),
     path.join(home, '.qoderwake-cn', 'qodercli', 'qodercli-cn-wake'),
     path.join(home, '.qoderwake', 'bin', 'qodercli-wake'),
+    '/Applications/QoderWake CN.app/Contents/Resources/payload/qodercli/qodercli-cn-wake',
+    path.join(home, 'Applications', 'QoderWake CN.app', 'Contents', 'Resources', 'payload', 'qodercli', 'qodercli-cn-wake'),
   ];
   for (const candidate of candidates) {
     try {
@@ -114,17 +120,33 @@ async function isGitRepo(dir: string): Promise<boolean> {
 }
 
 export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> {
-  const [claudePath, codexPath, qoderPath] = await Promise.all([
-    whichBinary('claude'),
-    whichBinary('codex'),
-    resolveQoderBinary(),
-  ]);
+  const [claudePath, codexPath, qoderPath, workbuddySpec, codebuddySpec, acpSpec] =
+    await Promise.all([
+      whichBinary('claude'),
+      whichBinary('codex'),
+      resolveQoderBinary(),
+      resolveAcpBinary('workbuddy'),
+      resolveAcpBinary('codebuddy'),
+      resolveAcpBinary('acp'),
+    ]);
 
   return [
     {
       type: 'native',
       label: 'Kite 内置原生 Runtime（推荐）',
       available: true,
+    },
+    {
+      type: 'workbuddy',
+      label: 'WorkBuddy (ACP 协议)',
+      available: Boolean(workbuddySpec),
+      binaryPath: workbuddySpec?.displayPath ?? workbuddySpec?.command,
+    },
+    {
+      type: 'codebuddy',
+      label: 'CodeBuddy CLI (ACP 协议)',
+      available: Boolean(codebuddySpec),
+      binaryPath: codebuddySpec?.displayPath ?? codebuddySpec?.command,
     },
     {
       type: 'claude_code',
@@ -143,6 +165,12 @@ export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> 
       label: 'Qoder CN CLI',
       available: Boolean(qoderPath),
       binaryPath: qoderPath ?? undefined,
+    },
+    {
+      type: 'acp',
+      label: '通用 ACP 引擎 (FreeHand / OpenCode)',
+      available: Boolean(acpSpec),
+      binaryPath: acpSpec?.displayPath ?? acpSpec?.command,
     },
   ];
 }
@@ -188,16 +216,17 @@ export class ExternalCliRuntime implements AgentRuntime {
 
     const fullPrompt = `${systemContext}\n\n## 当前指令\n${lastUserLine}`;
 
+    const effectiveAllowed = ctx.effectiveAllowedTools ?? ctx.actor.allowedTools;
     const args = buildExternalCliArgs(this.type, fullPrompt, {
-      canWrite: ctx.actor.allowedTools.some((t) => WRITE_TOOLS.includes(t)),
-      canRunShell: ctx.actor.allowedTools.includes('run_command'),
+      canWrite: effectiveAllowed.some((t) => WRITE_TOOLS.includes(t)),
+      canRunShell: effectiveAllowed.includes('run_command'),
       isGitRepo: await isGitRepo(workingDir),
       workingDir,
     });
 
     if (signal.aborted) return;
 
-    const permissionMode = ctx.settings?.permissionMode ?? 'auto_approve';
+    const permissionMode = resolveEffectivePermissionMode(ctx.settings);
     if (permissionMode === 'ask_every_time' && callbacks.requestToolApproval) {
       const cliFlags = args.slice(0, -1).join(' ');
       const approved = await callbacks.requestToolApproval({
@@ -216,7 +245,7 @@ export class ExternalCliRuntime implements AgentRuntime {
     const child = spawn(resolved, args, {
       cwd: workingDir,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
+      env: { ...process.env, PATH: buildAugmentedCliPath(process.env.PATH) },
       // Own process group, so pausing can reach the tool subprocesses the CLI spawned.
       detached: true,
       // Node terminates the child itself even when the signal was already aborted before spawn.

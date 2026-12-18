@@ -1,7 +1,12 @@
 import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { z } from 'zod';
 import { jsonSchema, tool, type CoreTool } from 'ai';
-import { loadWorkspaceMcpConfigs, type McpServerConfig } from './skills-memory.js';
+import {
+  isTrustedMcpSourceFile,
+  loadWorkspaceMcpConfigs,
+  type McpServerConfig,
+} from './skills-memory.js';
 import type { CompiledRunContext } from '../types.js';
 
 export interface McpToolInfo {
@@ -443,11 +448,84 @@ export interface McpToolError {
   message: string;
 }
 
+export interface McpCatalogItem {
+  qualifiedName: string;
+  server: string;
+  toolName: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  deferred: boolean;
+}
+
 export interface McpToolBundle {
   tools: Record<string, CoreTool>;
+  allTools?: Record<string, CoreTool>;
+  catalog?: McpCatalogItem[];
+  hasDeferredTools?: boolean;
+  activatedDeferredNames?: Set<string>;
+  getActiveTools?: () => Record<string, CoreTool>;
   servers: string[];
   errors: McpToolError[];
   close: () => Promise<void>;
+}
+
+export const DEFAULT_MCP_DEFER_THRESHOLD = 8;
+
+export function searchMcpCatalog(
+  catalog: McpCatalogItem[],
+  query: string,
+  serverFilter?: string,
+  limit = 6
+): McpCatalogItem[] {
+  const normalizedServer = serverFilter?.trim().toLowerCase();
+  const candidates = normalizedServer
+    ? catalog.filter((item) => item.server.toLowerCase() === normalizedServer)
+    : catalog;
+  if (candidates.length === 0) return [];
+
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed || trimmed === '*' || trimmed === 'all') {
+    return candidates.slice(0, Math.max(1, limit));
+  }
+
+  const tokens = trimmed
+    .split(/[\s,.;:!?()[\]{}"'`/\\|<>+_-]+/)
+    .filter((t) => t.length >= 2);
+
+  const scored = candidates.map((item, idx) => {
+    const qNameLower = item.qualifiedName.toLowerCase();
+    const tNameLower = item.toolName.toLowerCase();
+    const sNameLower = item.server.toLowerCase();
+    const descLower = item.description.toLowerCase();
+    const propNames =
+      item.inputSchema &&
+      typeof item.inputSchema.properties === 'object' &&
+      item.inputSchema.properties !== null
+        ? Object.keys(item.inputSchema.properties as Record<string, unknown>)
+            .join(' ')
+            .toLowerCase()
+        : '';
+
+    let score = 0;
+    if (qNameLower === trimmed || tNameLower === trimmed) score += 25;
+    else if (tNameLower.includes(trimmed) || qNameLower.includes(trimmed)) score += 12;
+    if (descLower.includes(trimmed)) score += 8;
+    if (sNameLower.includes(trimmed)) score += 5;
+
+    for (const tok of tokens) {
+      if (tNameLower.includes(tok)) score += 6;
+      if (sNameLower.includes(tok)) score += 3;
+      if (descLower.includes(tok)) score += 3;
+      if (propNames.includes(tok)) score += 2;
+    }
+
+    return { item, idx, score };
+  });
+
+  const matched = scored.filter((s) => s.score > 0);
+  const pool = matched.length > 0 ? matched : scored;
+  pool.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx));
+  return pool.slice(0, Math.max(1, limit)).map((s) => s.item);
 }
 
 interface PooledMcpEntry {
@@ -640,35 +718,108 @@ export class McpConnectionPool {
     this.entries.clear();
     await Promise.allSettled(all.map((e) => e.client.close()));
   }
+
+  async evictServer(serverName: string): Promise<void> {
+    const matched: PooledMcpEntry[] = [];
+    for (const [key, entry] of this.entries.entries()) {
+      try {
+        const parsed = JSON.parse(key) as { name?: string };
+        if (parsed.name === serverName) {
+          this.entries.delete(key);
+          matched.push(entry);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    await Promise.allSettled(matched.map((e) => e.client.close()));
+  }
 }
 
 export const sharedMcpConnectionPool = new McpConnectionPool();
 
 /**
- * Connects to workspace MCP servers (only .kite/mcp.json is trusted for execution),
- * discovers tools and exposes the subset granted to the current actor. Connections
- * run in parallel; individual server failures are isolated and reported via `errors`.
+ * Connects to workspace & global MCP servers (only `.kite/mcp.json` and `~/.kite/mcp.json` are
+ * trusted for execution), discovers tools and exposes the subset granted to the current actor.
+ * Connections run in parallel; individual server failures are isolated and reported via `errors`.
+ *
+ * Deferred Tool Loading (`M1`, inspired by `octop-harness`):
+ * When total granted MCP tools exceed `deferThreshold` (default 8) or a server sets
+ * `deferTools: true`, heavy JSON parameter schemas are withheld from the initial tool set
+ * behind `tool_search` + `mcp_call_tool` and dynamically unlocked on demand.
  */
 export async function buildMcpRuntimeTools(
   ctx: CompiledRunContext,
-  options: { timeoutMs?: number; pool?: McpConnectionPool } = {}
+  options: {
+    timeoutMs?: number;
+    pool?: McpConnectionPool;
+    deferThreshold?: number;
+    includeGlobal?: boolean;
+    homeDir?: string;
+  } = {}
 ): Promise<McpToolBundle> {
-  if (!hasAnyMcpGrant(ctx.actor.allowedTools)) {
-    return { tools: {}, servers: [], errors: [], close: async () => {} };
+  const allowedTools = ctx.effectiveAllowedTools ?? ctx.actor.allowedTools;
+  if (!hasAnyMcpGrant(allowedTools)) {
+    return {
+      tools: {},
+      allTools: {},
+      catalog: [],
+      hasDeferredTools: false,
+      activatedDeferredNames: new Set(),
+      getActiveTools: () => ({}),
+      servers: [],
+      errors: [],
+      close: async () => {},
+    };
   }
-  const configs = loadWorkspaceMcpConfigs(ctx.workspace.repoPath);
+  const deferThreshold = options.deferThreshold ?? DEFAULT_MCP_DEFER_THRESHOLD;
+  const configs = loadWorkspaceMcpConfigs(ctx.workspace.repoPath, {
+    includeGlobal: options.includeGlobal,
+    homeDir: options.homeDir,
+  });
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
   const closers: Array<() => Promise<void> | void> = [];
-  const tools: Record<string, CoreTool> = {};
+  const discovered: Array<{
+    config: McpServerConfig;
+    remoteTool: McpToolInfo;
+    qualifiedName: string;
+    normalizedSchema: Record<string, unknown>;
+    coreTool: CoreTool;
+  }> = [];
+  const seenNames = new Set<string>();
   const servers: string[] = [];
   const errors: McpToolError[] = [];
 
+  const registerDiscoveredTool = (
+    config: McpServerConfig,
+    remoteTool: McpToolInfo,
+    invoke: (args: Record<string, unknown>) => Promise<unknown>
+  ) => {
+    const qualifiedName = `mcp__${sanitizeMcpName(config.name)}__${sanitizeMcpName(remoteTool.name)}`;
+    if (seenNames.has(qualifiedName)) return;
+    seenNames.add(qualifiedName);
+    const normalizedSchema = normalizeInputSchema(remoteTool.inputSchema);
+    const coreTool = tool({
+      description: `[MCP:${config.name}] ${remoteTool.description ?? remoteTool.name}`,
+      parameters: jsonSchema(normalizedSchema as Parameters<typeof jsonSchema>[0]),
+      execute: async (args) => invoke((args ?? {}) as Record<string, unknown>),
+    });
+    discovered.push({
+      config,
+      remoteTool,
+      qualifiedName,
+      normalizedSchema,
+      coreTool,
+    });
+  };
+
   const connectOne = async (config: McpServerConfig): Promise<void> => {
-    if (!isMcpServerAllowed(ctx.actor.allowedTools, config.name)) return;
-    if (config.sourceFile !== '.kite/mcp.json') {
+    if (!isMcpServerAllowed(allowedTools, config.name)) return;
+    if (!isTrustedMcpSourceFile(config.sourceFile)) {
       errors.push({
         server: config.name,
-        message: '已跳过：自动执行仅信任 .kite/mcp.json，请在该文件中显式声明以启用此 MCP Server',
+        message:
+          '已跳过：自动执行仅信任 .kite/mcp.json 或 ~/.kite/mcp.json，请在受信任文件中显式声明以启用此 MCP Server',
       });
       return;
     }
@@ -682,34 +833,23 @@ export async function buildMcpRuntimeTools(
           timeoutMs: options.timeoutMs,
         });
         const granted = lease.tools.filter((remoteTool) =>
-          isMcpToolAllowed(ctx.actor.allowedTools, config.name, remoteTool.name)
+          isMcpToolAllowed(allowedTools, config.name, remoteTool.name)
         );
         if (granted.length === 0) {
           await lease.evict();
           return;
         }
         for (const remoteTool of granted) {
-          const qualifiedName = `mcp__${sanitizeMcpName(config.name)}__${sanitizeMcpName(remoteTool.name)}`;
-          if (tools[qualifiedName]) continue;
-          tools[qualifiedName] = tool({
-            description: `[MCP:${config.name}] ${remoteTool.description ?? remoteTool.name}`,
-            parameters: jsonSchema(
-              normalizeInputSchema(remoteTool.inputSchema) as Parameters<typeof jsonSchema>[0]
-            ),
-            execute: async (args) => {
-              try {
-                const result = await lease.client.callTool(
-                  remoteTool.name,
-                  (args ?? {}) as Record<string, unknown>
-                );
-                return formatMcpToolResult(result);
-              } catch (err) {
-                if (lease.client.isHealthy && !lease.client.isHealthy()) {
-                  await lease.evict().catch(() => {});
-                }
-                return { ok: false, error: err instanceof Error ? err.message : String(err) };
+          registerDiscoveredTool(config, remoteTool, async (args) => {
+            try {
+              const result = await lease.client.callTool(remoteTool.name, args);
+              return formatMcpToolResult(result);
+            } catch (err) {
+              if (lease.client.isHealthy && !lease.client.isHealthy()) {
+                await lease.evict().catch(() => {});
               }
-            },
+              return { ok: false, error: err instanceof Error ? err.message : String(err) };
+            }
           });
         }
         closers.push(() => lease.release());
@@ -729,32 +869,21 @@ export async function buildMcpRuntimeTools(
       await client.connect();
       const list = await client.listTools();
       const granted = list.filter((remoteTool) =>
-        isMcpToolAllowed(ctx.actor.allowedTools, config.name, remoteTool.name)
+        isMcpToolAllowed(allowedTools, config.name, remoteTool.name)
       );
       if (granted.length === 0) {
         await client.close();
         return;
       }
+      const activeClient = client;
       for (const remoteTool of granted) {
-        const qualifiedName = `mcp__${sanitizeMcpName(config.name)}__${sanitizeMcpName(remoteTool.name)}`;
-        if (tools[qualifiedName]) continue;
-        const activeClient = client;
-        tools[qualifiedName] = tool({
-          description: `[MCP:${config.name}] ${remoteTool.description ?? remoteTool.name}`,
-          parameters: jsonSchema(
-            normalizeInputSchema(remoteTool.inputSchema) as Parameters<typeof jsonSchema>[0]
-          ),
-          execute: async (args) => {
-            try {
-              const result = await activeClient.callTool(
-                remoteTool.name,
-                (args ?? {}) as Record<string, unknown>
-              );
-              return formatMcpToolResult(result);
-            } catch (err) {
-              return { ok: false, error: err instanceof Error ? err.message : String(err) };
-            }
-          },
+        registerDiscoveredTool(config, remoteTool, async (args) => {
+          try {
+            const result = await activeClient.callTool(remoteTool.name, args);
+            return formatMcpToolResult(result);
+          } catch (err) {
+            return { ok: false, error: err instanceof Error ? err.message : String(err) };
+          }
         });
       }
       const ownedClient = client;
@@ -771,8 +900,125 @@ export async function buildMcpRuntimeTools(
   };
 
   await Promise.allSettled(configs.map((config) => connectOne(config)));
+
+  const autoDefer = discovered.length > deferThreshold;
+  const allTools: Record<string, CoreTool> = {};
+  const eagerTools: Record<string, CoreTool> = {};
+  const catalog: McpCatalogItem[] = [];
+  const directInvokers = new Map<string, (args: Record<string, unknown>) => Promise<unknown>>();
+
+  for (const item of discovered) {
+    const deferred =
+      item.config.deferTools === true
+        ? true
+        : item.config.deferTools === false
+          ? false
+          : autoDefer;
+    allTools[item.qualifiedName] = item.coreTool;
+    if (!deferred) {
+      eagerTools[item.qualifiedName] = item.coreTool;
+    }
+    if (item.coreTool.execute) {
+      const exec = item.coreTool.execute;
+      directInvokers.set(item.qualifiedName, (args) =>
+        Promise.resolve(exec(args as never, { toolCallId: 'mcp_deferred', messages: [] }))
+      );
+    }
+    catalog.push({
+      qualifiedName: item.qualifiedName,
+      server: item.config.name,
+      toolName: item.remoteTool.name,
+      description: item.remoteTool.description ?? item.remoteTool.name,
+      inputSchema: item.normalizedSchema,
+      deferred,
+    });
+  }
+
+  const deferredCount = catalog.filter((c) => c.deferred).length;
+  const hasDeferredTools = deferredCount > 0;
+  const activatedDeferredNames = new Set<string>();
+
+  if (hasDeferredTools) {
+    const serverSummary = Array.from(new Set(catalog.filter((c) => c.deferred).map((c) => c.server))).join(', ');
+    const toolSearch = tool({
+      description: `按关键词搜索并按需解锁延迟加载的 MCP 工具（共 ${deferredCount} 个扩展工具，涉及服务：${serverSummary}）。需要调用外部 MCP 能力时先调用本工具获取精确工具名与参数 Schema。`,
+      parameters: z.object({
+        query: z.string().describe('搜索关键词（如 merge request、feishu、memory、query；传 * 查看前几项）'),
+        server: z.string().optional().describe('可选：按 MCP 服务名过滤'),
+        limit: z.number().int().min(1).max(15).optional().default(6),
+      }),
+      execute: async ({ query, server, limit }) => {
+        const hits = searchMcpCatalog(catalog, query, server, limit ?? 6);
+        for (const hit of hits) {
+          if (hit.deferred) {
+            activatedDeferredNames.add(hit.qualifiedName);
+          }
+        }
+        return {
+          ok: true,
+          totalDeferredTools: deferredCount,
+          matchedCount: hits.length,
+          tools: hits.map((h) => ({
+            qualifiedName: h.qualifiedName,
+            server: h.server,
+            toolName: h.toolName,
+            description: h.description,
+            inputSchema: h.inputSchema,
+          })),
+          hint: '上述工具已激活：可立即使用 mcp_call_tool(toolName, arguments) 调用，或在下一拍直接调用对应的 mcp__* 工具名。',
+        };
+      },
+    });
+
+    const mcpCallTool = tool({
+      description: '直接调用通过 tool_search 查到的任意 MCP 工具（传入 qualifiedName 与参数对象）。',
+      parameters: z.object({
+        toolName: z.string().min(1).describe('MCP 工具完整名称（如 mcp__server__tool）'),
+        arguments: z.record(z.unknown()).optional().default({}).describe('符合该工具 inputSchema 的参数对象'),
+      }),
+      execute: async ({ toolName, arguments: callArgs }) => {
+        let targetName = toolName.trim();
+        if (!directInvokers.has(targetName)) {
+          const byShort = catalog.find(
+            (c) => c.toolName === targetName || `${c.server}:${c.toolName}` === targetName
+          );
+          if (byShort) targetName = byShort.qualifiedName;
+        }
+        const invoker = directInvokers.get(targetName);
+        if (!invoker) {
+          return {
+            ok: false,
+            error: `未找到或无权调用 MCP 工具「${toolName}」，请先调用 tool_search 查询准确名称。`,
+          };
+        }
+        activatedDeferredNames.add(targetName);
+        return invoker((callArgs ?? {}) as Record<string, unknown>);
+      },
+    });
+
+    eagerTools.tool_search = toolSearch;
+    eagerTools.mcp_call_tool = mcpCallTool;
+    allTools.tool_search = toolSearch;
+    allTools.mcp_call_tool = mcpCallTool;
+  }
+
+  const getActiveTools = (): Record<string, CoreTool> => {
+    const active: Record<string, CoreTool> = { ...eagerTools };
+    for (const qualifiedName of activatedDeferredNames) {
+      if (allTools[qualifiedName]) {
+        active[qualifiedName] = allTools[qualifiedName];
+      }
+    }
+    return active;
+  };
+
   return {
-    tools,
+    tools: { ...eagerTools },
+    allTools,
+    catalog,
+    hasDeferredTools,
+    activatedDeferredNames,
+    getActiveTools,
     servers,
     errors,
     close: async () => {

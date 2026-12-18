@@ -14,6 +14,7 @@ import type {
   GitCheckpoint,
   HubAuthInfo,
   HubConnectionStatus,
+  InboxItem,
   ManualVerificationResult,
   Message,
   Milestone,
@@ -141,6 +142,7 @@ export interface RelayDesktopApi {
     checkpointId: string
   ) => Promise<{ ok: boolean; message: string }>;
   generateStandupSummary: (workspaceId?: string) => Promise<StandupSummary>;
+  listInboxItems: (workspaceId?: string) => Promise<InboxItem[]>;
   createPullRequest: (
     requirementId: string
   ) => Promise<{ ok: boolean; prUrl?: string; message: string }>;
@@ -168,7 +170,7 @@ export interface RelayDesktopApi {
   ) => Promise<Requirement>;
   listActors: () => Promise<Actor[]>;
   detectRuntimes: () => Promise<
-    Array<{ type: 'native' | 'claude_code' | 'codex' | 'qoder'; label: string; available: boolean; binaryPath?: string }>
+    Array<{ type: import('@relay-space/core').RuntimeType; label: string; available: boolean; binaryPath?: string }>
   >;
   getActorsPresence: () => Promise<ActorPresenceInfo[]>;
   createActor: (input: {
@@ -177,7 +179,7 @@ export interface RelayDesktopApi {
     avatar: string;
     systemPrompt: string;
     allowedTools: string[];
-    runtimeType?: 'native' | 'claude_code' | 'codex' | 'qoder';
+    runtimeType?: import('@relay-space/core').RuntimeType;
   }) => Promise<Actor>;
   updateActor: (
     id: string,
@@ -187,7 +189,7 @@ export interface RelayDesktopApi {
       avatar: string;
       systemPrompt: string;
       allowedTools: string[];
-      runtimeType: 'native' | 'claude_code' | 'codex' | 'qoder';
+      runtimeType: import('@relay-space/core').RuntimeType;
     }>
   ) => Promise<Actor>;
   deleteActor: (id: string) => Promise<boolean>;
@@ -208,6 +210,12 @@ export interface RelayDesktopApi {
   }) => Promise<Requirement>;
   upgradeToFullWorkflow: (requirementId: string) => Promise<Requirement>;
   promoteChatToRequirement: (requirementId: string) => Promise<Requirement>;
+  forkRequirement: (input: {
+    sourceRequirementId: string;
+    upToMessageId?: string | null;
+    mode?: 'context_only' | 'new_worktree';
+    title?: string;
+  }) => Promise<Requirement>;
   rollbackWorktree: (requirementId: string) => Promise<{ ok: boolean; message: string }>;
   discardWorktreeFile: (input: {
     requirementId: string;
@@ -347,6 +355,8 @@ export interface RelayDesktopApi {
       baseDir: string;
       sourceDir: string;
       resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
     }>
   >;
   saveWorkspaceSkill: (input: {
@@ -364,6 +374,8 @@ export interface RelayDesktopApi {
       baseDir: string;
       sourceDir: string;
       resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
     }>
   >;
   deleteWorkspaceSkill: (input: { workspaceId: string; filePath: string }) => Promise<
@@ -375,8 +387,61 @@ export interface RelayDesktopApi {
       baseDir: string;
       sourceDir: string;
       resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
     }>
   >;
+  pickAndImportSkill: (input: {
+    workspaceId: string;
+    mode: 'directory' | 'archive';
+    scope?: 'workspace' | 'global';
+  }) => Promise<{
+    imported: boolean;
+    skillName?: string;
+    skills: Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
+    }>;
+  }>;
+  importSkillFromUrl: (input: {
+    workspaceId: string;
+    url: string;
+    scope?: 'workspace' | 'global';
+  }) => Promise<{
+    skillName: string;
+    skills: Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
+    }>;
+  }>;
+  refreshWorkspaceSkill: (input: { workspaceId: string; filePath: string }) => Promise<{
+    skillName: string;
+    skills: Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
+    }>;
+  }>;
   listWorkspaceMcpConfigs: (workspaceId: string) => Promise<
     Array<{
       name: string;
@@ -392,6 +457,7 @@ export interface RelayDesktopApi {
   saveWorkspaceMcpServer: (input: {
     workspaceId: string;
     name: string;
+    scope?: 'workspace' | 'global';
     transport: 'stdio' | 'http';
     command?: string;
     args?: string[];
@@ -410,7 +476,12 @@ export interface RelayDesktopApi {
       headers?: Record<string, string>;
     }>
   >;
-  deleteWorkspaceMcpServer: (input: { workspaceId: string; name: string }) => Promise<
+  deleteWorkspaceMcpServer: (input: {
+    workspaceId: string;
+    name: string;
+    scope?: 'workspace' | 'global';
+    sourceFile?: string;
+  }) => Promise<
     Array<{
       name: string;
       sourceFile: string;
@@ -422,7 +493,11 @@ export interface RelayDesktopApi {
       headers?: Record<string, string>;
     }>
   >;
-  testMcpServer: (input: { workspaceId: string; name: string }) => Promise<{
+  testMcpServer: (input: {
+    workspaceId: string;
+    name: string;
+    sourceFile?: string;
+  }) => Promise<{
     ok: boolean;
     tools: Array<{ name: string; description: string }>;
     error?: string;
@@ -485,6 +560,8 @@ const api: RelayDesktopApi = {
     ipcRenderer.invoke('relay:restoreCheckpoint', requirementId, checkpointId),
   generateStandupSummary: (workspaceId) =>
     ipcRenderer.invoke('relay:generateStandupSummary', workspaceId),
+  listInboxItems: (workspaceId) =>
+    ipcRenderer.invoke('relay:listInboxItems', workspaceId),
   createPullRequest: (requirementId) => ipcRenderer.invoke('relay:createPullRequest', requirementId),
   mergeToMain: (requirementId) => ipcRenderer.invoke('relay:mergeToMain', requirementId),
   syncPrComments: (requirementId) => ipcRenderer.invoke('relay:syncPrComments', requirementId),
@@ -502,6 +579,7 @@ const api: RelayDesktopApi = {
     ipcRenderer.invoke('relay:upgradeToFullWorkflow', requirementId),
   promoteChatToRequirement: (requirementId) =>
     ipcRenderer.invoke('relay:promoteChatToRequirement', requirementId),
+  forkRequirement: (input) => ipcRenderer.invoke('relay:forkRequirement', input),
   rollbackWorktree: (requirementId) => ipcRenderer.invoke('relay:rollbackWorktree', requirementId),
   discardWorktreeFile: (input) => ipcRenderer.invoke('relay:discardWorktreeFile', input),
   exportSpecMarkdown: (requirementId) =>
@@ -544,6 +622,9 @@ const api: RelayDesktopApi = {
     ipcRenderer.invoke('relay:listWorkspaceSkills', workspaceId),
   saveWorkspaceSkill: (input) => ipcRenderer.invoke('relay:saveWorkspaceSkill', input),
   deleteWorkspaceSkill: (input) => ipcRenderer.invoke('relay:deleteWorkspaceSkill', input),
+  pickAndImportSkill: (input) => ipcRenderer.invoke('relay:pickAndImportSkill', input),
+  importSkillFromUrl: (input) => ipcRenderer.invoke('relay:importSkillFromUrl', input),
+  refreshWorkspaceSkill: (input) => ipcRenderer.invoke('relay:refreshWorkspaceSkill', input),
   listWorkspaceMcpConfigs: (workspaceId) =>
     ipcRenderer.invoke('relay:listWorkspaceMcpConfigs', workspaceId),
   saveWorkspaceMcpServer: (input) => ipcRenderer.invoke('relay:saveWorkspaceMcpServer', input),

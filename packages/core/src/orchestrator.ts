@@ -3,7 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
-import { FeishuChannelBridge } from './channels/channel-adapter.js';
+import {
+  FeishuChannelBridge,
+  parseFeishuInboundEvent,
+  type MinimalWebSocket,
+} from './channels/channel-adapter.js';
 import { compileRunContext } from './runtime/context-compiler.js';
 import { probeLocalPreviewUrl, runHarnessVerificationGate } from './runtime/harness-gate.js';
 import { calculateModelCostUsd } from './runtime/model-pricing.js';
@@ -13,12 +17,17 @@ import {
   detectDefaultDevCommand,
 } from './runtime/background-sessions.js';
 import { sharedMcpConnectionPool } from './runtime/mcp-client.js';
-import { evaluateCommandPolicy } from './runtime/tool-policy.js';
+import {
+  computeEffectiveAllowedTools,
+  evaluateCommandPolicy,
+  type GroupSenderSecurityMeta,
+} from './runtime/tool-policy.js';
 import {
   detectInstalledRuntimes,
   ExternalCliRuntime,
   type DetectedRuntimeInfo,
 } from './runtime/external-cli-runtime.js';
+import { AcpRuntime } from './runtime/acp-runtime.js';
 import { NativeRuntime } from './runtime/native-runtime.js';
 import {
   auditAcEvidenceReadiness,
@@ -34,7 +43,11 @@ import {
   STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
-import { appendProjectMemory, listProjectMemoryHeaders } from './runtime/skills-memory.js';
+import {
+  appendProjectMemory,
+  isTransientRuntimeErrorNoise,
+  listProjectMemoryHeaders,
+} from './runtime/skills-memory.js';
 import { createBoundedRunText } from './runtime/run-text-buffer.js';
 import { boundToolResult } from './runtime/tool-result-bound.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
@@ -65,6 +78,8 @@ import type {
   DefectSource,
   DerivedWorkflowState,
   ImageAttachment,
+  InboxItem,
+  InboxItemKind,
   MergePreflightResult,
   DispatchBaseline,
   ExecutedBy,
@@ -161,6 +176,9 @@ export class RelayOrchestrator {
     this.runtimes.set('claude_code', new ExternalCliRuntime('claude_code'));
     this.runtimes.set('codex', new ExternalCliRuntime('codex'));
     this.runtimes.set('qoder', new ExternalCliRuntime('qoder'));
+    this.runtimes.set('workbuddy', new AcpRuntime('workbuddy'));
+    this.runtimes.set('codebuddy', new AcpRuntime('codebuddy'));
+    this.runtimes.set('acp', new AcpRuntime('acp'));
     this.recoverInterruptedRuns();
   }
 
@@ -295,20 +313,87 @@ export class RelayOrchestrator {
     }
   }
 
-  async projectMessageToExternalIm(requirementId: string, message: Message): Promise<void> {
+  async syncFeishuBridge(customWsFactory?: (url: string) => MinimalWebSocket): Promise<void> {
     const settings = this.db.getSettings();
-    if (!settings.feishuEnabled) return;
-    const req = this.db.getRequirement(requirementId);
-    if (!req) return;
+    if (!settings.feishuEnabled) {
+      if (this.feishuBridge.isConnected()) {
+        await this.feishuBridge.disconnect();
+      }
+      return;
+    }
     this.feishuBridge.configure({
       webhookUrl: settings.feishuWebhookUrl,
       signSecret: settings.feishuSignSecret,
       appId: settings.feishuAppId,
       appSecret: settings.feishuAppSecret,
+      connectionMode: settings.feishuConnectionMode ?? 'webhook',
+      onInboundPayload: (payload) => this.handleFeishuInboundPayload(payload),
+      ...(customWsFactory ? { wsFactory: customWsFactory } : {}),
     });
-    if (!this.feishuBridge.isConnected()) {
+    if (!this.feishuBridge.isConnected() || (settings.feishuConnectionMode === 'websocket' && !this.feishuBridge.isWebSocketActive())) {
       await this.feishuBridge.connect();
     }
+  }
+
+  async handleFeishuInboundPayload(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const parsed = parseFeishuInboundEvent(body);
+    if (parsed.kind === 'url_verification') {
+      return { challenge: parsed.challenge };
+    }
+    if (parsed.kind === 'resolve_gate') {
+      const req = this.db.getRequirement(parsed.requirementId);
+      if (!req) return { ok: false, error: 'requirement_not_found' };
+      await this.resolveGate({
+        requirementId: parsed.requirementId,
+        messageId: parsed.messageId,
+        decision: parsed.decision,
+        feedback: parsed.feedback,
+        autoTriggerRun: true,
+      });
+      return {
+        toast: {
+          type: 'success',
+          content:
+            parsed.decision === 'approved' ? '门控已批准并同步至 Kite' : '已打回修改并同步至 Kite',
+        },
+      };
+    }
+    if (parsed.kind === 'im_message') {
+      const matchedReq = this.db
+        .listRequirements()
+        .find((r) => r.feishuChatId === parsed.chatId);
+      if (!matchedReq) {
+        return { ok: true, matched: false };
+      }
+      if (
+        parsed.externalMsgId &&
+        this.db.listMessages(matchedReq.id).some((m) => m.externalMsgId === parsed.externalMsgId)
+      ) {
+        return { ok: true, deduplicated: true };
+      }
+      await this.sendHumanMessage({
+        requirementId: matchedReq.id,
+        content: parsed.text,
+        sourceChannel: 'feishu',
+        externalMsgId: parsed.externalMsgId || null,
+        senderMeta: {
+          feishuChatType: parsed.chatType,
+          feishuOpenId: parsed.senderOpenId,
+          // P2P 1-on-1 DM with bot is owner-scoped; shared group chat defaults to non-owner ceiling
+          isOwner: parsed.chatType === 'p2p',
+        },
+      });
+      return { ok: true, matched: true, requirementId: matchedReq.id };
+    }
+    return { ok: true };
+  }
+
+  async projectMessageToExternalIm(requirementId: string, message: Message): Promise<void> {
+    const settings = this.db.getSettings();
+    if (!settings.feishuEnabled) return;
+    const req = this.db.getRequirement(requirementId);
+    if (!req) return;
+    await this.syncFeishuBridge();
     const actorName = this.db.getActor(message.actorId)?.name ?? 'Kite';
     await this.feishuBridge.projectMessage(req, message, actorName);
   }
@@ -320,7 +405,16 @@ export class RelayOrchestrator {
   }
 
   saveSettings(patch: Partial<AppSettings>): AppSettings {
-    return this.db.saveSettings(patch);
+    const next = this.db.saveSettings(patch);
+    if (
+      'feishuEnabled' in patch ||
+      'feishuConnectionMode' in patch ||
+      'feishuAppId' in patch ||
+      'feishuAppSecret' in patch
+    ) {
+      void this.syncFeishuBridge().catch(() => {});
+    }
+    return next;
   }
 
   listWorkspaces(): Workspace[] {
@@ -995,6 +1089,7 @@ export class RelayOrchestrator {
     dueDate?: string | null;
     initialPrompt?: string;
     autoStartClarify?: boolean;
+    feishuChatId?: string | null;
   }): Promise<Requirement> {
     const kind: WorkItemKind = input.kind ?? 'feature';
     const isQuickChat = kind === 'chat';
@@ -1030,6 +1125,10 @@ export class RelayOrchestrator {
       initialStage: resolvedTier === 'lite' ? 'build' : 'clarify',
       initialBatonActorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
     });
+
+    if (input.feishuChatId) {
+      req = this.db.updateRequirement(req.id, { feishuChatId: input.feishuChatId });
+    }
 
     if (resolvedTier === 'lite' && !isQuickChat && !isTriageCapture) {
       req = await this.ensureRequirementWorktree(req.id);
@@ -1108,6 +1207,166 @@ export class RelayOrchestrator {
   }
 
   /**
+   * Forks an existing conversation/requirement from either a specific message turn (`upToMessageId`)
+   * or its latest turn into an independent requirement, optionally creating a fresh Git worktree
+   * that inherits uncommitted file edits without mutating the source folder.
+   */
+  async forkRequirement(input: {
+    sourceRequirementId: string;
+    upToMessageId?: string | null;
+    mode?: import('./types.js').ForkMode;
+    title?: string;
+  }): Promise<Requirement> {
+    const source = this.db.getRequirement(input.sourceRequirementId);
+    if (!source) {
+      throw new Error(`Requirement not found: ${input.sourceRequirementId}`);
+    }
+    const ws = this.db.getWorkspace(source.workspaceId);
+    if (!ws) {
+      throw new Error(`Workspace not found: ${source.workspaceId}`);
+    }
+
+    const mode: import('./types.js').ForkMode =
+      input.mode === 'new_worktree' ? 'new_worktree' : 'context_only';
+
+    const allMessages = this.db.listMessages(source.id);
+    let messagesToCopy = allMessages;
+    let cutoffMessageId: string | null =
+      allMessages.length > 0 ? allMessages[allMessages.length - 1].id : null;
+
+    if (input.upToMessageId) {
+      const idx = allMessages.findIndex((m) => m.id === input.upToMessageId);
+      if (idx < 0) {
+        throw new Error(
+          `Message not found in requirement ${source.id}: ${input.upToMessageId}`
+        );
+      }
+      messagesToCopy = allMessages.slice(0, idx + 1);
+      cutoffMessageId = allMessages[idx].id;
+    }
+
+    const baseTitle = source.title.replace(/\s*\(分叉(?:\s*#?\d+)?\)\s*$/, '').trim() || source.title;
+    const siblingForkCount =
+      this.db
+        .listRequirements(source.workspaceId)
+        .filter((r) => r.forkedFromId === source.id).length + 1;
+    const derivedTitle =
+      input.title?.trim() ||
+      (siblingForkCount > 1 ? `${baseTitle} (分叉 ${siblingForkCount})` : `${baseTitle} (分叉)`);
+
+    const resetDoneStage = source.stage === 'done' || source.stage === 'archived';
+    const nextStage: RequirementStage = resetDoneStage
+      ? source.kind === 'chat'
+        ? 'clarify'
+        : 'build'
+      : source.stage;
+    const nextBatonActorId = resetDoneStage
+      ? 'actor_dev'
+      : source.batonActorId ?? (source.workflowTier === 'lite' ? 'actor_dev' : 'actor_clarifier');
+
+    let forked = this.db.createRequirement({
+      workspaceId: source.workspaceId,
+      projectId: source.projectId,
+      milestoneId: source.milestoneId,
+      kind: source.kind,
+      parentRequirementId: source.parentRequirementId,
+      forkedFromId: source.id,
+      forkedFromMessageId: cutoffMessageId,
+      title: derivedTitle,
+      priority: source.priority,
+      workflowTier: source.workflowTier,
+      initialStage: nextStage,
+      dueDate: source.dueDate,
+      initialBatonActorId: nextBatonActorId,
+    });
+
+    // Clone messages up to the chosen turn in chronological order without re-broadcasting to Feishu
+    let lastTs = 0;
+    for (const msg of messagesToCopy) {
+      const ts = msg.createdAt > lastTs ? msg.createdAt : lastTs + 1;
+      lastTs = ts;
+      let clonedPayload = msg.payload;
+      if (
+        msg.msgType === 'tool_approval_card' &&
+        clonedPayload &&
+        typeof clonedPayload === 'object' &&
+        (clonedPayload as { decision?: string }).decision === 'pending'
+      ) {
+        clonedPayload = { ...(clonedPayload as Record<string, unknown>), decision: 'rejected' };
+      }
+      this.db.createMessage({
+        requirementId: forked.id,
+        actorId: msg.actorId,
+        msgType: msg.msgType,
+        content: msg.content,
+        payload: clonedPayload,
+        sourceChannel: msg.sourceChannel,
+        syncToIm: false,
+        createdAt: ts,
+      });
+    }
+
+    // Clone latest Living Spec + AC checklist if present
+    const latestSpec = this.db.getLatestSpec(source.id);
+    if (latestSpec) {
+      this.db.createSpecVersion({
+        requirementId: forked.id,
+        contentMd: latestSpec.contentMd,
+        acChecklist: latestSpec.acChecklist.map((ac) => ({ ...ac })),
+        authorActorId: latestSpec.authorActorId,
+        changeSummary: `分叉继承自 ${source.id} (v${latestSpec.version})`,
+        isLocked: latestSpec.isLocked,
+      });
+    }
+
+    let copiedDirtyFiles = 0;
+    if (mode === 'new_worktree') {
+      const wt = await this.worktreeManager.forkWorktree(
+        ws.repoPath,
+        forked.id,
+        forked.title,
+        source.worktreePath || ws.repoPath
+      );
+      copiedDirtyFiles = wt.copiedDirtyFiles;
+      forked = this.db.updateRequirement(forked.id, {
+        worktreePath: wt.worktreePath,
+        branchName: wt.branchName,
+      });
+      if (latestSpec && wt.worktreePath) {
+        try {
+          const specDir = path.join(wt.worktreePath, '.kite', 'specs');
+          fs.mkdirSync(specDir, { recursive: true });
+          fs.writeFileSync(
+            path.join(specDir, `${forked.id}.md`),
+            latestSpec.contentMd,
+            'utf-8'
+          );
+        } catch {
+          // Non-fatal if workspace path does not exist on a remote server host
+        }
+      }
+    }
+
+    const modeDesc =
+      mode === 'new_worktree'
+        ? `隔离 Worktree 分支 ${forked.branchName ?? 'local'}${copiedDirtyFiles > 0 ? `（已同步 ${copiedDirtyFiles} 个未提交文件）` : ''}`
+        : '共享当前目录（仅复制对话与 Spec 上下文）';
+    this.db.appendWorkflowLog(
+      forked.id,
+      '[会话分叉]',
+      `分叉自 ${source.id}「${source.title}」（保留 ${messagesToCopy.length} 条历史消息 · ${modeDesc}）`
+    );
+    this.db.appendWorkflowLog(
+      source.id,
+      '[派生分叉]',
+      `从第 ${messagesToCopy.length}/${allMessages.length} 条消息处派生新会话 ${forked.id}「${forked.title}」`
+    );
+
+    this.emit({ type: 'requirement_updated', requirement: forked });
+    return forked;
+  }
+
+  /**
    * Budget of the most recent compiled run for a requirement, or `null` when it has not run yet.
    * In-memory only: it is live telemetry, not a record worth persisting.
    */
@@ -1180,6 +1439,155 @@ export class RelayOrchestrator {
     this.db.appendWorkflowLog(requirementId, '[流程升级]', '由「轻量直通」升级为「标准全流程」');
     this.emit({ type: 'requirement_updated', requirement: updated });
     return updated;
+  }
+
+  /**
+   * Aggregates ONLY actionable items currently blocked on the human viewer (`viewerActorId`):
+   * 1) Pending tool execution approvals (`tool_approval_card` with `decision === 'pending'`)
+   * 2) Pending stage/plan gates (`gate_card` with `decision === 'pending'`)
+   * 3) Unanswered structured clarifications (`clarification_card` with `answered === false`)
+   * 4) Direct human baton assignments / @mentions (`status === 'waiting_human'` & `batonActorId === viewer`)
+   */
+  listInboxItems(input?: { workspaceId?: string; viewerActorId?: string }): InboxItem[] {
+    const viewerId = input?.viewerActorId || 'actor_human_local';
+    const onHub = this.executionLocation === 'hub';
+    const isSoloLocal = !onHub && viewerId === 'actor_human_local';
+    const actorsMap = new Map(this.db.listActors().map((a) => [a.id, a]));
+    const items: InboxItem[] = [];
+
+    const cleanSummary = (raw: string) =>
+      raw
+        .replace(/[#*`>|]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140);
+
+    for (const req of this.db.listRequirements(input?.workspaceId)) {
+      if (req.stage === 'done' || req.stage === 'archived') continue;
+
+      const batonActor = req.batonActorId ? actorsMap.get(req.batonActorId) : undefined;
+      const batonIsOtherHuman =
+        !isSoloLocal &&
+        batonActor !== undefined &&
+        batonActor.kind !== 'agent' &&
+        batonActor.id !== viewerId;
+
+      const msgs = this.db.listMessages(req.id);
+      const owner = onHub ? this.resolveRunOwner(req.id) : null;
+      const viewerParticipated =
+        isSoloLocal ||
+        req.batonActorId === viewerId ||
+        owner?.id === viewerId ||
+        msgs.some((m) => m.actorId === viewerId) ||
+        !msgs.some((m) => {
+          const a = actorsMap.get(m.actorId);
+          return a && a.kind !== 'agent' && a.id !== 'actor_human_local';
+        });
+
+      let matchedCardOnReq = false;
+
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const msg = msgs[i];
+        const fromName = actorsMap.get(msg.actorId)?.name ?? msg.actorId;
+
+        if (msg.msgType === 'tool_approval_card' && msg.payload) {
+          const p = msg.payload as ToolApprovalCardPayload;
+          if (p.decision === 'pending' && (isSoloLocal || viewerParticipated)) {
+            matchedCardOnReq = true;
+            items.push({
+              id: `inbox_appr_${msg.id}`,
+              kind: 'tool_approval',
+              requirementId: req.id,
+              requirementTitle: req.title,
+              requirementKind: req.kind,
+              stage: req.stage,
+              priority: req.priority,
+              messageId: msg.id,
+              title: p.title,
+              summary: cleanSummary(p.detail),
+              fromActorName: fromName,
+              createdAt: msg.createdAt,
+            });
+          }
+        } else if (req.kind !== 'chat' && msg.msgType === 'gate_card' && msg.payload) {
+          const p = msg.payload as GateCardPayload;
+          if (p.decision === 'pending' && !batonIsOtherHuman && viewerParticipated) {
+            matchedCardOnReq = true;
+            items.push({
+              id: `inbox_gate_${msg.id}`,
+              kind: 'gate_approval',
+              requirementId: req.id,
+              requirementTitle: req.title,
+              requirementKind: req.kind,
+              stage: req.stage,
+              priority: req.priority,
+              messageId: msg.id,
+              title: p.gateTitle,
+              summary: cleanSummary(p.description),
+              fromActorName: fromName,
+              createdAt: msg.createdAt,
+            });
+          }
+        } else if (req.kind !== 'chat' && msg.msgType === 'clarification_card' && msg.payload) {
+          const p = msg.payload as ClarificationCardPayload;
+          if (!p.answered && !batonIsOtherHuman && viewerParticipated) {
+            matchedCardOnReq = true;
+            const qPreview = p.questions.map((q) => q.question).join(' · ');
+            items.push({
+              id: `inbox_clarify_${msg.id}`,
+              kind: 'clarification',
+              requirementId: req.id,
+              requirementTitle: req.title,
+              requirementKind: req.kind,
+              stage: req.stage,
+              priority: req.priority,
+              messageId: msg.id,
+              title: p.title,
+              summary: cleanSummary(qPreview),
+              fromActorName: fromName,
+              createdAt: msg.createdAt,
+            });
+          }
+        }
+      }
+
+      if (
+        !matchedCardOnReq &&
+        req.kind !== 'chat' &&
+        req.status === 'waiting_human' &&
+        req.batonActorId === viewerId
+      ) {
+        const lastIncoming = [...msgs]
+          .reverse()
+          .find((m) => m.msgType === 'text' && m.actorId !== viewerId);
+        const fallbackMsg = lastIncoming ?? msgs[msgs.length - 1];
+        items.push({
+          id: `inbox_baton_${req.id}`,
+          kind: 'baton_assigned',
+          requirementId: req.id,
+          requirementTitle: req.title,
+          requirementKind: req.kind,
+          stage: req.stage,
+          priority: req.priority,
+          messageId: fallbackMsg?.id ?? null,
+          title: `接力棒已交给你跟进（${STAGE_LABELS[req.stage]}）`,
+          summary: cleanSummary(fallbackMsg?.content ?? req.title),
+          fromActorName: fallbackMsg
+            ? (actorsMap.get(fallbackMsg.actorId)?.name ?? fallbackMsg.actorId)
+            : '系统',
+          createdAt: fallbackMsg?.createdAt ?? req.updatedAt,
+        });
+      }
+    }
+
+    const kindRank: Record<InboxItemKind, number> = {
+      tool_approval: 0,
+      gate_approval: 1,
+      clarification: 2,
+      baton_assigned: 3,
+    };
+    items.sort((a, b) => kindRank[a.kind] - kindRank[b.kind] || b.createdAt - a.createdAt);
+    return items;
   }
 
   async rollbackRequirementWorktree(requirementId: string): Promise<{ ok: boolean; message: string }> {
@@ -1366,10 +1774,17 @@ export class RelayOrchestrator {
     if (msg.requirementId !== requirementId) {
       throw new Error(`Message does not belong to requirement ${requirementId}: ${messageId}`);
     }
+    const title = `${req.id} ${req.title}`;
+    const detail = msg.content.trim();
+    if (isTransientRuntimeErrorNoise(title, detail)) {
+      throw new Error(
+        '该消息主要是瞬态网络/限流原始报错，为避免污染长期经验账本已拦截直接入库。请提炼为明确的规避约定后再沉淀。'
+      );
+    }
     const author = this.db.getActor(msg.actorId)?.name ?? '团队成员';
     const memPath = appendProjectMemory(ws.repoPath, {
-      title: `${req.id} ${req.title}`,
-      detail: msg.content.trim(),
+      title,
+      detail,
       author,
     });
     this.db.appendWorkflowLog(requirementId, '[经验账本]', `已将群消息沉淀至 .kite/memory.md`);
@@ -1462,6 +1877,7 @@ export class RelayOrchestrator {
     attachments?: ImageAttachment[];
     baseline?: DispatchBaseline;
     preferredMode?: RoleKey;
+    senderMeta?: GroupSenderSecurityMeta;
   }): Promise<Message> {
     const req = this.db.getRequirement(input.requirementId);
     if (!req) throw new Error(`Requirement not found: ${input.requirementId}`);
@@ -1474,7 +1890,20 @@ export class RelayOrchestrator {
     const effectiveContent =
       (slashCmd ? slashCmd.strippedText : rawTrimmed) ||
       (safeAttachments.length > 0 ? '（附截图）' : '');
-    const msgPayload = safeAttachments.length > 0 ? { attachments: safeAttachments } : null;
+    const payloadObj: Record<string, unknown> = {};
+    if (safeAttachments.length > 0) payloadObj.attachments = safeAttachments;
+    if (input.senderMeta) Object.assign(payloadObj, input.senderMeta);
+    const msgPayload = Object.keys(payloadObj).length > 0 ? payloadObj : null;
+
+    const settings = this.db.getSettings();
+    const isUntrustedGroupSender = Boolean(
+      input.senderMeta?.untrustedSender ||
+        Array.isArray(input.senderMeta?.allowedToolsCeiling) ||
+        (input.sourceChannel === 'feishu' &&
+          settings.feishuGroupOwnerToolsOnly !== false &&
+          input.senderMeta?.isOwner !== true &&
+          input.senderMeta?.feishuChatType !== 'p2p')
+    );
 
     // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
     const allRoleActors = this.db
@@ -1489,7 +1918,8 @@ export class RelayOrchestrator {
     const explicitRoleActor = explicitRoleKey ? this.db.getActorByRole(explicitRoleKey) : null;
 
     // Mid-run Streaming Steer: if an agent is actively running and human didn't explicitly @mention
-    // or /mode switch, inject the message live into the running control loop!
+    // or /mode switch, inject the message live into the running control loop — UNLESS the sender is
+    // an untrusted group member (preventing mid-run steer injection into an owner's privileged run!).
     const hasExplicitMention = matchedActors.length > 0 || Boolean(explicitRoleActor);
 
     if (this.hasActiveRun(req.id) && !hasExplicitMention) {
@@ -1503,15 +1933,19 @@ export class RelayOrchestrator {
         externalMsgId: input.externalMsgId ?? null,
       });
       this.emit({ type: 'message_created', requirementId: req.id, message: msg });
-      const queue = this.steerQueues.get(req.id) ?? [];
-      queue.push(effectiveContent);
-      this.steerQueues.set(req.id, queue);
-      this.db.appendWorkflowLog(req.id, '[实时插话]', `已向运行中 Agent 注入实时纠偏指令：${effectiveContent.slice(0, 80)}`);
+      if (!isUntrustedGroupSender) {
+        const queue = this.steerQueues.get(req.id) ?? [];
+        queue.push(effectiveContent);
+        this.steerQueues.set(req.id, queue);
+        this.db.appendWorkflowLog(req.id, '[实时插话]', `已向运行中 Agent 注入实时纠偏指令：${effectiveContent.slice(0, 80)}`);
+      }
       return msg;
     }
 
-    // Human baton-switch or idle prompt: interrupt any running agent on reassignment
-    this.interruptRun(req.id);
+    // Untrusted group messages must not kill an owner's active privileged run
+    if (!isUntrustedGroupSender) {
+      this.interruptRun(req.id);
+    }
 
     const msg = this.db.createMessage({
       requirementId: req.id,
@@ -1589,6 +2023,7 @@ export class RelayOrchestrator {
                 dispatchId: `disp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
                 requirementId: req.id,
                 requirementTitle: req.title,
+                requirementKind: req.kind,
                 stage: req.stage,
                 fromActorName: senderActor?.name ?? '同事',
                 targetActorId: target.id,
@@ -2410,6 +2845,7 @@ export class RelayOrchestrator {
             dispatchId: `disp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
             requirementId: updatedReq.id,
             requirementTitle: updatedReq.title,
+            requirementKind: updatedReq.kind,
             stage: updatedReq.stage,
             fromActorName: sender?.name ?? '同事',
             targetActorId: nextActor.id,
@@ -2513,6 +2949,18 @@ export class RelayOrchestrator {
     if (!workspace) throw new Error(`Workspace not found: ${currentReq.workspaceId}`);
     const actor = this.db.getActor(actorId);
     const workingDir = currentReq.worktreePath ?? workspace.repoPath;
+
+    if (currentReq.kind === 'chat') {
+      this.db.appendWorkflowLog(
+        requirementId,
+        '[自由对话拦截]',
+        `${actor?.name ?? actorId} 在自由对话中调用了 handoff_baton，已忽略阶段流转`
+      );
+      return {
+        ok: false,
+        output: '当前处于自由对话模式，无需调用 handoff_baton 交棒或推进阶段，请直接回复用户即可。',
+      };
+    }
 
     if (!canTransitionStage(currentReq.stage, input.toStage)) {
       this.db.appendWorkflowLog(
@@ -2778,7 +3226,9 @@ export class RelayOrchestrator {
     if (!workspace) return null;
 
     const onHub = this.executionLocation === 'hub';
-    if (onHub && mustRunOnOwnerMachine(actor)) {
+    const isHubChatWithOwner =
+      onHub && req.kind === 'chat' && Boolean(this.resolveRunOwner(req.id));
+    if (onHub && (mustRunOnOwnerMachine(actor) || isHubChatWithOwner)) {
       await this.dispatchCodeModeToOwner(req, actor);
       return null;
     }
@@ -2844,6 +3294,13 @@ export class RelayOrchestrator {
       this.resumeContexts.delete(requirementId);
     }
     const settings = this.db.getSettings();
+    const allMessages = this.db.listMessages(requirementId);
+    const effectiveAllowedTools = computeEffectiveAllowedTools({
+      actorAllowedTools: runActor.allowedTools,
+      allMessages,
+      actorsById,
+      settings,
+    });
     const ctx = {
       ...compileRunContext({
         requirement: hubCodeView ? { ...runningReq, worktreePath: hubCodeView.dir } : runningReq,
@@ -2851,12 +3308,13 @@ export class RelayOrchestrator {
         project: runningReq.projectId ? this.db.getProject(runningReq.projectId) : null,
         actor: runActor,
         latestSpec: this.db.getLatestSpec(requirementId),
-        allMessages: this.db.listMessages(requirementId),
+        allMessages,
         actorsById,
         worktreeStatusSummary,
         settings,
       }),
       planMode: this.isPlanModeActive(requirementId),
+      ...(effectiveAllowedTools !== undefined ? { effectiveAllowedTools } : {}),
       ...(resumeContext ? { resumeContext } : {}),
     };
 
@@ -3464,10 +3922,12 @@ export class RelayOrchestrator {
     this.emit({ type: 'run_started', run });
 
     const autoStart = opts.autoStart ?? true;
+    const isFreeChat = req.kind === 'chat';
     const envelope: TaskDispatchEnvelope = {
       dispatchId: d.id,
       requirementId: req.id,
       requirementTitle: req.title,
+      requirementKind: req.kind,
       stage: req.stage,
       fromActorName: opts.fromActorName ?? owner.name,
       targetActorId: owner.id,
@@ -3475,12 +3935,12 @@ export class RelayOrchestrator {
       targetRoleTitle: hubUser?.roleTitle ?? '开发负责人',
       twinMode: autoStart ? 'autopilot' : (hubUser?.twinMode ?? 'copilot'),
       twinPrompt: hubUser?.twinPrompt ?? '',
-      intent: 'task_delegate',
-      suggestedWorkflow: 'code_build',
-      intentReason: `${modeLabel}只在开发负责人本机执行`,
+      intent: isFreeChat ? 'quick_reply' : 'task_delegate',
+      suggestedWorkflow: isFreeChat ? 'chat_reply' : 'code_build',
+      intentReason: isFreeChat ? '自由对话在发起人本机直接执行' : `${modeLabel}只在开发负责人本机执行`,
       triggerText: opts.triggerText ?? lastHumanText?.content ?? `请按当前需求规格以${modeLabel}推进`,
-      specMd: latestSpec?.contentMd ?? null,
-      acChecklist: latestSpec?.acChecklist ?? [],
+      specMd: isFreeChat ? null : (latestSpec?.contentMd ?? null),
+      acChecklist: isFreeChat ? [] : (latestSpec?.acChecklist ?? []),
       recentDialogue: textMessages.slice(-12).map((m) => ({
         actorName: actorsMap.get(m.actorId)?.name ?? m.actorId,
         content: m.content.slice(0, 600),
@@ -3491,12 +3951,22 @@ export class RelayOrchestrator {
       workspaceName: workspace?.name,
       repoRemoteUrl,
       baseBranch,
-      baseCommit: d.baselineCommit,
-      requirementBranch,
+      baseCommit: isFreeChat ? null : d.baselineCommit,
+      requirementBranch: isFreeChat ? null : requirementBranch,
       modeActorId: agent.id,
       hubRunId: run.id,
     };
     this.emit({ type: 'task_dispatch', envelope });
+    if (isFreeChat) {
+      const updated = this.db.updateRequirement(req.id, { status: 'running' });
+      this.emit({ type: 'requirement_updated', requirement: updated });
+      this.db.appendWorkflowLog(
+        req.id,
+        '[本机自由对话]',
+        `已在「${owner.name}」本机直连执行自由对话（免建分支）`
+      );
+      return;
+    }
     const base = requirementBranch
       ? `需求分支 ${requirementBranch}（远程已有则接着写，否则从 ${d.baselineCommit ? `${baseBranch}@${d.baselineCommit.slice(0, 8)}` : baseBranch} 新建）`
       : d.baselineCommit

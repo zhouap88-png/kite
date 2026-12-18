@@ -51,9 +51,10 @@
 
 - [x] **B1a · 工作模式直选 + 移除「公共 AI」噪音 + 免 `@` 自动路由（`P-05`）**
   - `ComposerControls` 新增四档工作模式胶囊（`编码直出 / 架构方案 / 需求澄清 / 严格评审`），支持 `/编码 /方案 /澄清 /评审` 斜杠秒切，移除输入框上方冗余的「公共 AI」虚拟员工列表，且人类在 `batonActorId` 非 AI 时无需敲 `@研发` 即可按当前阶段工作模式直发推进。
-- [ ] **B1b · 协作模型 P2 底层 Schema 彻底收口（见 [AI_NATIVE_COLLAB_MODEL_SPEC.md](./AI_NATIVE_COLLAB_MODEL_SPEC.md#p2-模型统一界面和数据都改成人持棒--模式)）**
-  - `P2-1`：`handoff_baton` 门控卡显式指定**人类接收人**（`requirement.batonActorId` 永远指向真人）；
-  - `P2-4`：支持将自定义专家/模式模板同步至企业 Hub 供全团队复用。
+- [x] **B1b · 协作模型 P2 收口与反「四不像」精准提效（`M-01 ~ M-03`，`v0.2.6`）**
+  - `M-01`：**「待我处理（Inbox）」精准聚合**：侧边栏顶部实时汇总待批工具权限、待放行阶段门控、待回答需求澄清与真人接棒事项，单机与企业中台多成员严格隔离，处理完自动清零；
+  - `M-02`：**Skill 本地文件夹 / `.zip` / Git 或 HTTP 链接一键导入与来源同步更新 + `/` 当轮全文激活**：保留附属 `references/scripts`，记住远程来源一键拉取更新，输入 `/skill名` 第 0 轮自动挂载全文；
+  - `M-03`：**门控卡真人接棒优先级与企业中台自定义专家模板同步**：修复多成员工作区门控移交优先推荐在线真人同事，并打通 `POST/PATCH/DELETE /api/actors` 跨端共享专家模板。
 - [x] **B2 · 飞书双向交互卡片网关（已关闭唯一 P0 缺口 `GAP-01` & `GAP-06`，`P-07`）**
   - 已实现 `FeishuChannelBridge`（支持群机器人 Webhook HMAC-SHA256 签名卡片与飞书应用 OpenAPI `tenant_access_token` 推送，自动过滤 `tool_trace` 与防环路回声）及 `POST /api/webhooks/feishu`（支持 `url_verification`、交互式卡片门控放行/打回回调与群内文本幂等回流）；右侧面板同步新增「运行宿主门禁」一键实测与本地预览端口 HTTP 探活（`P-06`）。
 

@@ -33,10 +33,11 @@ export interface RemoteDispatchBridgeOptions {
   onClosed: () => void;
   worktreeManager?: WorktreeManager;
   flushIntervalMs?: number;
+  requestToolApproval?: RuntimeToolCallbacks['requestToolApproval'];
 }
 
-/** Tools a forwarded run may use: everything the Hub can record for it, plus local code work. */
-export const FORWARDED_RUN_EXCLUDED_TOOLS: readonly string[] = ['mcp', 'create_subtask', 'update_subtask', 'spawn_subagent'];
+/** Tools a forwarded run may use: everything the Hub can record for it, plus local code & MCP work. */
+export const FORWARDED_RUN_EXCLUDED_TOOLS: readonly string[] = ['create_subtask', 'update_subtask', 'spawn_subagent'];
 
 /**
  * Wires a run on the owner's machine to the Hub: Hub-record tools are applied on the Hub,
@@ -169,6 +170,7 @@ export function createRemoteDispatchBridge(opts: RemoteDispatchBridgeOptions) {
     spawnSubagent: async () => {
       throw new Error('本机执行不能派生子 agent');
     },
+    ...(opts.requestToolApproval ? { requestToolApproval: opts.requestToolApproval } : {}),
   };
 
   return {

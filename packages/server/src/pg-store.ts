@@ -144,6 +144,8 @@ CREATE TABLE IF NOT EXISTS requirements (
   cycle_id TEXT,
   kind TEXT NOT NULL DEFAULT 'feature',
   parent_requirement_id TEXT,
+  forked_from_id TEXT,
+  forked_from_message_id TEXT,
   defect_code TEXT,
   defect_source TEXT,
   title TEXT NOT NULL,
@@ -167,6 +169,8 @@ ALTER TABLE requirements ADD COLUMN IF NOT EXISTS cycle_id TEXT;
 ALTER TABLE requirements ADD COLUMN IF NOT EXISTS estimate_points INTEGER;
 ALTER TABLE requirements ADD COLUMN IF NOT EXISTS triage_status TEXT NOT NULL DEFAULT 'accepted';
 ALTER TABLE requirements ADD COLUMN IF NOT EXISTS blocked_by_ids TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE requirements ADD COLUMN IF NOT EXISTS forked_from_id TEXT;
+ALTER TABLE requirements ADD COLUMN IF NOT EXISTS forked_from_message_id TEXT;
 
 CREATE TABLE IF NOT EXISTS subtasks (
   id TEXT NOT NULL,

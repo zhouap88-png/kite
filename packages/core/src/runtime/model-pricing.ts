@@ -1,3 +1,5 @@
+import type { ModelTier } from '../types.js';
+
 export interface ModelRatePerMillion {
   inputUsd: number;
   outputUsd: number;
@@ -37,6 +39,42 @@ export function calculateModelCostUsd(
 export function isRetryableProviderError(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /429|rate.?limit|overloaded|502|503|504|timeout|ECONNRESET|ETIMEDOUT/i.test(msg);
+}
+
+/**
+ * Infers capability tier (`frontier | standard | flash`) for Adaptive Harness thickness (`M6`,
+ * grounded in Microsoft Research `FreeHand` arXiv:2612.02442 empirical findings).
+ */
+export function inferModelTier(modelName?: string, override?: ModelTier): ModelTier {
+  if (override) return override;
+  const key = (modelName || '').trim().toLowerCase();
+  if (!key) return 'standard';
+  if (/flash|mini|nano|haiku|lite|8b|7b|small/i.test(key)) {
+    return 'flash';
+  }
+  if (/opus|gpt-5|gpt-6|o3|o4|reasoner|deepseek-r1|gemini-2\.5-pro|gemini-3.*pro|gemini-4/i.test(key)) {
+    return 'frontier';
+  }
+  return 'standard';
+}
+
+/**
+ * Formats a compact, single-line Runtime Self-Meter (`M6`) shown to the model between batches
+ * so it can pace exploration and self-converge before hitting step/token budgets.
+ */
+export function formatRuntimeMeter(params: {
+  stepsUsed: number;
+  maxSteps: number;
+  tokensUsed: number;
+  maxTokens: number;
+  elapsedMs: number;
+}): string {
+  const pct =
+    params.maxTokens > 0 ? Math.min(100, Math.round((params.tokensUsed / params.maxTokens) * 100)) : 0;
+  const tokK = (params.tokensUsed / 1000).toFixed(1);
+  const maxTokK = Math.round(params.maxTokens / 1000);
+  const sec = (params.elapsedMs / 1000).toFixed(1);
+  return `[Runtime Meter: step ${params.stepsUsed}/${params.maxSteps} | tokens ${tokK}k/${maxTokK}k (${pct}%) | elapsed ${sec}s]`;
 }
 
 export async function withRetryAndFallback<T>(

@@ -1,7 +1,9 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { BackgroundSessionInfo } from '../types.js';
+import { buildMacOsSeatbeltProfile } from './seatbelt-sandbox.js';
 
 export type { BackgroundSessionInfo };
 
@@ -57,6 +59,7 @@ interface InternalSession extends BackgroundSessionInfo {
   output: string;
   truncated: boolean;
   maxOutputBytes: number;
+  isolatedTmpDir?: string;
 }
 
 const DEFAULT_MAX_OUTPUT_BYTES = 32 * 1024;
@@ -70,17 +73,42 @@ export class BackgroundSessionManager {
     cwd: string;
     command: string;
     maxOutputBytes?: number;
+    disableSandbox?: boolean;
   }): BackgroundSessionInfo {
     this.counter += 1;
     const sessionId = `bg_${Date.now().toString(36)}_${this.counter}`;
     const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+    const useSeatbelt =
+      !input.disableSandbox &&
+      process.env.KITE_DISABLE_SEATBELT !== '1' &&
+      process.platform === 'darwin' &&
+      fs.existsSync('/usr/bin/sandbox-exec');
+    const isolatedTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-bg-tmp-'));
+    const childEnv: NodeJS.ProcessEnv = { ...process.env, TMPDIR: isolatedTmpDir };
 
-    const child = spawn('/bin/sh', ['-lc', input.command], {
-      cwd: input.cwd,
-      detached: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env },
-    });
+    const child = useSeatbelt
+      ? spawn(
+          '/usr/bin/sandbox-exec',
+          [
+            '-p',
+            buildMacOsSeatbeltProfile({ cwd: input.cwd, isolatedTmpDir }),
+            '/bin/sh',
+            '-lc',
+            input.command,
+          ],
+          {
+            cwd: input.cwd,
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: childEnv,
+          }
+        )
+      : spawn('/bin/sh', ['-lc', input.command], {
+          cwd: input.cwd,
+          detached: true,
+          stdio: ['ignore', 'pipe', 'pipe'],
+          env: childEnv,
+        });
 
     const session: InternalSession = {
       sessionId,
@@ -96,6 +124,7 @@ export class BackgroundSessionManager {
       output: '',
       truncated: false,
       maxOutputBytes,
+      isolatedTmpDir,
     };
 
     const appendOutput = (chunk: Buffer) => {
@@ -110,12 +139,25 @@ export class BackgroundSessionManager {
     child.stdout?.on('data', appendOutput);
     child.stderr?.on('data', appendOutput);
 
+    const cleanupTmp = () => {
+      if (session.isolatedTmpDir) {
+        const dir = session.isolatedTmpDir;
+        session.isolatedTmpDir = undefined;
+        try {
+          fs.rmSync(dir, { recursive: true, force: true });
+        } catch {
+          // ignore cleanup failure
+        }
+      }
+    };
+
     child.on('exit', (code) => {
       if (session.status === 'running') {
         session.status = 'exited';
       }
       session.exitCode = code ?? null;
       session.endedAt = Date.now();
+      cleanupTmp();
     });
 
     child.on('error', (err) => {
@@ -125,6 +167,7 @@ export class BackgroundSessionManager {
       }
       session.exitCode = -1;
       session.endedAt = Date.now();
+      cleanupTmp();
     });
 
     this.sessions.set(sessionId, session);

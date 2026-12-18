@@ -131,3 +131,176 @@ test('dbPath: null stays isolated in-memory even when KITE_DATABASE_URL is set, 
     if (hub) await hub.close();
   }
 });
+
+test('POST /api/requirements/:id/fork clones conversation up to upToMessageId and preserves Spec', async () => {
+  const hub = await createKiteSyncServer({ dbPath: null, port: 0 });
+  try {
+    const base = `http://127.0.0.1:${hub.port}`;
+    const ws = await hub.orchestrator.createWorkspace({ name: 'fork-repo', repoPath: os.tmpdir() });
+    const src = await hub.orchestrator.createRequirement({
+      workspaceId: ws.id,
+      title: '自由对话 04:13 PM',
+      kind: 'chat',
+      autoStartClarify: false,
+    });
+    // Switch to non-demo without key or insert via orchestrator.db so sendHumanMessage doesn't auto-run demo
+    const m1 = hub.orchestrator.db.createMessage({
+      requirementId: src.id,
+      actorId: 'actor_human_local',
+      msgType: 'text',
+      content: 'Turn 1',
+      createdAt: 100,
+    });
+    const m2 = hub.orchestrator.db.createMessage({
+      requirementId: src.id,
+      actorId: 'actor_arch',
+      msgType: 'text',
+      content: 'Turn 2',
+      createdAt: 200,
+    });
+    hub.orchestrator.db.createMessage({
+      requirementId: src.id,
+      actorId: 'actor_dev',
+      msgType: 'text',
+      content: 'Turn 3 (discarded after fork)',
+      createdAt: 300,
+    });
+    await fetch(`${base}/api/requirements/${src.id}/spec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contentMd: '# Forked Spec',
+        acChecklist: [{ id: 'AC-1', text: 'Keep spec', status: 'todo' }],
+      }),
+    });
+
+    const badRes = await fetch(`${base}/api/requirements/${src.id}/fork`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ upToMessageId: 'msg_nonexistent', mode: 'context_only' }),
+    });
+    assert.equal(badRes.status, 400);
+
+    const forkRes = await fetch(`${base}/api/requirements/${src.id}/fork`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ upToMessageId: m2.id, mode: 'context_only' }),
+    });
+    assert.equal(forkRes.status, 201);
+    const forked = await forkRes.json();
+    assert.equal(forked.forkedFromId, src.id);
+    assert.equal(forked.forkedFromMessageId, m2.id);
+
+    const detail = await (await fetch(`${base}/api/requirements/${forked.id}`)).json();
+    assert.deepEqual(
+      detail.messages.map((m) => m.content),
+      [m1.content, m2.content]
+    );
+    assert.equal(detail.specs[0].contentMd, '# Forked Spec');
+  } finally {
+    await hub.close();
+  }
+});
+
+test('GET /api/inbox returns actionable items and /api/actors syncs custom team expert templates with creator ownership', async () => {
+  const hub = await createKiteSyncServer({ dbPath: null, port: 0, companyName: 'Fosun AI' });
+  try {
+    const base = `http://127.0.0.1:${hub.port}`;
+
+    // Register two employees
+    const regA = await (
+      await fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'alice@fosun.com',
+          name: 'Alice',
+          roleTitle: '架构师',
+          password: 'password123',
+        }),
+      })
+    ).json();
+    const regB = await (
+      await fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'bob@fosun.com',
+          name: 'Bob',
+          roleTitle: '研发',
+          password: 'password123',
+        }),
+      })
+    ).json();
+
+    const headersA = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${regA.token}`,
+    };
+    const headersB = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${regB.token}`,
+    };
+
+    // Alice creates a custom team expert role -> visible to Bob, but Bob cannot delete Alice's template
+    const createRes = await fetch(`${base}/api/actors`, {
+      method: 'POST',
+      headers: headersA,
+      body: JSON.stringify({
+        name: '安全审计专家',
+        kind: 'agent',
+        avatar: 'shield',
+        systemPrompt: '专注 OWASP 审计',
+        allowedTools: ['read_file', 'grep_search'],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const customActor = await createRes.json();
+
+    const actorsForBob = await (await fetch(`${base}/api/actors`, { headers: headersB })).json();
+    assert.ok(actorsForBob.some((a) => a.id === customActor.id));
+
+    const forbiddenDelete = await fetch(`${base}/api/actors/${customActor.id}`, {
+      method: 'DELETE',
+      headers: headersB,
+    });
+    assert.equal(forbiddenDelete.status, 403);
+
+    const ownerPatch = await fetch(`${base}/api/actors/${customActor.id}`, {
+      method: 'PATCH',
+      headers: headersA,
+      body: JSON.stringify({ name: '首席安全专家' }),
+    });
+    assert.equal(ownerPatch.status, 200);
+
+    // Inbox isolation: assign baton to Bob -> Bob sees 1 item in GET /api/inbox, Alice sees 0
+    const ws = await hub.orchestrator.createWorkspace({ name: 'kite', repoPath: os.tmpdir() });
+    const req = await hub.orchestrator.createRequirement({
+      workspaceId: ws.id,
+      title: '支付签名校验',
+      autoStartClarify: false,
+    });
+    hub.orchestrator.db.updateRequirement(req.id, {
+      batonActorId: regB.actor.id,
+      status: 'waiting_human',
+    });
+    hub.orchestrator.db.createMessage({
+      requirementId: req.id,
+      actorId: regA.actor.id,
+      msgType: 'text',
+      content: '@Bob 请接手实现签名校验',
+    });
+
+    const bobInbox = await (
+      await fetch(`${base}/api/inbox?workspaceId=${ws.id}`, { headers: headersB })
+    ).json();
+    const aliceInbox = await (
+      await fetch(`${base}/api/inbox?workspaceId=${ws.id}`, { headers: headersA })
+    ).json();
+    assert.equal(bobInbox.length, 1);
+    assert.equal(bobInbox[0].requirementId, req.id);
+    assert.equal(aliceInbox.length, 0);
+  } finally {
+    await hub.close();
+  }
+});

@@ -12,14 +12,24 @@
  * only the content changes.
  */
 
+import { redactPiiText, redactPiiValue } from './pii-redactor.js';
+
 /** Serialized-size budget for one tool result. Sits above the largest legitimate tool output
  *  (`read_file` is capped at 100k chars) and ~140x below the pathological case. */
 export const MAX_TOOL_RESULT_CHARS = 200_000;
 
-export function boundToolResult(result: unknown, maxChars: number = MAX_TOOL_RESULT_CHARS): unknown {
-  let serialized: string;
+export function boundToolResult(
+  result: unknown,
+  maxChars: number = MAX_TOOL_RESULT_CHARS,
+  options?: { redactPii?: boolean }
+): unknown {
+  const shouldRedact = options?.redactPii !== false;
+
+  // Serialize & bound FIRST so circular objects are caught immediately and multi-MB blobs are
+  // sliced down to `maxChars` BEFORE running PII regexes on the kept text!
+  let rawSerialized: string;
   try {
-    serialized = JSON.stringify(result) ?? 'null';
+    rawSerialized = JSON.stringify(result) ?? 'null';
   } catch {
     return {
       __unserializable: true,
@@ -27,17 +37,24 @@ export function boundToolResult(result: unknown, maxChars: number = MAX_TOOL_RES
     };
   }
 
-  if (serialized.length <= maxChars) return result;
+  if (rawSerialized.length <= maxChars) {
+    return shouldRedact ? redactPiiValue(result) : result;
+  }
 
-  const head = serialized.slice(0, Math.ceil(maxChars / 2));
-  const tail = serialized.slice(serialized.length - Math.floor(maxChars / 2));
+  const rawHead = rawSerialized.slice(0, Math.ceil(maxChars / 2));
+  const rawTail = rawSerialized.slice(rawSerialized.length - Math.floor(maxChars / 2));
+  const head = shouldRedact ? redactPiiText(rawHead) : rawHead;
+  const tail = shouldRedact ? redactPiiText(rawTail) : rawTail;
   const stub = {
     __truncated: true,
-    originalChars: serialized.length,
+    originalChars: rawSerialized.length,
     note: `工具结果超出单条上限（${maxChars} 字符），已保留序列化文本的开头与结尾，完整结果未落库。`,
-    preview: `${head}\n…（已省略中间 ${serialized.length - maxChars} 字符）\n${tail}`,
+    preview: `${head}\n…（已省略中间 ${rawSerialized.length - maxChars} 字符）\n${tail}`,
   };
 
   // A marker that is bigger than the thing it marks helps nobody.
-  return JSON.stringify(stub).length >= serialized.length ? result : stub;
+  if (JSON.stringify(stub).length >= rawSerialized.length) {
+    return shouldRedact ? redactPiiValue(result) : result;
+  }
+  return stub;
 }
