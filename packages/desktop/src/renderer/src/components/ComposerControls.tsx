@@ -145,7 +145,10 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
     });
   };
 
-  const currentMode: PermissionMode = settings?.permissionMode ?? 'auto_approve';
+  const isStrictOrg = settings?.orgSecurityPosture === 'strict';
+  const currentMode: PermissionMode = isStrictOrg
+    ? 'ask_every_time'
+    : (settings?.permissionMode ?? 'auto_approve');
   const activePerm =
     PERMISSION_OPTIONS.find((o) => o.mode === currentMode) ?? PERMISSION_OPTIONS[1];
   const ActivePermIcon = activePerm.icon;
@@ -382,22 +385,31 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
       {/* Upward Permission Mode Popover */}
       {openMenu === 'permission' && (
         <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[348px] animate-pop-in rounded-[20px] p-2">
+          {isStrictOrg && (
+            <div className="mb-1.5 rounded-xl bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-800">
+              当前组织已开启严格安全基线（Strict），已锁定为「每次询问」。
+            </div>
+          )}
           <div className="space-y-1">
             {PERMISSION_OPTIONS.map((opt) => {
               const Icon = opt.icon;
               const selected = currentMode === opt.mode;
+              const lockedByOrg = isStrictOrg && opt.mode !== 'ask_every_time';
               const isDangerSelected = selected && opt.dangerTone;
               return (
                 <button
                   key={opt.mode}
                   type="button"
-                  onClick={() => void selectPermission(opt.mode)}
+                  disabled={lockedByOrg}
+                  onClick={() => !lockedByOrg && void selectPermission(opt.mode)}
                   className={`flex w-full items-start justify-between gap-3 rounded-[14px] px-3 py-2.5 text-left transition-all duration-150 ${
-                    isDangerSelected
-                      ? 'bg-[#efebe7] text-[#9a411f]'
-                      : selected
-                        ? 'bg-black/[0.05] text-ink'
-                        : 'text-zinc-800 hover:bg-black/[0.035]'
+                    lockedByOrg
+                      ? 'cursor-not-allowed opacity-45'
+                      : isDangerSelected
+                        ? 'bg-[#efebe7] text-[#9a411f]'
+                        : selected
+                          ? 'bg-black/[0.05] text-ink'
+                          : 'text-zinc-800 hover:bg-black/[0.035]'
                   }`}
                 >
                   <div className="flex min-w-0 items-start gap-2.5">

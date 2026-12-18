@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" width="1200" height="480">
+  <defs>
+    <linearGradient id="bg3" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#ECFDF5" />
+    </linearGradient>
+    <filter id="sh3" x="-5%" y="-6%" width="110%" height="116%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#0F172A" flood-opacity="0.07" />
+    </filter>
+  </defs>
+
+  <rect width="1200" height="480" rx="24" fill="url(#bg3)" />
+
+  <!-- Left Panel: Live Waterfall Trace + Mid-Run Steer + Seatbelt Sandbox -->
+  <g filter="url(#sh3)">
+    <rect x="36" y="34" width="548" height="412" rx="20" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="64" y="72" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700" fill="#18181B">全透明执行轨迹 · 运行中插话纠偏 · 内核级写沙箱</text>
+    <text x="64" y="94" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#64748B">每一次工具调用、耗时、Token 成本与沙箱拦截全部实时可回放</text>
+
+    <!-- Trace Step 1 -->
+    <rect x="64" y="116" width="492" height="44" rx="12" fill="#F8FAFC" stroke="#E2E8F0" />
+    <text x="82" y="143" font-family="ui-monospace, monospace" font-size="11.5" fill="#0F172A">✓ grep_search (rg)  "releaseInventory" · 3 matches · 18ms</text>
+
+    <!-- Trace Step 2 -->
+    <rect x="64" y="168" width="492" height="44" rx="12" fill="#F8FAFC" stroke="#E2E8F0" />
+    <text x="82" y="195" font-family="ui-monospace, monospace" font-size="11.5" fill="#0F172A">✓ edit_file  src/order.ts (2 块原子替换 · 毫秒语法诊断 0 错误)</text>
+
+    <!-- Mid-Run Steer -->
+    <rect x="64" y="220" width="492" height="50" rx="12" fill="#EFF6FF" stroke="#BFDBFE" />
+    <text x="82" y="242" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#1D4ED8">💬 运行中实时插话纠偏（不中断当前进程，下一步立即吸收）</text>
+    <text x="82" y="260" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#1E40AF">“注意把已部分退款的订单排除在外，补一条边界单测！”</text>
+
+    <!-- Trace Step 3: Seatbelt Sandbox -->
+    <rect x="64" y="278" width="492" height="68" rx="12" fill="#FEF2F2" stroke="#FECACA" />
+    <text x="82" y="302" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#B91C1C">🛡 macOS Seatbelt 内核级写边界沙箱 (/usr/bin/sandbox-exec)</text>
+    <text x="82" y="322" font-family="ui-monospace, monospace" font-size="10.5" fill="#991B1B">允许写: .relay-worktrees/req-108/**  |  越界写 ~/.ssh 或主仓库 → 内核直接拒绝</text>
+    <text x="82" y="338" font-family="ui-monospace, monospace" font-size="10.5" fill="#991B1B">高危命令策略 + 三档权限（每次询问 / 自动审批安全操作 / 完全访问）</text>
+
+    <!-- JSONL Trace & Cost -->
+    <rect x="64" y="356" width="492" height="66" rx="12" fill="#F8FAFC" stroke="#E2E8F0" />
+    <text x="82" y="380" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#18181B">断点续跑与真实美元成本账本</text>
+    <text x="82" y="402" font-family="ui-monospace, monospace" font-size="11" fill="#64748B">.kite/traces/run_9xK2.jsonl · 支持随时暂停与一键从断点续跑</text>
+  </g>
+
+  <!-- Right Panel: Host Verification Gate + Eval Scorecard -->
+  <g filter="url(#sh3)">
+    <rect x="616" y="34" width="548" height="412" rx="20" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="644" y="72" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700" fill="#18181B">绝不轻信 AI 自评：宿主强制验收门禁 + 内置评测基准</text>
+    <text x="644" y="94" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#64748B">AI 说“改好了”不算数，宿主亲自跑过 .kite/verify.json 才放行交棒</text>
+
+    <!-- Blocked vs Passed Gate -->
+    <rect x="644" y="116" width="492" height="68" rx="14" fill="#FFFBEB" stroke="#FDE68A" />
+    <text x="664" y="140" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#B45309">✗ 单测或类型检查未过 → 宿主当场拦截 handoff_baton</text>
+    <text x="664" y="162" font-family="ui-monospace, monospace" font-size="10.5" fill="#92400E">把真实报错堆栈回喂给研发 Agent 原地修复，绝不把坏代码推给评审与同事</text>
+
+    <rect x="644" y="196" width="492" height="76" rx="14" fill="#ECFDF5" stroke="#A7F3D0" />
+    <text x="664" y="220" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#047857">✓ 门禁全绿（exit=0）→ 宿主签发不可伪造 harnessAttestation 印章</text>
+    <text x="664" y="242" font-family="ui-monospace, monospace" font-size="10.5" fill="#065F46">自动挂载 test_log 实证 + 本地预览端口 HTTP 200 探活 + 自动提交推送分支</text>
+    <text x="664" y="260" font-family="ui-monospace, monospace" font-size="10.5" fill="#065F46">人类只需在 G1/G2/G3 关键门控审阅证据与 Diff 拍板上线</text>
+
+    <!-- Built-in Eval Suite -->
+    <rect x="644" y="286" width="492" height="136" rx="14" fill="#0F172A" />
+    <text x="666" y="314" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#F8FAFC">$ pnpm eval -- --all   # 内置微仓库回归评测基准 (8/8 PASS)</text>
+    <text x="666" y="340" font-family="ui-monospace, monospace" font-size="10.5" fill="#34D399">✔ eval-01-seatbelt-boundary       ✔ eval-05-budget-trace-resume</text>
+    <text x="666" y="360" font-family="ui-monospace, monospace" font-size="10.5" fill="#34D399">✔ eval-02-deterministic-gate      ✔ eval-06-repo-map-ranking</text>
+    <text x="666" y="380" font-family="ui-monospace, monospace" font-size="10.5" fill="#34D399">✔ eval-03-atomic-multiedit        ✔ eval-07-write-time-diagnostics</text>
+    <text x="666" y="400" font-family="ui-monospace, monospace" font-size="10.5" fill="#34D399">✔ eval-04-context-slice-injection ✔ eval-08-merge-conflict-preflight</text>
+  </g>
+</svg>

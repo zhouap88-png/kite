@@ -1,126 +1,245 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 620" width="1200" height="620">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 740" width="1280" height="740">
   <defs>
-    <linearGradient id="canvasBg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F7F8FA" />
-      <stop offset="100%" stop-color="#EEF1F6" />
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#EEF2F9" />
+      <stop offset="50%" stop-color="#F6F7FB" />
+      <stop offset="100%" stop-color="#ECEFF8" />
     </linearGradient>
-    <filter id="winShadow" x="-10%" y="-10%" width="120%" height="125%">
-      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.10" />
+    <linearGradient id="sidebarGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#F7F8FA" />
+      <stop offset="100%" stop-color="#F0F2F6" />
+    </linearGradient>
+    <linearGradient id="twinCardGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F5F3FF" />
+      <stop offset="60%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#FFFFFF" />
+    </linearGradient>
+    <filter id="appShadow" x="-6%" y="-6%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="22" stdDeviation="28" flood-color="#0F172A" flood-opacity="0.12" />
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#0F172A" flood-opacity="0.05" />
+    </filter>
+    <filter id="cardShadow" x="-4%" y="-6%" width="108%" height="116%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.05" />
     </filter>
   </defs>
 
-  <!-- Outer Backdrop -->
-  <rect width="1200" height="620" rx="24" fill="url(#canvasBg)" />
+  <!-- Ambient Canvas -->
+  <rect width="1280" height="740" rx="28" fill="url(#bgGrad)" />
+  <circle cx="190" cy="110" r="180" fill="#DBEAFE" opacity="0.45" />
+  <circle cx="1090" cy="620" r="210" fill="#E0E7FF" opacity="0.45" />
 
-  <!-- macOS App Window Mockup -->
-  <g filter="url(#winShadow)">
-    <rect x="48" y="38" width="1104" height="544" rx="18" fill="#FFFFFF" stroke="#E5E7EB" stroke-width="1.5" />
-    <!-- Sidebar -->
-    <path d="M48 56 C48 46 56 38 66 38 L268 38 L268 582 L66 582 C56 582 48 574 48 564 Z" fill="#F4F5F7" />
-    <line x1="268" y1="38" x2="268" y2="582" stroke="#E5E7EB" stroke-width="1" />
-    <!-- Right Spec Drawer -->
-    <path d="M840 38 L1134 38 C1144 38 1152 46 1152 56 L1152 564 C1152 574 1144 582 1134 582 L840 582 Z" fill="#FAFAFB" />
-    <line x1="840" y1="38" x2="840" y2="582" stroke="#E5E7EB" stroke-width="1" />
+  <!-- Main macOS Window -->
+  <g filter="url(#appShadow)">
+    <rect x="40" y="34" width="1200" height="672" rx="20" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.2" />
 
-    <!-- macOS Traffic Lights -->
-    <circle cx="72" cy="62" r="6" fill="#FF5F56" />
-    <circle cx="92" cy="62" r="6" fill="#FFBD2E" />
-    <circle cx="112" cy="62" r="6" fill="#27C93F" />
-    <text x="132" y="67" font-family="-apple-system, BlinkMacSystemFont, sans-serif" font-size="14" font-weight="600" fill="#1D1D1F">Kite</text>
-    <rect x="208" y="51" width="42" height="22" rx="11" fill="#FFFFFF" stroke="#E5E7EB" />
-    <text x="220" y="66" font-family="ui-monospace, monospace" font-size="10" fill="#71717A">⌘K</text>
-
-    <!-- Sidebar Projects -->
-    <text x="70" y="114" font-family="-apple-system, sans-serif" font-size="11" font-weight="600" fill="#9CA3AF">PROJECTS</text>
-    <rect x="64" y="126" width="188" height="34" rx="10" fill="#FFFFFF" stroke="#E5E7EB" />
-    <text x="80" y="148" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#1D1D1F">v1.2 Payment Refactor</text>
-    <text x="224" y="148" font-family="ui-monospace, monospace" font-size="11" fill="#71717A">3/5</text>
-
-    <text x="70" y="194" font-family="-apple-system, sans-serif" font-size="11" font-weight="600" fill="#9CA3AF">REQUIREMENT ROOMS</text>
-    <rect x="64" y="206" width="188" height="50" rx="12" fill="#FFFFFF" stroke="#E5E7EB" />
-    <text x="78" y="227" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#1D1D1F">Auto-close unpaid orders</text>
-    <text x="78" y="245" font-family="-apple-system, sans-serif" font-size="10" fill="#71717A">Baton: Dev · Build</text>
-    <circle cx="238" cy="224" r="4" fill="#1D1D1F" />
-
-    <rect x="64" y="266" width="188" height="48" rx="12" fill="transparent" />
-    <text x="78" y="286" font-family="-apple-system, sans-serif" font-size="12" fill="#52525B">D1 Callback idempotency</text>
-    <text x="78" y="303" font-family="-apple-system, sans-serif" font-size="10" fill="#E11D48">Hotfix Bug · Waiting You</text>
-    <circle cx="238" cy="283" r="4" fill="#F59E0B" />
-
-    <!-- Center Header -->
-    <line x1="268" y1="84" x2="840" y2="84" stroke="#F1F5F9" stroke-width="1" />
-    <text x="292" y="66" font-family="-apple-system, sans-serif" font-size="14" font-weight="600" fill="#1D1D1F">REQ-104 · Auto-close unpaid orders</text>
-    <rect x="556" y="51" width="66" height="22" rx="11" fill="#F5F5F7" />
-    <text x="573" y="66" font-family="-apple-system, sans-serif" font-size="11" font-weight="500" fill="#52525B">Build</text>
-    <rect x="630" y="51" width="66" height="22" rx="11" fill="#EFF6FF" />
-    <text x="643" y="66" font-family="-apple-system, sans-serif" font-size="11" font-weight="500" fill="#1D4ED8">Full Flow</text>
-
-    <!-- Center Chat Messages -->
-    <!-- Human bubble -->
-    <rect x="520" y="106" width="292" height="44" rx="16" fill="#1D1D1F" />
-    <text x="538" y="133" font-family="-apple-system, sans-serif" font-size="12" fill="#FFFFFF">Auto-close orders unpaid after 30 mins.</text>
-
-    <!-- Agent Clarification Card -->
-    <circle cx="304" cy="184" r="14" fill="#EFF6FF" stroke="#BFDBFE" />
-    <text x="328" y="180" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#1D1D1F">PM Agent</text>
-    <rect x="328" y="190" width="484" height="106" rx="16" fill="#FFFFFF" stroke="#E5E7EB" />
-    <text x="346" y="216" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#1D1D1F">Clarification Checklist (Synced with Codebase)</text>
-    <rect x="346" y="228" width="160" height="24" rx="12" fill="#1D1D1F" />
-    <text x="360" y="244" font-family="-apple-system, sans-serif" font-size="11" fill="#FFFFFF">Release locked stock</text>
-    <rect x="514" y="228" width="144" height="24" rx="12" fill="#F5F5F7" />
-    <text x="528" y="244" font-family="-apple-system, sans-serif" font-size="11" fill="#52525B">Refund coupon too</text>
-    <text x="346" y="276" font-family="-apple-system, sans-serif" font-size="11" fill="#10B981">✓ Confirmed &amp; locked Living Spec v2</text>
-
-    <!-- Handoff + Gate Card -->
-    <circle cx="304" cy="336" r="14" fill="#ECFDF5" stroke="#A7F3D0" />
-    <text x="328" y="332" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#1D1D1F">Reviewer Agent</text>
-    <rect x="328" y="342" width="484" height="96" rx="16" fill="#FFFFFF" stroke="#E5E7EB" />
-    <text x="346" y="368" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#1D1D1F">Human Gate · Final Sign-Off</text>
-    <text x="346" y="390" font-family="-apple-system, sans-serif" font-size="11" fill="#52525B">All 3 ACs verified with real vitest output &amp; worktree diff.</text>
-    <rect x="346" y="402" width="118" height="26" rx="13" fill="#1D1D1F" />
-    <text x="362" y="419" font-family="-apple-system, sans-serif" font-size="11" font-weight="600" fill="#FFFFFF">Approve &amp; Ship</text>
-    <rect x="472" y="402" width="90" height="26" rx="13" fill="#F5F5F7" />
-    <text x="492" y="419" font-family="-apple-system, sans-serif" font-size="11" fill="#52525B">Revise</text>
-
-    <!-- Quick Mention Pills + Composer -->
-    <rect x="292" y="472" width="76" height="24" rx="12" fill="#F5F5F7" />
-    <text x="306" y="488" font-family="-apple-system, sans-serif" font-size="11" fill="#3F3F46">@PM ●</text>
-    <rect x="376" y="472" width="84" height="24" rx="12" fill="#F5F5F7" />
-    <text x="390" y="488" font-family="-apple-system, sans-serif" font-size="11" fill="#3F3F46">@Arch ●</text>
-    <rect x="468" y="472" width="78" height="24" rx="12" fill="#F5F5F7" />
-    <text x="482" y="488" font-family="-apple-system, sans-serif" font-size="11" fill="#3F3F46">@Dev ●</text>
-    <rect x="554" y="472" width="102" height="24" rx="12" fill="#F5F5F7" />
-    <text x="568" y="488" font-family="-apple-system, sans-serif" font-size="11" fill="#3F3F46">@Reviewer ●</text>
-    <rect x="292" y="504" width="520" height="54" rx="18" fill="#FFFFFF" stroke="#D4D4D8" />
-    <text x="312" y="536" font-family="-apple-system, sans-serif" font-size="12" fill="#A1A1AA">Message the group, or @mention human &amp; AI teammates...</text>
-    <circle cx="786" cy="531" r="14" fill="#1D1D1F" />
+    <!-- Left Liquid Glass Sidebar -->
+    <path d="M40 54 C40 43 49 34 60 34 L276 34 L276 706 L60 706 C49 706 40 697 40 686 Z" fill="url(#sidebarGrad)" />
+    <line x1="276" y1="34" x2="276" y2="706" stroke="#E5E7EB" stroke-width="1" />
 
     <!-- Right Living Spec Panel -->
-    <rect x="860" y="52" width="272" height="28" rx="8" fill="#EFEFF1" />
-    <rect x="863" y="55" width="88" height="22" rx="6" fill="#FFFFFF" />
-    <text x="883" y="70" font-family="-apple-system, sans-serif" font-size="11" font-weight="600" fill="#1D1D1F">Spec</text>
-    <text x="975" y="70" font-family="-apple-system, sans-serif" font-size="11" fill="#71717A">Tasks</text>
-    <text x="1068" y="70" font-family="-apple-system, sans-serif" font-size="11" fill="#71717A">Diff</text>
+    <path d="M904 34 L1220 34 C1231 34 1240 43 1240 54 L1240 686 C1240 697 1231 706 1220 706 L904 706 Z" fill="#FAFAFC" />
+    <line x1="904" y1="34" x2="904" y2="706" stroke="#E5E7EB" stroke-width="1" />
 
-    <rect x="860" y="96" width="272" height="168" rx="16" fill="#FFFFFF" stroke="#E5E7EB" />
-    <text x="876" y="120" font-family="-apple-system, sans-serif" font-size="12" font-weight="600" fill="#1D1D1F">AC Checklist &amp; Evidence (3/3)</text>
-    <text x="876" y="146" font-family="-apple-system, sans-serif" font-size="11" fill="#059669">✓ AC-1 Close PENDING orders only</text>
-    <text x="888" y="164" font-family="ui-monospace, monospace" font-size="10" fill="#71717A">📎 vitest: 8 passed (0.9s)</text>
-    <text x="876" y="190" font-family="-apple-system, sans-serif" font-size="11" fill="#059669">✓ AC-2 Release locked inventory</text>
-    <text x="876" y="216" font-family="-apple-system, sans-serif" font-size="11" fill="#059669">✓ AC-3 Callback idempotency lock</text>
-    <text x="876" y="246" font-family="ui-monospace, monospace" font-size="10" fill="#6366F1">.kite/specs/REQ-104.md · synced</text>
+    <!-- Traffic Lights & App Brand -->
+    <circle cx="66" cy="58" r="6" fill="#FF5F57" />
+    <circle cx="86" cy="58" r="6" fill="#FEBC2E" />
+    <circle cx="106" cy="58" r="6" fill="#28C840" />
+    <rect x="56" y="78" width="204" height="32" rx="10" fill="#FFFFFF" stroke="#E5E7EB" />
+    <text x="72" y="98" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif" font-size="12" fill="#9CA3AF">搜索需求或一句话开工...</text>
+    <rect x="224" y="84" width="28" height="20" rx="6" fill="#F4F4F5" />
+    <text x="230" y="98" font-family="ui-monospace, SFMono-Regular, monospace" font-size="10" fill="#71717A">⌘K</text>
 
-    <rect x="860" y="280" width="272" height="236" rx="16" fill="#FFFFFF" stroke="#E5E7EB" />
-    <text x="876" y="306" font-family="-apple-system, sans-serif" font-size="13" font-weight="600" fill="#1D1D1F"># REQ-104 Living Spec</text>
-    <text x="876" y="332" font-family="-apple-system, sans-serif" font-size="11" fill="#52525B">## 1. Goal &amp; Scope</text>
-    <text x="876" y="352" font-family="-apple-system, sans-serif" font-size="11" fill="#71717A">Automatically close unpaid orders</text>
-    <text x="876" y="370" font-family="-apple-system, sans-serif" font-size="11" fill="#71717A">after 30 minutes and atomically</text>
-    <text x="876" y="388" font-family="-apple-system, sans-serif" font-size="11" fill="#71717A">release reserved inventory.</text>
-    <text x="876" y="420" font-family="-apple-system, sans-serif" font-size="11" fill="#52525B">## 2. Worktree &amp; Checkpoint</text>
-    <text x="876" y="440" font-family="ui-monospace, monospace" font-size="10" fill="#71717A">branch: req/104-auto-close</text>
-    <text x="876" y="458" font-family="ui-monospace, monospace" font-size="10" fill="#71717A">checkpoint: a1b2c3d (rollback ready)</text>
+    <!-- Sidebar Nav -->
+    <text x="60" y="132" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#9CA3AF">工作区</text>
+    <text x="68" y="156" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="500" fill="#3F3F46">⌂  首页看板</text>
+    <text x="242" y="156" font-family="ui-monospace, monospace" font-size="11" fill="#71717A">6</text>
+    <text x="68" y="182" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="500" fill="#3F3F46">💬 自由对话</text>
+    <text x="68" y="208" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="500" fill="#3F3F46">＋ 新建需求</text>
 
-    <rect x="860" y="530" width="272" height="34" rx="12" fill="#F5F5F7" stroke="#E5E7EB" />
-    <text x="926" y="551" font-family="-apple-system, sans-serif" font-size="11" font-weight="600" fill="#1D1D1F">Download Delivery Report (.md)</text>
+    <!-- Requirement List -->
+    <text x="60" y="242" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#9CA3AF">需求与并行分支</text>
+
+    <!-- Active Item -->
+    <rect x="54" y="252" width="208" height="54" rx="13" fill="#FFFFFF" stroke="#D4D4D8" filter="url(#cardShadow)" />
+    <text x="68" y="273" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600" fill="#18181B">超时未支付订单自动关单</text>
+    <circle cx="248" cy="269" r="4" fill="#10B981" />
+    <text x="68" y="293" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#71717A">评审跟进</text>
+    <rect x="176" y="281" width="76" height="17" rx="8.5" fill="#ECFDF5" />
+    <text x="186" y="293" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#047857">实测通过 · 验收</text>
+
+    <!-- Forked Item -->
+    <rect x="54" y="314" width="208" height="50" rx="12" fill="transparent" />
+    <text x="68" y="334" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="500" fill="#4F46E5">⑂</text>
+    <text x="82" y="334" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="500" fill="#3F3F46">优惠券并发幂等实验 (分叉)</text>
+    <text x="68" y="352" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#9CA3AF">小六子 · 独立 Worktree 运行中</text>
+    <circle cx="248" cy="330" r="4" fill="#0EA5E9" />
+
+    <!-- Hotfix Item -->
+    <rect x="54" y="370" width="208" height="48" rx="12" fill="transparent" />
+    <text x="68" y="390" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="500" fill="#3F3F46">D1 回调重复扣减库存修复</text>
+    <text x="68" y="407" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#E11D48">P0 热修 · 待你拍板</text>
+
+    <!-- Sidebar More Section -->
+    <line x1="56" y1="532" x2="260" y2="532" stroke="#E5E7EB" stroke-width="1" />
+    <text x="68" y="558" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#047857">🏢 AI架构师 · 企业中台 ●</text>
+    <text x="68" y="584" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#52525B">⚙  设置（模型 / Skill / MCP）</text>
+    <text x="68" y="610" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#52525B">↓  检查更新 (v0.2.4)</text>
+
+    <!-- New WorkspaceSwitcher Card at Bottom -->
+    <rect x="52" y="634" width="212" height="56" rx="14" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)" />
+    <rect x="62" y="646" width="32" height="32" rx="9" fill="#18181B" />
+    <text x="72" y="667" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#FFFFFF">⑂</text>
+    <text x="102" y="659" font-family="-apple-system, sans-serif" font-size="12.5" font-weight="600" fill="#18181B">kite</text>
+    <rect x="132" y="647" width="40" height="16" rx="6" fill="#ECFDF5" />
+    <text x="140" y="658" font-family="ui-monospace, monospace" font-size="9.5" font-weight="600" fill="#047857">main</text>
+    <text x="102" y="676" font-family="ui-monospace, monospace" font-size="10" fill="#71717A">~/Documents/Fosun-AI/kite</text>
+    <text x="246" y="666" font-family="-apple-system, sans-serif" font-size="11" fill="#9CA3AF">⌄</text>
+
+    <!-- Center Room Header -->
+    <line x1="276" y1="80" x2="904" y2="80" stroke="#F1F5F9" stroke-width="1" />
+    <rect x="294" y="47" width="52" height="22" rx="11" fill="#F4F4F5" />
+    <text x="305" y="62" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" font-weight="500" fill="#52525B">← 看板</text>
+    <text x="356" y="63" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13.5" font-weight="600" fill="#18181B">REQ-108 · 超时未支付订单自动关单</text>
+    <rect x="576" y="48" width="34" height="20" rx="10" fill="#FEF3C7" />
+    <text x="586" y="62" font-family="ui-monospace, monospace" font-size="10.5" font-weight="600" fill="#B45309">P1</text>
+    <rect x="616" y="48" width="48" height="20" rx="10" fill="#ECFDF5" />
+    <text x="626" y="62" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#047857">验收中</text>
+    <rect x="734" y="47" width="56" height="22" rx="11" fill="#FFFFFF" stroke="#D4D4D8" />
+    <text x="745" y="62" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="500" fill="#3F3F46">⑂ 分叉</text>
+    <rect x="796" y="47" width="92" height="22" rx="11" fill="#F4F4F5" />
+    <text x="807" y="62" font-family="ui-monospace, monospace" font-size="10" fill="#52525B">3 runs · $0.14</text>
+
+    <!-- Stage Stepper Pill Bar -->
+    <rect x="366" y="92" width="448" height="32" rx="16" fill="#F8FAFC" stroke="#E2E8F0" />
+    <text x="386" y="112" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" font-weight="600" fill="#059669">✓ 澄清  —  ✓ 方案  —  ✓ 开发  —  ● 验收</text>
+    <rect x="732" y="96" width="74" height="24" rx="12" fill="#18181B" />
+    <text x="745" y="112" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#FFFFFF">✓ 确认交付</text>
+
+    <!-- 1) Sent Light-Blue Human Bubble (v0.2.4 style!) -->
+    <rect x="526" y="138" width="352" height="54" rx="16" fill="#EAF2FF" stroke="#BFDBFE" />
+    <text x="544" y="161" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" fill="#1D1D1F">@小六子 方案已锁定 Spec v2，按 @src/order.ts#L40-88</text>
+    <text x="544" y="180" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" fill="#1D1D1F">实现 30 分钟超时关单与锁库释放，跑通单测再交棒。</text>
+
+    <!-- 2) Employee AI Digital Twin Card -->
+    <circle cx="308" cy="220" r="13" fill="#EDE9FE" stroke="#DDD6FE" />
+    <text x="302" y="224" font-family="-apple-system, sans-serif" font-size="12" fill="#6D28D9">✦</text>
+    <text x="330" y="217" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#4C1D95">小六子 · AI分身</text>
+    <rect x="424" y="205" width="96" height="17" rx="8.5" fill="#F5F3FF" stroke="#DDD6FE" />
+    <text x="433" y="217" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#6D28D9">意图：研发任务委派</text>
+    <rect x="526" y="205" width="142" height="17" rx="8.5" fill="#F4F4F5" />
+    <text x="535" y="217" font-family="ui-monospace, 'PingFang SC', monospace" font-size="9.5" fill="#52525B">小六子的 AI · 本机 MacBook-Air</text>
+    <rect x="330" y="226" width="520" height="52" rx="14" fill="url(#twinCardGrad)" stroke="#DDD6FE" />
+    <text x="346" y="248" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#27272A">已在小六子本机建立隔离分支 req/req-108-auto-close，注入 Living Spec v2（3 条 AC）</text>
+    <text x="346" y="267" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#27272A">并拉起 Claude Code CLI 执行编码与本地门禁校验。</text>
+
+    <!-- 3) Waterfall Agent Trace Pill -->
+    <rect x="330" y="290" width="520" height="32" rx="16" fill="#F8FAFC" stroke="#E2E8F0" />
+    <text x="348" y="310" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#334155">▸  ⚡ 研发 执行轨迹</text>
+    <rect x="466" y="297" width="38" height="18" rx="9" fill="#E2E8F0" />
+    <text x="474" y="310" font-family="ui-monospace, monospace" font-size="10" fill="#334155">14 步</text>
+    <rect x="510" y="297" width="38" height="18" rx="9" fill="#DCFCE7" />
+    <text x="519" y="310" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#15803D">完成</text>
+    <text x="562" y="310" font-family="ui-monospace, monospace" font-size="10" fill="#64748B">rg · edit_file · Seatbelt Sandbox · 28.4s</text>
+
+    <!-- 4) Handoff Card with Host Attestation Stamp -->
+    <circle cx="308" cy="352" r="13" fill="#E0F2FE" stroke="#BAE6FD" />
+    <text x="301" y="356" font-family="ui-monospace, monospace" font-size="10" font-weight="700" fill="#0369A1">&gt;_</text>
+    <text x="330" y="349" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#18181B">研发 → 评审 · 结构化交接单</text>
+    <rect x="492" y="337" width="124" height="18" rx="9" fill="#ECFDF5" stroke="#A7F3D0" />
+    <text x="502" y="349" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="9.5" font-weight="600" fill="#047857">🛡 宿主实测通过 (exit=0)</text>
+
+    <rect x="330" y="360" width="548" height="110" rx="16" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)" />
+    <text x="348" y="384" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#18181B">已完成超时扫描状态机与幂等锁释放，需求分支已自动提交并推送远程</text>
+    <text x="348" y="406" font-family="ui-monospace, monospace" font-size="10.5" fill="#047857">✓ .kite/verify.json: pnpm typecheck &amp;&amp; pnpm test (18 passed, 1.4s)</text>
+    <text x="348" y="425" font-family="ui-monospace, monospace" font-size="10.5" fill="#52525B">改动文件: src/order.ts (+48 -6), src/__tests__/order-close.test.ts (+74)</text>
+    <!-- Hover QuickActions including Fork! -->
+    <rect x="348" y="439" width="64" height="20" rx="10" fill="#F4F4F5" />
+    <text x="358" y="453" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" fill="#52525B">+ 转为 AC</text>
+    <rect x="418" y="439" width="64" height="20" rx="10" fill="#F4F4F5" />
+    <text x="428" y="453" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" fill="#52525B">+ 存经验</text>
+    <rect x="488" y="439" width="84" height="20" rx="10" fill="#EEF2FF" stroke="#C7D2FE" />
+    <text x="498" y="453" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#4338CA">⑂ 从此处分叉</text>
+
+    <!-- Delivery & 1-Click PR Card -->
+    <rect x="330" y="484" width="548" height="54" rx="16" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)" />
+    <text x="348" y="507" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600" fill="#18181B">验收就绪 · 可一键创建 PR / MR 或合并主分支</text>
+    <text x="348" y="525" font-family="ui-monospace, monospace" font-size="10.5" fill="#71717A">branch: req/req-108-auto-close · merge-tree 预检零冲突</text>
+    <rect x="676" y="497" width="104" height="28" rx="14" fill="#18181B" />
+    <text x="692" y="515" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" font-weight="600" fill="#FFFFFF">⑂ 一键提 PR</text>
+    <rect x="786" y="497" width="78" height="28" rx="14" fill="#F4F4F5" />
+    <text x="800" y="515" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" font-weight="500" fill="#3F3F46">合并主分支</text>
+
+    <!-- Mention Bar + Double-Layer Composer -->
+    <rect x="298" y="554" width="76" height="22" rx="11" fill="#F4F4F5" />
+    <text x="310" y="569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#3F3F46">@产品经理 ●</text>
+    <rect x="380" y="554" width="68" height="22" rx="11" fill="#F4F4F5" />
+    <text x="392" y="569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#3F3F46">@架构师 ●</text>
+    <rect x="454" y="554" width="60" height="22" rx="11" fill="#F4F4F5" />
+    <text x="466" y="569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#3F3F46">@研发 ●</text>
+    <rect x="520" y="554" width="60" height="22" rx="11" fill="#F4F4F5" />
+    <text x="532" y="569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#3F3F46">@评审 ●</text>
+    <rect x="586" y="554" width="88" height="22" rx="11" fill="#ECFDF5" stroke="#A7F3D0" />
+    <text x="598" y="569" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#047857">✦ @小六子 在线</text>
+
+    <rect x="298" y="584" width="584" height="98" rx="18" fill="#FFFFFF" stroke="#D4D4D8" filter="url(#cardShadow)" />
+    <text x="318" y="614" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" fill="#9CA3AF">直接发消息、粘贴报错截图 (⌘V)、引用 @文件#行号，或输入 / 唤起技能...</text>
+    <!-- Composer Bottom Controls -->
+    <rect x="314" y="646" width="76" height="24" rx="12" fill="#EEF2FF" />
+    <text x="326" y="662" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#4338CA">⚡ 编码直出 ⌄</text>
+    <rect x="396" y="646" width="132" height="24" rx="12" fill="#F4F4F5" />
+    <text x="408" y="662" font-family="ui-monospace, monospace" font-size="10.5" fill="#3F3F46">✦ claude-sonnet-4 ⌄</text>
+    <rect x="534" y="646" width="86" height="24" rx="12" fill="#F4F4F5" />
+    <text x="546" y="662" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#3F3F46">🛡 自动审批 ⌄</text>
+    <rect x="796" y="646" width="46" height="24" rx="12" fill="#ECFDF5" />
+    <text x="806" y="662" font-family="ui-monospace, monospace" font-size="10.5" font-weight="600" fill="#059669">● 14%</text>
+    <circle cx="858" cy="658" r="13" fill="#18181B" />
+    <text x="853" y="663" font-family="-apple-system, sans-serif" font-size="13" font-weight="700" fill="#FFFFFF">↑</text>
+
+    <!-- Right Spec & Branch Status Panel -->
+    <rect x="920" y="48" width="304" height="30" rx="10" fill="#EFEFF2" />
+    <rect x="924" y="51" width="98" height="24" rx="8" fill="#FFFFFF" />
+    <text x="948" y="67" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" font-weight="600" fill="#18181B">需求文档</text>
+    <text x="1046" y="67" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#71717A">子任务 (3)</text>
+    <text x="1142" y="67" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#71717A">代码变更</text>
+
+    <text x="922" y="102" font-family="ui-monospace, monospace" font-size="10.5" fill="#6366F1">🔒 已锁定 v2 · .kite/specs/REQ-108.md</text>
+
+    <!-- AC Checklist Card -->
+    <rect x="920" y="114" width="304" height="190" rx="16" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)" />
+    <text x="936" y="138" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#18181B">验收标准与实证 (AC Checklist · 3/3)</text>
+    <rect x="1156" y="123" width="54" height="20" rx="10" fill="#ECFDF5" />
+    <text x="1165" y="137" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#047857">宿主核验</text>
+
+    <text x="936" y="164" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="500" fill="#059669">☑ AC-1 仅关闭 PENDING 超时 30m 订单</text>
+    <text x="952" y="181" font-family="ui-monospace, monospace" font-size="10" fill="#71717A">📎 test_log: order-close.test.ts (exit=0)</text>
+
+    <text x="936" y="207" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="500" fill="#059669">☑ AC-2 关单与预占库存释放同一事务原子提交</text>
+    <text x="952" y="224" font-family="ui-monospace, monospace" font-size="10" fill="#71717A">📎 test_log: rollback-atomicity (exit=0)</text>
+
+    <text x="936" y="250" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="500" fill="#059669">☑ AC-3 支付回调并发到达具备幂等锁保护</text>
+    <rect x="936" y="268" width="132" height="24" rx="12" fill="#F4F4F5" />
+    <text x="948" y="284" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="500" fill="#18181B">▶ 运行宿主门禁校验</text>
+    <rect x="1076" y="268" width="132" height="24" rx="12" fill="#F4F4F5" />
+    <text x="1088" y="284" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="500" fill="#18181B">↗ 在 Cursor 打开</text>
+
+    <!-- Living Spec Markdown Body -->
+    <rect x="920" y="318" width="304" height="364" rx="16" fill="#FFFFFF" stroke="#E4E4E7" filter="url(#cardShadow)" />
+    <text x="938" y="346" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="13.5" font-weight="700" fill="#18181B"># REQ-108 自动关单规格说明</text>
+    <text x="938" y="374" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#3F3F46">## 1. 背景与边界</text>
+    <text x="938" y="395" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#71717A">下单超过 30 分钟仍未收到支付成功回调时，</text>
+    <text x="938" y="413" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#71717A">自动流转至 CLOSED 并原子归还预扣库存。</text>
+
+    <text x="938" y="445" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#3F3F46">## 2. 需求分支状态板 (远程协同)</text>
+    <rect x="938" y="458" width="268" height="96" rx="12" fill="#F8FAFC" stroke="#E2E8F0" />
+    <text x="950" y="479" font-family="ui-monospace, monospace" font-size="10.5" font-weight="600" fill="#0F172A">branch: req/req-108-auto-close</text>
+    <text x="950" y="498" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#475569">持棒机器: 小六子 · MacBook-Air.local</text>
+    <text x="950" y="517" font-family="ui-monospace, monospace" font-size="10" fill="#059669">● 已推送 origin · 0 未提交 · 0 未推送</text>
+    <text x="950" y="536" font-family="ui-monospace, monospace" font-size="10" fill="#64748B">HEAD 8f41c9d · 2 files (+122 -6)</text>
+
+    <text x="938" y="582" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#3F3F46">## 3. Git 时间旅行快照</text>
+    <text x="938" y="604" font-family="ui-monospace, monospace" font-size="10.5" fill="#52525B">⊙ cp_8a2f · 研发运行前基线 (6179ad6)</text>
+    <text x="938" y="624" font-family="ui-monospace, monospace" font-size="10.5" fill="#059669">● cp_9d1e · 门禁通过快照 (8f41c9d)</text>
+    <rect x="938" y="642" width="268" height="28" rx="10" fill="#F4F4F5" />
+    <text x="1008" y="660" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" font-weight="500" fill="#3F3F46">↓ 导出完整交付报告 (.md)</text>
   </g>
 </svg>

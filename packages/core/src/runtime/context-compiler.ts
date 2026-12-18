@@ -5,6 +5,7 @@ import type {
   CompiledRunContext,
   HandoffCardPayload,
   Message,
+  ModelTier,
   Requirement,
   RequirementSpec,
   Workspace,
@@ -23,6 +24,7 @@ import {
   loadWorkspaceMcpServers,
   loadWorkspaceSkills,
   readSkillFile,
+  recallProjectMemoryEntries,
 } from './skills-memory.js';
 import { buildRepoMap } from './repo-map.js';
 
@@ -167,6 +169,7 @@ export function compileRunContext(params: {
     worktreeStatusSummary,
     settings,
   };
+  compiled.dynamicTurnContext = buildDynamicTurnContext(compiled);
   compiled.budget = estimateContextBudget(
     latestSpec,
     allMessages,
@@ -207,14 +210,16 @@ export function extractInvokedSkillNames(
 }
 
 /**
- * Sections `buildSystemPrompt` injects on every run regardless of the dialogue budget.
- * Shared by the prompt builder and the budget estimate so the two can never drift apart.
+ * Static sections of `buildSystemPrompt` that do NOT depend on the sliding recent messages or volatile git status.
+ * Keeping these byte-identical across turns preserves LLM Prefix KV Cache hit rates (`M4`).
  */
-function collectPinnedSections(ctx: CompiledRunContext): string[] {
+function collectStaticPinnedSections(ctx: CompiledRunContext): string[] {
   const sections: string[] = [];
 
-  // Inject Workspace Skills index (`.kite/skills`, `.claude/skills`, `.agents/skills`)
-  const skills = loadWorkspaceSkills(ctx.workspace.repoPath);
+  // Inject Role-Equipped Workspace Skills index (`M4` Agent Loadout: filtered by `actor.roleKey`)
+  const skills = loadWorkspaceSkills(ctx.workspace.repoPath, 3000, {
+    roleKey: ctx.actor.roleKey ?? ctx.actor.name,
+  });
   if (skills.length > 0) {
     const skillLines = skills.map((s) => {
       const resources = s.resources.length > 0 ? ` · 资源: ${s.resources.slice(0, 8).join(', ')}` : '';
@@ -227,34 +232,6 @@ function collectPinnedSections(ctx: CompiledRunContext): string[] {
         ...skillLines,
       ].join('\n')
     );
-
-    // If the latest human turn explicitly invoked `/skill-name`, eagerly mount its full SKILL.md!
-    const lastHumanMsg = [...ctx.recentMessages]
-      .reverse()
-      .find((m) => m.actorKind !== 'agent' && m.msgType === 'text');
-    if (lastHumanMsg) {
-      const invoked = extractInvokedSkillNames(
-        lastHumanMsg.content,
-        skills.map((s) => s.name)
-      ).slice(0, 2);
-      for (const skillName of invoked) {
-        const target = skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
-        if (!target) continue;
-        try {
-          const fullBody = readSkillFile(target, undefined, 8000);
-          sections.push(
-            [
-              `## 本轮显式激活技能 (Active Skill: ${target.name})`,
-              `用户在本轮消息中通过 \`/${target.name}\` 显式调用了该技能，以下为完整 \`SKILL.md\`，请直接遵循执行（如需读取附属资源可继续调用 \`read_skill("${target.name}", resource)\`）：`,
-              '',
-              fullBody,
-            ].join('\n')
-          );
-        } catch {
-          // ignore unreadable skill file
-        }
-      }
-    }
   }
 
   // Inject Custom Agent roster (`.kite/agents/*.md`, `.claude/agents/*.md`)
@@ -273,11 +250,6 @@ function collectPinnedSections(ctx: CompiledRunContext): string[] {
     );
   }
 
-  const memory = loadProjectMemory(ctx.workspace.repoPath);
-  if (memory) {
-    sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
-  }
-
   const mcpServers = loadWorkspaceMcpServers(ctx.workspace.repoPath);
   if (mcpServers.length > 0) {
     const lines = mcpServers.map((s) => {
@@ -286,11 +258,101 @@ function collectPinnedSections(ctx: CompiledRunContext): string[] {
           ? `http: ${s.url}`
           : `stdio: ${s.command}${s.args && s.args.length > 0 ? ` ${s.args.join(' ')}` : ''}`;
       const envNote = s.envKeys.length > 0 ? ` (env keys: ${s.envKeys.join(', ')})` : '';
-      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}`;
+      const deferNote = s.deferTools ? ' [deferred via tool_search]' : '';
+      return `- \`${s.name}\` [${s.sourceFile}] → ${endpoint}${envNote}${deferNote}`;
     });
     sections.push(`## 已配置 MCP 工具服务 (Workspace MCP)\n${lines.join('\n')}`);
   }
 
+  return sections;
+}
+
+/**
+ * Dynamic per-turn context (`M4` KV-Cache Preservation):
+ * Collects volatile or query-dependent blocks (recalled memory, live git status, query-scored RepoMap,
+ * `@file#L` slices, and checkpoint resume notes) so `NativeRuntime` can append them to the tail of the
+ * latest User message without invalidating the static `System Prompt` prefix cache.
+ */
+export function buildDynamicTurnContext(ctx: CompiledRunContext): string {
+  const blocks: string[] = [];
+  const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
+  const queryHint = [
+    ctx.requirement.title,
+    ...ctx.recentMessages.slice(-3).map((m) => m.content),
+  ].join(' ');
+
+  if (ctx.requirement.kind !== 'chat' && ctx.worktreeStatusSummary) {
+    blocks.push(`## 当前工作区实时 Git 状态\n\`\`\`\n${ctx.worktreeStatusSummary}\n\`\`\``);
+  }
+
+  const recalledMemory = recallProjectMemoryEntries(ctx.workspace.repoPath, {
+    queryHint,
+    roleKey: ctx.actor.roleKey ?? ctx.actor.name,
+    maxChars: 4000,
+  });
+  if (recalledMemory) {
+    blocks.push(`<recalled_memory>\n## 项目经验账本召回 (.kite/memory.md)\n${recalledMemory}\n</recalled_memory>`);
+  }
+
+  const repoMap = buildRepoMap(workingDir, queryHint);
+  if (repoMap) {
+    blocks.push(repoMap);
+  }
+
+  if (ctx.requirement.kind !== 'chat') {
+    const fileSlicesSection = resolveFileSlices(workingDir, ctx.recentMessages);
+    if (fileSlicesSection) {
+      blocks.push(fileSlicesSection);
+    }
+  }
+
+  // Eagerly mount full SKILL.md inside dynamic `<turn_context>` when the latest human turn explicitly
+  // invoked `/skill-name`, preserving Prefix KV-Cache stability on `buildSystemPrompt`!
+  const lastHumanMsg = [...ctx.recentMessages]
+    .reverse()
+    .find((m) => m.actorKind !== 'agent' && m.msgType === 'text');
+  if (lastHumanMsg) {
+    const allSkills = loadWorkspaceSkills(ctx.workspace.repoPath);
+    const invoked = extractInvokedSkillNames(
+      lastHumanMsg.content,
+      allSkills.map((s) => s.name)
+    ).slice(0, 2);
+    for (const skillName of invoked) {
+      const target = allSkills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
+      if (!target) continue;
+      try {
+        const fullBody = readSkillFile(target, undefined, 8000);
+        blocks.push(
+          [
+            `## 本轮显式激活技能 (Active Skill: ${target.name})`,
+            `用户在本轮消息中通过 \`/${target.name}\` 显式调用了该技能，以下为完整 \`SKILL.md\`，请直接遵循执行（如需读取附属资源可继续调用 \`read_skill("${target.name}", resource)\`）：`,
+            '',
+            fullBody,
+          ].join('\n')
+        );
+      } catch {
+        // ignore unreadable skill file
+      }
+    }
+  }
+
+  if (ctx.resumeContext) {
+    blocks.push(ctx.resumeContext);
+  }
+
+  if (blocks.length === 0) return '';
+  return `<turn_context>\n${blocks.join('\n\n')}\n</turn_context>`;
+}
+
+/**
+ * Sections `buildSystemPrompt` injects across static + dynamic context for accurate budget estimation.
+ */
+function collectPinnedSections(ctx: CompiledRunContext): string[] {
+  const sections = [...collectStaticPinnedSections(ctx)];
+  const memory = loadProjectMemory(ctx.workspace.repoPath);
+  if (memory) {
+    sections.push(`## 项目经验账本 (.kite/memory.md)\n${memory}`);
+  }
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
   const queryHint = [
     ctx.requirement.title,
@@ -300,7 +362,6 @@ function collectPinnedSections(ctx: CompiledRunContext): string[] {
   if (repoMap) {
     sections.push(repoMap);
   }
-
   return sections;
 }
 
@@ -422,48 +483,94 @@ export function resolveFileSlices(
   return ['## 精准文件引用片段 (@file#L)', ...blocks].join('\n\n');
 }
 
-export function buildSystemPrompt(ctx: CompiledRunContext): string {
+export interface BuildSystemPromptOptions {
+  /**
+   * When true (used by `NativeRuntime`), volatile/query-dependent blocks (`Git status`, `RepoMap`,
+   * `recalled_memory`, `@file#L` slices) are omitted from `System Prompt` and carried via
+   * `ctx.dynamicTurnContext` on the final User message so the LLM Prefix KV Cache stays 100% intact.
+   */
+  prefixCacheSafe?: boolean;
+  /** Adaptive Harness thickness (`M6` FreeHand): adjusts guidance verbosity to model tier. */
+  modelTier?: ModelTier;
+}
+
+export function buildSystemPrompt(
+  ctx: CompiledRunContext,
+  options?: BuildSystemPromptOptions
+): string {
+  const prefixCacheSafe = options?.prefixCacheSafe ?? false;
+  const modelTier = options?.modelTier;
   const sections: string[] = [];
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
 
   sections.push(ctx.actor.systemPrompt ?? `You are ${ctx.actor.name}.`);
 
-  if (ctx.requirement.kind === 'chat') {
+  if (ctx.effectiveAllowedTools) {
     sections.push(
-      [
-        '## 自由对话模式（快捷助手）',
-        '- 当前是**自由对话**，不是正式研发需求；没有任何阶段流转、Spec 锁定或评审交棒流程。',
-        '- 当用户要求安装/配置 Skill 或 MCP（无论是用户级全局 `~/.kite/skills`、`~/.kite/mcp.json` 还是当前仓库 `.kite/skills`、`.kite/mcp.json`）时，**直接一步调用 `upsert_skill` 或 `upsert_mcp_server` 工具**（不要用 `run_command` 写 `~/` 目录以免触发 Seatbelt 沙箱拦截）。',
-        '- 直接、高效地帮用户完成手头的事情（安装配置、排查问题、回答代码疑问、执行终端操作），完成后用简洁清晰的中文直接回复结果与落盘路径即可。',
-        `- 当前工作区目录: ${workingDir}`,
-      ].join('\n')
+      `## 调用级工具安全边界 (Invocation Ceiling)\n当前请求处于受限触发模式，仅允许使用以下只读/受限工具：${
+        ctx.effectiveAllowedTools.length > 0 ? ctx.effectiveAllowedTools.join(', ') : '（无工具权限，仅允许基于上下文直接文字答复）'
+      }。严禁尝试修改文件或执行越权命令。`
     );
-    sections.push(...collectPinnedSections(ctx));
+  }
+
+  if (ctx.requirement.kind === 'chat') {
+    if (modelTier === 'frontier') {
+      // Thin FreeHand-style runtime prompt for frontier models in Free Chat
+      sections.push(
+        `## 自由对话运行态\n工作目录: ${workingDir}\n安装/配置全局或仓库级 Skill 与 MCP 时直接调用 \`upsert_skill\` / \`upsert_mcp_server\`；其余任务自主调用工具并以简练中文直接回复结果，无需走正式需求澄清或交棒流程。`
+      );
+    } else {
+      sections.push(
+        [
+          '## 自由对话模式（快捷助手）',
+          '- 当前是**自由对话**，不是正式研发需求；没有任何阶段流转、Spec 锁定或评审交棒流程。',
+          '- 当用户要求安装/配置 Skill 或 MCP（无论是用户级全局 `~/.kite/skills`、`~/.kite/mcp.json` 还是当前仓库 `.kite/skills`、`.kite/mcp.json`）时，**直接一步调用 `upsert_skill` 或 `upsert_mcp_server` 工具**（不要用 `run_command` 写 `~/` 目录以免触发 Seatbelt 沙箱拦截）。',
+          '- 直接、高效地帮用户完成手头的事情（安装配置、排查问题、回答代码疑问、执行终端操作），完成后用简洁清晰的中文直接回复结果与落盘路径即可。',
+          `- 当前工作区目录: ${workingDir}`,
+        ].join('\n')
+      );
+    }
+    if (prefixCacheSafe) {
+      sections.push(...collectStaticPinnedSections(ctx));
+    } else {
+      sections.push(...collectPinnedSections(ctx));
+    }
     return sections.join('\n\n---\n\n');
   }
 
-  sections.push(
-    [
-      '## 群聊响应与工具使用准则',
-      '- 先判断人类最新一条消息的真实意图：',
-      '  - 如果只是打招呼（如“你好”）、简单确认、闲聊或询问当前状态/进展，直接结合下方 Living Spec 与群聊上下文用简洁自然的中文回复，**不要调用任何文件扫描或搜索工具**。',
-      '  - 如果用户要求安装或更新用户级/仓库级 Skill 或 MCP 服务，直接调用 `upsert_skill` / `upsert_mcp_server` 一步完成，不要把它当作需要改 Kite 源码的需求。',
-      '  - 只有在需要核实代码细节、产出/更新方案与代码、推进阶段任务或用户明确要求查代码时，才按需调用工具。',
-      '- 每次回复都要对人类给出清晰、直接的文字答复，不要只调工具不说话。',
-    ].join('\n')
-  );
+  if (modelTier === 'frontier' && ctx.requirement.workflowTier === 'lite') {
+    sections.push(
+      `## 快速交付准则\n自主探索并直接完成修改与验证（安装/更新 Skill 或 MCP 直接调 \`upsert_skill\` / \`upsert_mcp_server\`）；若人类只是寒暄或问进展，直接用简洁中文答复，无需冗余扫描。`
+    );
+  } else {
+    const flashExtra =
+      modelTier === 'flash'
+        ? '\n- 修改代码优先使用结构化 `edit_file` 工具；若返回 `diagnostics` 语法告警，必须在下一步立即修正后再继续。'
+        : '';
+    sections.push(
+      [
+        '## 群聊响应与工具使用准则',
+        '- 先判断人类最新一条消息的真实意图：',
+        '  - 如果只是打招呼（如“你好”）、简单确认、闲聊或询问当前状态/进展，直接结合下方 Living Spec 与群聊上下文用简洁自然的中文回复，**不要调用任何文件扫描或搜索工具**。',
+        '  - 如果用户要求安装或更新用户级/仓库级 Skill 或 MCP 服务，直接调用 `upsert_skill` / `upsert_mcp_server` 一步完成，不要把它当作需要改 Kite 源码的需求。',
+        '  - 只有在需要核实代码细节、产出/更新方案与代码、推进阶段任务或用户明确要求查代码时，才按需调用工具。',
+        `- 每次回复都要对人类给出清晰、直接的文字答复，不要只调工具不说话。${flashExtra}`,
+      ].join('\n')
+    );
+  }
 
-  sections.push(
-    [
-      '## 当前需求上下文（一等公民）',
-      `- 需求编号: ${ctx.requirement.id}`,
-      `- 需求标题: ${ctx.requirement.title}`,
-      `- 当前阶段: ${ctx.requirement.stage} (${STAGE_LABELS[ctx.requirement.stage]})`,
-      `- 仓库名称: ${ctx.workspace.name}`,
-      `- 工作目录: ${workingDir}`,
-      `- Git 状态:\n\`\`\`\n${ctx.worktreeStatusSummary}\n\`\`\``,
-    ].join('\n')
-  );
+  const reqHeaderLines = [
+    '## 当前需求上下文（一等公民）',
+    `- 需求编号: ${ctx.requirement.id}`,
+    `- 需求标题: ${ctx.requirement.title}`,
+    `- 当前阶段: ${ctx.requirement.stage} (${STAGE_LABELS[ctx.requirement.stage]})`,
+    `- 仓库名称: ${ctx.workspace.name}`,
+    `- 工作目录: ${workingDir}`,
+  ];
+  if (!prefixCacheSafe) {
+    reqHeaderLines.push(`- Git 状态:\n\`\`\`\n${ctx.worktreeStatusSummary}\n\`\`\``);
+  }
+  sections.push(reqHeaderLines.join('\n'));
 
   if (ctx.latestSpec) {
     const acLines =
@@ -506,11 +613,14 @@ export function buildSystemPrompt(ctx: CompiledRunContext): string {
     );
   }
 
-  // Inject Workspace Skills index, Custom Agents, Project Memory and auto-detected Workspace MCP servers.
-  // Sourced from the same helper the budget estimate uses, so the two cannot drift apart.
+  if (prefixCacheSafe) {
+    sections.push(...collectStaticPinnedSections(ctx));
+    return sections.join('\n\n---\n\n');
+  }
+
+  // Legacy / single-shot CLI mode: inline all pinned + dynamic sections into one string
   sections.push(...collectPinnedSections(ctx));
 
-  // Auto-inject `@path/to/file.ts#L10-50` code slices referenced in recent group messages
   const fileSlicesSection = resolveFileSlices(workingDir, ctx.recentMessages);
   if (fileSlicesSection) {
     sections.push(fileSlicesSection);

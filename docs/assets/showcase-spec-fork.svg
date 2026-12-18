@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" width="1200" height="480">
+  <defs>
+    <linearGradient id="bg2" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F8FAFC" />
+      <stop offset="100%" stop-color="#EFF6FF" />
+    </linearGradient>
+    <filter id="sh2" x="-5%" y="-6%" width="110%" height="116%">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#0F172A" flood-opacity="0.08" />
+    </filter>
+    <filter id="menuSh" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="14" stdDeviation="20" flood-color="#0F172A" flood-opacity="0.16" />
+    </filter>
+  </defs>
+
+  <rect width="1200" height="480" rx="24" fill="url(#bg2)" />
+
+  <!-- Left Panel: Living Spec + Quick Chat Promotion + 1-Click PR -->
+  <g filter="url(#sh2)">
+    <rect x="36" y="34" width="548" height="412" rx="20" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="64" y="72" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700" fill="#18181B">从一句话想法，到锁定的 Living Spec 与 Pull Request</text>
+    <text x="64" y="94" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#64748B">轻任务走「自由对话」零负担，复杂需求一键升格为带 AC 验收单的正式契约</text>
+
+    <!-- Step Flow -->
+    <rect x="64" y="118" width="492" height="72" rx="14" fill="#F8FAFC" stroke="#E2E8F0" />
+    <text x="84" y="144" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600" fill="#18181B">① ⌘K 极速直出 / 自由对话随时转需求</text>
+    <text x="84" y="168" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" fill="#64748B">支持 ⌘V 粘贴截图、@path/file.ts#L10-50 精准注入代码切片、/ 唤起工作模式</text>
+
+    <rect x="64" y="204" width="492" height="110" rx="14" fill="#F0FDF4" stroke="#BBF7D0" />
+    <text x="84" y="230" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600" fill="#14532D">② Living Spec 一等公民活文档（双向镜像 .kite/specs/REQ-xxx.md）</text>
+    <text x="84" y="254" font-family="ui-monospace, monospace" font-size="11" fill="#166534">☑ AC-1 澄清问答选「暂定」自动沉淀为 Spec 待决风险项</text>
+    <text x="84" y="276" font-family="ui-monospace, monospace" font-size="11" fill="#166534">☑ AC-2 群聊任意关键结论点击「+ 转为 AC」或「+ 存经验账本」</text>
+    <text x="84" y="298" font-family="ui-monospace, monospace" font-size="11" fill="#166534">☑ AC-3 规格随 Git 版本库一起评审与回溯，换人换模型零失忆</text>
+
+    <rect x="64" y="328" width="492" height="92" rx="14" fill="#F8FAFC" stroke="#E2E8F0" />
+    <text x="84" y="354" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600" fill="#18181B">③ 本机 IDE 无缝联跳 + 零破坏冲突预检 + 一键 PR / MR</text>
+    <text x="84" y="378" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" fill="#64748B">一键在 Cursor / Qoder / Trae / VS Code 打开隔离目录；git merge-tree</text>
+    <text x="84" y="398" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" fill="#64748B">内存三方合并提前检出冲突文件，支持 GitHub PR 与免 glab 的 GitLab MR</text>
+  </g>
+
+  <!-- Right Panel: Conversation & Isolated Worktree Forking -->
+  <g filter="url(#sh2)">
+    <rect x="616" y="34" width="548" height="412" rx="20" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="644" y="72" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700" fill="#18181B">任意轮次会话分叉（Fork Conversation &amp; Worktree）</text>
+    <text x="644" y="94" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" fill="#64748B">对话聊偏了？想对比两套架构实现？在任意历史节点一键劈出平行宇宙</text>
+
+    <!-- Fork Lineage Banner Preview -->
+    <rect x="644" y="114" width="492" height="36" rx="12" fill="#EEF2FF" stroke="#C7D2FE" />
+    <text x="660" y="137" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11.5" font-weight="600" fill="#312E81">⑂ 分叉自 REQ-103 · 支付重构方案</text>
+    <rect x="862" y="122" width="168" height="20" rx="10" fill="#FFFFFF" stroke="#C7D2FE" />
+    <text x="872" y="136" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#4338CA">隔离分支 req/req-109-fork</text>
+    <rect x="1042" y="121" width="80" height="22" rx="11" fill="#FFFFFF" stroke="#A5B4FC" />
+    <text x="1054" y="136" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#4338CA">返回原会话</text>
+
+    <!-- Message Bubble + Action Capsule -->
+    <rect x="644" y="166" width="492" height="68" rx="14" fill="#F8FAFC" stroke="#E2E8F0" />
+    <text x="662" y="192" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12" font-weight="600" fill="#18181B">架构师：核心状态机接口已收敛，接下来可尝试 Redis 锁或 PG 行锁两种实现。</text>
+    <rect x="662" y="206" width="66" height="20" rx="10" fill="#FFFFFF" stroke="#E2E8F0" />
+    <text x="672" y="220" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" fill="#52525B">+ 转为 AC</text>
+    <rect x="734" y="206" width="90" height="20" rx="10" fill="#18181B" />
+    <text x="745" y="220" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10" font-weight="600" fill="#FFFFFF">⑂ 从此处分叉</text>
+
+    <!-- Floating Portal Menu -->
+    <g filter="url(#menuSh)">
+      <rect x="734" y="236" width="356" height="178" rx="16" fill="#FFFFFF" stroke="#CBD5E1" />
+      <text x="754" y="260" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#94A3B8">选择会话分叉方式</text>
+
+      <!-- Option 1 -->
+      <rect x="746" y="270" width="332" height="60" rx="12" fill="#F8FAFC" />
+      <rect x="758" y="284" width="30" height="30" rx="8" fill="#E2E8F0" />
+      <text x="768" y="304" font-family="-apple-system, sans-serif" font-size="14" fill="#334155">⑂</text>
+      <text x="798" y="295" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600" fill="#18181B">在此目录分叉对话</text>
+      <text x="798" y="315" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#64748B">仅保留截至此处的干净消息与 Spec，剔除后续噪音</text>
+
+      <!-- Option 2 -->
+      <rect x="746" y="338" width="332" height="64" rx="12" fill="#EEF2FF" stroke="#C7D2FE" />
+      <rect x="758" y="354" width="30" height="30" rx="8" fill="#E0E7FF" />
+      <text x="766" y="374" font-family="-apple-system, sans-serif" font-size="13" fill="#4338CA">📁</text>
+      <text x="798" y="363" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5" font-weight="600" fill="#1E1B4B">分叉到新建隔离 Worktree</text>
+      <text x="798" y="383" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="11" fill="#4338CA">新建独立分支并无损复制全部未提交改动，源目录零影响</text>
+    </g>
+  </g>
+</svg>

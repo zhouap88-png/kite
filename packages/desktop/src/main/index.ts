@@ -5,13 +5,16 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron';
 import {
+  AcpRuntime,
   applyStarterTemplate,
+  buildDynamicTurnContext,
   buildOpenInAppArgs,
   createMcpClient,
   createRemoteDispatchBridge,
   DEFAULT_AGENT_ACTORS,
   deleteMcpServerConfig,
   detectAvailableExternalApps,
+  ExternalCliRuntime,
   FORWARDED_RUN_EXCLUDED_TOOLS,
   GLOBAL_MCP_SOURCE_FILE,
   importSkillFromArchive,
@@ -358,8 +361,16 @@ async function executeDispatchedTaskLocally(
       })
     : null;
 
-  if (activeProvider !== 'demo' && activeApiKey) {
-    const localActor = buildDispatchActor(envelope, hostname, workDir);
+  const localActor = buildDispatchActor(envelope, hostname, workDir);
+  const configuredLocalActor = localOrch
+    .listActors()
+    .find((a) => a.id === envelope.targetActorId || (envelope.mode && a.roleKey === envelope.mode));
+  const dispatchRuntimeType = configuredLocalActor?.runtimeType ?? 'native';
+  const canRunLocally =
+    dispatchRuntimeType !== 'native' || (activeProvider !== 'demo' && Boolean(activeApiKey));
+
+  if (canRunLocally) {
+    localActor.runtimeType = dispatchRuntimeType;
     const now = Date.now();
     const ctx: CompiledRunContext = {
       requirement: {
@@ -420,8 +431,18 @@ async function executeDispatchedTaskLocally(
         : `Local Runner (${hostname}): ${workDir}`,
       settings: localSettings,
     };
+    ctx.dynamicTurnContext = buildDynamicTurnContext(ctx);
 
-    const runtime = new NativeRuntime(new WorktreeManager());
+    const runtime =
+      dispatchRuntimeType === 'workbuddy' ||
+      dispatchRuntimeType === 'codebuddy' ||
+      dispatchRuntimeType === 'acp'
+        ? new AcpRuntime(dispatchRuntimeType)
+        : dispatchRuntimeType === 'claude_code' ||
+            dispatchRuntimeType === 'codex' ||
+            dispatchRuntimeType === 'qoder'
+          ? new ExternalCliRuntime(dispatchRuntimeType)
+          : new NativeRuntime(new WorktreeManager());
     const chunks: string[] = [];
     try {
       for await (const chunk of runtime.run(
@@ -963,7 +984,7 @@ function registerIpcHandlers(): void {
         avatar: string;
         systemPrompt: string;
         allowedTools: string[];
-        runtimeType?: 'native' | 'claude_code' | 'codex' | 'qoder';
+        runtimeType?: import('@relay-space/core').RuntimeType;
       }
     ) => {
       if (hubClient.isActive()) {
@@ -985,7 +1006,7 @@ function registerIpcHandlers(): void {
         avatar: string;
         systemPrompt: string;
         allowedTools: string[];
-        runtimeType: 'native' | 'claude_code' | 'codex' | 'qoder';
+        runtimeType: import('@relay-space/core').RuntimeType;
       }>
     ) => {
       const orch = await initOrchestrator();

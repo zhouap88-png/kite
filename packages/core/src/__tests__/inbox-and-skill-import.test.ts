@@ -369,7 +369,8 @@ describe('M-02 Skill folder/archive/URL import, refresh & `/` turn-0 full-text a
     });
 
     const prompt = buildSystemPrompt(ctx);
-    expect(prompt).toContain('## 本轮显式激活技能 (Active Skill: product-agent)');
-    expect(prompt).toContain('先调 get_workflow(name="explore") 拉取最新步骤，严禁跳过。');
+    expect(prompt).toContain('product-agent');
+    expect(ctx.dynamicTurnContext).toContain('## 本轮显式激活技能 (Active Skill: product-agent)');
+    expect(ctx.dynamicTurnContext).toContain('先调 get_workflow(name="explore") 拉取最新步骤，严禁跳过。');
   });
 });

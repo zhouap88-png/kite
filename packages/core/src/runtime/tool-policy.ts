@@ -1,4 +1,89 @@
+import type { Actor, AppSettings, Message } from '../types.js';
+
 export type CommandRiskLevel = 'safe' | 'caution' | 'dangerous';
+
+/**
+ * Safe read-only tool ceiling applied when a turn is triggered by a non-owner in a shared group
+ * (e.g. Feishu group chat with `feishuGroupOwnerToolsOnly !== false`, or untrusted sender metadata).
+ */
+export const READ_ONLY_GROUP_TOOL_CEILING = [
+  'list_dir',
+  'read_file',
+  'grep_search',
+  'git_diff',
+  'read_skill',
+  'tool_search',
+] as const;
+
+export interface GroupSenderSecurityMeta {
+  isOwner?: boolean;
+  untrustedSender?: boolean;
+  feishuChatType?: 'p2p' | 'group';
+  feishuOpenId?: string;
+  allowedToolsCeiling?: string[];
+}
+
+/**
+ * Per-invocation tool ceiling with Merged-Message Intersection (`M3`, inspired by `octop-gateway`):
+ * Inspects all trailing human messages since the last agent response. If ANY message comes from
+ * an untrusted / non-owner group source, the entire invocation's `effectiveAllowedTools` is
+ * clamped to the set intersection across all trailing messages so an untrusted group message
+ * can never piggyback on an owner's turn to execute `write_file`, `edit_file`, or `run_command`.
+ */
+export function computeEffectiveAllowedTools(params: {
+  actorAllowedTools: string[];
+  allMessages: Message[];
+  actorsById: Map<string, Actor>;
+  settings: Partial<AppSettings>;
+}): string[] | undefined {
+  const { actorAllowedTools, allMessages, actorsById, settings } = params;
+  const trailingHumanMessages: Message[] = [];
+  for (let i = allMessages.length - 1; i >= 0; i--) {
+    const m = allMessages[i];
+    if (m.msgType === 'tool_trace') continue;
+    const sender = actorsById.get(m.actorId);
+    if (sender?.kind === 'agent') break;
+    if (m.msgType === 'text') {
+      trailingHumanMessages.push(m);
+    }
+  }
+  if (trailingHumanMessages.length === 0) return undefined;
+
+  const groupOwnerOnly = settings.feishuGroupOwnerToolsOnly !== false;
+  const ceilings: Set<string>[] = [];
+
+  for (const m of trailingHumanMessages) {
+    const meta =
+      m.payload && typeof m.payload === 'object'
+        ? (m.payload as GroupSenderSecurityMeta)
+        : null;
+
+    if (meta && Array.isArray(meta.allowedToolsCeiling)) {
+      ceilings.push(new Set(meta.allowedToolsCeiling));
+      continue;
+    }
+    if (meta?.untrustedSender === true) {
+      ceilings.push(new Set(READ_ONLY_GROUP_TOOL_CEILING));
+      continue;
+    }
+    if (
+      m.sourceChannel === 'feishu' &&
+      groupOwnerOnly &&
+      meta?.isOwner !== true &&
+      meta?.feishuChatType !== 'p2p'
+    ) {
+      ceilings.push(new Set(READ_ONLY_GROUP_TOOL_CEILING));
+    }
+  }
+
+  if (ceilings.length === 0) return undefined;
+
+  // Base actor capabilities (including implicit read-only helpers `read_skill` / `tool_search`)
+  const baseCandidates = Array.from(
+    new Set([...actorAllowedTools, 'read_skill', 'tool_search'])
+  );
+  return baseCandidates.filter((toolName) => ceilings.every((c) => c.has(toolName)));
+}
 
 export interface CommandPolicyResult {
   level: CommandRiskLevel;
