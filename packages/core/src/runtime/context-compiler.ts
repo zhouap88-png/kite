@@ -23,6 +23,7 @@ import {
   loadProjectMemory,
   loadWorkspaceMcpServers,
   loadWorkspaceSkills,
+  readSkillFile,
   recallProjectMemoryEntries,
 } from './skills-memory.js';
 import { buildRepoMap } from './repo-map.js';
@@ -180,6 +181,34 @@ export function compileRunContext(params: {
   return compiled;
 }
 
+const BUILTIN_MODE_SLASHES = new Set(['编码', '方案', '澄清', '评审']);
+
+/**
+ * Extracts `/skill-name` tokens explicitly typed by the human in the latest turn
+ * so those skills are eagerly mounted with full `SKILL.md` content on turn 0.
+ */
+export function extractInvokedSkillNames(
+  text: string,
+  availableSkillNames: string[]
+): string[] {
+  if (!text || availableSkillNames.length === 0) return [];
+  const byLower = new Map(availableSkillNames.map((n) => [n.toLowerCase(), n]));
+  const matched: string[] = [];
+  const seen = new Set<string>();
+  const regex = /(?:^|[\s(（[【,;，；])\/([A-Za-z0-9\u4e00-\u9fa5_-]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    const rawToken = m[1];
+    if (BUILTIN_MODE_SLASHES.has(rawToken)) continue;
+    const canonical = byLower.get(rawToken.toLowerCase());
+    if (canonical && !seen.has(canonical.toLowerCase())) {
+      seen.add(canonical.toLowerCase());
+      matched.push(canonical);
+    }
+  }
+  return matched;
+}
+
 /**
  * Static sections of `buildSystemPrompt` that do NOT depend on the sliding recent messages or volatile git status.
  * Keeping these byte-identical across turns preserves LLM Prefix KV Cache hit rates (`M4`).
@@ -274,6 +303,36 @@ export function buildDynamicTurnContext(ctx: CompiledRunContext): string {
     const fileSlicesSection = resolveFileSlices(workingDir, ctx.recentMessages);
     if (fileSlicesSection) {
       blocks.push(fileSlicesSection);
+    }
+  }
+
+  // Eagerly mount full SKILL.md inside dynamic `<turn_context>` when the latest human turn explicitly
+  // invoked `/skill-name`, preserving Prefix KV-Cache stability on `buildSystemPrompt`!
+  const lastHumanMsg = [...ctx.recentMessages]
+    .reverse()
+    .find((m) => m.actorKind !== 'agent' && m.msgType === 'text');
+  if (lastHumanMsg) {
+    const allSkills = loadWorkspaceSkills(ctx.workspace.repoPath);
+    const invoked = extractInvokedSkillNames(
+      lastHumanMsg.content,
+      allSkills.map((s) => s.name)
+    ).slice(0, 2);
+    for (const skillName of invoked) {
+      const target = allSkills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
+      if (!target) continue;
+      try {
+        const fullBody = readSkillFile(target, undefined, 8000);
+        blocks.push(
+          [
+            `## 本轮显式激活技能 (Active Skill: ${target.name})`,
+            `用户在本轮消息中通过 \`/${target.name}\` 显式调用了该技能，以下为完整 \`SKILL.md\`，请直接遵循执行（如需读取附属资源可继续调用 \`read_skill("${target.name}", resource)\`）：`,
+            '',
+            fullBody,
+          ].join('\n')
+        );
+      } catch {
+        // ignore unreadable skill file
+      }
     }
   }
 

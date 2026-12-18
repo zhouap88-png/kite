@@ -928,7 +928,7 @@ const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => 
   );
 };
 
-function rankHandoffCandidates(
+export function rankHandoffCandidates(
   toStage: RequirementStage,
   nextRole: string | null | undefined,
   candidates: Actor[],
@@ -947,10 +947,11 @@ function rankHandoffCandidates(
     const score = (x: Actor) => {
       let s = 0;
       const online = presenceById?.get(x.id)?.presence === 'online';
-      if (x.kind !== 'agent') s += 20;
-      if (online) s += 15;
-      if (kw.test(x.name)) s += 25;
-      if (nextRole && x.roleKey === nextRole) s += 12;
+      // Real human teammates ALWAYS take top baton priority in multi-person workspaces (`人持棒`)
+      if (x.kind !== 'agent') s += 60;
+      if (online) s += x.kind !== 'agent' ? 25 : 10;
+      if (kw.test(x.name)) s += 20;
+      if (nextRole && x.roleKey === nextRole) s += 15;
       return s;
     };
     return score(b) - score(a);
@@ -1058,10 +1059,14 @@ const GateCard: React.FC<{
 
       {payload.decision === 'pending' && (
         <div className="space-y-3">
-          {!isPlanGate && payload.toStage !== 'done' && ranked.length > 0 && (
+        {!isPlanGate && payload.toStage !== 'done' && ranked.length > 0 && (() => {
+          const hasHumanTeammates = ranked.some((c) => c.kind !== 'agent');
+          return (
             <div className="rounded-xl bg-zinc-50/90 p-3 ring-1 ring-black/[0.04]">
               <div className="mb-2 text-[11px] font-medium text-zinc-500">
-                选择下一阶段接收人（自动 @ 并派发上下文）：
+                {hasHumanTeammates
+                  ? '选择下一阶段持棒负责人（优先推荐真人成员，自动 @ 并派发上下文）：'
+                  : '选择下一阶段接力执行方式：'}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {ranked.slice(0, 6).map((cand, idx) => {
@@ -1084,6 +1089,15 @@ const GateCard: React.FC<{
                         }`}
                       />
                       <span>@{cand.name}</span>
+                      {hasHumanTeammates && cand.kind !== 'agent' && (
+                        <span
+                          className={`rounded-full px-1.5 text-[9.5px] ${
+                            active ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'
+                          }`}
+                        >
+                          成员
+                        </span>
+                      )}
                       {idx === 0 && (
                         <span
                           className={`rounded-full px-1.5 text-[9.5px] ${
@@ -1100,7 +1114,8 @@ const GateCard: React.FC<{
                 })}
               </div>
             </div>
-          )}
+          );
+        })()}
           <input
             type="text"
             value={feedback}

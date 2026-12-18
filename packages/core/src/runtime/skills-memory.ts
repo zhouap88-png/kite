@@ -1,7 +1,11 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import { resolveSafePath } from '../worktree/worktree-manager.js';
+
+const execFileAsync = promisify(execFile);
 
 export interface LoadedSkill {
   name: string;
@@ -11,9 +15,13 @@ export interface LoadedSkill {
   baseDir: string;
   sourceDir: string;
   resources: string[];
+  originUrl?: string;
+  canRefresh?: boolean;
   /** Optional role loadout filter from SKILL.md frontmatter (`roles: pm, arch, dev, reviewer`). Empty = all roles. */
   roles?: string[];
 }
+
+const SKILL_SOURCE_META_FILE = '.kite-source.json';
 
 const SKILL_DIRS = ['.kite/skills', '.claude/skills', '.agents/skills'];
 const MEMORY_REL_PATH = '.kite/memory.md';
@@ -70,7 +78,12 @@ function listSkillResources(dir: string, maxDepth = 2, maxCount = 20): string[] 
       const childRel = rel ? `${rel}/${entry.name}` : entry.name;
       if (entry.isDirectory()) {
         walk(path.join(abs, entry.name), childRel, depth + 1);
-      } else if (entry.isFile() && childRel !== 'SKILL.md') {
+      } else if (
+        entry.isFile() &&
+        childRel !== 'SKILL.md' &&
+        entry.name !== SKILL_SOURCE_META_FILE &&
+        entry.name !== '.DS_Store'
+      ) {
         out.push(childRel);
       }
     }
@@ -193,6 +206,23 @@ export function loadWorkspaceSkills(
       seen.add(name.toLowerCase());
 
       const baseDir = isDirSkill ? path.dirname(skillFilePath) : absDir;
+      let originUrl: string | undefined;
+      if (isDirSkill) {
+        const metaPath = path.join(baseDir, SKILL_SOURCE_META_FILE);
+        if (fs.existsSync(metaPath)) {
+          try {
+            const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as {
+              kind?: string;
+              source?: string;
+            };
+            if (meta.kind === 'url' && typeof meta.source === 'string' && meta.source.trim()) {
+              originUrl = meta.source.trim();
+            }
+          } catch {
+            // ignore malformed source metadata
+          }
+        }
+      }
       const roles = parseSkillRolesAttr(attrs.roles);
       const loaded: LoadedSkill = {
         name,
@@ -202,6 +232,7 @@ export function loadWorkspaceSkills(
         baseDir,
         sourceDir: label,
         resources: isDirSkill ? listSkillResources(baseDir) : [],
+        ...(originUrl ? { originUrl, canRefresh: true } : {}),
         ...(roles ? { roles } : {}),
       };
       if (options?.roleKey && !isSkillEquippedForRole(loaded, options.roleKey)) {
@@ -533,6 +564,317 @@ export function upsertSkillFile(params: {
     name: resolvedName,
     description: resolvedDescription,
   };
+}
+
+const MAX_IMPORTED_SKILL_FILES = 128;
+const MAX_SINGLE_SKILL_FILE_BYTES = 1024 * 1024;
+const MAX_TOTAL_SKILL_BYTES = 4 * 1024 * 1024;
+const IGNORED_IMPORT_NAMES = new Set(['.git', 'node_modules', '__MACOSX', '.DS_Store']);
+
+function locateSkillRootInDir(inputDir: string): { skillRoot: string; skillMdPath: string } {
+  const findDirectSkillMd = (dir: string): string | null => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return null;
+    }
+    const found = entries.find((e) => e.isFile() && e.name.toLowerCase() === 'skill.md');
+    return found ? path.join(dir, found.name) : null;
+  };
+
+  const direct = findDirectSkillMd(inputDir);
+  if (direct) return { skillRoot: inputDir, skillMdPath: direct };
+
+  // Support archives/clones that wrap the skill inside one top-level folder
+  const subdirs = fs
+    .readdirSync(inputDir, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && !IGNORED_IMPORT_NAMES.has(e.name) && !e.name.startsWith('.'));
+  for (const sub of subdirs) {
+    const candidateDir = path.join(inputDir, sub.name);
+    const nested = findDirectSkillMd(candidateDir);
+    if (nested) return { skillRoot: candidateDir, skillMdPath: nested };
+  }
+
+  throw new Error('所选目录中未找到 SKILL.md 文件');
+}
+
+export function importSkillFromDirectory(params: {
+  sourceDir: string;
+  repoRoot: string;
+  scope: 'global' | 'workspace';
+  overwrite?: boolean;
+  originUrl?: string;
+  homeDir?: string;
+}): {
+  filePath: string;
+  sourceDir: string;
+  name: string;
+  description: string;
+} {
+  if (!fs.existsSync(params.sourceDir) || !fs.statSync(params.sourceDir).isDirectory()) {
+    throw new Error(`导入源目录不存在：${params.sourceDir}`);
+  }
+  const { skillRoot, skillMdPath } = locateSkillRootInDir(params.sourceDir);
+  const rawSkillMd = fs.readFileSync(skillMdPath, 'utf-8');
+  const fallbackName = path.basename(skillRoot);
+  const { slug, finalMarkdown, resolvedName, resolvedDescription } = normalizeSkillMarkdown({
+    name: parseFrontmatter(rawSkillMd).attrs.name || fallbackName,
+    content: rawSkillMd,
+  });
+
+  const home = params.homeDir ?? os.homedir();
+  const baseRoot = params.scope === 'global' ? home : params.repoRoot;
+  const targetDir = resolveSafePath(baseRoot, path.join('.kite', 'skills', slug));
+  if (fs.existsSync(targetDir) && params.overwrite === false) {
+    throw new Error(`目标已存在同名技能「${slug}」，如需替换请允许覆盖`);
+  }
+
+  // Validate supporting files before replacing targetDir
+  const filesToCopy: Array<{ srcAbs: string; relPath: string }> = [];
+  let totalBytes = Buffer.byteLength(finalMarkdown, 'utf-8');
+
+  const walk = (absDir: string, relPrefix: string) => {
+    const entries = fs.readdirSync(absDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (IGNORED_IMPORT_NAMES.has(entry.name) || entry.name === SKILL_SOURCE_META_FILE) continue;
+      if (entry.isSymbolicLink()) continue;
+      const absChild = path.join(absDir, entry.name);
+      const relChild = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (!relPrefix && entry.name.toLowerCase() === 'skill.md') continue;
+      if (entry.isDirectory()) {
+        walk(absChild, relChild);
+      } else if (entry.isFile()) {
+        if (filesToCopy.length >= MAX_IMPORTED_SKILL_FILES) {
+          throw new Error(`技能附属文件超过上限（最多 ${MAX_IMPORTED_SKILL_FILES} 个文件）`);
+        }
+        const st = fs.statSync(absChild);
+        if (st.size > MAX_SINGLE_SKILL_FILE_BYTES) {
+          throw new Error(`附属文件 ${relChild} 超过 1 MiB 大小限制`);
+        }
+        totalBytes += st.size;
+        if (totalBytes > MAX_TOTAL_SKILL_BYTES) {
+          throw new Error('技能包总大小超过 4 MiB 限制');
+        }
+        filesToCopy.push({ srcAbs: absChild, relPath: relChild });
+      }
+    }
+  };
+  walk(skillRoot, '');
+
+  fs.rmSync(targetDir, { recursive: true, force: true });
+  fs.mkdirSync(targetDir, { recursive: true });
+  const targetSkillMd = path.join(targetDir, 'SKILL.md');
+  fs.writeFileSync(targetSkillMd, finalMarkdown, 'utf-8');
+
+  for (const item of filesToCopy) {
+    const dest = resolveSafePath(targetDir, item.relPath);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(item.srcAbs, dest);
+  }
+
+  if (params.originUrl && params.originUrl.trim()) {
+    fs.writeFileSync(
+      path.join(targetDir, SKILL_SOURCE_META_FILE),
+      `${JSON.stringify({ kind: 'url', source: params.originUrl.trim(), updatedAt: Date.now() }, null, 2)}\n`,
+      'utf-8'
+    );
+  }
+
+  return {
+    filePath: targetSkillMd,
+    sourceDir: params.scope === 'global' ? '~/.kite/skills' : '.kite/skills',
+    name: resolvedName,
+    description: resolvedDescription,
+  };
+}
+
+export async function importSkillFromArchive(params: {
+  archivePath: string;
+  repoRoot: string;
+  scope: 'global' | 'workspace';
+  overwrite?: boolean;
+  homeDir?: string;
+}): Promise<{
+  filePath: string;
+  sourceDir: string;
+  name: string;
+  description: string;
+}> {
+  if (!fs.existsSync(params.archivePath)) {
+    throw new Error(`压缩包不存在：${params.archivePath}`);
+  }
+  const extractDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-skill-zip-'));
+  try {
+    const { stdout: listOut } = await execFileAsync('unzip', ['-Z1', params.archivePath], {
+      timeout: 15_000,
+    });
+    for (const rawEntry of listOut.split(/\r?\n/)) {
+      const entry = rawEntry.trim();
+      if (!entry) continue;
+      if (path.isAbsolute(entry) || entry.split(/[\\/]/).includes('..')) {
+        throw new Error(`拒绝解压包含越界路径的压缩包条目：${entry}`);
+      }
+    }
+    await execFileAsync('unzip', ['-oq', params.archivePath, '-d', extractDir], {
+      timeout: 30_000,
+    });
+    return importSkillFromDirectory({
+      sourceDir: extractDir,
+      repoRoot: params.repoRoot,
+      scope: params.scope,
+      overwrite: params.overwrite ?? true,
+      homeDir: params.homeDir,
+    });
+  } finally {
+    fs.rmSync(extractDir, { recursive: true, force: true });
+  }
+}
+
+function toRawMarkdownUrlIfBlob(parsed: URL): string {
+  // Convert `https://github.com/<org>/<repo>/blob/<ref>/<path>` -> `https://raw.githubusercontent.com/<org>/<repo>/<ref>/<path>`
+  if (parsed.hostname.toLowerCase() === 'github.com') {
+    const m = /^\/([^/]+)\/([^/]+)\/blob\/([^/]+)\/(.+)$/.exec(parsed.pathname);
+    if (m) {
+      return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}/${m[4]}`;
+    }
+  }
+  return parsed.toString();
+}
+
+export async function importSkillFromUrl(params: {
+  url: string;
+  repoRoot: string;
+  scope: 'global' | 'workspace';
+  overwrite?: boolean;
+  homeDir?: string;
+}): Promise<{
+  filePath: string;
+  sourceDir: string;
+  name: string;
+  description: string;
+}> {
+  const rawUrl = params.url.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`技能导入 URL 格式无效：${rawUrl}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`技能导入 URL 仅支持 http/https 协议：${rawUrl}`);
+  }
+
+  // 1) GitHub / GitLab `/tree/<branch>/<subpath>` directory URL or `.git` repository URL
+  const treeMatch = /^\/([^/]+)\/([^/]+?)(?:\.git)?\/(?:-\/)?tree\/([^/]+)(?:\/(.*))?$/.exec(
+    parsed.pathname
+  );
+  const isBareGithubRepo =
+    parsed.hostname.toLowerCase() === 'github.com' &&
+    /^\/[^/]+\/[^/]+\/?$/.test(parsed.pathname) &&
+    !parsed.pathname.toLowerCase().endsWith('.md');
+
+  if (treeMatch || parsed.pathname.endsWith('.git') || isBareGithubRepo) {
+    const cloneTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-skill-git-'));
+    try {
+      const repoCloneUrl = treeMatch
+        ? `${parsed.origin}/${treeMatch[1]}/${treeMatch[2]}.git`
+        : parsed.pathname.endsWith('.git')
+          ? parsed.toString()
+          : `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}.git`;
+      const cloneArgs = ['clone', '--depth', '1'];
+      if (treeMatch?.[3]) {
+        cloneArgs.push('--branch', treeMatch[3]);
+      }
+      cloneArgs.push(repoCloneUrl, cloneTmp);
+      await execFileAsync('git', cloneArgs, { timeout: 45_000 });
+      const subDir = treeMatch?.[4] ? resolveSafePath(cloneTmp, treeMatch[4]) : cloneTmp;
+      return importSkillFromDirectory({
+        sourceDir: subDir,
+        repoRoot: params.repoRoot,
+        scope: params.scope,
+        overwrite: params.overwrite ?? true,
+        originUrl: rawUrl,
+        homeDir: params.homeDir,
+      });
+    } finally {
+      fs.rmSync(cloneTmp, { recursive: true, force: true });
+    }
+  }
+
+  // 2) Direct HTTP/HTTPS `SKILL.md` (or GitHub `/blob/` URL)
+  const fetchUrl = toRawMarkdownUrlIfBlob(parsed);
+  const res = await fetch(fetchUrl, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) {
+    throw new Error(`拉取远程技能失败（HTTP ${res.status}）：${fetchUrl}`);
+  }
+  const text = await res.text();
+  if (!text.trim()) {
+    throw new Error('远程技能文件内容为空');
+  }
+  if (Buffer.byteLength(text, 'utf-8') > MAX_SINGLE_SKILL_FILE_BYTES) {
+    throw new Error('远程技能文件超过 1 MiB 限制');
+  }
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  const lastSeg = segments[segments.length - 1] ?? 'imported-skill';
+  const parentSeg = segments[segments.length - 2] ?? 'imported-skill';
+  const fallbackName =
+    lastSeg.toLowerCase() === 'skill.md'
+      ? parentSeg
+      : lastSeg.replace(/\.md$/i, '') || 'imported-skill';
+  const saved = upsertSkillFile({
+    repoRoot: params.repoRoot,
+    scope: params.scope,
+    name: parseFrontmatter(text).attrs.name || fallbackName,
+    content: text,
+    homeDir: params.homeDir,
+  });
+  fs.writeFileSync(
+    path.join(path.dirname(saved.filePath), SKILL_SOURCE_META_FILE),
+    `${JSON.stringify({ kind: 'url', source: rawUrl, updatedAt: Date.now() }, null, 2)}\n`,
+    'utf-8'
+  );
+  return saved;
+}
+
+export async function refreshImportedSkill(params: {
+  filePath: string;
+  repoRoot: string;
+  homeDir?: string;
+}): Promise<{
+  filePath: string;
+  sourceDir: string;
+  name: string;
+  description: string;
+}> {
+  const home = params.homeDir ?? os.homedir();
+  const repoSkillsRoot = path.resolve(params.repoRoot, '.kite', 'skills');
+  const globalSkillsRoot = path.resolve(home, '.kite', 'skills');
+  const resolved = path.resolve(params.filePath);
+  const inRepo = resolved.startsWith(`${repoSkillsRoot}${path.sep}`);
+  const inGlobal = resolved.startsWith(`${globalSkillsRoot}${path.sep}`);
+  if (!inRepo && !inGlobal) {
+    throw new Error('仅支持刷新 .kite/skills 或 ~/.kite/skills 下从远程导入的技能');
+  }
+  const skillDir = path.dirname(resolved);
+  const metaPath = path.join(skillDir, SKILL_SOURCE_META_FILE);
+  if (!fs.existsSync(metaPath)) {
+    throw new Error('该技能未记录远程导入来源，无法自动同步更新');
+  }
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf-8')) as {
+    kind?: string;
+    source?: string;
+  };
+  if (meta.kind !== 'url' || !meta.source) {
+    throw new Error('该技能来源元数据无效');
+  }
+  return importSkillFromUrl({
+    url: meta.source,
+    repoRoot: params.repoRoot,
+    scope: inGlobal ? 'global' : 'workspace',
+    overwrite: true,
+    homeDir: home,
+  });
 }
 
 export function upsertMcpServerConfig(params: {

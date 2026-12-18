@@ -5,13 +5,16 @@ import {
   BookOpen,
   Check,
   Cpu,
+  Download,
   FolderGit2,
+  FolderOpen,
   Hand,
   Link2,
   Loader2,
   Pencil,
   Plug,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   ShieldAlert,
@@ -50,6 +53,8 @@ interface LoadedSkillItem {
   baseDir: string;
   sourceDir: string;
   resources: string[];
+  originUrl?: string;
+  canRefresh?: boolean;
 }
 
 interface McpServerItem {
@@ -158,6 +163,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     content: string;
     scope: 'global' | 'workspace';
   } | null>(null);
+  const [importingSkill, setImportingSkill] = useState(false);
+  const [skillImportScope, setSkillImportScope] = useState<'global' | 'workspace'>('global');
+  const [skillImportUrl, setSkillImportUrl] = useState('');
+  const [skillActionBusy, setSkillActionBusy] = useState<string | null>(null);
+  const [skillActionError, setSkillActionError] = useState<string | null>(null);
 
   const [mcpServers, setMcpServers] = useState<McpServerItem[]>([]);
   const [editingMcp, setEditingMcp] = useState<{
@@ -941,23 +951,177 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                 </div>
                 {activeWorkspace && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditingSkill({
-                        name: '',
-                        description: '',
-                        content: '## 适用场景\n\n## 执行规范\n- ',
-                        scope: 'global',
-                      })
-                    }
-                    className="btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium"
-                  >
-                    <Plus className="h-4 w-4" strokeWidth={1.8} />
-                    <span>新建 Skill</span>
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="open-import-skill-btn"
+                      onClick={() => {
+                        setSkillActionError(null);
+                        setEditingSkill(null);
+                        setImportingSkill((v) => !v);
+                      }}
+                      className="btn-soft inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-[12.5px] font-medium"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.8} />
+                      <span>导入 Skill</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setImportingSkill(false);
+                        setEditingSkill({
+                          name: '',
+                          description: '',
+                          content: '## 适用场景\n\n## 执行规范\n- ',
+                          scope: 'global',
+                        });
+                      }}
+                      className="btn-primary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[12.5px] font-medium"
+                    >
+                      <Plus className="h-4 w-4" strokeWidth={1.8} />
+                      <span>新建 Skill</span>
+                    </button>
+                  </div>
                 )}
               </div>
+
+              {importingSkill && activeWorkspace && (
+                <div
+                  data-testid="import-skill-panel"
+                  className="animate-pop-in space-y-3.5 rounded-[20px] bg-canvas p-5 ring-1 ring-black/[0.08]"
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[14px] font-semibold text-ink">
+                      导入已有 Skill（保留附属 references / scripts）
+                    </span>
+                    <div className="flex items-center gap-3">
+                      <div className="w-[220px]">
+                        <SegmentedControl
+                          options={[
+                            { key: 'global', label: '全局 (~/.kite)' },
+                            { key: 'workspace', label: '当前仓库' },
+                          ]}
+                          value={skillImportScope}
+                          onChange={(s) => setSkillImportScope(s)}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setImportingSkill(false)}
+                        className="text-[12px] text-zinc-400 hover:text-ink"
+                      >
+                        收起
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={skillActionBusy !== null}
+                      onClick={async () => {
+                        setSkillActionError(null);
+                        setSkillActionBusy('dir');
+                        try {
+                          const res = await window.relayApi.pickAndImportSkill({
+                            workspaceId: activeWorkspace.id,
+                            mode: 'directory',
+                            scope: skillImportScope,
+                          });
+                          if (res.imported) {
+                            setSkills(res.skills);
+                            setImportingSkill(false);
+                            showToast(`已从文件夹导入 Skill「${res.skillName ?? ''}」`);
+                          }
+                        } catch (err) {
+                          setSkillActionError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setSkillActionBusy(null);
+                        }
+                      }}
+                      className="btn-soft inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>选择本地文件夹</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={skillActionBusy !== null}
+                      onClick={async () => {
+                        setSkillActionError(null);
+                        setSkillActionBusy('archive');
+                        try {
+                          const res = await window.relayApi.pickAndImportSkill({
+                            workspaceId: activeWorkspace.id,
+                            mode: 'archive',
+                            scope: skillImportScope,
+                          });
+                          if (res.imported) {
+                            setSkills(res.skills);
+                            setImportingSkill(false);
+                            showToast(`已从压缩包导入 Skill「${res.skillName ?? ''}」`);
+                          }
+                        } catch (err) {
+                          setSkillActionError(err instanceof Error ? err.message : String(err));
+                        } finally {
+                          setSkillActionBusy(null);
+                        }
+                      }}
+                      className="btn-soft inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-medium"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>选择 .zip / .skill 压缩包</span>
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (!skillImportUrl.trim()) return;
+                      setSkillActionError(null);
+                      setSkillActionBusy('url');
+                      try {
+                        const res = await window.relayApi.importSkillFromUrl({
+                          workspaceId: activeWorkspace.id,
+                          url: skillImportUrl.trim(),
+                          scope: skillImportScope,
+                        });
+                        setSkills(res.skills);
+                        setSkillImportUrl('');
+                        setImportingSkill(false);
+                        showToast(`已从远程链接导入 Skill「${res.skillName}」（支持后续一键同步更新）`);
+                      } catch (err) {
+                        setSkillActionError(err instanceof Error ? err.message : String(err));
+                      } finally {
+                        setSkillActionBusy(null);
+                      }
+                    }}
+                    className="flex items-center gap-2 border-t border-black/[0.06] pt-3"
+                  >
+                    <input
+                      value={skillImportUrl}
+                      onChange={(e) => setSkillImportUrl(e.target.value)}
+                      placeholder="粘贴 GitHub / GitLab 目录链接或 SKILL.md 链接（如 https://github.com/org/repo/tree/main/skills/my-skill）"
+                      className="input-field flex-1 rounded-xl px-3 py-2 font-mono text-[12px] text-ink outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!skillImportUrl.trim() || skillActionBusy !== null}
+                      className="btn-primary inline-flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-[12px] font-medium"
+                    >
+                      {skillActionBusy === 'url' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      <span>链接导入</span>
+                    </button>
+                  </form>
+
+                  {skillActionError && (
+                    <div className="rounded-xl bg-danger-soft px-3 py-2 text-[12px] text-danger">
+                      {skillActionError}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {editingSkill && activeWorkspace && (
                 <form
@@ -1084,6 +1248,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 {s.resources.length} 个附属资源
                               </span>
                             )}
+                            {s.originUrl && (
+                              <span
+                                title={s.originUrl}
+                                className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700"
+                              >
+                                已关联远程来源
+                              </span>
+                            )}
                           </div>
                           {s.description && (
                             <p className="mt-1 text-[12.5px] text-zinc-600">{s.description}</p>
@@ -1093,6 +1265,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </div>
                         </div>
                         <div className="flex shrink-0 items-center gap-1">
+                          {isKiteOwned && s.canRefresh && activeWorkspace && (
+                            <button
+                              type="button"
+                              disabled={skillActionBusy === s.filePath}
+                              onClick={async () => {
+                                setSkillActionBusy(s.filePath);
+                                try {
+                                  const res = await window.relayApi.refreshWorkspaceSkill({
+                                    workspaceId: activeWorkspace.id,
+                                    filePath: s.filePath,
+                                  });
+                                  setSkills(res.skills);
+                                  showToast(`已从远程来源同步更新「${res.skillName}」`);
+                                } catch (err) {
+                                  showToast(
+                                    `同步失败：${err instanceof Error ? err.message : String(err)}`
+                                  );
+                                } finally {
+                                  setSkillActionBusy(null);
+                                }
+                              }}
+                              title={`从 ${s.originUrl ?? '远程来源'} 拉取最新版本`}
+                              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-600 ring-1 ring-black/[0.06] transition hover:text-ink"
+                            >
+                              <RefreshCw
+                                className={`h-3 w-3 ${skillActionBusy === s.filePath ? 'animate-spin' : ''}`}
+                                strokeWidth={1.7}
+                              />
+                              <span>同步更新</span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() =>

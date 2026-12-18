@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   FolderKanban,
+  Inbox,
   Plus,
   Search,
   Settings,
@@ -29,6 +30,8 @@ interface CommandPaletteProps {
   onExportReport: () => void;
   onOpenRoles: () => void;
   onOpenSettings: () => void;
+  onOpenInbox?: () => void;
+  inboxCount?: number;
 }
 
 interface PaletteItem {
@@ -54,6 +57,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onExportReport,
   onOpenRoles,
   onOpenSettings,
+  onOpenInbox,
+  inboxCount = 0,
 }) => {
   const [query, setQuery] = useState('');
   const [activeIdx, setActiveIdx] = useState(0);
@@ -110,6 +115,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             } as PaletteItem,
           ]
         : []),
+      ...(onOpenInbox
+        ? [
+            {
+              key: 'open-inbox',
+              icon: Inbox,
+              label:
+                inboxCount > 0
+                  ? `打开待我处理收件箱（${inboxCount} 项待拍板）`
+                  : '打开待我处理收件箱 (Inbox)',
+              run: onOpenInbox,
+            } as PaletteItem,
+          ]
+        : []),
       { key: 'new-req', icon: Plus, label: '新建需求（完整表单）', run: onNewRequirement },
       { key: 'new-proj', icon: FolderKanban, label: '新建项目', run: onNewProject },
       ...(activeReqId
@@ -154,6 +172,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onExportReport,
     onOpenRoles,
     onOpenSettings,
+    onOpenInbox,
+    inboxCount,
     onSelectRequirement,
     onSelectProject,
   ]);

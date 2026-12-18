@@ -799,6 +799,83 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/actors') {
+        const body = await readJsonBody<{
+          name: string;
+          kind?: 'agent' | 'human_local' | 'human_feishu';
+          avatar?: string;
+          systemPrompt?: string;
+          allowedTools?: string[];
+          runtimeType?: 'native' | 'claude_code' | 'codex' | 'qoder';
+        }>(req, ['name']);
+        const created = orchestrator.createCustomAgentActor({
+          name: body.name,
+          kind: body.kind ?? 'agent',
+          avatar: body.avatar || body.name.slice(0, 2),
+          systemPrompt: body.systemPrompt ?? '',
+          allowedTools: Array.isArray(body.allowedTools) ? body.allowedTools : ['list_dir', 'read_file', 'grep_search'],
+          runtimeType: body.runtimeType ?? 'native',
+        });
+        const stamped = auth.actor
+          ? db.upsertActor({ ...created, externalId: `owner:${auth.actor.id}` })
+          : created;
+        broadcastEvent({ type: 'actor_joined', actor: stamped });
+        sendJson(res, 201, stamped);
+        return;
+      }
+
+      const actorMatch = pathname.match(/^\/api\/actors\/([^/]+)$/);
+      if (actorMatch && (req.method === 'PATCH' || req.method === 'DELETE')) {
+        const targetId = decodeURIComponent(actorMatch[1]);
+        const BUILTIN_IDS = new Set([
+          'actor_human_local',
+          'actor_clarifier',
+          'actor_arch',
+          'actor_dev',
+          'actor_reviewer',
+        ]);
+        const targetActor = db.getActor(targetId);
+        if (!targetActor) throw new HttpError(404, `Actor not found: ${targetId}`);
+        if (BUILTIN_IDS.has(targetId) && !isHubAdmin(auth)) {
+          throw new HttpError(403, '内置模式角色在 Hub 上仅管理员可修改');
+        }
+        if (db.getHubUserByActorId(targetId) && auth.actor?.id !== targetId && !isHubAdmin(auth)) {
+          throw new HttpError(403, '不能修改或删除其他企业员工账号');
+        }
+        if (
+          targetActor.externalId?.startsWith('owner:') &&
+          auth.actor &&
+          targetActor.externalId !== `owner:${auth.actor.id}` &&
+          !isHubAdmin(auth)
+        ) {
+          throw new HttpError(403, '该自定义专家模板由其他成员创建，仅创建人或管理员可修改/删除');
+        }
+
+        if (req.method === 'PATCH') {
+          const patch = await readJsonBody<
+            Partial<{
+              name: string;
+              kind: 'agent' | 'human_local' | 'human_feishu';
+              avatar: string;
+              systemPrompt: string;
+              allowedTools: string[];
+              runtimeType: 'native' | 'claude_code' | 'codex' | 'qoder';
+            }>
+          >(req);
+          const updated = orchestrator.updateActor(targetId, patch);
+          broadcastEvent({ type: 'actor_joined', actor: updated });
+          sendJson(res, 200, updated);
+          return;
+        }
+
+        if (BUILTIN_IDS.has(targetId) || db.getHubUserByActorId(targetId)) {
+          throw new HttpError(400, '内置角色与已注册企业员工不能删除');
+        }
+        const deleted = orchestrator.deleteActor(targetId);
+        sendJson(res, 200, { deleted });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/settings') {
         sendJson(res, 200, settingsForCaller(auth));
         return;
@@ -889,6 +966,18 @@ export async function createKiteSyncServer(options?: {
           res,
           200,
           orchestrator.generateStandupSummary(url.searchParams.get('workspaceId') ?? undefined)
+        );
+        return;
+      }
+
+      if (req.method === 'GET' && pathname === '/api/inbox') {
+        sendJson(
+          res,
+          200,
+          orchestrator.listInboxItems({
+            workspaceId: url.searchParams.get('workspaceId') ?? undefined,
+            viewerActorId: auth.actor?.id ?? undefined,
+          })
         );
         return;
       }

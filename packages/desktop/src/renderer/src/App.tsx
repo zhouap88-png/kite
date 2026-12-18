@@ -14,6 +14,7 @@ import {
   GitMerge,
   GitPullRequest,
   Home,
+  Inbox,
   LayoutGrid,
   Loader2,
   MessageSquare,
@@ -47,6 +48,7 @@ import {
   type GitCheckpoint,
   type HubConnectionStatus,
   type ImageAttachment,
+  type InboxItem,
   type MergePreflightResult,
   type Message,
   type Milestone,
@@ -78,6 +80,7 @@ import { MarkdownView } from './components/MarkdownView';
 import { SettingsView } from './components/SettingsView';
 import { SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
+import { InboxView } from './components/InboxView';
 import { CommandPalette } from './components/CommandPalette';
 import { HubAuthModal } from './components/HubAuthModal';
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher';
@@ -102,7 +105,9 @@ export default function App() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null); // null = All
-  const [mainMode, setMainMode] = useState<'board' | 'room'>('board');
+  const [mainMode, setMainMode] = useState<'inbox' | 'board' | 'room'>('board');
+  const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
+  const [pendingScrollMessageId, setPendingScrollMessageId] = useState<string | null>(null);
 
   const [requirements, setRequirements] = useState<Requirement[]>([]);
   const [activeReqId, setActiveReqId] = useState<string | null>(null);
@@ -259,7 +264,7 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!activeWorkspaceId || mainMode !== 'room') return;
+    if (!activeWorkspaceId || mainMode !== 'room' || settingsOpen) return;
     let cancelled = false;
     void Promise.all([
       window.relayApi.listWorkspaceFiles({
@@ -277,7 +282,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeWorkspaceId, activeReqId, mainMode]);
+  }, [activeWorkspaceId, activeReqId, mainMode, settingsOpen]);
 
   const rawComposerTrigger = useMemo(
     () => (composerFocused ? detectComposerTrigger(composerText, composerCaret) : null),
@@ -389,6 +394,15 @@ export default function App() {
     };
   }, []);
 
+  const refreshInbox = (wsId?: string) => {
+    const targetWs = wsId ?? activeWorkspaceId;
+    if (!targetWs || typeof window.relayApi.listInboxItems !== 'function') return;
+    void window.relayApi
+      .listInboxItems(targetWs)
+      .then(setInboxItems)
+      .catch(() => {});
+  };
+
   // Load workspace projects, milestones & requirements
   useEffect(() => {
     if (!activeWorkspaceId) return;
@@ -401,6 +415,7 @@ export default function App() {
       setMilestones(msList);
       setRequirements(reqList);
     });
+    refreshInbox(activeWorkspaceId);
   }, [activeWorkspaceId]);
 
   const reloadDetail = async (reqId: string) => {
@@ -546,9 +561,26 @@ export default function App() {
           }
         }
       }
+      if (
+        event.type === 'requirement_updated' ||
+        event.type === 'message_created' ||
+        event.type === 'run_finished' ||
+        event.type === 'human_mentioned'
+      ) {
+        refreshInbox();
+      }
     });
     return unsubscribe;
-  }, [activeReqId, hubStatus?.mode, hubStatus?.actor?.id]);
+  }, [activeReqId, activeWorkspaceId, hubStatus?.mode, hubStatus?.actor?.id]);
+
+  useEffect(() => {
+    if (!pendingScrollMessageId || mainMode !== 'room') return;
+    const el = document.getElementById(`msg-${pendingScrollMessageId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setPendingScrollMessageId(null);
+    }
+  }, [pendingScrollMessageId, mainMode, messages]);
 
   useEffect(() => {
     if (settingsOpen || mainMode !== 'room') return;
@@ -663,6 +695,7 @@ export default function App() {
       ...(activeReq?.kind !== 'chat' ? { preferredMode: selectedWorkMode } : {}),
       ...(attachments.length > 0 ? { attachments } : {}),
     });
+    refreshInbox();
   };
 
   const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -731,6 +764,7 @@ export default function App() {
       answers,
     });
     await reloadDetail(activeReqId);
+    refreshInbox();
   };
 
   const handleForkRequirement = async (mode: ForkMode, upToMessageId?: string | null) => {
@@ -764,6 +798,7 @@ export default function App() {
       setRequirements((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
     }
     await reloadDetail(activeReqId);
+    refreshInbox();
   };
 
   const refreshActors = async () => {
@@ -950,6 +985,53 @@ export default function App() {
               </div>
             )}
             <div className="space-y-0.5">
+              {/* Actionable Inbox ("待我处理") */}
+              <button
+                type="button"
+                data-testid="sidebar-inbox-btn"
+                onClick={() => {
+                  setMainMode('inbox');
+                }}
+                title="待我处理 (Inbox)"
+                className={`flex w-full items-center rounded-[14px] py-2 text-[13px] transition-all duration-200 ease-spring active:scale-[0.98] ${
+                  sidebarCollapsed ? 'justify-center px-0' : 'justify-between px-3'
+                } ${
+                  mainMode === 'inbox'
+                    ? 'liquid-glass-pill font-semibold text-ink'
+                    : 'liquid-glass-hover font-medium text-zinc-700'
+                }`}
+              >
+                <span className="relative inline-flex items-center gap-2.5">
+                  <Inbox
+                    className={`h-[17px] w-[17px] shrink-0 ${
+                      mainMode === 'inbox'
+                        ? 'text-ink'
+                        : inboxItems.length > 0
+                          ? 'text-amber-600'
+                          : 'text-zinc-600'
+                    }`}
+                    strokeWidth={1.5}
+                  />
+                  {sidebarCollapsed && inboxItems.length > 0 && (
+                    <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-amber-500 ring-2 ring-white" />
+                  )}
+                  {!sidebarCollapsed && <span>待我处理</span>}
+                </span>
+                {!sidebarCollapsed &&
+                  (inboxItems.length > 0 ? (
+                    <span
+                      data-testid="sidebar-inbox-count"
+                      className="rounded-full bg-amber-500 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold leading-none text-white shadow-xs"
+                    >
+                      {inboxItems.length}
+                    </span>
+                  ) : mainMode === 'inbox' ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-ink" />
+                  ) : (
+                    <span className="text-[11px] tabular-nums text-zinc-400">0</span>
+                  ))}
+              </button>
+
               {/* Home / All Requirements */}
               <button
                 type="button"
@@ -1375,7 +1457,20 @@ export default function App() {
 
       {/* Main Content Area — Full-Bleed Crisp White Canvas */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white">
-        {mainMode === 'board' ? (
+        {mainMode === 'inbox' ? (
+          <div key="inbox" className="flex min-h-0 flex-1 animate-fade-in flex-col">
+            <InboxView
+              items={inboxItems}
+              onOpenItem={(reqId, msgId) => {
+                setActiveReqId(reqId);
+                setPendingScrollMessageId(msgId);
+                setMainMode('room');
+              }}
+              onOpenBoard={() => setMainMode('board')}
+              onNewRequirement={() => setNewReqOpen(true)}
+            />
+          </div>
+        ) : mainMode === 'board' ? (
           <div key="board" className="flex min-h-0 flex-1 animate-fade-in flex-col">
             <ProjectBoardView
             workspaceId={activeWorkspaceId}
@@ -1780,6 +1875,7 @@ export default function App() {
                                       decision,
                                     });
                                     await reloadDetail(activeReq.id);
+                                    refreshInbox();
                                   }}
                                   onPromoteToAc={async (msgId) => {
                                     await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
@@ -2963,6 +3059,8 @@ export default function App() {
           if (activeReqId) void window.relayApi.exportDeliveryReport(activeReqId);
         }}
         onOpenRoles={() => setRolesOpen(true)}
+        onOpenInbox={() => setMainMode('inbox')}
+        inboxCount={inboxItems.length}
         onOpenSettings={() => {
           setSettingsTab('general');
           setSettingsOpen(true);
