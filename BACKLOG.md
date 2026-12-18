@@ -41,8 +41,7 @@
   - **调研证据**：R-09（Graphite / CodeRabbit / Cursor BugBot AI 评审反盲区清单）+ 用户「绝不轻信 AI 口头说测过了」核心诉求。
   - **预期改动**：在 `relay-rules.ts` 实现 `auditAcEvidenceReadiness(spec, evidences)`，在 `resolveGate` / 验收门控卡片与交付报告中显式标出缺失实证的 AC 条目，并在 `presets/roles.ts` 强化 `@Reviewer` 4 项反盲区核对规范 + TDD 单测（<120 行）。
 
-- [ ] **[B-04] 飞书长连接（`FeishuChannelBridge`）真实事件收发与卡片回调接入**
-  - **状态**：`待人决定`（需真实飞书应用 App ID / Secret 联调验证，且需决定是否引入 `@larksuiteoapi/node-sdk` 依赖）。
+- [x] **[B-04] 飞书双向桥接（`FeishuChannelBridge`）真实交互卡片推送与 `/api/webhooks/feishu` 回调接入** — `已完成`（已由 `P-07` 基于零额外第三方依赖的原生 `fetch` + `node:crypto` HMAC-SHA256 签名与 OpenAPI / Webhook 双模实现，实连线上飞书群仅需用户在设置页填入真实凭据）
 
 ## 协作分支 `iter/autonomous-qoder` 条目（Q 系列，避免与主迭代分支 B 系列编号冲突）
 
@@ -369,3 +368,21 @@
 - [x] **[P-04] `[性能优化]` MCP Server 会话级热连接池复用与子进程崩溃自动自愈** — `已完成`
   - **证据**：`FEATURE_MAP.md` `M-04` 指出每次 `run()` 均冷启动 spawn 并关闭 stdio MCP 子进程，连续对话重复消耗握手时间。
   - **改动与验收**：在 `mcp-client.ts` 新增 `McpConnectionPool` 与 `sharedMcpConnectionPool`（默认 5 分钟空闲 TTL、配置变更自动隔离、子进程异常退出即时剔除并在下轮自动重连，`interruptAllRunsAndWait` 与设置页修改 MCP 配置时确定性回收），接入 `NativeRuntime`；新增 `mcp-pool.test.ts` 通过且原 `mcp-client.test.ts` 10 项全绿。
+
+## 完美开箱 Harness 攻坚条目（分支 `iter/v6-perfect-harness`，P-05 ~ P-08）
+
+- [x] **[P-05] `[核心体验]` 工作模式直选器 + 移除「公共 AI」噪音 + 免 `@` 自然消息自动路由 + 打包版默认沙盒修复** — `已完成`
+  - **证据**：`App.tsx:1998-2065` 原展示 `公共 AI (4)` 与虚拟角色按钮；`orchestrator.ts:1415-1428` 在 `batonActorId` 为真人且未敲 `@研发` 时 `triggerBatonRun` 直接返回 `null`；macOS Finder 双击打开 `Kite.app` 时 `process.cwd() === '/'` 导致默认工作区落到系统根目录。
+  - **改动与验收**：新增 `WORK_MODE_OPTIONS`、`parseSlashModeCommand`，`sendHumanMessage` 支持 `preferredMode` 并在 `batonActorId` 非 AI 时自动回落阶段默认模式；`ComposerControls` 新增工作模式胶囊，`ComposerAutocomplete` 新增 `/编码 /方案 /澄清 /评审`，`App.tsx` 移除 `公共AI` 冗余按钮，`main/index.ts` 新增 `resolveDefaultPlaygroundDir()`；新增 `work-mode-routing.test.ts`（2 项）与 `WorkModeComposer.test.tsx`（2 项）通过。
+
+- [x] **[P-06] `[确定性验证]` 右侧面板「运行宿主门禁」一键实测 + 本地预览端口 HTTP 探活实证挂载** — `已完成`
+  - **证据**：`runHarnessVerificationGate` 原仅在 AI 调 `handoff_baton` 时触发，人类无法主动点按钮跑 `.kite/verify.json`；后台预览进程端口未纳入验证实证。
+  - **改动与验收**：新增 `probeLocalPreviewUrl`、`orchestrator.runRequirementVerification(reqId)`（运行 `.kite/verify.json` + 探测活跃预览 URL 的 HTTP 200 与 `<title>` 并落库 `VerificationEvidence`）、`relay:runVerificationGate` IPC 与 `SpecRightPanel`「运行宿主门禁」按钮；新增 `manual-verification.test.ts`（1 项）与 `ManualVerifyButton.test.tsx`（1 项）通过。
+
+- [x] **[P-07] `[P0 缺口清零]` 真实实现 `FeishuChannelBridge`（Webhook + OpenAPI 卡片 + HMAC 签名）与 `/api/webhooks/feishu` 双向回调（关闭 `GAP-01` & `GAP-06`）** — `已完成`
+  - **证据**：`packages/core/src/channels/channel-adapter.ts:45` 原为 `// v0.2` 空实现，`RelayOrchestrator` 未挂载，`FEATURE_MAP.md` 列为唯一 P0 缺口。
+  - **改动与验收**：实现 `FeishuChannelBridge`、`computeFeishuWebhookSign`、`buildFeishuInteractiveCard`，挂载至 `RelayOrchestrator.emit` 自动投影消息（严格过滤 `tool_trace` 与飞书来源防环路）；在 `kite-server` 新增带 `feishuVerificationToken` 验签的 `POST /api/webhooks/feishu`（支持 `url_verification`、门控卡片按钮回调与群消息 `externalMsgId` 幂等回流），补齐设置页表单；新增 `feishu-bridge.test.ts`（2 项）与 `feishu-webhook.test.mjs`（1 项）全绿。
+
+- [ ] **[P-08] `[真机交付]` 同步 `/Users/gavin/Documents/Fosun-AI/kite` 主仓、重启本机 `7878` 中台并重编安装 `/Applications/Kite.app`** — `进行中`
+  - **证据**：本机 `/Users/gavin/Documents/Fosun-AI/kite` 停留在旧提交 `0b3bfcb`，`7878` 服务与 `/Applications/Kite.app` 尚未包含新功能。
+  - **验收标准**：`main` 合入后同步主仓，重启 `7878` 并用 `curl` 验证 `/` 返回 `200 text/html`，构建并替换安装 `/Applications/Kite.app` 且核验产物完整性。

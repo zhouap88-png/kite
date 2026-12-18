@@ -3,8 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
+import { FeishuChannelBridge } from './channels/channel-adapter.js';
 import { compileRunContext } from './runtime/context-compiler.js';
-import { runHarnessVerificationGate } from './runtime/harness-gate.js';
+import { probeLocalPreviewUrl, runHarnessVerificationGate } from './runtime/harness-gate.js';
 import { calculateModelCostUsd } from './runtime/model-pricing.js';
 import { appendRunTraceEvent, buildResumeContextFromTrace } from './runtime/run-trace.js';
 import {
@@ -27,6 +28,7 @@ import {
   matchMentionedActors,
   nextAcId,
   parseMentionedRole,
+  parseSlashModeCommand,
   requiresHumanGate,
   sanitizeImageAttachments,
   STAGE_DEFAULT_ROLE,
@@ -145,6 +147,7 @@ export class RelayOrchestrator {
   // Outcome of tools forwarded from an owner's machine, applied when that dispatch reports its result.
   private remoteRunFlags = new Map<string, { waitingHuman: boolean; autoWake: boolean }>();
   private remoteToolArgs = new Map<string, unknown>();
+  private feishuBridge = new FeishuChannelBridge();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
     this.db = db;
@@ -281,6 +284,29 @@ export class RelayOrchestrator {
 
   private emit(event: RuntimeEvent): void {
     this.emitter.emit('event', event);
+    if (event.type === 'message_created') {
+      void this.projectMessageToExternalIm(event.requirementId, event.message).catch(() => {
+        // External IM projection failures must never crash the local orchestrator loop
+      });
+    }
+  }
+
+  async projectMessageToExternalIm(requirementId: string, message: Message): Promise<void> {
+    const settings = this.db.getSettings();
+    if (!settings.feishuEnabled) return;
+    const req = this.db.getRequirement(requirementId);
+    if (!req) return;
+    this.feishuBridge.configure({
+      webhookUrl: settings.feishuWebhookUrl,
+      signSecret: settings.feishuSignSecret,
+      appId: settings.feishuAppId,
+      appSecret: settings.feishuAppSecret,
+    });
+    if (!this.feishuBridge.isConnected()) {
+      await this.feishuBridge.connect();
+    }
+    const actorName = this.db.getActor(message.actorId)?.name ?? 'Kite';
+    await this.feishuBridge.projectMessage(req, message, actorName);
   }
 
   // --- Settings & Workspaces ---
@@ -663,6 +689,97 @@ export class RelayOrchestrator {
 
   stopRequirementBgSession(sessionId: string) {
     return backgroundSessionManager.stop(sessionId);
+  }
+
+  async runRequirementVerification(
+    requirementId: string,
+    options?: { previewUrls?: string[] }
+  ): Promise<import('./types.js').ManualVerificationResult> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const workingDir = req.worktreePath ?? ws.repoPath;
+
+    const gate = await runHarnessVerificationGate(
+      ws.repoPath,
+      workingDir,
+      requirementId,
+      'human_verify'
+    );
+
+    const candidateUrls =
+      options?.previewUrls ??
+      Array.from(
+        new Set(
+          backgroundSessionManager
+            .list(requirementId)
+            .filter((s) => s.status === 'running')
+            .flatMap((s) => s.previewUrls ?? [])
+        )
+      );
+
+    const previewChecks = await Promise.all(
+      candidateUrls.map((u) => probeLocalPreviewUrl(u))
+    );
+
+    const firstAcId =
+      this.db.getLatestSpec(requirementId)?.acChecklist[0]?.id ?? 'HARNESS-GATE';
+
+    if (gate.configured && gate.passed && gate.runs.length > 0) {
+      this.db.createEvidence({
+        requirementId,
+        acId: firstAcId,
+        kind: 'test_log',
+        title: `[宿主实测通过] ${gate.runs.map((r) => r.command).join(' && ')}`,
+        content: gate.runs
+          .map((r) => `$ ${r.command} (exit=${r.exitCode}, ${r.durationMs}ms)\n${r.outputSnippet}`)
+          .join('\n\n'),
+        createdBy: 'Kite Harness',
+      });
+    }
+
+    for (const check of previewChecks) {
+      if (check.ok) {
+        this.db.createEvidence({
+          requirementId,
+          acId: firstAcId,
+          kind: 'test_log',
+          title: `[预览端口实测 ${check.status}] ${check.url}`,
+          content: `URL: ${check.url}\nHTTP Status: ${check.status}\nPage Title: ${check.title || '（无标题）'}`,
+          createdBy: 'Kite Harness',
+        });
+      }
+    }
+
+    const allPreviewsOk = previewChecks.every((p) => p.ok);
+    const ok = gate.passed && allPreviewsOk;
+
+    const message = !gate.passed
+      ? `门禁命令未通过（${gate.failedCommand ?? 'verify'}）`
+      : !allPreviewsOk
+        ? `预览服务探活失败（${previewChecks.find((p) => !p.ok)?.url ?? ''}）`
+        : gate.configured
+          ? `宿主门禁通过（${gate.runs.length} 条校验命令 exit 0${previewChecks.length > 0 ? ` · ${previewChecks.length} 个预览端口 200` : ''}）`
+          : previewChecks.length > 0
+            ? `预览端口探活通过（${previewChecks.length} 个地址 HTTP 200；尚未配置 .kite/verify.json）`
+            : '当前仓库尚未配置 .kite/verify.json（可在「设置 → 工作区与 Git」一键初始化）';
+
+    this.db.appendWorkflowLog(
+      requirementId,
+      ok ? '[宿主实测]' : '[宿主实测未过]',
+      message
+    );
+
+    return {
+      ok,
+      configured: gate.configured,
+      failedCommand: gate.failedCommand,
+      failureOutput: gate.failureOutput,
+      runs: gate.runs,
+      previewChecks,
+      message,
+    };
   }
 
   async checkRequirementMergeClean(requirementId: string): Promise<MergePreflightResult> {
@@ -1235,8 +1352,10 @@ export class RelayOrchestrator {
     content: string;
     actorId?: string;
     sourceChannel?: SourceChannel;
+    externalMsgId?: string | null;
     attachments?: ImageAttachment[];
     baseline?: DispatchBaseline;
+    preferredMode?: RoleKey;
   }): Promise<Message> {
     const req = this.db.getRequirement(input.requirementId);
     if (!req) throw new Error(`Requirement not found: ${input.requirementId}`);
@@ -1244,20 +1363,27 @@ export class RelayOrchestrator {
     if (input.baseline) this.requirementBaselines.set(req.id, input.baseline);
 
     const safeAttachments = sanitizeImageAttachments(input.attachments);
+    const rawTrimmed = input.content.trim();
+    const slashCmd = parseSlashModeCommand(rawTrimmed);
     const effectiveContent =
-      input.content.trim() || (safeAttachments.length > 0 ? '（附截图）' : '');
+      (slashCmd ? slashCmd.strippedText : rawTrimmed) ||
+      (safeAttachments.length > 0 ? '（附截图）' : '');
     const msgPayload = safeAttachments.length > 0 ? { attachments: safeAttachments } : null;
 
     // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
     const allRoleActors = this.db
       .listActors()
       .filter((a) => a.id !== 'actor_human_local');
-    const matchedActors = matchMentionedActors(effectiveContent, allRoleActors);
-    const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(effectiveContent) : null;
-    const explicitRoleActor = mentionedRole ? this.db.getActorByRole(mentionedRole) : null;
+    const matchedActors = matchMentionedActors(rawTrimmed, allRoleActors);
+    const mentionedRole = matchedActors.length === 0 ? parseMentionedRole(rawTrimmed) : null;
+    const explicitRoleKey =
+      matchedActors.length === 0
+        ? (slashCmd?.mode ?? mentionedRole ?? null)
+        : null;
+    const explicitRoleActor = explicitRoleKey ? this.db.getActorByRole(explicitRoleKey) : null;
 
     // Mid-run Streaming Steer: if an agent is actively running and human didn't explicitly @mention
-    // an actor to re-dispatch/reassign, inject the message live into the running control loop!
+    // or /mode switch, inject the message live into the running control loop!
     const hasExplicitMention = matchedActors.length > 0 || Boolean(explicitRoleActor);
 
     if (this.hasActiveRun(req.id) && !hasExplicitMention) {
@@ -1268,6 +1394,7 @@ export class RelayOrchestrator {
         content: effectiveContent,
         payload: msgPayload,
         sourceChannel: input.sourceChannel ?? 'desktop',
+        externalMsgId: input.externalMsgId ?? null,
       });
       this.emit({ type: 'message_created', requirementId: req.id, message: msg });
       const queue = this.steerQueues.get(req.id) ?? [];
@@ -1287,6 +1414,7 @@ export class RelayOrchestrator {
       content: effectiveContent,
       payload: msgPayload,
       sourceChannel: input.sourceChannel ?? 'desktop',
+      externalMsgId: input.externalMsgId ?? null,
     });
     this.emit({ type: 'message_created', requirementId: req.id, message: msg });
 
@@ -1413,13 +1541,36 @@ export class RelayOrchestrator {
     }
 
     let targetActorId = req.batonActorId;
-    if (explicitRoleActor) {
-      targetActorId = explicitRoleActor.id;
+    const preferredRoleActor =
+      explicitRoleActor ??
+      (input.preferredMode ? this.db.getActorByRole(input.preferredMode) : null);
+
+    if (preferredRoleActor) {
+      targetActorId = preferredRoleActor.id;
       const updated = this.db.updateRequirement(req.id, {
-        batonActorId: explicitRoleActor.id,
+        batonActorId: preferredRoleActor.id,
         status: 'idle',
       });
       this.emit({ type: 'requirement_updated', requirement: updated });
+    } else {
+      const senderId = input.actorId ?? 'actor_human_local';
+      const currentBaton = targetActorId ? this.db.getActor(targetActorId) : null;
+      if (
+        !currentBaton ||
+        (currentBaton.kind !== 'agent' &&
+          (currentBaton.id === 'actor_human_local' || currentBaton.id === senderId))
+      ) {
+        const fallbackRole = STAGE_DEFAULT_ROLE[req.stage] ?? 'dev';
+        const fallbackActor = this.db.getActorByRole(fallbackRole);
+        if (fallbackActor) {
+          targetActorId = fallbackActor.id;
+          const updated = this.db.updateRequirement(req.id, {
+            batonActorId: fallbackActor.id,
+            status: 'idle',
+          });
+          this.emit({ type: 'requirement_updated', requirement: updated });
+        }
+      }
     }
 
     if (targetActorId) {

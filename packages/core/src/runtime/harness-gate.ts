@@ -4,7 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { execInSeatbeltSandbox } from './seatbelt-sandbox.js';
 import { runLifecycleHooks } from './hooks-runner.js';
-import type { HarnessAttestation, HarnessCommandRun } from '../types.js';
+import type { HarnessAttestation, HarnessCommandRun, PreviewProbeResult } from '../types.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -172,4 +172,58 @@ export async function runHarnessVerificationGate(
       attestedAt: Date.now(),
     },
   };
+}
+
+/**
+ * Probes a local preview server URL (restricted strictly to loopback hosts) to verify
+ * live HTTP reachability and extract page <title> as concrete visual/runtime evidence.
+ */
+export async function probeLocalPreviewUrl(
+  rawUrl: string,
+  timeoutMs = 4000
+): Promise<PreviewProbeResult> {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return { url: rawUrl, ok: false, status: 0, title: '', error: '非法预览 URL' };
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]')
+  ) {
+    return {
+      url: rawUrl,
+      ok: false,
+      status: 0,
+      title: '',
+      error: '仅允许探测本机回环预览地址 (localhost / 127.0.0.1)',
+    };
+  }
+
+  try {
+    const res = await fetch(parsed.toString(), {
+      method: 'GET',
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const body = (await res.text().catch(() => '')).slice(0, 16_000);
+    const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(body);
+    const title = titleMatch?.[1] ? titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+    return {
+      url: rawUrl,
+      ok: res.ok,
+      status: res.status,
+      title,
+      ...(res.ok ? {} : { error: `HTTP ${res.status}` }),
+    };
+  } catch (err) {
+    return {
+      url: rawUrl,
+      ok: false,
+      status: 0,
+      title: '',
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

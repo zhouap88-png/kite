@@ -2,15 +2,25 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  Code2,
+  Compass,
   FileLock2,
   Hand,
+  Layers,
   Plus,
   Settings2,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
-import type { AppSettings, ModelProfile, PermissionMode } from '@relay-space/core/shared';
+import {
+  WORK_MODE_OPTIONS,
+  type AppSettings,
+  type ModelProfile,
+  type PermissionMode,
+  type RoleKey,
+} from '@relay-space/core/shared';
 
 const PERMISSION_OPTIONS: Array<{
   mode: PermissionMode;
@@ -72,10 +82,19 @@ function shortModelLabel(settings: AppSettings | null, profiles: ModelProfile[])
   return label.length > 22 ? `${label.slice(0, 22)}…` : label;
 }
 
+const WORK_MODE_ICONS: Record<RoleKey, typeof Code2> = {
+  dev: Code2,
+  arch: Layers,
+  clarifier: Compass,
+  reviewer: ShieldCheck,
+};
+
 interface ComposerControlsProps {
   settings: AppSettings | null;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   onOpenFullSettings: () => void;
+  workMode?: RoleKey;
+  onSelectWorkMode?: (mode: RoleKey) => void;
   planModeActive?: boolean;
   onTogglePlanMode?: (next: boolean) => Promise<void>;
 }
@@ -84,10 +103,12 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
   settings,
   onUpdateSettings,
   onOpenFullSettings,
+  workMode,
+  onSelectWorkMode,
   planModeActive = false,
   onTogglePlanMode,
 }) => {
-  const [openMenu, setOpenMenu] = useState<'model' | 'permission' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'model' | 'mode' | 'permission' | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
   const profiles = useMemo(() => resolveConfiguredProfiles(settings), [settings]);
@@ -154,6 +175,39 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
           strokeWidth={1.75}
         />
       </button>
+
+      {/* Work Mode Selector Trigger (Replaces noisy @virtual-AI chips) */}
+      {workMode && onSelectWorkMode && (
+        <button
+          type="button"
+          data-testid="work-mode-trigger"
+          onClick={() => setOpenMenu((m) => (m === 'mode' ? null : 'mode'))}
+          title="切换当前 AI 工作模式（也可在输入框敲 /编码 /方案 /澄清 /评审）"
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+            openMenu === 'mode'
+              ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
+              : 'bg-white/80 text-zinc-700 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
+          }`}
+        >
+          {(() => {
+            const ModeIcon = WORK_MODE_ICONS[workMode] ?? Code2;
+            const label =
+              WORK_MODE_OPTIONS.find((m) => m.mode === workMode)?.label ?? '编码直出';
+            return (
+              <>
+                <ModeIcon className="h-3.5 w-3.5 text-emerald-600" strokeWidth={1.65} />
+                <span>{label}</span>
+              </>
+            );
+          })()}
+          <ChevronDown
+            className={`h-3 w-3 text-zinc-400 transition-transform duration-200 ${
+              openMenu === 'mode' ? 'rotate-180' : ''
+            }`}
+            strokeWidth={1.75}
+          />
+        </button>
+      )}
 
       {/* Permission Mode Selector Trigger */}
       <button
@@ -260,6 +314,53 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
               </span>
               <Settings2 className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.6} />
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Upward Work Mode Popover */}
+      {openMenu === 'mode' && workMode && onSelectWorkMode && (
+        <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[300px] animate-pop-in rounded-[20px] p-1.5">
+          <div className="px-2.5 pb-1 pt-1 text-[10.5px] font-semibold tracking-wide text-zinc-400">
+            AI 工作模式（无需手敲 @角色）
+          </div>
+          <div className="space-y-0.5">
+            {WORK_MODE_OPTIONS.map((opt) => {
+              const Icon = WORK_MODE_ICONS[opt.mode];
+              const selected = workMode === opt.mode;
+              return (
+                <button
+                  key={opt.mode}
+                  type="button"
+                  data-testid={`work-mode-option-${opt.mode}`}
+                  onClick={() => {
+                    onSelectWorkMode(opt.mode);
+                    setOpenMenu(null);
+                  }}
+                  className={`flex w-full items-start justify-between gap-2 rounded-xl px-2.5 py-2 text-left transition-colors ${
+                    selected ? 'bg-black/[0.06] text-ink' : 'text-zinc-700 hover:bg-black/[0.035]'
+                  }`}
+                >
+                  <div className="flex min-w-0 items-start gap-2">
+                    <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" strokeWidth={1.7} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink">
+                        <span>{opt.label}</span>
+                        <span className="font-mono text-[10px] font-normal text-zinc-400">
+                          {opt.slash}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[11px] leading-snug text-zinc-500">
+                        {opt.subtitle}
+                      </div>
+                    </div>
+                  </div>
+                  {selected && (
+                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink" strokeWidth={2} />
+                  )}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

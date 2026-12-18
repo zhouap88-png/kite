@@ -12,6 +12,7 @@ import type {
   GitCheckpoint,
   HubAuthInfo,
   HubConnectionStatus,
+  ManualVerificationResult,
   Message,
   Milestone,
   Project,
@@ -19,6 +20,7 @@ import type {
   RequirementPriority,
   RequirementSpec,
   RequirementStage,
+  RoleKey,
   RuntimeEvent,
   StandupSummary,
   StarterTemplateApplyResult,
@@ -179,6 +181,7 @@ export interface RelayDesktopApi {
   sendHumanMessage: (input: {
     requirementId: string;
     content: string;
+    preferredMode?: RoleKey;
     attachments?: Array<{
       name: string;
       mimeType: 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
@@ -209,6 +212,7 @@ export interface RelayDesktopApi {
   }) => Promise<{ ok: boolean; planModeActive: boolean }>;
   resumeLastRun: (requirementId: string) => Promise<{ ok: boolean }>;
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
+  runVerificationGate: (requirementId: string) => Promise<ManualVerificationResult>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
   checkMergeClean: (requirementId: string) => Promise<{
     ok: boolean;
@@ -454,6 +458,8 @@ const api: RelayDesktopApi = {
   setPlanMode: (input) => ipcRenderer.invoke('relay:setPlanMode', input),
   resumeLastRun: (requirementId) => ipcRenderer.invoke('relay:resumeLastRun', requirementId),
   ensureWorktree: (requirementId) => ipcRenderer.invoke('relay:ensureWorktree', requirementId),
+  runVerificationGate: (requirementId) =>
+    ipcRenderer.invoke('relay:runVerificationGate', requirementId),
   getWorktreeDiff: (requirementId) => ipcRenderer.invoke('relay:getWorktreeDiff', requirementId),
   checkMergeClean: (requirementId) => ipcRenderer.invoke('relay:checkMergeClean', requirementId),
   getBgSessionState: (requirementId) =>

@@ -20,6 +20,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Square,
   Terminal,
   Trash2,
@@ -41,6 +42,7 @@ import {
   type ExternalAppId,
   type ExternalAppOption,
   type GitCheckpoint,
+  type ManualVerificationResult,
   type MergePreflightResult,
   type Requirement,
   type RequirementSpec,
@@ -84,6 +86,7 @@ interface SpecRightPanelProps {
   onCreatePr: () => Promise<{ ok: boolean; prUrl?: string; message: string }>;
   onMergeToMain?: () => Promise<{ ok: boolean; message: string }>;
   onSyncPrComments: () => Promise<{ ok: boolean; syncedCount: number; message: string }>;
+  onRunVerificationGate?: () => Promise<ManualVerificationResult>;
   onExportSpec: () => Promise<{ saved: boolean; filePath?: string }>;
   onExportReport: () => Promise<{ saved: boolean; filePath?: string }>;
   onFetchDiff: () => Promise<string>;
@@ -195,6 +198,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onCreatePr,
   onMergeToMain,
   onSyncPrComments,
+  onRunVerificationGate,
   onExportSpec,
   onExportReport,
   onFetchDiff,
@@ -894,11 +898,27 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       const res = await onSyncPrComments();
                       showToast(res.message);
                     }}
-                    className="btn-soft inline-flex w-full items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
+                    className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium"
                   >
                     <MessageSquarePlus className="h-3 w-3" />
                     <span>拉取 PR 评论</span>
                   </button>
+                  {onRunVerificationGate && (
+                    <button
+                      type="button"
+                      data-testid="run-verify-gate-btn"
+                      onClick={async () => {
+                        showToast('正在运行宿主门禁与预览探活…');
+                        const res = await onRunVerificationGate();
+                        showToast(res.message);
+                      }}
+                      title="由宿主在 Seatbelt 沙箱内立即运行 .kite/verify.json 并探活本地预览端口"
+                      className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200/80 hover:bg-emerald-50"
+                    >
+                      <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                      <span>运行宿主门禁</span>
+                    </button>
+                  )}
                 </div>
                 )}
               </div>

@@ -214,6 +214,42 @@ const ROLE_MENTION_ALIASES: Array<[RoleKey, string[]]> = [
   ['reviewer', ['reviewer', 'qa', '评审', '测试']],
 ];
 
+export const WORK_MODE_OPTIONS: ReadonlyArray<{
+  mode: RoleKey;
+  label: string;
+  slash: string;
+  subtitle: string;
+}> = [
+  { mode: 'dev', label: '编码直出', slash: '/编码', subtitle: '在隔离 Worktree 直接读写代码与验证' },
+  { mode: 'arch', label: '架构方案', slash: '/方案', subtitle: '技术选型、接口边界与子任务拆解' },
+  { mode: 'clarifier', label: '需求澄清', slash: '/澄清', subtitle: '收敛边界并更新 Living Spec & AC' },
+  { mode: 'reviewer', label: '严格评审', slash: '/评审', subtitle: '只读核验代码 Diff、测试实证与安全风险' },
+];
+
+const SLASH_MODE_MAP: ReadonlyArray<[RoleKey, string[]]> = [
+  ['dev', ['编码', '开发', '研发', 'dev', 'code']],
+  ['arch', ['方案', '架构', 'arch', 'design']],
+  ['clarifier', ['澄清', '需求', '产品', 'pm', 'clarify']],
+  ['reviewer', ['评审', '审查', '测试', 'review', 'qa']],
+];
+
+export function parseSlashModeCommand(
+  text: string
+): { mode: RoleKey; strippedText: string } | null {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('/')) return null;
+  const match = /^\/([^\s]+)(?:\s+([\s\S]*))?$/.exec(trimmed);
+  if (!match) return null;
+  const cmd = match[1]!.toLowerCase();
+  const rest = (match[2] ?? '').trim();
+  for (const [mode, aliases] of SLASH_MODE_MAP) {
+    if (aliases.includes(cmd)) {
+      return { mode, strippedText: rest || trimmed };
+    }
+  }
+  return null;
+}
+
 // `@` must start a token (so e-mail addresses never match); ASCII aliases must also end one (`@devops` ≠ `@dev`).
 export function parseMentionedRole(text: string): RoleKey | null {
   const lower = text.toLowerCase();

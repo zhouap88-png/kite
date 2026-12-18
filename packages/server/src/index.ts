@@ -190,8 +190,12 @@ export async function createKiteSyncServer(options?: {
   mirrorsDir?: string | null;
   /** Heartbeat TTL for `/api/runners/register` nodes before automatic eviction (default 90s). */
   runnerTtlMs?: number;
+  /** Verification token for inbound Feishu event & interactive card callbacks (`KITE_FEISHU_VERIFICATION_TOKEN`). */
+  feishuVerificationToken?: string;
 }) {
   const authToken = options?.authToken ?? process.env.KITE_SERVER_TOKEN ?? '';
+  const feishuVerificationToken =
+    options?.feishuVerificationToken ?? process.env.KITE_FEISHU_VERIFICATION_TOKEN ?? '';
   const inviteCode = options?.inviteCode ?? process.env.KITE_INVITE_CODE ?? '';
   const companyName = options?.companyName ?? process.env.KITE_COMPANY_NAME ?? 'Kite 企业协同空间';
   const databaseUrl =
@@ -384,6 +388,8 @@ export async function createKiteSyncServer(options?: {
       ...settings,
       apiKey: maskSecret(settings.apiKey),
       feishuAppSecret: maskSecret(settings.feishuAppSecret),
+      feishuSignSecret: maskSecret(settings.feishuSignSecret),
+      feishuVerificationToken: maskSecret(settings.feishuVerificationToken),
       modelProfiles: settings.modelProfiles?.map((p) => ({ ...p, apiKey: maskSecret(p.apiKey) })),
     };
   };
@@ -439,6 +445,7 @@ export async function createKiteSyncServer(options?: {
     '/api/auth/info',
     '/api/auth/register',
     '/api/auth/login',
+    '/api/webhooks/feishu',
   ]);
 
   const server = http.createServer(async (req, res) => {
@@ -721,6 +728,96 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      if (req.method === 'POST' && pathname === '/api/webhooks/feishu') {
+        const body = await readJsonBody<Record<string, unknown>>(req);
+        const configuredVerifyToken =
+          feishuVerificationToken || orchestrator.getSettings().feishuVerificationToken || '';
+        if (!configuredVerifyToken) {
+          throw new HttpError(
+            503,
+            '尚未配置飞书 Verification Token（KITE_FEISHU_VERIFICATION_TOKEN 或设置页），拒绝未验签回调'
+          );
+        }
+        const headerObj = (body.header as Record<string, unknown> | undefined) ?? {};
+        const presentedVerifyToken = String(body.token ?? headerObj.token ?? '');
+        if (!presentedVerifyToken || !safeEqualStrings(presentedVerifyToken, configuredVerifyToken)) {
+          throw new HttpError(403, 'Invalid Feishu verification token');
+        }
+
+        if (body.type === 'url_verification') {
+          sendJson(res, 200, { challenge: String(body.challenge ?? '') });
+          return;
+        }
+
+        const actionObj = (body.action as Record<string, unknown> | undefined) ?? {};
+        const actionValue = (actionObj.value as Record<string, unknown> | undefined) ?? {};
+        if (actionValue.action === 'resolve_gate') {
+          const requirementId = requireRequirement(String(actionValue.requirementId ?? ''));
+          const messageId = String(actionValue.messageId ?? '');
+          const decision = actionValue.decision === 'rejected' ? 'rejected' : 'approved';
+          const feedback = actionValue.feedback ? String(actionValue.feedback) : undefined;
+          await orchestrator.resolveGate({
+            requirementId,
+            messageId,
+            decision,
+            feedback,
+            autoTriggerRun: true,
+          });
+          sendJson(res, 200, {
+            toast: {
+              type: 'success',
+              content: decision === 'approved' ? '门控已批准并同步至 Kite' : '已打回修改并同步至 Kite',
+            },
+          });
+          return;
+        }
+
+        if (headerObj.event_type === 'im.message.receive_v1') {
+          const eventObj = (body.event as Record<string, unknown> | undefined) ?? {};
+          const msgObj = (eventObj.message as Record<string, unknown> | undefined) ?? {};
+          const externalMsgId = msgObj.message_id ? String(msgObj.message_id) : '';
+          const chatId = msgObj.chat_id ? String(msgObj.chat_id) : '';
+          let text = '';
+          if (typeof msgObj.content === 'string') {
+            try {
+              const parsed = JSON.parse(msgObj.content) as { text?: string };
+              text = String(parsed.text ?? '').trim();
+            } catch {
+              text = msgObj.content.trim();
+            }
+          }
+          if (!chatId || !text) {
+            sendJson(res, 200, { ok: true, ignored: true });
+            return;
+          }
+          const matchedReq = db
+            .listRequirements()
+            .find((r) => r.feishuChatId === chatId);
+          if (!matchedReq) {
+            sendJson(res, 200, { ok: true, matched: false });
+            return;
+          }
+          if (
+            externalMsgId &&
+            db.listMessages(matchedReq.id).some((m) => m.externalMsgId === externalMsgId)
+          ) {
+            sendJson(res, 200, { ok: true, deduplicated: true });
+            return;
+          }
+          await orchestrator.sendHumanMessage({
+            requirementId: matchedReq.id,
+            content: text,
+            sourceChannel: 'feishu',
+            externalMsgId: externalMsgId || null,
+          });
+          sendJson(res, 200, { ok: true, matched: true, requirementId: matchedReq.id });
+          return;
+        }
+
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+
       if (req.method === 'GET' && pathname === '/api/runners') {
         pruneStaleRunners();
         sendJson(res, 200, Array.from(runners.values()));
@@ -890,6 +987,7 @@ export async function createKiteSyncServer(options?: {
           actorId?: string;
           attachments?: unknown;
           baseline?: { branch?: unknown; commit?: unknown };
+          preferredMode?: unknown;
         }>(req);
         const contentStr = typeof body.content === 'string' ? body.content : '';
         const hasAttachments = Array.isArray(body.attachments) && body.attachments.length > 0;
@@ -902,12 +1000,14 @@ export async function createKiteSyncServer(options?: {
           typeof body.baseline?.branch === 'string' && typeof body.baseline?.commit === 'string'
             ? { branch: body.baseline.branch, commit: body.baseline.commit }
             : undefined;
+        const preferredMode = isRoleKey(body.preferredMode) ? body.preferredMode : undefined;
         const msg = await orchestrator.sendHumanMessage({
           requirementId,
           content: contentStr,
           actorId: effectiveActorId,
           attachments: hasAttachments ? (body.attachments as never) : undefined,
           baseline,
+          preferredMode,
         });
         sendJson(res, 201, msg);
         return;

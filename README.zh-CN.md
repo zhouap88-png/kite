@@ -147,6 +147,7 @@ pnpm server
 | `KITE_ALLOWED_HOSTS` | 本机回环地址 | 防 DNS Rebinding 的合法 `Host` 请求头白名单 |
 | `KITE_MIRRORS_DIR` | `<dbDir>/mirrors` | 中台只读分支镜像克隆缓存目录 |
 | `KITE_RUNNER_TTL_MS` | `90000` | `/api/runners/register` 算力节点心跳超时驱逐毫秒数 |
+| `KITE_FEISHU_VERIFICATION_TOKEN` | _(空)_ | 飞书事件订阅与交互卡片回调 `POST /api/webhooks/feishu` 的校验 Token |
 
 #### Harness 回归与真实大模型基准跑分（`@relay-space/eval`）
 ```bash
