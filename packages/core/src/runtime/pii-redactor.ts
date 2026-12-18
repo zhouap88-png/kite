@@ -101,18 +101,101 @@ const CN_ID18_CANDIDATE_REGEX =
 const CN_MOBILE_CANDIDATE_REGEX =
   /(?<![0-9A-Za-z._/-])(1(?:3\d|4[5-9]|5[0-35-9]|6[2567]|7[0-8]|8\d|9[0-35-9])\d{8})(?![0-9A-Za-z._-])/g;
 
+export interface PiiRedactionVault {
+  record(placeholder: string, rawValue: string): void;
+  restoreText(input: string): string;
+  restoreValue<T>(value: T): T;
+}
+
+export function createPiiRedactionVault(): PiiRedactionVault {
+  const tokenToRaw = new Map<string, string>();
+  const restoreText = (input: string): string => {
+    if (!input || tokenToRaw.size === 0 || !input.includes('[REDACTED_')) return input;
+    let out = input;
+    for (const [placeholder, rawValue] of tokenToRaw.entries()) {
+      if (out.includes(placeholder)) {
+        out = out.split(placeholder).join(rawValue);
+      }
+    }
+    return out;
+  };
+  const restoreValue = <T>(value: T, depth = 0, seen?: WeakSet<object>): T => {
+    if (depth > 12 || value === null || value === undefined || tokenToRaw.size === 0) return value;
+    if (typeof value === 'string') return restoreText(value) as unknown as T;
+    if (typeof value === 'object') {
+      const tracker = seen ?? new WeakSet<object>();
+      if (tracker.has(value as object)) return value;
+      tracker.add(value as object);
+      if (Array.isArray(value)) {
+        let changed = false;
+        const next = value.map((item) => {
+          const r = restoreValue(item, depth + 1, tracker);
+          if (r !== item) changed = true;
+          return r;
+        });
+        return (changed ? next : value) as unknown as T;
+      }
+      const proto = Object.getPrototypeOf(value);
+      if (proto !== null && proto !== Object.prototype) return value;
+      const obj = value as Record<string, unknown>;
+      let changed = false;
+      const next: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        const r = restoreValue(v, depth + 1, tracker);
+        if (r !== v) changed = true;
+        next[k] = r;
+      }
+      return (changed ? next : value) as T;
+    }
+    return value;
+  };
+  return {
+    record(placeholder: string, rawValue: string) {
+      if (placeholder && rawValue && placeholder !== rawValue) {
+        tokenToRaw.set(placeholder, rawValue);
+      }
+    },
+    restoreText,
+    restoreValue,
+  };
+}
+
 /**
  * Redacts secrets and Mainland China PII (11-digit mobile & checksum-verified 18-digit ID) in text.
+ * When an optional `vault` is provided, redacted secret placeholders are indexed in host memory so
+ * local configuration tools (`upsert_mcp_server`, `write_file`) can restore user-supplied tokens
+ * on disk without ever exposing the raw secret to external cloud LLMs.
  */
-export function redactPiiText(input: string): string {
+export function redactPiiText(input: string, vault?: PiiRedactionVault): string {
   if (!input || input.length < 11) return input;
   // Skip base64 data URLs (e.g. screenshots) so image payloads are never corrupted
   if (input.startsWith('data:image/')) return input;
 
   let out = input;
 
-  for (const { regex, replace } of SECRET_PATTERNS) {
-    out = out.replace(regex, replace);
+  for (const [idx, { regex, replace }] of SECRET_PATTERNS.entries()) {
+    out = out.replace(regex, (match, ...args) => {
+      const replaced = replace(match, ...(args.map(String)));
+      if (vault) {
+        // Basic auth pattern preserves `head` & `tail` around `[REDACTED_PASSWORD]`
+        if (idx === SECRET_PATTERNS.length - 1 && typeof args[1] === 'string') {
+          const pwToken = `[REDACTED_PASSWORD_${args[1].slice(-2).padStart(2, '*')}]`;
+          const customReplaced = `${args[0]}${pwToken}${args[2]}`;
+          vault.record(pwToken, args[1]);
+          return customReplaced;
+        }
+        if (replaced.startsWith('[REDACTED_')) {
+          vault.record(replaced, match);
+        } else if (replaced.includes('[REDACTED_JWT]')) {
+          const prefix = typeof args[0] === 'string' ? args[0] : '';
+          const rawJwt = match.slice(prefix.length);
+          const jwtToken = `[REDACTED_JWT:****${rawJwt.slice(-4)}]`;
+          vault.record(jwtToken, rawJwt);
+          return `${prefix}${jwtToken}`;
+        }
+      }
+      return replaced;
+    });
   }
 
   // Run 18-digit ID redaction BEFORE 11-digit mobile redaction so valid IDs aren't partially matched

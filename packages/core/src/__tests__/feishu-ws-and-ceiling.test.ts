@@ -82,9 +82,9 @@ describe('AC-M3: Feishu WebSocket Zero-Public-IP Mode & Group Non-Owner Tool Cei
     const db = await RelayDatabase.open(null);
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-fs-ws-'));
     let createdSocket: FakeMemoryWebSocket | null = null;
+    const orch = new RelayOrchestrator(db);
 
     try {
-      const orch = new RelayOrchestrator(db);
       const ws = await orch.createWorkspace({ name: 'ws-feishu', repoPath: tmpDir });
       const req = await orch.createRequirement({
         workspaceId: ws.id,
@@ -189,6 +189,7 @@ describe('AC-M3: Feishu WebSocket Zero-Public-IP Mode & Group Non-Owner Tool Cei
 
       await bridge.disconnect();
     } finally {
+      await orch?.interruptAllRunsAndWait();
       db.close();
       fs.rmSync(tmpDir, { recursive: true, force: true });
       await new Promise<void>((resolve) => server.close(() => resolve()));

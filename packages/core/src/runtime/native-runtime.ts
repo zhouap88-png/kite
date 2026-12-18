@@ -1,7 +1,7 @@
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { generateText, streamText, type CoreMessage, type LanguageModel } from 'ai';
-import { buildSystemPrompt } from './context-compiler.js';
+import { buildDynamicTurnContext, buildSystemPrompt } from './context-compiler.js';
 import { readImageAttachments } from '../state-machine/relay-rules.js';
 import { createRuntimeTools, tolerateInvalidToolArgs } from './tools.js';
 import {
@@ -11,7 +11,11 @@ import {
   withRetryAndFallback,
 } from './model-pricing.js';
 import { buildMcpRuntimeTools, sharedMcpConnectionPool } from './mcp-client.js';
-import { redactPiiText } from './pii-redactor.js';
+import {
+  createPiiRedactionVault,
+  redactPiiText,
+  type PiiRedactionVault,
+} from './pii-redactor.js';
 import { resolveCustomAgent } from './agent-profiles.js';
 import { WorktreeManager } from '../worktree/worktree-manager.js';
 import type {
@@ -82,7 +86,7 @@ export function buildSubagentActorContext(
       profile?.tools ?? null
     ),
   };
-  return { ...parentCtx, actor: subActor, recentMessages: [] };
+  return { ...parentCtx, actor: subActor, recentMessages: [], dynamicTurnContext: undefined };
 }
 
 export class NativeRuntime implements AgentRuntime {
@@ -137,6 +141,7 @@ export class NativeRuntime implements AgentRuntime {
       ctx.requirement.id
     );
     const redactOutput = ctx.settings?.piiRedactionEnabled !== false;
+    const piiVault = redactOutput ? createPiiRedactionVault() : undefined;
     const fallbackModelName = ctx.actor.modelConfig?.fallbackModel;
     const system = buildSystemPrompt(ctx, { prefixCacheSafe: true, modelTier });
     const localTools = createRuntimeTools(ctx, callbacks, this.worktreeManager);
@@ -144,7 +149,7 @@ export class NativeRuntime implements AgentRuntime {
     for (const error of mcp.errors) {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
     }
-    const messages: CoreMessage[] = [...this.buildCoreMessages(ctx)];
+    const messages: CoreMessage[] = [...this.buildCoreMessages(ctx, piiVault)];
 
     let stepsUsed = 0;
     let tokensUsed = 0;
@@ -178,7 +183,7 @@ export class NativeRuntime implements AgentRuntime {
         const activeMcpTools = mcp.getActiveTools ? mcp.getActiveTools() : mcp.tools;
         const tools = tolerateInvalidToolArgs(
           { ...localTools, ...activeMcpTools },
-          { redactOutput }
+          { redactOutput, piiVault }
         );
         const batchMaxSteps = Math.min(6, maxSteps - stepsUsed);
         let finishReason = 'stop';
@@ -459,8 +464,11 @@ export class NativeRuntime implements AgentRuntime {
     }
   }
 
-  private buildCoreMessages(ctx: CompiledRunContext): CoreMessage[] {
-    return buildCoreMessagesForContext(ctx);
+  private buildCoreMessages(
+    ctx: CompiledRunContext,
+    piiVault?: PiiRedactionVault
+  ): CoreMessage[] {
+    return buildCoreMessagesForContext(ctx, piiVault);
   }
 
   /**
@@ -683,10 +691,14 @@ export function buildMemoryProxyHeaders(
   return headers;
 }
 
-export function buildCoreMessagesForContext(ctx: CompiledRunContext): CoreMessage[] {
+export function buildCoreMessagesForContext(
+  ctx: CompiledRunContext,
+  piiVault?: PiiRedactionVault
+): CoreMessage[] {
   const shouldRedact = ctx.settings?.piiRedactionEnabled !== false;
-  const sanitize = (s: string) => (shouldRedact ? redactPiiText(s) : s);
-  const dynamicTail = ctx.dynamicTurnContext ? `\n\n${sanitize(ctx.dynamicTurnContext)}` : '';
+  const sanitize = (s: string) => (shouldRedact ? redactPiiText(s, piiVault) : s);
+  const rawDynamic = ctx.dynamicTurnContext ?? buildDynamicTurnContext(ctx);
+  const dynamicTail = rawDynamic ? `\n\n${sanitize(rawDynamic)}` : '';
 
   if (ctx.recentMessages.length === 0) {
     return [

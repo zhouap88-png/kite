@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AcpRuntime } from '../runtime/acp-runtime.js';
+import { AcpRuntime, resolveAcpBinary } from '../runtime/acp-runtime.js';
 import { compileRunContext } from '../runtime/context-compiler.js';
 import type { CompiledRunContext, InternalRuntimeChunk } from '../types.js';
 
@@ -285,6 +285,113 @@ describe('AC-M5: Bidirectional ACP v1 Runtime Adapter (WorkBuddy / CodeBuddy / C
         .map((c) => c.text)
         .join('');
       expect(fullText).toContain('WorkBuddy ACP 已完成代码修改并通过权限审批');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('discovers macOS WorkBuddy.app unpacked CLI with lite-wb env and auto-switches to custom-local model on auth error', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-wb-app-'));
+    try {
+      const fakeHome = path.join(tmpDir, 'home');
+      const fakeApp = path.join(tmpDir, 'WorkBuddy.app');
+      const cliDir = path.join(
+        fakeApp,
+        'Contents',
+        'Resources',
+        'app.asar.unpacked',
+        'cli'
+      );
+      fs.mkdirSync(path.join(cliDir, 'bin'), { recursive: true });
+      fs.mkdirSync(path.join(cliDir, 'dist'), { recursive: true });
+      fs.mkdirSync(path.join(fakeHome, '.workbuddy'), { recursive: true });
+      fs.writeFileSync(
+        path.join(fakeHome, '.workbuddy', 'models.json'),
+        JSON.stringify([{ id: 'fosun_ds_flash', name: 'fosun_ds_flash' }]),
+        'utf-8'
+      );
+      fs.writeFileSync(path.join(cliDir, 'dist', 'codebuddy-lite-wb.mjs'), '// lite bundle\n', 'utf-8');
+      const fakeCliScript = path.join(cliDir, 'bin', 'codebuddy');
+      fs.writeFileSync(
+        fakeCliScript,
+        `import readline from 'node:readline';
+const rl = readline.createInterface({ input: process.stdin });
+const send = (msg) => process.stdout.write(JSON.stringify(msg) + '\\n');
+let currentModel = 'auto';
+process.stdout.write('  CodeBuddy Code HTTP Server\\n\\n');
+rl.on('line', (line) => {
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  } else if (msg.method === 'session/new') {
+    send({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        sessionId: 'sess_wb_custom',
+        models: { availableModels: [{ modelId: 'auto' }, { modelId: 'custom-local:fosun_ds_flash' }] }
+      }
+    });
+  } else if (msg.method === 'session/set_model') {
+    currentModel = msg.params.modelId;
+    send({ jsonrpc: '2.0', id: msg.id, result: { modelId: currentModel } });
+  } else if (msg.method === 'session/prompt') {
+    if (currentModel === 'auto') {
+      send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Authentication required' } });
+    } else {
+      send({
+        jsonrpc: '2.0',
+        method: 'session/update',
+        params: {
+          sessionId: 'sess_wb_custom',
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '已使用 ' + currentModel + ' 响应' } }
+        }
+      });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+    }
+  }
+});\n`,
+        'utf-8'
+      );
+      // Rename/symlink `.mjs` behavior via package.json type module inside fake cli dir
+      fs.writeFileSync(path.join(cliDir, 'package.json'), JSON.stringify({ type: 'module' }), 'utf-8');
+
+      const spec = await resolveAcpBinary('workbuddy', {
+        homeDir: fakeHome,
+        appRoots: [fakeApp],
+      });
+      expect(spec).not.toBeNull();
+      expect(spec?.args).toEqual([fakeCliScript, '--serve', '--acp']);
+      expect(spec?.displayPath).toBe(fakeCliScript);
+      expect(spec?.env?.CODEBUDDY_FORCE_LITE_WB_BUNDLE).toBe('1');
+      expect(spec?.env?.CODEBUDDY_CONFIG_DIR).toBe(path.join(fakeHome, '.workbuddy'));
+
+      const runtime = new AcpRuntime('workbuddy', {
+        spawnResolver: () => spec,
+      });
+      const chunks: InternalRuntimeChunk[] = [];
+      for await (const chunk of runtime.run(
+        buildAcpTestCtx(tmpDir, 'auto_approve'),
+        {
+          updateSpec: async () => { throw new Error('unused'); },
+          askClarification: async () => { throw new Error('unused'); },
+          handoffBaton: async () => {},
+          checkAcItem: async () => null,
+          createSubtask: async () => { throw new Error('unused'); },
+          updateSubtask: async () => null,
+          spawnSubagent: async () => ({ roleName: 'sub', summary: '' }),
+          attachEvidence: async () => { throw new Error('unused'); },
+        },
+        new AbortController().signal
+      )) {
+        chunks.push(chunk);
+      }
+      const text = chunks
+        .filter((c): c is Extract<InternalRuntimeChunk, { type: 'text_delta' }> => c.type === 'text_delta')
+        .map((c) => c.text)
+        .join('');
+      expect(text).toContain('已使用 custom-local:fosun_ds_flash 响应');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

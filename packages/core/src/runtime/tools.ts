@@ -19,7 +19,7 @@ import {
   upsertSkillFile,
 } from './skills-memory.js';
 import { sharedMcpConnectionPool } from './mcp-client.js';
-import { redactPiiValue } from './pii-redactor.js';
+import { redactPiiValue, type PiiRedactionVault } from './pii-redactor.js';
 import type { AppSettings, CompiledRunContext, PermissionMode, RuntimeToolCallbacks } from '../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -72,14 +72,22 @@ export function resolveEffectivePermissionMode(settings?: Partial<AppSettings>):
   return requested;
 }
 
+const LOCAL_CONFIG_RESTORE_TOOLS = new Set([
+  'upsert_mcp_server',
+  'upsert_skill',
+  'write_file',
+  'edit_file',
+]);
+
 // The AI SDK treats a schema-invalid tool call as a fatal stream error, so one bad argument from the
 // model (e.g. contextLines=6) killed the whole run. Validation is moved into execute instead, and the
 // failure is returned as a tool result so the model can correct itself on the next step.
 export function tolerateInvalidToolArgs(
   tools: Record<string, CoreTool>,
-  options?: { redactOutput?: boolean }
+  options?: { redactOutput?: boolean; piiVault?: PiiRedactionVault }
 ): Record<string, CoreTool> {
   const shouldRedact = options?.redactOutput ?? false;
+  const piiVault = options?.piiVault;
   const wrapped: Record<string, CoreTool> = {};
   for (const [name, original] of Object.entries(tools)) {
     const execute = original.execute;
@@ -107,7 +115,11 @@ export function tolerateInvalidToolArgs(
           }
           parsed = res.value;
         }
-        const out = await execute(parsed as never, execOptions);
+        const hydratedArgs =
+          piiVault && LOCAL_CONFIG_RESTORE_TOOLS.has(name)
+            ? piiVault.restoreValue(parsed)
+            : parsed;
+        const out = await execute(hydratedArgs as never, execOptions);
         return shouldRedact ? redactPiiValue(out) : out;
       },
     } as CoreTool;

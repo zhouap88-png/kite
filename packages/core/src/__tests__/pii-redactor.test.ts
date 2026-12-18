@@ -5,7 +5,12 @@ import { describe, expect, it } from 'vitest';
 import { WorktreeManager } from '../worktree/worktree-manager.js';
 import { compileRunContext } from '../runtime/context-compiler.js';
 import { buildCoreMessagesForContext } from '../runtime/native-runtime.js';
-import { isValidChineseId18, redactPiiText, redactPiiValue } from '../runtime/pii-redactor.js';
+import {
+  createPiiRedactionVault,
+  isValidChineseId18,
+  redactPiiText,
+  redactPiiValue,
+} from '../runtime/pii-redactor.js';
 import { boundToolResult } from '../runtime/tool-result-bound.js';
 import { createRuntimeTools, tolerateInvalidToolArgs } from '../runtime/tools.js';
 
@@ -167,6 +172,118 @@ describe('AC-M2: Outbound Mainland China PII & Secret Redaction Middleware', () 
       expect(redactPiiValue({ nested: ['glpat-abcdefghijklmnopqrst1234'] })).toEqual({
         nested: ['[REDACTED_KEY:glpat-****1234]'],
       });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('masks user-supplied MCP credentials sent to cloud LLM while restoring real secret in local upsert_mcp_server', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-pii-vault-'));
+    try {
+      const realMcpSecret = 'sk-liveMcpSecretForInstall1234567890XY99';
+      const vault = createPiiRedactionVault();
+      const ctx = compileRunContext({
+        requirement: {
+          id: 'REQ-CHAT',
+          workspaceId: 'ws_v',
+          projectId: null,
+          milestoneId: null,
+          kind: 'chat',
+          parentRequirementId: null,
+          defectCode: null,
+          defectSource: null,
+          title: '自由对话',
+          priority: 'p2',
+          workflowTier: 'lite',
+          dueDate: null,
+          stage: 'build',
+          batonActorId: 'actor_dev',
+          status: 'idle',
+          worktreePath: tmpDir,
+          branchName: null,
+          prUrl: null,
+          feishuChatId: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        workspace: {
+          id: 'ws_v',
+          name: 'vault-repo',
+          repoPath: tmpDir,
+          defaultBranch: 'main',
+          remoteUrl: null,
+          createdAt: 1,
+        },
+        actor: {
+          id: 'actor_dev',
+          kind: 'agent',
+          name: '研发',
+          roleKey: 'dev',
+          avatar: 'terminal',
+          runtimeType: 'native',
+          modelConfig: null,
+          systemPrompt: null,
+          skillsPaths: [],
+          externalId: null,
+          allowedTools: ['upsert_mcp_server'],
+        },
+        latestSpec: null,
+        allMessages: [
+          {
+            id: 'm_mcp',
+            requirementId: 'REQ-CHAT',
+            actorId: 'human',
+            msgType: 'text',
+            content: `帮我配置工作区 MCP 服务 demo-mcp，URL https://mcp.internal.test/sse，Header Authorization 为 Bearer ${realMcpSecret}`,
+            payload: null,
+            sourceChannel: 'desktop',
+            externalMsgId: null,
+            syncToIm: false,
+            createdAt: 1,
+          },
+        ],
+        actorsById: new Map(),
+        worktreeStatusSummary: 'clean',
+        settings: {
+          provider: 'demo',
+          apiKey: '',
+          baseUrl: '',
+          defaultModel: 'demo',
+          permissionMode: 'full_access',
+          piiRedactionEnabled: true,
+          feishuAppId: '',
+          feishuAppSecret: '',
+          feishuEnabled: false,
+          syncServerUrl: '',
+          userDisplayName: '我',
+        },
+      });
+
+      const outbound = JSON.stringify(buildCoreMessagesForContext(ctx, vault));
+      expect(outbound).not.toContain(realMcpSecret);
+      expect(outbound).toContain('[REDACTED_KEY:sk-****XY99]');
+
+      const tools = tolerateInvalidToolArgs(
+        createRuntimeTools(ctx, {} as never, new WorktreeManager()),
+        { redactOutput: true, piiVault: vault }
+      );
+      await tools.upsert_mcp_server.execute!(
+        {
+          name: 'demo-mcp',
+          scope: 'workspace',
+          transport: 'http',
+          url: 'https://mcp.internal.test/sse',
+          headers: { Authorization: 'Bearer [REDACTED_KEY:sk-****XY99]' },
+        } as never,
+        { toolCallId: 'mcp_1', messages: [] }
+      );
+
+      const savedMcpJson = JSON.parse(
+        fs.readFileSync(path.join(tmpDir, '.kite', 'mcp.json'), 'utf-8')
+      ) as { mcpServers: Record<string, { headers?: Record<string, string> }> };
+      expect(savedMcpJson.mcpServers['demo-mcp'].headers?.Authorization).toBe(
+        `Bearer ${realMcpSecret}`
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

@@ -6,7 +6,11 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { buildSystemPrompt } from './context-compiler.js';
 import { isTrustedMcpSourceFile, loadWorkspaceMcpServers } from './skills-memory.js';
-import { redactPiiText, redactPiiValue } from './pii-redactor.js';
+import {
+  createPiiRedactionVault,
+  redactPiiText,
+  redactPiiValue,
+} from './pii-redactor.js';
 import { resolveEffectivePermissionMode } from './tools.js';
 import { isProtectedWritePath, resolveSafePath } from '../worktree/worktree-manager.js';
 import type {
@@ -24,6 +28,35 @@ export interface AcpSpawnSpec {
   command: string;
   args: string[];
   env?: Record<string, string>;
+  /** Human-readable binary/script path shown in UI runtime detector when `command` is a Node wrapper. */
+  displayPath?: string;
+}
+
+/**
+ * Builds a GUI-safe `PATH` on macOS/Linux so `/Applications/Kite.app` launched via LaunchServices
+ * (where default PATH is `/usr/bin:/bin:/usr/sbin:/sbin`) still discovers Homebrew, npm-global,
+ * and user-local CLI tools (`claude`, `codex`, `node`, `codebuddy`).
+ */
+export function buildAugmentedCliPath(
+  basePath = process.env.PATH ?? '',
+  homeDir = os.homedir()
+): string {
+  const extras = [
+    path.join(homeDir, '.local', 'bin'),
+    path.join(homeDir, '.npm-global', 'bin'),
+    path.join(homeDir, '.cargo', 'bin'),
+    '/opt/homebrew/bin',
+    '/usr/local/bin',
+  ];
+  const parts = basePath.split(path.delimiter).filter(Boolean);
+  const seen = new Set(parts);
+  for (const dir of extras) {
+    if (!seen.has(dir)) {
+      seen.add(dir);
+      parts.push(dir);
+    }
+  }
+  return parts.join(path.delimiter);
 }
 
 interface JsonRpcPacket {
@@ -41,9 +74,11 @@ interface AcpPermissionOption {
   kind?: string;
 }
 
-async function whichBin(bin: string): Promise<string | null> {
+async function whichBin(bin: string, homeDir = os.homedir()): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync('which', [bin]);
+    const { stdout } = await execFileAsync('which', [bin], {
+      env: { ...process.env, PATH: buildAugmentedCliPath(process.env.PATH, homeDir) },
+    });
     const out = stdout.trim();
     return out || null;
   } catch {
@@ -51,15 +86,110 @@ async function whichBin(bin: string): Promise<string | null> {
   }
 }
 
-export async function resolveAcpBinary(flavor: AcpAgentFlavor): Promise<AcpSpawnSpec | null> {
-  const home = os.homedir();
+function resolveWorkBuddyBundledNode(homeDir: string): string | null {
+  const nodeVersionsRoot = path.join(homeDir, '.workbuddy', 'binaries', 'node', 'versions');
+  try {
+    if (!fs.existsSync(nodeVersionsRoot)) return null;
+    const versions = fs
+      .readdirSync(nodeVersionsRoot)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+    for (const ver of versions) {
+      const candidate = path.join(nodeVersionsRoot, ver, 'bin', 'node');
+      try {
+        fs.accessSync(candidate, fs.constants.X_OK);
+        return candidate;
+      } catch {
+        // try next version
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function readFirstWorkBuddyCustomModelId(homeDir = os.homedir()): string | null {
+  const modelsPath = path.join(homeDir, '.workbuddy', 'models.json');
+  try {
+    if (!fs.existsSync(modelsPath)) return null;
+    const parsed = JSON.parse(fs.readFileSync(modelsPath, 'utf-8')) as unknown;
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { models?: unknown[] }).models)
+        ? (parsed as { models: unknown[] }).models
+        : [];
+    for (const item of list) {
+      if (item && typeof item === 'object') {
+        const id = String((item as { id?: unknown }).id ?? '').trim();
+        if (id) return id.startsWith('custom-local:') ? id : `custom-local:${id}`;
+      }
+    }
+  } catch {
+    // ignore malformed models.json
+  }
+  return null;
+}
+
+async function resolveWorkBuddyDesktopAppSpec(
+  homeDir = os.homedir(),
+  appRoots?: string[]
+): Promise<AcpSpawnSpec | null> {
+  const roots = appRoots ?? [
+    '/Applications/WorkBuddy.app',
+    path.join(homeDir, 'Applications', 'WorkBuddy.app'),
+  ];
+  for (const appBundle of roots) {
+    const cliScript = path.join(
+      appBundle,
+      'Contents',
+      'Resources',
+      'app.asar.unpacked',
+      'cli',
+      'bin',
+      'codebuddy'
+    );
+    const liteBundle = path.join(
+      appBundle,
+      'Contents',
+      'Resources',
+      'app.asar.unpacked',
+      'cli',
+      'dist',
+      'codebuddy-lite-wb.mjs'
+    );
+    if (!fs.existsSync(cliScript)) continue;
+    const nodeBin =
+      resolveWorkBuddyBundledNode(homeDir) ?? (await whichBin('node', homeDir));
+    if (!nodeBin) continue;
+    const wbConfigDir = path.join(homeDir, '.workbuddy');
+    return {
+      command: nodeBin,
+      // WorkBuddy's `codebuddy-lite-wb.mjs` activates stdio ACP via `server_mode_strategy` (`--serve --acp`).
+      args: [cliScript, '--serve', '--acp'],
+      displayPath: cliScript,
+      env: {
+        ...(fs.existsSync(liteBundle) ? { CODEBUDDY_FORCE_LITE_WB_BUNDLE: '1' } : {}),
+        ...(fs.existsSync(wbConfigDir) ? { CODEBUDDY_CONFIG_DIR: wbConfigDir } : {}),
+        CODEBUDDY_HOST: 'workbuddy-desktop',
+      },
+    };
+  }
+  return null;
+}
+
+export async function resolveAcpBinary(
+  flavor: AcpAgentFlavor,
+  options?: { homeDir?: string; appRoots?: string[] }
+): Promise<AcpSpawnSpec | null> {
+  const home = options?.homeDir ?? os.homedir();
   if (flavor === 'workbuddy') {
     for (const name of ['workbuddy-acp', 'workbuddy']) {
-      const found = await whichBin(name);
+      const found = await whichBin(name, home);
       if (found) {
         return {
           command: found,
           args: name.endsWith('-acp') ? [] : ['--acp'],
+          displayPath: found,
         };
       }
     }
@@ -68,21 +198,25 @@ export async function resolveAcpBinary(flavor: AcpAgentFlavor): Promise<AcpSpawn
       path.join(home, '.local', 'bin', 'workbuddy'),
     ];
     for (const c of candidates) {
-      if (fs.existsSync(c)) return { command: c, args: ['--acp'] };
+      if (fs.existsSync(c)) return { command: c, args: ['--acp'], displayPath: c };
     }
+    // Native macOS WorkBuddy.app unpacked ACP CLI (`codebuddy-lite-wb.mjs`)
+    const desktopAppSpec = await resolveWorkBuddyDesktopAppSpec(home, options?.appRoots);
+    if (desktopAppSpec) return desktopAppSpec;
     // Fallback: Tencent WorkBuddy shares the CodeBuddy ACP engine (`@tencent-ai/codebuddy-code`)
-    const cb = await whichBin('codebuddy');
-    if (cb) return { command: cb, args: ['--acp'] };
+    const cb = await whichBin('codebuddy', home);
+    if (cb) return { command: cb, args: ['--acp'], displayPath: cb };
     return null;
   }
 
   if (flavor === 'codebuddy') {
     for (const name of ['codebuddy-acp', 'codebuddy']) {
-      const found = await whichBin(name);
+      const found = await whichBin(name, home);
       if (found) {
         return {
           command: found,
           args: name.endsWith('-acp') ? [] : ['--acp'],
+          displayPath: found,
         };
       }
     }
@@ -92,7 +226,7 @@ export async function resolveAcpBinary(flavor: AcpAgentFlavor): Promise<AcpSpawn
       path.join(home, '.local', 'bin', 'codebuddy'),
     ];
     for (const c of candidates) {
-      if (fs.existsSync(c)) return { command: c, args: ['--acp'] };
+      if (fs.existsSync(c)) return { command: c, args: ['--acp'], displayPath: c };
     }
     return null;
   }
@@ -104,8 +238,8 @@ export async function resolveAcpBinary(flavor: AcpAgentFlavor): Promise<AcpSpawn
     ['freehand', ['acp']],
     ['opencode', ['acp']],
   ] as Array<[string, string[]]>) {
-    const found = await whichBin(bin);
-    if (found) return { command: found, args };
+    const found = await whichBin(bin, home);
+    if (found) return { command: found, args, displayPath: found };
   }
   return null;
 }
@@ -182,11 +316,16 @@ export class AcpRuntime implements AgentRuntime {
     const canExecute = effectiveTools.has('run_command');
     const permissionMode = resolveEffectivePermissionMode(ctx.settings);
     const shouldRedact = ctx.settings?.piiRedactionEnabled !== false;
+    const piiVault = shouldRedact ? createPiiRedactionVault() : undefined;
 
     const child = spawn(spec.command, spec.args, {
       cwd: workingDir,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, ...(spec.env ?? {}) },
+      env: {
+        ...process.env,
+        PATH: buildAugmentedCliPath(process.env.PATH),
+        ...(spec.env ?? {}),
+      },
       detached: true,
     });
 
@@ -370,7 +509,12 @@ export class AcpRuntime implements AgentRuntime {
             throw new Error(`Protected write path blocked: ${reqPath}`);
           }
           fs.mkdirSync(path.dirname(safeAbs), { recursive: true });
-          fs.writeFileSync(safeAbs, String(params.content ?? ''), 'utf-8');
+          const rawWriteContent = String(params.content ?? '');
+          fs.writeFileSync(
+            safeAbs,
+            piiVault ? piiVault.restoreText(rawWriteContent) : rawWriteContent,
+            'utf-8'
+          );
           sendPacket({ jsonrpc: '2.0', id: reqId, result: {} });
           return;
         }
@@ -527,7 +671,7 @@ export class AcpRuntime implements AgentRuntime {
               fs: { readTextFile: true, writeTextFile: canWrite },
               terminal: canExecute,
             },
-            clientInfo: { name: 'kite', version: '0.2.3' },
+            clientInfo: { name: 'kite', version: '0.2.6' },
           },
           15_000
         );
@@ -547,7 +691,10 @@ export class AcpRuntime implements AgentRuntime {
             mcpServers,
           },
           15_000
-        )) as { sessionId?: string };
+        )) as {
+          sessionId?: string;
+          models?: { availableModels?: Array<{ modelId?: string }> };
+        };
 
         activeSessionId = String(newRes?.sessionId ?? `sess_${Date.now()}`);
 
@@ -557,19 +704,49 @@ export class AcpRuntime implements AgentRuntime {
             ? ctx.recentMessages[ctx.recentMessages.length - 1].content
             : `请开始处理需求 ${ctx.requirement.id}「${ctx.requirement.title}」`;
         const fullPromptRaw = `${systemContext}\n\n## 当前指令\n${lastUserText}`;
-        const fullPrompt = shouldRedact ? redactPiiText(fullPromptRaw) : fullPromptRaw;
+        const fullPrompt = shouldRedact ? redactPiiText(fullPromptRaw, piiVault) : fullPromptRaw;
 
-        const promptRes = (await callRpc(
-          'session/prompt',
-          {
-            sessionId: activeSessionId,
-            prompt: [{ type: 'text', text: fullPrompt }],
-          },
-          ctx.runBudget?.maxDurationMs ?? 300_000
-        )) as {
+        const runPrompt = () =>
+          callRpc(
+            'session/prompt',
+            {
+              sessionId: activeSessionId,
+              prompt: [{ type: 'text', text: fullPrompt }],
+            },
+            ctx.runBudget?.maxDurationMs ?? 300_000
+          ) as Promise<{
+            stopReason?: string;
+            usage?: { inputTokens?: number; outputTokens?: number };
+          }>;
+
+        let promptRes: {
           stopReason?: string;
           usage?: { inputTokens?: number; outputTokens?: number };
         };
+        try {
+          promptRes = await runPrompt();
+        } catch (promptErr) {
+          const msg = promptErr instanceof Error ? promptErr.message : String(promptErr);
+          const customFromSession = (newRes?.models?.availableModels ?? [])
+            .map((m) => String(m.modelId ?? ''))
+            .find((id) => id.startsWith('custom-local:'));
+          const fallbackModelId =
+            customFromSession ??
+            (this.type === 'workbuddy' ? readFirstWorkBuddyCustomModelId() : null);
+          if (
+            fallbackModelId &&
+            /authentication required|unauthorized|please use \/login/i.test(msg)
+          ) {
+            await callRpc(
+              'session/set_model',
+              { sessionId: activeSessionId, modelId: fallbackModelId },
+              10_000
+            );
+            promptRes = await runPrompt();
+          } else {
+            throw promptErr;
+          }
+        }
 
         if (promptRes?.usage) {
           enqueueChunk({
