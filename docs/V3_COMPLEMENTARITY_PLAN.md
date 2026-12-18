@@ -1,8 +1,8 @@
 # Kite 下一代进化技术方案：融合腾讯 Octop 生态与前沿开源 Harness 架构
 
-> **文档状态**：待评审（Draft v1.0）
-> **关联调研报告**：[opensource_harness_octop_research.md](file:///Users/gavin/.gemini/antigravity/brain/f794a2bf-b32c-4dcf-97da-5dedf9c0bd95/opensource_harness_octop_research.md)
-> **代码基线**：`main` @ `fcdc821` (`v0.2.1`)
+> **文档状态**：**已全部实现并合入 `main`（`v0.2.6` PR #42，并在 `v0.2.7` 完成联调收口）**
+> **关联调研档案**：[RESEARCH.md](./RESEARCH.md) · 能力总表见 [CAPABILITIES.md](./CAPABILITIES.md)
+> **落地提交**：`d3e2694` + `da02b4e`（合并提交 `7efd4cf`）
 
 ---
 
@@ -55,7 +55,7 @@ flowchart LR
 
 #### 模块 M1：MCP 渐进式工具延迟加载（`defer_mcp_tools` + `tool_search`）
 - **解决痛点**：
-  当前 [mcp-client.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/mcp-client.ts#L691-L714) 在 `buildMcpRuntimeTools` 中会将所有已连接 MCP Server 的全部工具完整 JSON Schema 一次性注入 `streamText({ tools })`。一旦工作区挂载了飞书、GitLab、数据库等 5+ 个 MCP Server（动辄 60~100 个工具），单轮工具定义即消耗 15k~30k Input Tokens，且导致 `deepseek-v4.1-flash` 等轻量模型选错工具。
+  当前 [mcp-client.ts](../packages/core/src/runtime/mcp-client.ts#L691-L714) 在 `buildMcpRuntimeTools` 中会将所有已连接 MCP Server 的全部工具完整 JSON Schema 一次性注入 `streamText({ tools })`。一旦工作区挂载了飞书、GitLab、数据库等 5+ 个 MCP Server（动辄 60~100 个工具），单轮工具定义即消耗 15k~30k Input Tokens，且导致 `deepseek-v4.1-flash` 等轻量模型选错工具。
 - **技术设计**：
   1. **配置与自动触发阈值**：
      - `.kite/mcp.json` 支持服务器级 `"deferTools": true | false`（可选）；
@@ -63,10 +63,10 @@ flowchart LR
   2. **轻量目录 + 动态激活池（Session Active Tool Pool）**：
      - 在连接池 `McpConnectionPool` 中缓存完整 `McpToolInfo[]`（含 `name`、`description`、`inputSchema`）；
      - Deferred 模式下，首轮不把未激活的 `mcp__<server>__<tool>` 塞进 `tools` 字典，仅注入 1 个内置只读工具 **`tool_search`**（参数：`{ query: string, server?: string, limit?: number }`）以及简短的服务器能力概览；
-     - 在 [native-runtime.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/native-runtime.ts#L138-L174) 的 `while (!signal.aborted)` 多批次循环中维护 `activatedMcpToolNames: Set<string>`：一旦模型调用 `tool_search("merge request")`，不仅返回匹配度最高的前 `K`（默认 5）个工具签名摘要，**同时将这 `K` 个工具的真实 `CoreTool` 实例动态挂载进下一拍 `tools` 对象**，模型紧接着即可直接原样调用！
+     - 在 [native-runtime.ts](../packages/core/src/runtime/native-runtime.ts#L138-L174) 的 `while (!signal.aborted)` 多批次循环中维护 `activatedMcpToolNames: Set<string>`：一旦模型调用 `tool_search("merge request")`，不仅返回匹配度最高的前 `K`（默认 5）个工具签名摘要，**同时将这 `K` 个工具的真实 `CoreTool` 实例动态挂载进下一拍 `tools` 对象**，模型紧接着即可直接原样调用！
 - **涉及文件**：
-  - 修改 [mcp-client.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/mcp-client.ts)（新增 `searchMcpTools` BM25/关键词打分器与按需构造 `CoreTool` 能力）
-  - 修改 [native-runtime.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/native-runtime.ts)（在 step batch 间动态合并 `activatedMcpTools`）
+  - 修改 [mcp-client.ts](../packages/core/src/runtime/mcp-client.ts)（新增 `searchMcpTools` BM25/关键词打分器与按需构造 `CoreTool` 能力）
+  - 修改 [native-runtime.ts](../packages/core/src/runtime/native-runtime.ts)（在 step batch 间动态合并 `activatedMcpTools`）
   - 新增测试 `packages/core/src/__tests__/mcp-tool-search.test.ts`
 
 ---
@@ -81,18 +81,18 @@ flowchart LR
      - **中国大陆 18 位二代身份证号**：匹配地区码前缀 + 出生年月日合法日历范围 + **严格执行国家标准 GB 11643-1999（ISO 7064 Mod 11-2）第 18 位校验码计算**！只有校验位 100% 吻合才判定为身份证并替换为 `310104********123X`，彻底杜绝误伤 18 位雪花 ID（Snowflake ID）或订单流水号！
   2. **拦截挂载点（双保险且不破坏本地代码写入）**：
      - **仅脱敏「发往云端模型的数据」与「落库广播的 `tool_trace` 摘要」**，绝不修改 `edit_file` 写回本地磁盘的源码本身；
-     - 串联进 [tool-result-bound.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/tool-result-bound.ts) 与 [native-runtime.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/native-runtime.ts) 的消息组装层；
+     - 串联进 [tool-result-bound.ts](../packages/core/src/runtime/tool-result-bound.ts) 与 [native-runtime.ts](../packages/core/src/runtime/native-runtime.ts) 的消息组装层；
      - `AppSettings` 增加 `piiRedactionEnabled?: boolean`（**默认 `true` 开启**；若企业使用的是纯内网私有化大模型，可在设置页关闭）。
 - **涉及文件**：
   - 新增 `packages/core/src/runtime/pii-redactor.ts`
-  - 修改 [native-runtime.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/native-runtime.ts)、[types.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/types.ts)
+  - 修改 [native-runtime.ts](../packages/core/src/runtime/native-runtime.ts)、[types.ts](../packages/core/src/types.ts)
   - 新增测试 `packages/core/src/__tests__/pii-redactor.test.ts`（含真实校验位正反例与 18 位订单号零误伤测试）
 
 ---
 
 #### 模块 M3：飞书 WebSocket 免公网长连接 + 群聊非 Owner 工具权限熔断
 - **解决痛点**：
-  1. 现有 [channel-adapter.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/channels/channel-adapter.ts) + `POST /api/webhooks/feishu` 依赖外部可访问的 HTTP 回调地址，员工办公网 MacBook 或无公网 IP 的内网中台无法接收飞书事件；
+  1. 现有 [channel-adapter.ts](../packages/core/src/channels/channel-adapter.ts) + `POST /api/webhooks/feishu` 依赖外部可访问的 HTTP 回调地址，员工办公网 MacBook 或无公网 IP 的内网中台无法接收飞书事件；
   2. 多人共享群或跨员工 `@分身` 时，尚缺少调用级的硬性工具权限收口。
 - **技术设计**：
   1. **飞书原生长连接模式（Zero-Public-IP WebSocket Mode）**：
@@ -104,9 +104,9 @@ flowchart LR
        - **外部 IM 大群非绑定成员发言 / 自由对话中其他同事轻量咨询 `@员工分身`**：自动施加 **只读安全天花板** `READ_ONLY_CEILING = ['list_dir', 'read_file', 'grep_search', 'git_diff', 'read_skill', 'tool_search']`（或在严格群聊策略下降为 `[]` 纯上下文问答），**物理剥离 `write_file / edit_file / run_command` 与写类 MCP 工具**；
        - **合并消息交集原则（借鉴 `octop-gateway`）**：若防抖窗口内合并了多条群消息，只要其中包含任意一条非受信任发送者的消息，整轮调用取权限**交集**（降级为只读），彻底封死「顺风车越权提示词注入（Prompt Injection Piggybacking）」。
 - **涉及文件**：
-  - 修改 [channel-adapter.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/channels/channel-adapter.ts)（增加飞书 WS 客户端状态机与重连退避）
-  - 修改 [orchestrator.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/orchestrator.ts) 与 [native-runtime.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/native-runtime.ts)（注入 `triggerPermissionCeiling` 计算交集）
-  - 修改 [index.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/server/src/index.ts) 与桌面端飞书配置弹窗 UI
+  - 修改 [channel-adapter.ts](../packages/core/src/channels/channel-adapter.ts)（增加飞书 WS 客户端状态机与重连退避）
+  - 修改 [orchestrator.ts](../packages/core/src/orchestrator.ts) 与 [native-runtime.ts](../packages/core/src/runtime/native-runtime.ts)（注入 `triggerPermissionCeiling` 计算交集）
+  - 修改 [index.ts](../packages/server/src/index.ts) 与桌面端飞书配置弹窗 UI
   - 新增测试 `packages/core/src/__tests__/group-tool-ceiling.test.ts`、`feishu-ws.test.ts`
 
 ---
@@ -115,7 +115,7 @@ flowchart LR
 
 #### 模块 M4：KV-Cache 友好的记忆注入 + 角色专属装备单（Loadout）+ 对接 `TencentDB-Agent-Memory`
 - **解决痛点**：
-  1. 当前 [context-compiler.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/context-compiler.ts#L219-L246) 把随最近 3 条消息动态变化的 `RepoMap(queryHint)`、全量 `.kite/memory.md` 和 `@file#L` 代码片段全部拼进了 **`System Prompt`**！这导致每发一条新消息，`System Prompt` 字节发生变化，大模型的 **Prefix KV Cache（前缀缓存）每轮失效重算**，既慢又贵；
+  1. 当前 [context-compiler.ts](../packages/core/src/runtime/context-compiler.ts#L219-L246) 把随最近 3 条消息动态变化的 `RepoMap(queryHint)`、全量 `.kite/memory.md` 和 `@file#L` 代码片段全部拼进了 **`System Prompt`**！这导致每发一条新消息，`System Prompt` 字节发生变化，大模型的 **Prefix KV Cache（前缀缓存）每轮失效重算**，既慢又贵；
   2. 所有角色（产品、架构、研发、评审）看到一模一样的技能与记忆，缺乏针对性；且偶发的网络报错若被写入记忆会污染后续判断。
 - **技术设计**：
   1. **静态前缀与动态上下文物理分离（100% 保住 Prefix Cache）**：
@@ -128,18 +128,18 @@ flowchart LR
      - 在模型配置（`ModelProfile`）新增可选 **「团队共享记忆中台（TencentDB Agent Memory）」** 开关与字段（`memoryProxyHeaders: { userKey, teamId, agentId }`），请求时自动附带对应 Header，**零代码让 Kite 与员工本机的 WorkBuddy / Claude Code 共享同一套 `ChatMemory + Wiki + CodeGraph`**；
      - 在 `.kite/starter-templates.ts` 的 MCP 一键模板库中内置 `octop-memory (本地分层记忆服务)` 与 `TencentDB Knowledge MCP` 预设卡片。
 - **涉及文件**：
-  - 修改 [context-compiler.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/context-compiler.ts)、[skills-memory.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/skills-memory.ts)、[native-runtime.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/native-runtime.ts)
-  - 修改 [starter-templates.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/starter-templates.ts) 与桌面端模型设置页
+  - 修改 [context-compiler.ts](../packages/core/src/runtime/context-compiler.ts)、[skills-memory.ts](../packages/core/src/runtime/skills-memory.ts)、[native-runtime.ts](../packages/core/src/runtime/native-runtime.ts)
+  - 修改 [starter-templates.ts](../packages/core/src/runtime/starter-templates.ts) 与桌面端模型设置页
   - 新增测试 `packages/core/src/__tests__/prefix-cache-stability.test.ts`、`role-loadout.test.ts`
 
 ---
 
 #### 模块 M5：通用 `ACP (Agent Client Protocol)` 标准适配器（原生接入 WorkBuddy / CodeBuddy / Claude Code / Codex）
 - **解决痛点**：
-  当前 [external-cli-runtime.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/external-cli-runtime.ts) 通过 `-p prompt` 无头一次性子进程调用 `claude / codex / qoder`，存在三大局限：① 尚未支持腾讯 **WorkBuddy / CodeBuddy**；② 只能抓纯文本 stdout，看不到外部 Agent 内部正在读哪个文件、改哪行代码；③ 外部 CLI 遇到需要人工确认的敏感命令只能直接报错退出或盲目全放行，无法回调 Kite 的权限弹窗。
+  当前 [external-cli-runtime.ts](../packages/core/src/runtime/external-cli-runtime.ts) 通过 `-p prompt` 无头一次性子进程调用 `claude / codex / qoder`，存在三大局限：① 尚未支持腾讯 **WorkBuddy / CodeBuddy**；② 只能抓纯文本 stdout，看不到外部 Agent 内部正在读哪个文件、改哪行代码；③ 外部 CLI 遇到需要人工确认的敏感命令只能直接报错退出或盲目全放行，无法回调 Kite 的权限弹窗。
 - **技术设计**：
   1. **实现标准 JSON-RPC 2.0 `AcpRuntime`（`packages/core/src/runtime/acp-runtime.ts`）**：
-     - 复用 [mcp-client.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/mcp-client.ts) 成熟的 NDJSON `RpcQueue` 模型，支持双向 JSON-RPC（不仅是 Client 发请求，还能处理 Agent 发回来的 Server-to-Client 请求！）；
+     - 复用 [mcp-client.ts](../packages/core/src/runtime/mcp-client.ts) 成熟的 NDJSON `RpcQueue` 模型，支持双向 JSON-RPC（不仅是 Client 发请求，还能处理 Agent 发回来的 Server-to-Client 请求！）；
      - 完整对接 ACP v1 核心生命周期：
        - `initialize`（协商 `protocolVersion: 1` 与文件/终端能力）
        - `session/new`（传入需求专属 `cwd: worktreePath` 与 `.kite/mcp.json` 服务列表）
@@ -151,7 +151,7 @@ flowchart LR
      - 支持在「自定义角色」或输入框引擎切换器中直接选用 `WorkBuddy (ACP)`、`CodeBuddy (ACP)`、`Claude Code`、`Codex`、`Qoder`。
 - **涉及文件**：
   - 新增 `packages/core/src/runtime/acp-runtime.ts`
-  - 修改 [external-cli-runtime.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/runtime/external-cli-runtime.ts)、[orchestrator.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/orchestrator.ts)、[types.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/types.ts)
+  - 修改 [external-cli-runtime.ts](../packages/core/src/runtime/external-cli-runtime.ts)、[orchestrator.ts](../packages/core/src/orchestrator.ts)、[types.ts](../packages/core/src/types.ts)
   - 新增测试 `packages/core/src/__tests__/acp-runtime.test.ts`（使用 Mock ACP Agent 子进程全链路测试流式轨迹、权限审批回调与 `AbortSignal` 中断）
 
 ---
@@ -175,8 +175,8 @@ flowchart LR
        2) 若原需求绑定了 Git Worktree，调用 `WorktreeManager.forkWorktree(sourceWorktreePath, newBranchName)`，基于源 Worktree 当前 `HEAD`（含未提交改动的临时 stash/apply 镜像或干净提交点）在 1 秒内切出全新隔离目录 `.kite/worktrees/req-xxx-fork-1`；
        3) 在顶部面包屑展示「分叉自 `REQ-108`」，方便架构师同时让两个模型（例如一边跑 `DeepSeek`，一边跑 `Claude / WorkBuddy`）在两套隔离代码树上并行实现同一份 Spec，直接对比两边的 `Diff` 与门禁通过率！
 - **涉及文件**：
-  - 修改 [worktree-manager.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/worktree/worktree-manager.ts)（新增 `forkWorktree`）
-  - 修改 [orchestrator.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/orchestrator.ts)、[database.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/core/src/db/database.ts)、[pg-store.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/server/src/pg-store.ts)、[index.ts](file:///Users/gavin/Documents/Fosun-AI/kite/packages/server/src/index.ts)
+  - 修改 [worktree-manager.ts](../packages/core/src/worktree/worktree-manager.ts)（新增 `forkWorktree`）
+  - 修改 [orchestrator.ts](../packages/core/src/orchestrator.ts)、[database.ts](../packages/core/src/db/database.ts)、[pg-store.ts](../packages/server/src/pg-store.ts)、[index.ts](../packages/server/src/index.ts)
   - 修改桌面端消息气泡工具栏与顶部面包屑组件
   - 新增测试 `packages/core/src/__tests__/requirement-fork.test.ts`
 
@@ -197,11 +197,11 @@ flowchart LR
 
 ---
 
-## 4. 待评审拍板的 4 个关键决策点
+## 4. 实施落地与加固记录（`v0.2.6` PR #42 已全部闭环）
 
-等下一起评审时，我们重点对齐以下 4 个问题即可定稿开工：
-
-1. **分期范围确认**：是否按 **Phase 1（M1 工具延迟加载 + M2 本土 PII 脱敏 + M3 飞书免公网长连接与群权限熔断）→ Phase 2（M4 缓存友好记忆/腾讯 Memory 对接 + M5 WorkBuddy/ACP 协议接入）→ Phase 3（M6 自适应仪表盘 + 对话/Worktree 双分叉）** 的顺序推进？还是你想把 **M5（WorkBuddy / ACP 接入）** 提级到第一批先做？
-2. **国内 IM 渠道优先级**：M3 长连接免公网模式第一批只做 **飞书（Feishu WS）**，还是需要顺带把 **企业微信 / 钉钉 Stream** 一起纳入接口预留？
-3. **PII 脱敏默认开关**：M2 出站手机号/身份证/密钥脱敏默认设为 **开启（`true`）**，并在设置页提供「内网私有大模型免脱敏」开关，是否符合你们团队的使用习惯？
-4. **文档归档**：评审通过后，是否同步将前序调研结论写入仓库的 `docs/RESEARCH.md` 并将本方案落盘为 `docs/V3_COMPLEMENTARITY_PLAN.md` 作为迭代验收基准？
+- **M1（MCP 渐进式工具延迟加载）**：已在 `packages/core/src/runtime/mcp-client.ts` 实现 `searchMcpCatalog`、`tool_search` 与 `mcp_call_tool` 动态解锁池（`mcp-tool-search.test.ts` 验证通过）。
+- **M2（本土 PII 出站脱敏 + 本机落盘无损回填）**：已在 `packages/core/src/runtime/pii-redactor.ts` 实现 `redactPiiText`、`isValidChineseId18`（GB 11643-1999 校验位零误伤雪花 ID）及宿主机内存 **`PiiRedactionVault`**——发往外部大模型的数据 100% 掩码，同时本机 `upsert_mcp_server / write_file` 自动无损还原真实密钥（`pii-redactor.test.ts` 验证通过）。
+- **M3（飞书免公网 WebSocket 长连接 + 群聊非 Owner 只读天花板）**：已在 `packages/core/src/channels/channel-adapter.ts` 实现零依赖 `pbbp2` 二进制帧编解码与官方 WSS 长连接自动重连，并在 `tool-policy.ts` 落地 `READ_ONLY_GROUP_TOOL_CEILING` 合并消息权限交集守卫（`feishu-ws-and-ceiling.test.ts` 验证通过）。
+- **M4（Prefix KV-Cache 零抖动上下文编译器 + 角色装备单 + 腾讯记忆互通）**：已在 `context-compiler.ts` 物理分离静态 `System Prompt` 与尾部 `<turn_context>`，支持 `SKILL.md` 的 `roles:` 按角色过滤、瞬态报错写记忆拦截及 `TencentDB-Agent-Memory` 请求头注入（`prefix-cache-and-loadout.test.ts` 验证通过）。
+- **M5（`ACP v1` 标准双向协议运行时）**：已在 `packages/core/src/runtime/acp-runtime.ts` 实现 `AcpRuntime`，原生适配 macOS `/Applications/WorkBuddy.app`（`--serve --acp` + `~/.workbuddy/models.json` 自定义模型回退）、`CodeBuddy` 等 ACP 引擎的流式工具轨迹与权限审批回调（`acp-runtime.test.ts` 验证通过）。
+- **M6（模型档位自适应 + `[Runtime Meter]` + 双模式会话/Worktree 分叉 + 组织级 `strict` 安全锁）**：已在 `model-pricing.ts`、`native-runtime.ts`、`worktree-manager.ts` 与桌面端 `<ForkModeMenu />` 完整落地（`adaptive-meter-and-posture.test.ts`、`fork-and-req103-fixes.test.ts` 验证通过）。

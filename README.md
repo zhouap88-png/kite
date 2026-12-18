@@ -6,18 +6,18 @@
 
 **The AI-Native Engineering Workspace & Deterministic Agent Harness for Teams.**
 
-Kite brings the coding agents your team already uses — **Claude Code, Codex, Qoder**, and custom LLMs — into one shared engineering space.<br/>
+Kite brings the coding agents your team already uses — **Claude Code, Codex, Qoder, WorkBuddy**, and custom LLMs — into one shared engineering space.<br/>
 Anchor work in a versioned **Living Spec**, run code on your own machine inside an **OS-level sandbox & isolated Git Worktree**,<br/>
-gate every handoff on **host-verified test runs**, **fork conversations & worktrees** from any turn, and ship together via a self-hosted **PostgreSQL Hub + Employee AI Digital Twins**.
+gate every handoff on **host-verified test runs**, **fork conversations & worktrees** from any turn, clear blockers from one **Actionable Inbox**, and ship together via a self-hosted **PostgreSQL Hub + Employee AI Digital Twins**.
 
 [![CI](https://github.com/zhouap88-png/kite/actions/workflows/ci.yml/badge.svg)](https://github.com/zhouap88-png/kite/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/zhouap88-png/kite?style=flat&color=0A70FA&label=macOS%20Release)](https://github.com/zhouap88-png/kite/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/zhouap88-png/kite?style=flat)](https://github.com/zhouap88-png/kite/stargazers)
-[![Tests](https://img.shields.io/badge/Tests-318%20passed-10B981?style=flat)](./docs/FEATURE_MAP.md)
+[![Tests](https://img.shields.io/badge/Tests-343%20passed-10B981?style=flat)](./docs/CAPABILITIES.md)
 [![Harness Eval](https://img.shields.io/badge/Harness%20Eval-8%2F8%20PASS-7C3AED?style=flat)](./packages/eval)
 [![License](https://img.shields.io/badge/License-Open--Core-18181B?style=flat)](./LICENSE)
 
-[Download macOS App](https://github.com/zhouap88-png/kite/releases/latest) · [Quick Start](#run-your-first-requirement-in-5-minutes) · [Architecture Map](docs/FEATURE_MAP.md) · [Vision](VISION.md) · [Self-Host Hub](#get-started) · [Eval Benchmark](#architecture--benchmark-suite) · [FAQ](docs/FAQ.md) · [Discussions](https://github.com/zhouap88-png/kite/discussions)
+[Download macOS App](https://github.com/zhouap88-png/kite/releases/latest) · [Quick Start](#run-your-first-requirement-in-5-minutes) · [Capabilities](docs/CAPABILITIES.md) · [Architecture Map](docs/FEATURE_MAP.md) · [Vision](VISION.md) · [Self-Host Hub](#get-started) · [Eval Benchmark](#architecture--benchmark-suite) · [FAQ](docs/FAQ.md) · [Discussions](https://github.com/zhouap88-png/kite/discussions)
 
 **English | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [llms.txt](llms.txt)**
 
@@ -74,10 +74,10 @@ You probably don't need Kite if:
   <img src="./docs/assets/showcase-team-twins.svg" alt="Pluggable multi-runtime roster and Employee AI Digital Twin intent triage" width="100%" />
 </p>
 
-- **[Your Existing Coding CLIs](#supported-agent-runtimes--ecosystem) →** Auto-detects installed `Claude Code`, `Codex`, and `Qoder CN` binaries using your existing subscriptions, alongside custom Anthropic, OpenAI, DeepSeek, OpenRouter, and Ollama profiles.
-- **[Role-Based Relay & Work Modes](docs/FEATURE_MAP.md) →** Built-in PM, Architect, Dev, and Reviewer roles plus custom `.kite/agents/*.md` subagents, with 1-click work modes (`Direct Code`, `Architecture`, `Clarify`, `Strict Review`).
+- **[Your Existing Coding CLIs & ACP v1 Agents](#supported-agent-runtimes--ecosystem) →** Auto-detects `WorkBuddy` / `CodeBuddy` (bidirectional `ACP v1` with live tool traces & native permission prompts), `Claude Code`, `Codex`, and `Qoder CN`, alongside custom Anthropic, OpenAI, DeepSeek, OpenRouter, and Ollama profiles.
+- **[Role-Based Relay & Human-First Baton](docs/FEATURE_MAP.md) →** 1-click work modes (`Direct Code`, `Architecture`, `Clarify`, `Strict Review`), team-synced custom expert templates (`/api/actors`), and online-teammate priority at gate handoffs.
 - **[Employee AI Digital Twins](docs/AI_NATIVE_COLLAB_MODEL_SPEC.md) →** On a Team Hub, every teammate gets a personal AI Twin (`Off` / `Co-pilot` / `Autopilot`) that triages `@mentions` into quick Q&A drafts, local worktree task dispatches, or human-only escalations.
-- **[Real MCP Client & Progressive Skills](docs/FEATURE_MAP.md) →** Ships a pooled JSON-RPC 2.0 `stdio` & `HTTP/SSE` MCP client with live connectivity testing, plus progressive `SKILL.md` loading across workspace (`.kite/.claude/.agents/skills`) and global (`~/.kite/skills`) folders.
+- **[Deferred MCP Search & Multi-Source Skills](docs/FEATURE_MAP.md) →** Pooled JSON-RPC 2.0 `stdio` & `HTTP/SSE` MCP across global (`~/.kite/mcp.json`) and workspace scopes with automatic `tool_search` deferred loading (saving 70%+ schema tokens); 1-step native chat install (`upsert_skill` / `upsert_mcp_server`), Skill import/refresh from **folders, `.zip`, or GitHub/GitLab URLs**, and `/skill-name` turn-0 activation.
 - **[Code Stays on the Owner's Machine](docs/FEATURE_MAP.md) →** The Team Hub coordinates state and read-only reviews; actual file edits execute strictly on the baton holder's own laptop.
 
 ---
@@ -90,7 +90,7 @@ You probably don't need Kite if:
   <img src="./docs/assets/showcase-spec-fork.svg" alt="Living Spec bi-directional sync and two-mode Conversation & Worktree Forking" width="100%" />
 </p>
 
-- **[Quick Chat & `⌘K` Direct Mode](docs/FAQ.md) →** Ask ad-hoc codebase questions or install MCPs/Skills in zero-ceremony Quick Chat; press `⌘K` to launch an isolated Git Worktree immediately, or promote to a full spec workflow in one click.
+- **[Quick Chat, `⌘K` Direct Mode & Actionable Inbox](docs/FAQ.md) →** Ask ad-hoc codebase questions or install MCPs/Skills in zero-ceremony Quick Chat; clear pending tool approvals, gates, clarifications, and `@mentions` from one personal **Inbox**; or press `⌘K` to launch an isolated Git Worktree immediately.
 - **[First-Class Living Spec & AC Checklist](docs/FEATURE_MAP.md) →** Versioned specs stay pinned beside chat and sync bi-directionally with `.kite/specs/<REQ>.md`. Promote any chat insight into an AC item or `.kite/memory.md` lesson in one click.
 - **[Fork Conversation & Isolated Worktree](docs/FEATURE_MAP.md) →** Click **Fork from here** under any message turn (or in the room header) with two modes: **Fork in Current Folder** (clean context slice only) or **Fork into New Isolated Worktree** (creates a fresh branch and copies all uncommitted modified, untracked, and deleted files without touching the source directory).
 - **[Multimodal Paste & Repo Map](docs/FEATURE_MAP.md) →** Paste screenshots directly via `⌘V`, reference exact slices via `@src/app.ts#L10-50`, and auto-inject relevance-ranked symbol skeletons.
@@ -107,8 +107,8 @@ You probably don't need Kite if:
 </p>
 
 - **[Host-Enforced Verification Gate (`.kite/verify.json`)](docs/HARNESS_UPGRADE_SPEC.md) →** Agents don't grade themselves. Before `@Dev` hands off, the Kite host executes your verification commands and localhost HTTP probes — blocking broken code immediately and stamping a tamper-proof `harnessAttestation` when green.
-- **[macOS Seatbelt OS Sandbox](docs/FEATURE_MAP.md) →** Confines shell writes strictly to the requirement's Git Worktree via `/usr/bin/sandbox-exec` (blocking even `node -e` escape attempts), paired with `.kite/hooks.json` (`preToolUse` / `postToolUse` / `preHandoff`).
-- **[Waterfall Trace, Write-Time Diagnostics & Mid-Run Steer](docs/FEATURE_MAP.md) →** Reply while an agent is mid-run to steer its very next step without killing the process; inspect millisecond syntax diagnostics and exact USD token cost per run.
+- **[macOS Seatbelt OS Sandbox & Outbound PII Redaction Vault](docs/FEATURE_MAP.md) →** Confines foreground commands and background sessions strictly to the requirement's Git Worktree via `/usr/bin/sandbox-exec`, while masking API keys, phone numbers, and checksum-verified IDs before cloud LLM calls (restoring raw secrets locally via `PiiRedactionVault`).
+- **[Waterfall Trace, Prefix-Stable Cache & Mid-Run Steer](docs/FEATURE_MAP.md) →** Separates static system prompts from dynamic `<turn_context>` to preserve LLM Prefix KV-Caches; steer running agents mid-flight and inspect millisecond syntax diagnostics, `[Runtime Meter]`, and exact USD cost per run.
 - **[Plan-First Lock & 3-Tier Permissions](docs/FEATURE_MAP.md) →** Require human plan approval before unlocking file writes, and choose `Ask Every Time`, `Auto-Approve Safe`, or `Full Access` (including native macOS approval sheets on remote-dispatched tasks).
 - **[Git Time-Travel & JSONL Resume](docs/FEATURE_MAP.md) →** Automatic pre-run Git Checkpoints let you roll back a single file or the entire worktree, while `.kite/traces/<runId>.jsonl` enables 1-click checkpoint resume.
 
@@ -120,7 +120,7 @@ You probably don't need Kite if:
 
 - **[1-Command Self-Hosted PostgreSQL Hub](#get-started) →** Spin up a team space with `docker compose up -d postgres` and an invite passphrase (`KITE_INVITE_CODE`); client sessions are encrypted in macOS Keychain (`safeStorage`).
 - **[Zero-Install Browser Web Workbench (`GET /`)](docs/FEATURE_MAP.md) →** PMs, architects, and reviewers open `http://<hub-ip>:7878/` in any browser to co-edit Living Specs, answer clarifications, inspect branch status boards, and approve gates.
-- **[Bidirectional Feishu / Lark Cards](docs/FEATURE_MAP.md) →** Projects gate, clarification, and handoff cards (with HMAC-SHA256 signing & echo-loop filtering) to group chats and syncs button approvals straight back into Kite.
+- **[Zero-Public-IP Feishu / Lark WebSocket & Webhook Cards](docs/FEATURE_MAP.md) →** Supports official Feishu `pbbp2` outbound WebSocket long connections (no public callback IP required), Webhook HMAC-SHA256, and OpenAPI cards with non-owner read-only tool ceilings in group chats.
 - **[Focus Board, Milestones, Fix-Forward Bugs & Standups](docs/FEATURE_MAP.md) →** Track ball-in-court focus groups, drag-and-drop Kanban stages, export release notes, spawn linked production hotfixes (`D1 / D2`), and generate daily standups.
 - **[Built-in OTA Auto-Updater](docs/BUILD_AND_PACKAGE.md) →** Update in one click directly from GitHub Releases inside the app.
 
@@ -199,9 +199,9 @@ pnpm server
 
 | Layer | Supported Engines & Integrations | Notes |
 | :--- | :--- | :--- |
-| **Headless Coding CLIs** | `Claude Code` (`claude`) · `OpenAI Codex` (`codex`) · `Qoder CN` (`qoderclicn`) | Auto-detected locally; reuses your existing CLI logins with automatic sandbox & permission mapping |
-| **Native Multi-Model SDK** | `Anthropic` · `OpenAI` · `DeepSeek` · `OpenRouter` · `Ollama` · **Any OpenAI-Compatible API** (Qwen, Kimi, SiliconFlow, vLLM) | Switch saved `ModelProfile` presets from the composer; built-in 429/5xx backoff & `fallbackModel` |
-| **Tools, MCP & Skills** | `MCP` (`stdio` & `HTTP/SSE`) · `SKILL.md` (`.kite` / `.claude` / `.agents` + `~/.kite/skills`) · `.kite/agents/*.md` | Compatible with Claude Code & standard `SKILL.md` directories via progressive disclosure |
+| **ACP v1 & Headless Coding CLIs** | `WorkBuddy` / `CodeBuddy` (`ACP v1`) · `Claude Code` (`claude`) · `OpenAI Codex` (`codex`) · `Qoder CN` (`qoderclicn`) | Bidirectional `ACP v1` streams inner tool traces & routes permission prompts to Kite; CLIs reuse existing logins |
+| **Native Multi-Model SDK** | `Anthropic` · `OpenAI` · `DeepSeek` · `OpenRouter` · `Ollama` · **Any OpenAI-Compatible API** (Qwen, Kimi, SiliconFlow, vLLM) | Switch saved `ModelProfile` presets from the composer; 429/5xx backoff, `fallbackModel`, and `TencentDB-Agent-Memory` headers |
+| **Tools, MCP & Skills** | `MCP` (global `~/.kite/mcp.json` + workspace, `tool_search` lazy load) · `SKILL.md` (folder/`.zip`/URL import & sync) · `.kite/agents/*.md` | 1-step chat install (`upsert_skill` / `upsert_mcp_server`), `/skill-name` turn-0 activation & `roles:` loadouts |
 | **IDEs & Git Hosting** | `Cursor` · `Qoder` · `Trae` · `VS Code` · `Terminal` · `GitHub` (`gh`) · `GitLab` (`glab` or zero-CLI `git push -o merge_request.create`) | 1-click worktree launch in your favorite editor and 1-click PR/MR creation |
 
 ---
@@ -210,6 +210,7 @@ pnpm server
 
 | I want to... | Start here |
 | :--- | :--- |
+| Audit every shipped capability & remaining gap in one page | **[Capabilities & Gap Audit (CAPABILITIES.md)](docs/CAPABILITIES.md)** |
 | Understand the philosophy and why Kite exists | [Vision (VISION.md)](VISION.md) · [Landscape Research](docs/RESEARCH.md) |
 | Walk through solo Direct Mode & team workflows | [User Journey Guide](docs/用户路径.md) · [Bilingual FAQ](docs/FAQ.md) |
 | See all 13 subsystem boundaries & public interfaces in 30s | [Feature & Architecture Map (FEATURE_MAP.md)](docs/FEATURE_MAP.md) |
@@ -245,9 +246,9 @@ pnpm server
 
 | Package | Stack & Responsibility |
 | :--- | :--- |
-| `packages/core` | TypeScript domain kernel: relay state machine, Living Spec, Repo Map, Seatbelt sandbox, pooled MCP client, crash-resilient `sql.js` store (**250 unit tests**) |
-| `packages/desktop` | Electron 35 + React 19 + Tailwind v4 macOS workbench, two-mode Conversation/Worktree Forking, typed IPC bridge & OTA updater (**42 component tests**) |
-| `packages/server` | Dependency-light Node HTTP + SSE Hub, PostgreSQL 16 write-through store, `scrypt` auth, Feishu webhooks & zero-install Web Workbench (**23 integration tests**) |
+| `packages/core` | TypeScript domain kernel: relay state machine, Living Spec, Prefix-Stable compiler, Seatbelt sandbox, PII vault, `ACP v1` & deferred MCP search (**272 unit tests**) |
+| `packages/desktop` | Electron 35 + React 19 + Tailwind v4 macOS workbench, Actionable Inbox, two-mode Conversation/Worktree Forking, 81-method IPC bridge & OTA updater (**44 component tests**) |
+| `packages/server` | Dependency-light Node HTTP + SSE Hub, PostgreSQL 16 write-through store, `scrypt` auth, Feishu webhooks & zero-install Web Workbench (**24 integration tests**) |
 | `packages/eval` | Deterministic 8-task micro-repo Harness benchmark & `--live` real-model repair scorecard (**8/8 tasks passing**) |
 
 ```bash
@@ -256,7 +257,7 @@ cd kite
 pnpm install
 
 pnpm dev              # Start macOS Desktop App in dev mode
-pnpm test             # Run all 318 automated tests across 4 packages
+pnpm test             # Run all 343 automated tests across 4 packages
 pnpm eval -- --all    # Run the 8-task Harness deterministic benchmark scorecard
 ```
 

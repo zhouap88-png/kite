@@ -29,7 +29,7 @@
 ## 主な特徴
 
 - **Living Spec + AC チェックリスト & 会話/Worktree フォーク**：各要件にバージョン管理された Living Spec（`.kite/specs/<REQ>.md` 双方向同期）を常時表示。任意のメッセージから「会話コンテキストのみフォーク」または「未コミット変更を引き継いだ新規 Git Worktree フォーク」がワンクリックで行えます。
-- **Kite v2.0 決定的 Harness & コード知能**：macOS Seatbelt（`/usr/bin/sandbox-exec`）による書き込み隔離、`.kite/verify.json` ホスト強制検証ゲート、Repo Map シンボル索引、書き込み時の即時構文診断、`⌘V` スクリーンショット貼付、`@ファイル` 補完、`git merge-tree` 競合事前検査、`@relay-space/eval`（8 タスク回帰 + `--live` 実モデル評価、全 **318 自動テスト**合格）を標準搭載。
+- **Kite v2.0 決定的 Harness & コード知能**：macOS Seatbelt（`/usr/bin/sandbox-exec`）による書き込み隔離、`.kite/verify.json` ホスト強制検証ゲート、出站 PII マスキング、Prefix KV-Cache 最適化、`WorkBuddy / CodeBuddy (ACP v1)`・`Claude Code`・`Codex`・`Qoder` 対応、要対応 Inbox、Skill フォルダ/`.zip`/URL インポート、`@relay-space/eval`（8 タスク回帰 + `--live` 実モデル評価、全 **343 自動テスト**合格）を標準搭載。
 - **PostgreSQL 16 チームハブ & ゼロインストール Web ワークベンチ**：`docker compose up -d` で協調ハブを起動。コード変更は担当者のローカル Git Worktree で安全に実行され、PM・レビュアーはブラウザから `http://<hub>:7878/` を開くだけで仕様編集やゲート承認に参加できます。
 - **GitHub Releases ワンクリック自動アップデート**：アプリ内から最新リリースを検知し、ダウンロード・解凍・自動再起動まで完結。
 
