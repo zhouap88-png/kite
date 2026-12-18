@@ -5,7 +5,7 @@ import { buildSystemPrompt } from './context-compiler.js';
 import { readImageAttachments } from '../state-machine/relay-rules.js';
 import { createRuntimeTools, tolerateInvalidToolArgs } from './tools.js';
 import { isRetryableProviderError, withRetryAndFallback } from './model-pricing.js';
-import { buildMcpRuntimeTools } from './mcp-client.js';
+import { buildMcpRuntimeTools, sharedMcpConnectionPool } from './mcp-client.js';
 import { resolveCustomAgent } from './agent-profiles.js';
 import { WorktreeManager } from '../worktree/worktree-manager.js';
 import type {
@@ -121,7 +121,7 @@ export class NativeRuntime implements AgentRuntime {
     const fallbackModelName = ctx.actor.modelConfig?.fallbackModel;
     const system = buildSystemPrompt(ctx);
     const localTools = createRuntimeTools(ctx, callbacks, this.worktreeManager);
-    const mcp = await buildMcpRuntimeTools(ctx);
+    const mcp = await buildMcpRuntimeTools(ctx, { pool: sharedMcpConnectionPool });
     for (const error of mcp.errors) {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
     }
@@ -395,7 +395,7 @@ export class NativeRuntime implements AgentRuntime {
     const subCtx = buildSubagentActorContext(parentCtx, input);
     const model = this.resolveModel(subCtx);
     const localTools = createRuntimeTools(subCtx, callbacks, this.worktreeManager);
-    const mcp = await buildMcpRuntimeTools(subCtx);
+    const mcp = await buildMcpRuntimeTools(subCtx, { pool: sharedMcpConnectionPool });
     for (const error of mcp.errors) {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
     }

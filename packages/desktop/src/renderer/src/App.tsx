@@ -78,6 +78,11 @@ import { ProjectBoardView } from './components/ProjectBoardView';
 import { CommandPalette } from './components/CommandPalette';
 import { HubAuthModal } from './components/HubAuthModal';
 import {
+  OnboardingGuideCard,
+  isDemoModeUnconfigured,
+  type DetectedRuntimeOption,
+} from './components/OnboardingGuideCard';
+import {
   FixForwardBugModal,
   NewProjectModal,
   NewRequirementModal,
@@ -159,7 +164,15 @@ export default function App() {
   const [unreadReqIds, setUnreadReqIds] = useState<Set<string>>(() => new Set());
   const [showPublicAgentsInHub, setShowPublicAgentsInHub] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'general' | 'models'>('general');
+  const [settingsTab, setSettingsTab] = useState<'general' | 'models' | 'workspace'>('general');
+  const [detectedRuntimes, setDetectedRuntimes] = useState<DetectedRuntimeOption[]>([]);
+  const [onboardingDismissed, setOnboardingDismissed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('kite_onboarding_dismissed') === '1';
+    } catch {
+      return false;
+    }
+  });
 
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
@@ -290,6 +303,7 @@ export default function App() {
     void reloadBootData();
     void window.relayApi.getUpdateState().then(setUpdateState);
     void window.relayApi.listExternalApps().then(setExternalApps).catch(() => {});
+    void window.relayApi.detectRuntimes().then(setDetectedRuntimes).catch(() => {});
 
     const offHub = window.relayApi.onHubStatusChanged((nextStatus) => {
       setHubStatus(nextStatus);
@@ -631,6 +645,15 @@ export default function App() {
   const insertMention = (actorName: string) => {
     setComposerText((prev) => {
       const next = `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}@${actorName} `;
+      setComposerCaret(next.length);
+      return next;
+    });
+    textareaRef.current?.focus();
+  };
+
+  const insertDiffReference = (refToken: string) => {
+    setComposerText((prev) => {
+      const next = `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${refToken} `;
       setComposerCaret(next.length);
       return next;
     });
@@ -1567,6 +1590,39 @@ export default function App() {
                         className="flex-1 overflow-y-auto px-8 py-5"
                       >
                         <div className="mx-auto max-w-2xl">
+                          {!onboardingDismissed &&
+                            isDemoModeUnconfigured(
+                              settings,
+                              actors,
+                              Boolean(hubStatus?.mode === 'hub' && hubStatus.connected)
+                            ) && (
+                              <OnboardingGuideCard
+                                activeWorkspace={activeWorkspace}
+                                detectedRuntimes={detectedRuntimes}
+                                onPickWorkspace={handlePickWorkspace}
+                                onBindCliToDev={async (runtimeType) => {
+                                  await window.relayApi.updateActor('actor_dev', { runtimeType });
+                                  await refreshActors();
+                                }}
+                                onOpenModelSettings={() => {
+                                  setSettingsTab('models');
+                                  setSettingsOpen(true);
+                                }}
+                                onOpenHubModal={() => setHubAuthOpen(true)}
+                                onOpenWorkspaceSettings={() => {
+                                  setSettingsTab('workspace');
+                                  setSettingsOpen(true);
+                                }}
+                                onDismiss={() => {
+                                  setOnboardingDismissed(true);
+                                  try {
+                                    window.localStorage.setItem('kite_onboarding_dismissed', '1');
+                                  } catch {
+                                    // ignore storage error
+                                  }
+                                }}
+                              />
+                            )}
                           {groupedMessages.map((item) =>
                             item.kind === 'trace_group' ? (
                               <AgentTraceCard
@@ -2319,13 +2375,51 @@ export default function App() {
                     </div>
                   </>
                 ) : (
-                  <div className="flex flex-1 animate-fade-in flex-col items-center justify-center px-6 text-center">
-                    <button
-                      onClick={() => setMainMode('board')}
-                      className="btn-primary rounded-full px-5 py-2 text-[12px] font-medium"
-                    >
-                      返回项目看板
-                    </button>
+                  <div className="flex flex-1 animate-fade-in flex-col items-center justify-center px-6 py-8 text-center">
+                    <div className="w-full max-w-xl">
+                      {isDemoModeUnconfigured(
+                        settings,
+                        actors,
+                        Boolean(hubStatus?.mode === 'hub' && hubStatus.connected)
+                      ) && (
+                        <OnboardingGuideCard
+                          activeWorkspace={activeWorkspace}
+                          detectedRuntimes={detectedRuntimes}
+                          onPickWorkspace={handlePickWorkspace}
+                          onBindCliToDev={async (runtimeType) => {
+                            await window.relayApi.updateActor('actor_dev', { runtimeType });
+                            await refreshActors();
+                          }}
+                          onOpenModelSettings={() => {
+                            setSettingsTab('models');
+                            setSettingsOpen(true);
+                          }}
+                          onOpenHubModal={() => setHubAuthOpen(true)}
+                          onOpenWorkspaceSettings={() => {
+                            setSettingsTab('workspace');
+                            setSettingsOpen(true);
+                          }}
+                        />
+                      )}
+                      <div className="flex items-center justify-center gap-2.5">
+                        {activeWorkspaceId && (
+                          <button
+                            type="button"
+                            onClick={() => setNewReqOpen(true)}
+                            className="btn-primary rounded-full px-5 py-2 text-[12px] font-medium"
+                          >
+                            + 新建极速任务
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setMainMode('board')}
+                          className="btn-soft rounded-full px-5 py-2 text-[12px] font-medium"
+                        >
+                          返回项目看板
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 )}
               </main>
@@ -2393,6 +2487,13 @@ export default function App() {
                     })
                   }
                   onRollbackWorktree={() => window.relayApi.rollbackWorktree(activeReq.id)}
+                  onDiscardFile={(filePath) =>
+                    window.relayApi.discardWorktreeFile({
+                      requirementId: activeReq.id,
+                      filePath,
+                    })
+                  }
+                  onQuoteDiffRef={insertDiffReference}
                   onRestoreCheckpoint={async (cpId) => {
                     const res = await window.relayApi.restoreCheckpoint(activeReq.id, cpId);
                     await reloadDetail(activeReq.id);

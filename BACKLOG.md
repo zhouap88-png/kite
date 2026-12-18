@@ -351,3 +351,21 @@
 - [x] **[U-15] `[战略演进]` 内置 `.kite/` 工程规范一键初始化模板（`verify.json + hooks.json + skills + agents`）并补齐中台部署文档（关闭 `GAP-08`）** — `已完成`
   - **证据**：① 新接入仓库需手动创建 `.kite/verify.json`、`.kite/skills/` 与 `.kite/agents/`，上手门槛偏高；② `FEATURE_MAP.md` `GAP-08` 指出 `README*.md` 缺少 `packages/server` 全部 `KITE_*` 环境变量与部署说明。
   - **改动与验收**：新增 `packages/core/src/runtime/starter-templates.ts`（内置 `fullstack-ts`、`python-service`、`go-rust-service` 三套模板，自动识别仓库包管理器与测试命令，默认无损跳过已存在文件），在 `SettingsView`「工作区与 Git」新增一键写入面板；在 `README.md` 与 `README.zh-CN.md` 完整补齐 13 个 `KITE_*` 环境变量对照表、Web 工作台访问说明与 `--all / --live` 跑分命令（关闭 `GAP-08`）；新增 `starter-templates.test.ts`（2 项）与 `StarterTemplatesSettings.test.tsx`（1 项）通过。
+
+## 产品精细化打磨条目（分支 `iter/v5-product-polish`，P 系列）
+
+- [x] **[P-01] `[工程卫生]` 清理 `packages/desktop/package.json` 未使用的 `zustand` 依赖（关闭 `GAP-07`）** — `已完成`
+  - **证据**：`FEATURE_MAP.md` `GAP-07` 指出 `zustand` 声明后全仓零引用。
+  - **改动与验收**：移除 `zustand` 并同步 `pnpm-lock.yaml`，桌面构建与测试全绿。
+
+- [x] **[P-02] `[体验精雕]` 结构化交互式 Diff 审阅器 + 单文件无损回滚 + 点击代码行引用 `@file#L`** — `已完成`
+  - **证据**：`SpecRightPanel.tsx:1079` 原以纯文本 `<pre>` 输出整份 `git diff`，未跟踪新文件不显示、不支持按文件折叠、无双色行号且无法单文件回滚或点击行号引用到输入框。
+  - **改动与验收**：新增同构 `parseUnifiedDiff` / `formatDiffLineRangeRef`、`WorktreeManager.getDiff` 未跟踪新文件合成 Diff、`WorktreeManager.discardFileChanges` / `relay:discardWorktreeFile` 单文件安全回滚，以及 `<StructuredDiffViewer />`（覆盖本地与 Hub 远程分支审阅）；新增 `diff-and-discard.test.ts`（2 项）与 `StructuredDiffViewer.test.tsx`（1 项）通过。
+
+- [x] **[P-03] `[体验精雕]` 新用户首次启动 10 秒三步引导向导卡（First-Run Onboarding）** — `已完成`
+  - **证据**：首次打开默认处于零 Key `Demo` 模拟态且空会话区仅有单颗按钮，用户易困惑为何未读写本地代码。
+  - **改动与验收**：新增 `<OnboardingGuideCard />` 与 `isDemoModeUnconfigured`，支持一键选择本地仓库、自动探测并一键启用本机已装 `Qoder / Claude Code / Codex` CLI、跳转 API 模型配置或企业中台登录；新增 `OnboardingGuideCard.test.tsx`（2 项）通过。
+
+- [x] **[P-04] `[性能优化]` MCP Server 会话级热连接池复用与子进程崩溃自动自愈** — `已完成`
+  - **证据**：`FEATURE_MAP.md` `M-04` 指出每次 `run()` 均冷启动 spawn 并关闭 stdio MCP 子进程，连续对话重复消耗握手时间。
+  - **改动与验收**：在 `mcp-client.ts` 新增 `McpConnectionPool` 与 `sharedMcpConnectionPool`（默认 5 分钟空闲 TTL、配置变更自动隔离、子进程异常退出即时剔除并在下轮自动重连，`interruptAllRunsAndWait` 与设置页修改 MCP 配置时确定性回收），接入 `NativeRuntime`；新增 `mcp-pool.test.ts` 通过且原 `mcp-client.test.ts` 10 项全绿。

@@ -34,18 +34,14 @@
 
 **目标**：把高频看代码、首次上手和连续工具调用的体感打磨到“零粗糙感”。
 
-- [ ] **A1 · 结构化交互式 Diff 审阅器（替代裸 `<pre>` 文本块）**
-  - **现状痛点**：`SpecRightPanel.tsx:1079` 与 Web 端目前以纯文本 `<pre>` 渲染整份 `git diff`，多文件改动时缺乏目录折叠、红绿增删高亮与行级引用。
-  - **打磨目标**：实现零外部重依赖的结构化 Diff 组件——按文件分组折叠 + `+x / -y` 统计胶囊、双色增删行号高亮、单文件一键回滚、点击任意代码行/块一键插入 `@path/to/file.ts#L10-25` 到输入框要求 AI 定点返修。
-- [ ] **A2 · 新用户首次启动 10 秒向导（First-Run Onboarding）**
-  - **现状痛点**：首次打开默认处于零 Key `Demo` 模拟态且未绑定本地 Git 仓库，新用户容易误以为模型未干活。
-  - **打磨目标**：空状态首次进入时展示极简三步引导卡：① 选择本地代码仓库（或克隆）→ ② 自动勾选本机已探测到的 `Qoder / Claude Code / Codex` CLI 或填入首个模型 API Key / 连入企业中台 → ③ 可选一键初始化 `.kite/` 规范模板。
-- [ ] **A3 · MCP Server 会话级热连接池复用**
-  - **现状痛点**：`M-04` 每次 `run()` 均冷启动 spawn 并关闭 stdio MCP 进程，连续多轮对话每轮额外损耗 1～3 秒握手延迟。
-  - **打磨目标**：按 `workspaceId + serverName + configHash` 维护带空闲 TTL（如 5 分钟）与进程崩溃自愈的 MCP 连接池，退出应用或切换配置时确定性回收。
-- [ ] **A4 · 代码卫生收尾与桌面 IPC 自动化测试补齐**
-  - 清理 `packages/desktop/package.json` 未使用的 `zustand` 依赖（关闭 `GAP-07`）；
-  - 为 Electron Main 侧的本机派发桥接（仓库匹配、离线排队唤醒、交棒前强制推送）补齐无头单元/集成测试（收敛 `GAP-05`）。
+- [x] **A1 · 结构化交互式 Diff 审阅器（替代裸 `<pre>` 文本块，`P-02`）**
+  - 已实现前后端同构 `parseUnifiedDiff`、`WorktreeManager.discardFileChanges`（支持未跟踪新文件与单文件无损回滚）及 `<StructuredDiffViewer />`：按文件分组折叠 + `+x / -y` 统计胶囊、双色增删行号高亮、单文件一键回滚、点击任意代码行/块一键插入 `@path/to/file.ts#L10-25` 到输入框（同时覆盖单机与 Hub 远程审阅）。
+- [x] **A2 · 新用户首次启动 10 秒向导（First-Run Onboarding，`P-03`）**
+  - 已实现 `<OnboardingGuideCard />` 与 `isDemoModeUnconfigured`：当处于零 Key 演示态时自动展示三步引导卡（绑定本地 Git 仓库、一键启用已探测到的 `Qoder / Claude Code / Codex` CLI 或配置 API Key / 连入企业中台、一键初始化 `.kite/` 规范模板）。
+- [x] **A3 · MCP Server 会话级热连接池复用（`P-04`）**
+  - 已实现 `McpConnectionPool` 与 `sharedMcpConnectionPool`：按工作区与服务配置哈希维护带 5 分钟空闲 TTL 及子进程崩溃自动自愈的热连接池，修改 MCP 配置或退出应用时确定性回收。
+- [x] **A4a · 清理冗余依赖**：已移除 `packages/desktop/package.json` 未使用的 `zustand`（关闭 `GAP-07`，`P-01`）。
+- [ ] **A4b · 桌面 Main IPC 派发链路自动化测试补齐**（收敛 `GAP-05`）。
 
 ---
 

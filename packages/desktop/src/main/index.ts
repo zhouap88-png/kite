@@ -23,6 +23,7 @@ import {
   RelayOrchestrator,
   resolveSafePath,
   sameRemote,
+  sharedMcpConnectionPool,
   WorktreeManager,
   type AcItem,
   type Actor,
@@ -907,6 +908,15 @@ function registerIpcHandlers(): void {
     return orch.rollbackRequirementWorktree(requirementId);
   });
 
+  ipcMain.handle(
+    'relay:discardWorktreeFile',
+    async (_e, input: { requirementId: string; filePath: string }) => {
+      if (hubClient.isActive()) return { ok: false, message: HUB_LOCAL_ONLY };
+      const orch = await initOrchestrator();
+      return orch.discardRequirementFile(input.requirementId, input.filePath);
+    }
+  );
+
   ipcMain.handle('relay:exportSpecMarkdown', async (_e, requirementId: string) => {
     const orch = await initOrchestrator();
     const detail = orch.getRequirementDetail(requirementId);
@@ -1373,6 +1383,7 @@ function registerIpcHandlers(): void {
       }
       fs.mkdirSync(path.dirname(mcpPath), { recursive: true });
       fs.writeFileSync(mcpPath, `${JSON.stringify({ ...existing, mcpServers: servers }, null, 2)}\n`, 'utf-8');
+      await sharedMcpConnectionPool.closeWorkspace(repoPath);
       return loadWorkspaceMcpConfigs(repoPath);
     }
   );
@@ -1391,6 +1402,7 @@ function registerIpcHandlers(): void {
           fs.writeFileSync(mcpPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf-8');
         }
       }
+      await sharedMcpConnectionPool.closeWorkspace(repoPath);
       return loadWorkspaceMcpConfigs(repoPath);
     }
   );

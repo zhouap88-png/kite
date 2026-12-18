@@ -4,6 +4,7 @@ export * from './presets/roles.js';
 export * from './execution-owner.js';
 export * from './state-machine/relay-rules.js';
 export * from './state-machine/brigade-workflow.js';
+export * from './state-machine/diff-parser.js';
 export * from './worktree/worktree-manager.js';
 export * from './runtime/workspace-files.js';
 export * from './runtime/repo-map.js';

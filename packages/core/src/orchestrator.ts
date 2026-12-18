@@ -11,6 +11,7 @@ import {
   backgroundSessionManager,
   detectDefaultDevCommand,
 } from './runtime/background-sessions.js';
+import { sharedMcpConnectionPool } from './runtime/mcp-client.js';
 import { evaluateCommandPolicy } from './runtime/tool-policy.js';
 import {
   detectInstalledRuntimes,
@@ -971,6 +972,24 @@ export class RelayOrchestrator {
     const res = await this.worktreeManager.rollbackWorktree(req.worktreePath ?? ws.repoPath);
     if (res.ok) {
       this.db.appendWorkflowLog(requirementId, '[快照回滚]', res.message);
+    }
+    return res;
+  }
+
+  async discardRequirementFile(
+    requirementId: string,
+    filePath: string
+  ): Promise<{ ok: boolean; message: string }> {
+    const req = this.db.getRequirement(requirementId);
+    if (!req) throw new Error(`Requirement not found: ${requirementId}`);
+    const ws = this.db.getWorkspace(req.workspaceId);
+    if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    const res = await this.worktreeManager.discardFileChanges(
+      req.worktreePath ?? ws.repoPath,
+      filePath
+    );
+    if (res.ok) {
+      this.db.appendWorkflowLog(requirementId, '[单文件回滚]', res.message);
     }
     return res;
   }
@@ -2407,6 +2426,7 @@ export class RelayOrchestrator {
     while (this.inflightRuns.size > 0) {
       await Promise.allSettled([...this.inflightRuns]);
     }
+    await sharedMcpConnectionPool.closeAll();
   }
 
   interruptRun(requirementId: string): boolean {

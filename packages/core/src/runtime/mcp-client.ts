@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { jsonSchema, tool, type CoreTool } from 'ai';
 import { loadWorkspaceMcpConfigs, type McpServerConfig } from './skills-memory.js';
@@ -20,6 +21,7 @@ export interface McpClient {
   listTools(): Promise<McpToolInfo[]>;
   callTool(name: string, args: Record<string, unknown>): Promise<McpCallToolResult>;
   close(): Promise<void>;
+  isHealthy?(): boolean;
 }
 
 const MCP_PROTOCOL_VERSION = '2024-11-05';
@@ -31,6 +33,7 @@ const MAX_STDIO_BUFFER_CHARS = 1024 * 1024;
 export interface McpClientOptions {
   timeoutMs?: number;
   cwd?: string;
+  onExit?: () => void;
 }
 
 interface JsonRpcMessage {
@@ -108,6 +111,7 @@ export class McpStdioClient implements McpClient {
   private readonly rpc = new RpcQueue();
   private readonly timeoutMs: number;
   private readonly cwd?: string;
+  private readonly onExit?: () => void;
 
   constructor(
     private readonly config: McpServerConfig,
@@ -115,6 +119,11 @@ export class McpStdioClient implements McpClient {
   ) {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.cwd = options.cwd;
+    this.onExit = options.onExit;
+  }
+
+  isHealthy(): boolean {
+    return this.child !== null && this.child.exitCode === null && !this.child.killed;
   }
 
   private send(payload: string): void {
@@ -138,6 +147,7 @@ export class McpStdioClient implements McpClient {
       this.rpc.rejectAll(
         new Error(`MCP server ${this.config.name} exited (${code ?? signal ?? 'unknown'})`)
       );
+      this.onExit?.();
     });
     child.stdout.on('data', (chunk: Buffer) => {
       this.buffer += chunk.toString('utf-8');
@@ -347,6 +357,10 @@ export class McpHttpClient implements McpClient {
   async close(): Promise<void> {
     this.sessionId = null;
   }
+
+  isHealthy(): boolean {
+    return true;
+  }
 }
 
 export function createMcpClient(
@@ -436,6 +450,200 @@ export interface McpToolBundle {
   close: () => Promise<void>;
 }
 
+interface PooledMcpEntry {
+  key: string;
+  repoRoot: string;
+  client: McpClient;
+  tools: McpToolInfo[];
+  activeLeases: number;
+  lastUsedAt: number;
+}
+
+export class McpConnectionPool {
+  private readonly entries = new Map<string, PooledMcpEntry>();
+  private readonly inFlight = new Map<string, Promise<PooledMcpEntry>>();
+  private readonly idleTtlMs: number;
+  private sweepTimer: NodeJS.Timeout | null = null;
+
+  constructor(options: { idleTtlMs?: number } = {}) {
+    this.idleTtlMs = options.idleTtlMs ?? 5 * 60_000;
+  }
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  private ensureSweepTimer(): void {
+    if (this.sweepTimer) return;
+    const interval = Math.min(60_000, Math.max(5_000, Math.floor(this.idleTtlMs / 2)));
+    this.sweepTimer = setInterval(() => {
+      void this.pruneIdle();
+    }, interval);
+    this.sweepTimer.unref?.();
+  }
+
+  private buildKey(repoRoot: string, workingDir: string, config: McpServerConfig): string {
+    return JSON.stringify({
+      repoRoot: path.resolve(repoRoot),
+      workingDir: path.resolve(workingDir),
+      name: config.name,
+      transport: config.transport,
+      command: config.command ?? '',
+      args: config.args ?? [],
+      env: config.env ?? {},
+      url: config.url ?? '',
+      headers: config.headers ?? {},
+    });
+  }
+
+  async pruneIdle(now = Date.now()): Promise<void> {
+    const expired: PooledMcpEntry[] = [];
+    for (const [key, entry] of this.entries.entries()) {
+      const healthy = entry.client.isHealthy ? entry.client.isHealthy() : true;
+      if (!healthy || (entry.activeLeases <= 0 && now - entry.lastUsedAt >= this.idleTtlMs)) {
+        this.entries.delete(key);
+        expired.push(entry);
+      }
+    }
+    await Promise.allSettled(expired.map((e) => e.client.close()));
+    if (this.entries.size === 0 && this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
+  }
+
+  async acquire(params: {
+    repoRoot: string;
+    workingDir: string;
+    config: McpServerConfig;
+    timeoutMs?: number;
+  }): Promise<{
+    client: McpClient;
+    tools: McpToolInfo[];
+    release: () => void;
+    evict: () => Promise<void>;
+  }> {
+    await this.pruneIdle();
+    const key = this.buildKey(params.repoRoot, params.workingDir, params.config);
+    const existing = this.entries.get(key);
+    if (existing && (existing.client.isHealthy ? existing.client.isHealthy() : true)) {
+      existing.activeLeases += 1;
+      existing.lastUsedAt = Date.now();
+      let released = false;
+      return {
+        client: existing.client,
+        tools: existing.tools,
+        release: () => {
+          if (released) return;
+          released = true;
+          existing.activeLeases = Math.max(0, existing.activeLeases - 1);
+          existing.lastUsedAt = Date.now();
+        },
+        evict: async () => {
+          if (!released) {
+            released = true;
+            existing.activeLeases = Math.max(0, existing.activeLeases - 1);
+          }
+          if (this.entries.get(key) === existing) {
+            this.entries.delete(key);
+            await existing.client.close().catch(() => {});
+          }
+        },
+      };
+    }
+
+    if (existing) {
+      this.entries.delete(key);
+      await existing.client.close().catch(() => {});
+    }
+
+    let pending = this.inFlight.get(key);
+    if (!pending) {
+      pending = (async () => {
+        const client = createMcpClient(params.config, {
+          timeoutMs: params.timeoutMs,
+          cwd: params.workingDir,
+          onExit: () => {
+            const cur = this.entries.get(key);
+            if (cur && cur.client === client) {
+              this.entries.delete(key);
+            }
+          },
+        });
+        await client.connect();
+        const tools = await client.listTools();
+        const created: PooledMcpEntry = {
+          key,
+          repoRoot: path.resolve(params.repoRoot),
+          client,
+          tools,
+          activeLeases: 0,
+          lastUsedAt: Date.now(),
+        };
+        this.entries.set(key, created);
+        this.ensureSweepTimer();
+        return created;
+      })();
+      this.inFlight.set(key, pending);
+    }
+
+    let entry: PooledMcpEntry;
+    try {
+      entry = await pending;
+    } finally {
+      this.inFlight.delete(key);
+    }
+
+    entry.activeLeases += 1;
+    entry.lastUsedAt = Date.now();
+    let released = false;
+    return {
+      client: entry.client,
+      tools: entry.tools,
+      release: () => {
+        if (released) return;
+        released = true;
+        entry.activeLeases = Math.max(0, entry.activeLeases - 1);
+        entry.lastUsedAt = Date.now();
+      },
+      evict: async () => {
+        if (!released) {
+          released = true;
+          entry.activeLeases = Math.max(0, entry.activeLeases - 1);
+        }
+        if (this.entries.get(key) === entry) {
+          this.entries.delete(key);
+          await entry.client.close().catch(() => {});
+        }
+      },
+    };
+  }
+
+  async closeWorkspace(repoRoot: string): Promise<void> {
+    const resolved = path.resolve(repoRoot);
+    const toClose: PooledMcpEntry[] = [];
+    for (const [key, entry] of this.entries.entries()) {
+      if (entry.repoRoot === resolved) {
+        this.entries.delete(key);
+        toClose.push(entry);
+      }
+    }
+    await Promise.allSettled(toClose.map((e) => e.client.close()));
+  }
+
+  async closeAll(): Promise<void> {
+    if (this.sweepTimer) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
+    const all = Array.from(this.entries.values());
+    this.entries.clear();
+    await Promise.allSettled(all.map((e) => e.client.close()));
+  }
+}
+
+export const sharedMcpConnectionPool = new McpConnectionPool();
+
 /**
  * Connects to workspace MCP servers (only .kite/mcp.json is trusted for execution),
  * discovers tools and exposes the subset granted to the current actor. Connections
@@ -443,14 +651,14 @@ export interface McpToolBundle {
  */
 export async function buildMcpRuntimeTools(
   ctx: CompiledRunContext,
-  options: { timeoutMs?: number } = {}
+  options: { timeoutMs?: number; pool?: McpConnectionPool } = {}
 ): Promise<McpToolBundle> {
   if (!hasAnyMcpGrant(ctx.actor.allowedTools)) {
     return { tools: {}, servers: [], errors: [], close: async () => {} };
   }
   const configs = loadWorkspaceMcpConfigs(ctx.workspace.repoPath);
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
-  const clients: McpClient[] = [];
+  const closers: Array<() => Promise<void> | void> = [];
   const tools: Record<string, CoreTool> = {};
   const servers: string[] = [];
   const errors: McpToolError[] = [];
@@ -464,6 +672,57 @@ export async function buildMcpRuntimeTools(
       });
       return;
     }
+
+    if (options.pool) {
+      try {
+        const lease = await options.pool.acquire({
+          repoRoot: ctx.workspace.repoPath,
+          workingDir,
+          config,
+          timeoutMs: options.timeoutMs,
+        });
+        const granted = lease.tools.filter((remoteTool) =>
+          isMcpToolAllowed(ctx.actor.allowedTools, config.name, remoteTool.name)
+        );
+        if (granted.length === 0) {
+          await lease.evict();
+          return;
+        }
+        for (const remoteTool of granted) {
+          const qualifiedName = `mcp__${sanitizeMcpName(config.name)}__${sanitizeMcpName(remoteTool.name)}`;
+          if (tools[qualifiedName]) continue;
+          tools[qualifiedName] = tool({
+            description: `[MCP:${config.name}] ${remoteTool.description ?? remoteTool.name}`,
+            parameters: jsonSchema(
+              normalizeInputSchema(remoteTool.inputSchema) as Parameters<typeof jsonSchema>[0]
+            ),
+            execute: async (args) => {
+              try {
+                const result = await lease.client.callTool(
+                  remoteTool.name,
+                  (args ?? {}) as Record<string, unknown>
+                );
+                return formatMcpToolResult(result);
+              } catch (err) {
+                if (lease.client.isHealthy && !lease.client.isHealthy()) {
+                  await lease.evict().catch(() => {});
+                }
+                return { ok: false, error: err instanceof Error ? err.message : String(err) };
+              }
+            },
+          });
+        }
+        closers.push(() => lease.release());
+        servers.push(config.name);
+      } catch (err) {
+        errors.push({
+          server: config.name,
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+      return;
+    }
+
     let client: McpClient | null = null;
     try {
       client = createMcpClient(config, { timeoutMs: options.timeoutMs, cwd: workingDir });
@@ -498,7 +757,8 @@ export async function buildMcpRuntimeTools(
           },
         });
       }
-      clients.push(client);
+      const ownedClient = client;
+      closers.push(() => ownedClient.close());
       servers.push(config.name);
       client = null;
     } catch (err) {
@@ -516,7 +776,7 @@ export async function buildMcpRuntimeTools(
     servers,
     errors,
     close: async () => {
-      await Promise.allSettled(clients.map((client) => client.close()));
+      await Promise.allSettled(closers.map((fn) => Promise.resolve(fn())));
     },
   };
 }

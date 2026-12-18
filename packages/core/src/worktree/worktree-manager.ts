@@ -390,31 +390,88 @@ export class WorktreeManager {
       return '当前工作区不是 Git 仓库，无法生成代码变更 Diff。';
     }
     try {
-      const [{ stdout: unstaged }, { stdout: staged }] = await Promise.all([
-        execFileAsync('git', ['diff'], { cwd: workingDir, maxBuffer: 5 * 1024 * 1024 }),
-        execFileAsync('git', ['diff', '--cached'], { cwd: workingDir, maxBuffer: 5 * 1024 * 1024 }),
-      ]);
-      const committed = await this.getCommittedBranchDiff(workingDir);
-      const combined = [committed, staged.trim(), unstaged.trim()].filter(Boolean).join('\n\n');
+      const mergeBase = await this.getRequirementMergeBase(workingDir);
+      let trackedDiff = '';
+      if (mergeBase) {
+        const { stdout } = await execFileAsync('git', ['diff', mergeBase], {
+          cwd: workingDir,
+          maxBuffer: 5 * 1024 * 1024,
+        });
+        trackedDiff = stdout.trim();
+      } else {
+        const [{ stdout: unstaged }, { stdout: staged }] = await Promise.all([
+          execFileAsync('git', ['diff'], { cwd: workingDir, maxBuffer: 5 * 1024 * 1024 }),
+          execFileAsync('git', ['diff', '--cached'], { cwd: workingDir, maxBuffer: 5 * 1024 * 1024 }),
+        ]);
+        trackedDiff = [staged.trim(), unstaged.trim()].filter(Boolean).join('\n\n');
+      }
+      const untrackedDiff = await this.getUntrackedFilesDiff(workingDir);
+      const combined = [trackedDiff, untrackedDiff].filter(Boolean).join('\n\n');
       return combined || 'No uncommitted diff in current worktree.';
     } catch (err) {
       return `Unable to read git diff: ${err instanceof Error ? err.message : String(err)}`;
     }
   }
 
-  // Commits made on a requirement branch since it forked from the branch checked out in the main worktree.
-  private async getCommittedBranchDiff(workingDir: string): Promise<string> {
+  private async getRequirementMergeBase(workingDir: string): Promise<string | null> {
     try {
-      const { stdout: list } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], { cwd: workingDir });
-      const mainBranch = /^branch refs\/heads\/(.+)$/m.exec(list.split('\n\n')[0])?.[1];
-      const { stdout: current } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: workingDir });
-      if (!mainBranch || current.trim() === mainBranch) return '';
-      const { stdout: base } = await execFileAsync('git', ['merge-base', 'HEAD', mainBranch], { cwd: workingDir });
-      const { stdout } = await execFileAsync('git', ['diff', base.trim(), 'HEAD'], {
+      const { stdout: list } = await execFileAsync('git', ['worktree', 'list', '--porcelain'], {
         cwd: workingDir,
-        maxBuffer: 5 * 1024 * 1024,
       });
-      return stdout.trim();
+      const mainBranch = /^branch refs\/heads\/(.+)$/m.exec(list.split('\n\n')[0])?.[1];
+      const { stdout: current } = await execFileAsync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], {
+        cwd: workingDir,
+      });
+      if (!mainBranch || current.trim() === mainBranch) return null;
+      const { stdout: base } = await execFileAsync('git', ['merge-base', 'HEAD', mainBranch], {
+        cwd: workingDir,
+      });
+      return base.trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async getUntrackedFilesDiff(workingDir: string): Promise<string> {
+    try {
+      const { stdout } = await execFileAsync(
+        'git',
+        ['ls-files', '--others', '--exclude-standard'],
+        { cwd: workingDir }
+      );
+      const relFiles = stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter((s) => s && !s.startsWith('.kite/traces/') && !s.startsWith('.relay-worktrees/'))
+        .slice(0, 20);
+
+      const chunks: string[] = [];
+      for (const rel of relFiles) {
+        try {
+          const abs = resolveSafePath(workingDir, rel);
+          const stat = fs.statSync(abs);
+          if (!stat.isFile() || stat.size > 32 * 1024) continue;
+          const raw = fs.readFileSync(abs);
+          if (raw.includes(0)) continue; // skip binary
+          const text = raw.toString('utf-8');
+          const lines = text.replace(/\r?\n$/, '').split(/\r?\n/);
+          const body = text.length === 0 ? '' : lines.map((l) => `+${l}`).join('\n');
+          const count = text.length === 0 ? 0 : lines.length;
+          chunks.push(
+            [
+              `diff --git a/${rel} b/${rel}`,
+              'new file mode 100644',
+              '--- /dev/null',
+              `+++ b/${rel}`,
+              `@@ -0,0 +1,${count} @@`,
+              ...(body ? [body] : []),
+            ].join('\n')
+          );
+        } catch {
+          // skip unreadable untracked file
+        }
+      }
+      return chunks.join('\n');
     } catch {
       return '';
     }
@@ -445,6 +502,76 @@ export class WorktreeManager {
       return {
         ok: false,
         message: `回滚失败：${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  /**
+   * Discards modifications to a single file inside `workingDir` without affecting sibling files.
+   */
+  async discardFileChanges(
+    workingDir: string,
+    filePath: string
+  ): Promise<{ ok: boolean; message: string }> {
+    if (!(await this.isGitRepo(workingDir))) {
+      return { ok: false, message: '当前目录不是 Git 仓库，无法回滚文件。' };
+    }
+    try {
+      const absTarget = resolveSafePath(workingDir, filePath);
+      if (isProtectedWritePath(workingDir, absTarget)) {
+        return { ok: false, message: '禁止操作受保护的 .git 路径' };
+      }
+      const relPath = path.relative(path.resolve(workingDir), absTarget);
+      if (!relPath || relPath.startsWith('..')) {
+        return { ok: false, message: `非法相对路径: ${filePath}` };
+      }
+
+      let trackedInHead = false;
+      try {
+        await execFileAsync('git', ['ls-files', '--error-unmatch', '--', relPath], {
+          cwd: workingDir,
+        });
+        trackedInHead = true;
+      } catch {
+        trackedInHead = false;
+      }
+
+      if (!trackedInHead) {
+        if (fs.existsSync(absTarget)) {
+          fs.rmSync(absTarget, { force: true });
+        }
+        return { ok: true, message: `已移除未跟踪新文件 ${relPath}` };
+      }
+
+      const { stdout: statusOut } = await execFileAsync(
+        'git',
+        ['status', '--porcelain', '--', relPath],
+        { cwd: workingDir }
+      );
+      if (statusOut.trim()) {
+        await execFileAsync('git', ['checkout', 'HEAD', '--', relPath], { cwd: workingDir });
+        return { ok: true, message: `已回滚文件 ${relPath} 的未提交改动` };
+      }
+
+      const mergeBase = await this.getRequirementMergeBase(workingDir);
+      if (mergeBase) {
+        try {
+          await execFileAsync('git', ['cat-file', '-e', `${mergeBase}:${relPath}`], {
+            cwd: workingDir,
+          });
+          await execFileAsync('git', ['checkout', mergeBase, '--', relPath], { cwd: workingDir });
+          return { ok: true, message: `已将 ${relPath} 恢复至分支基线版本` };
+        } catch {
+          await execFileAsync('git', ['rm', '-f', '--', relPath], { cwd: workingDir });
+          return { ok: true, message: `已移除本分支新增文件 ${relPath}` };
+        }
+      }
+
+      return { ok: true, message: `文件 ${relPath} 无需回滚` };
+    } catch (err) {
+      return {
+        ok: false,
+        message: `单文件回滚失败：${err instanceof Error ? err.message : String(err)}`,
       };
     }
   }
