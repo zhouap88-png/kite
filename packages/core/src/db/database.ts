@@ -534,6 +534,13 @@ export class RelayDatabase {
     return ws;
   }
 
+  updateWorkspaceName(id: string, name: string): Workspace | null {
+    const current = this.getWorkspace(id);
+    if (!current) return null;
+    this.exec('UPDATE workspaces SET name = ? WHERE id = ?', [name, id]);
+    return { ...current, name };
+  }
+
   setWorkspaceRemoteUrl(id: string, remoteUrl: string | null): Workspace | null {
     this.exec('UPDATE workspaces SET remote_url = ? WHERE id = ?', [remoteUrl, id]);
     return this.getWorkspace(id);
