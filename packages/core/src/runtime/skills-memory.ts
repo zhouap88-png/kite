@@ -11,6 +11,8 @@ export interface LoadedSkill {
   baseDir: string;
   sourceDir: string;
   resources: string[];
+  /** Optional role loadout filter from SKILL.md frontmatter (`roles: pm, arch, dev, reviewer`). Empty = all roles. */
+  roles?: string[];
 }
 
 const SKILL_DIRS = ['.kite/skills', '.claude/skills', '.agents/skills'];
@@ -77,6 +79,51 @@ function listSkillResources(dir: string, maxDepth = 2, maxCount = 20): string[] 
   return out;
 }
 
+const ROLE_SYNONYMS: Record<string, string> = {
+  pm: 'clarifier',
+  product: 'clarifier',
+  clarifier: 'clarifier',
+  产品: 'clarifier',
+  产品经理: 'clarifier',
+  arch: 'arch',
+  architect: 'arch',
+  架构: 'arch',
+  架构师: 'arch',
+  dev: 'dev',
+  developer: 'dev',
+  coder: 'dev',
+  研发: 'dev',
+  开发: 'dev',
+  reviewer: 'reviewer',
+  review: 'reviewer',
+  qa: 'reviewer',
+  评审: 'reviewer',
+  测试: 'reviewer',
+};
+
+export function normalizeSkillRoleTag(raw: string): string {
+  const key = raw.trim().toLowerCase();
+  return ROLE_SYNONYMS[key] ?? key;
+}
+
+export function parseSkillRolesAttr(rawRoles?: string): string[] | undefined {
+  if (!rawRoles || !rawRoles.trim()) return undefined;
+  const cleaned = rawRoles.trim().replace(/^\[|\]$/g, '');
+  const list = cleaned
+    .split(/[,，\s]+/)
+    .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
+    .filter(Boolean)
+    .map(normalizeSkillRoleTag);
+  return list.length > 0 ? Array.from(new Set(list)) : undefined;
+}
+
+export function isSkillEquippedForRole(skill: LoadedSkill, roleKey?: string | null): boolean {
+  if (!skill.roles || skill.roles.length === 0) return true;
+  if (!roleKey) return true;
+  const normalizedTarget = normalizeSkillRoleTag(roleKey);
+  return skill.roles.includes(normalizedTarget);
+}
+
 /**
  * Loads workspace-level skills (`.kite/skills`, `.claude/skills`, `.agents/skills`)
  * and user-level global skills (`~/.kite/skills`, `~/.claude/skills`, `~/.agents/skills`).
@@ -85,7 +132,7 @@ function listSkillResources(dir: string, maxDepth = 2, maxCount = 20): string[] 
 export function loadWorkspaceSkills(
   repoRoot: string,
   maxCharsPerSkill = 3000,
-  options?: { includeGlobal?: boolean; homeDir?: string }
+  options?: { includeGlobal?: boolean; homeDir?: string; roleKey?: string | null }
 ): LoadedSkill[] {
   const results: LoadedSkill[] = [];
   const seen = new Set<string>();
@@ -146,7 +193,8 @@ export function loadWorkspaceSkills(
       seen.add(name.toLowerCase());
 
       const baseDir = isDirSkill ? path.dirname(skillFilePath) : absDir;
-      results.push({
+      const roles = parseSkillRolesAttr(attrs.roles);
+      const loaded: LoadedSkill = {
         name,
         description: (attrs.description || deriveDescription(body)).slice(0, 200),
         filePath: skillFilePath,
@@ -154,7 +202,12 @@ export function loadWorkspaceSkills(
         baseDir,
         sourceDir: label,
         resources: isDirSkill ? listSkillResources(baseDir) : [],
-      });
+        ...(roles ? { roles } : {}),
+      };
+      if (options?.roleKey && !isSkillEquippedForRole(loaded, options.roleKey)) {
+        continue;
+      }
+      results.push(loaded);
     }
   }
 
@@ -227,23 +280,114 @@ export function listProjectMemoryHeaders(repoRoot: string, limit = 500): string[
   }
 }
 
+const TRANSIENT_RUNTIME_ERROR_PATTERNS: RegExp[] = [
+  /\b(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|SOCKS|502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout|429 Too Many Requests|Rate limit reached)\b/i,
+  /^\s*Error:\s*(Request timed out|Connection error|fetch failed|socket hang up)\s*$/im,
+];
+
+const REUSABLE_RULE_SIGNAL_REGEX =
+  /(约定|规范|禁止|必须|不要|务必|根因|规避|策略|配置|使用|改为|避免|must|never|always|should|convention|workaround|rule)/i;
+
+/**
+ * Memory Hygiene Guard (`M4`, inspired by `octop-memory`):
+ * Rejects saving raw transient network/rate-limit error dumps into persistent `.kite/memory.md`
+ * unless the entry also states an actionable engineering convention or workaround.
+ */
+export function isTransientRuntimeErrorNoise(title: string, detail: string): boolean {
+  const combined = `${title}\n${detail}`.trim();
+  const matchesTransient = TRANSIENT_RUNTIME_ERROR_PATTERNS.some((re) => re.test(combined));
+  if (!matchesTransient) return false;
+  // Allow genuine postmortems that explicitly articulate a reusable rule/convention
+  if (REUSABLE_RULE_SIGNAL_REGEX.test(combined)) return false;
+  return true;
+}
+
 /**
  * Appends a verified engineering lesson / convention into `.kite/memory.md`.
  */
 export function appendProjectMemory(
   repoRoot: string,
-  entry: { title: string; detail: string; author: string }
+  entry: { title: string; detail: string; author: string; roleTag?: string | null }
 ): string {
   const memPath = path.join(repoRoot, MEMORY_REL_PATH);
   fs.mkdirSync(path.dirname(memPath), { recursive: true });
   const date = new Date().toISOString().slice(0, 10);
-  const block = `\n## [${date}] ${entry.title} (by ${entry.author})\n${entry.detail.trim()}\n`;
+  const roleBadge = entry.roleTag ? ` [role:${normalizeSkillRoleTag(entry.roleTag)}]` : '';
+  const block = `\n## [${date}]${roleBadge} ${entry.title} (by ${entry.author})\n${entry.detail.trim()}\n`;
   if (!fs.existsSync(memPath)) {
     fs.writeFileSync(memPath, `# Kite Project Memory (经验账本)\n${block}`, 'utf-8');
   } else {
     fs.appendFileSync(memPath, block, 'utf-8');
   }
   return memPath;
+}
+
+/**
+ * Recalls relevant full entries from `.kite/memory.md` filtered by optional `roleKey` and ranked
+ * by query keyword overlap + recency, bounded by `maxChars` for user-tail `<recalled_memory>` injection.
+ */
+export function recallProjectMemoryEntries(
+  repoRoot: string,
+  options: { queryHint?: string; roleKey?: string | null; maxChars?: number } = {}
+): string {
+  const maxChars = options.maxChars ?? 4000;
+  const memPath = path.join(repoRoot, MEMORY_REL_PATH);
+  if (!fs.existsSync(memPath)) return '';
+  let raw: string;
+  try {
+    raw = fs.readFileSync(memPath, 'utf-8').trim();
+  } catch {
+    return '';
+  }
+  if (!raw) return '';
+
+  const chunks = raw
+    .split(/\n(?=## )/)
+    .map((c) => c.trim())
+    .filter((c) => c.startsWith('## '));
+  if (chunks.length === 0) return loadProjectMemory(repoRoot, maxChars);
+
+  const normalizedRole = options.roleKey ? normalizeSkillRoleTag(options.roleKey) : null;
+  const roleFiltered = chunks.filter((chunk) => {
+    const firstLine = chunk.split('\n')[0] ?? '';
+    const roleMatch = /\[role:([a-z0-9_-]+)\]/i.exec(firstLine);
+    if (!roleMatch || !normalizedRole) return true;
+    return normalizeSkillRoleTag(roleMatch[1]) === normalizedRole;
+  });
+
+  if (roleFiltered.length === 0) return '';
+
+  const tokens = (options.queryHint ?? '')
+    .toLowerCase()
+    .split(/[\s,.;:!?()[\]{}"'`/\\|<>+-]+/)
+    .filter((t) => t.length >= 2)
+    .slice(0, 24);
+
+  const scored = roleFiltered.map((chunk, idx) => {
+    const lower = chunk.toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (lower.includes(tok)) score += 1;
+    }
+    return { chunk, idx, score };
+  });
+
+  // Sort highest relevance first, breaking ties by newest (largest index) first
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.idx - a.idx));
+
+  const selected: string[] = [];
+  let usedChars = 0;
+  for (const item of scored) {
+    if (usedChars + item.chunk.length + 2 > maxChars) {
+      if (selected.length === 0) {
+        selected.push(item.chunk.slice(0, maxChars));
+      }
+      break;
+    }
+    selected.push(item.chunk);
+    usedChars += item.chunk.length + 2;
+  }
+  return selected.join('\n\n');
 }
 
 export interface LoadedMcpServer {
@@ -254,6 +398,7 @@ export interface LoadedMcpServer {
   url?: string;
   envKeys: string[];
   sourceFile: string;
+  deferTools?: boolean;
 }
 
 export interface McpServerConfig extends LoadedMcpServer {
@@ -541,6 +686,8 @@ export function loadWorkspaceMcpConfigs(
             url?: string;
             env?: Record<string, unknown>;
             headers?: Record<string, unknown>;
+            deferTools?: boolean;
+            defer_tools?: boolean;
           }
         >;
       };
@@ -554,6 +701,12 @@ export function loadWorkspaceMcpConfigs(
           cfg.env && typeof cfg.env === 'object' ? Object.keys(cfg.env).sort() : [];
         const env = toStringRecord(cfg.env);
         const headers = toStringRecord(cfg.headers);
+        const deferTools =
+          typeof cfg.deferTools === 'boolean'
+            ? cfg.deferTools
+            : typeof cfg.defer_tools === 'boolean'
+              ? cfg.defer_tools
+              : undefined;
         if (typeof cfg.url === 'string' && cfg.url.trim()) {
           results.push({
             name,
@@ -561,6 +714,7 @@ export function loadWorkspaceMcpConfigs(
             url: cfg.url.trim(),
             envKeys,
             sourceFile,
+            ...(deferTools !== undefined ? { deferTools } : {}),
             ...(env ? { env } : {}),
             ...(headers ? { headers } : {}),
           });
@@ -572,6 +726,7 @@ export function loadWorkspaceMcpConfigs(
             args: Array.isArray(cfg.args) ? cfg.args.map(String) : [],
             envKeys,
             sourceFile,
+            ...(deferTools !== undefined ? { deferTools } : {}),
             ...(env ? { env } : {}),
             ...(headers ? { headers } : {}),
           });
@@ -601,5 +756,6 @@ export function loadWorkspaceMcpServers(
     url: cfg.url,
     envKeys: cfg.envKeys,
     sourceFile: cfg.sourceFile,
+    ...(cfg.deferTools !== undefined ? { deferTools: cfg.deferTools } : {}),
   }));
 }

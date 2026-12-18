@@ -540,9 +540,12 @@ export const RolesManagerModal: React.FC<{
     Array<{ type: RuntimeType; label: string; available: boolean }>
   >([
     { type: 'native', label: 'Kite 内置原生 Runtime（推荐）', available: true },
+    { type: 'workbuddy', label: 'WorkBuddy (ACP 协议)', available: false },
+    { type: 'codebuddy', label: 'CodeBuddy CLI (ACP 协议)', available: false },
     { type: 'claude_code', label: 'Claude Code CLI', available: false },
     { type: 'codex', label: 'Codex CLI', available: false },
     { type: 'qoder', label: 'Qoder CN CLI', available: false },
+    { type: 'acp', label: '通用 ACP 引擎', available: false },
   ]);
 
   const selected = selectedId === 'new' ? null : agents.find((a) => a.id === selectedId) ?? null;

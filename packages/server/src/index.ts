@@ -758,69 +758,10 @@ export async function createKiteSyncServer(options?: {
         const actionObj = (body.action as Record<string, unknown> | undefined) ?? {};
         const actionValue = (actionObj.value as Record<string, unknown> | undefined) ?? {};
         if (actionValue.action === 'resolve_gate') {
-          const requirementId = requireRequirement(String(actionValue.requirementId ?? ''));
-          const messageId = String(actionValue.messageId ?? '');
-          const decision = actionValue.decision === 'rejected' ? 'rejected' : 'approved';
-          const feedback = actionValue.feedback ? String(actionValue.feedback) : undefined;
-          await orchestrator.resolveGate({
-            requirementId,
-            messageId,
-            decision,
-            feedback,
-            autoTriggerRun: true,
-          });
-          sendJson(res, 200, {
-            toast: {
-              type: 'success',
-              content: decision === 'approved' ? '门控已批准并同步至 Kite' : '已打回修改并同步至 Kite',
-            },
-          });
-          return;
+          requireRequirement(String(actionValue.requirementId ?? ''));
         }
-
-        if (headerObj.event_type === 'im.message.receive_v1') {
-          const eventObj = (body.event as Record<string, unknown> | undefined) ?? {};
-          const msgObj = (eventObj.message as Record<string, unknown> | undefined) ?? {};
-          const externalMsgId = msgObj.message_id ? String(msgObj.message_id) : '';
-          const chatId = msgObj.chat_id ? String(msgObj.chat_id) : '';
-          let text = '';
-          if (typeof msgObj.content === 'string') {
-            try {
-              const parsed = JSON.parse(msgObj.content) as { text?: string };
-              text = String(parsed.text ?? '').trim();
-            } catch {
-              text = msgObj.content.trim();
-            }
-          }
-          if (!chatId || !text) {
-            sendJson(res, 200, { ok: true, ignored: true });
-            return;
-          }
-          const matchedReq = db
-            .listRequirements()
-            .find((r) => r.feishuChatId === chatId);
-          if (!matchedReq) {
-            sendJson(res, 200, { ok: true, matched: false });
-            return;
-          }
-          if (
-            externalMsgId &&
-            db.listMessages(matchedReq.id).some((m) => m.externalMsgId === externalMsgId)
-          ) {
-            sendJson(res, 200, { ok: true, deduplicated: true });
-            return;
-          }
-          await orchestrator.sendHumanMessage({
-            requirementId: matchedReq.id,
-            content: text,
-            sourceChannel: 'feishu',
-            externalMsgId: externalMsgId || null,
-          });
-          sendJson(res, 200, { ok: true, matched: true, requirementId: matchedReq.id });
-          return;
-        }
-
-        sendJson(res, 200, { ok: true });
+        const handled = await orchestrator.handleFeishuInboundPayload(body);
+        sendJson(res, 200, handled);
         return;
       }
 

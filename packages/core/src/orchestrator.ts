@@ -3,7 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
-import { FeishuChannelBridge } from './channels/channel-adapter.js';
+import {
+  FeishuChannelBridge,
+  parseFeishuInboundEvent,
+  type MinimalWebSocket,
+} from './channels/channel-adapter.js';
 import { compileRunContext } from './runtime/context-compiler.js';
 import { probeLocalPreviewUrl, runHarnessVerificationGate } from './runtime/harness-gate.js';
 import { calculateModelCostUsd } from './runtime/model-pricing.js';
@@ -13,12 +17,17 @@ import {
   detectDefaultDevCommand,
 } from './runtime/background-sessions.js';
 import { sharedMcpConnectionPool } from './runtime/mcp-client.js';
-import { evaluateCommandPolicy } from './runtime/tool-policy.js';
+import {
+  computeEffectiveAllowedTools,
+  evaluateCommandPolicy,
+  type GroupSenderSecurityMeta,
+} from './runtime/tool-policy.js';
 import {
   detectInstalledRuntimes,
   ExternalCliRuntime,
   type DetectedRuntimeInfo,
 } from './runtime/external-cli-runtime.js';
+import { AcpRuntime } from './runtime/acp-runtime.js';
 import { NativeRuntime } from './runtime/native-runtime.js';
 import {
   auditAcEvidenceReadiness,
@@ -34,7 +43,11 @@ import {
   STAGE_DEFAULT_ROLE,
   STAGE_LABELS,
 } from './state-machine/relay-rules.js';
-import { appendProjectMemory, listProjectMemoryHeaders } from './runtime/skills-memory.js';
+import {
+  appendProjectMemory,
+  isTransientRuntimeErrorNoise,
+  listProjectMemoryHeaders,
+} from './runtime/skills-memory.js';
 import { createBoundedRunText } from './runtime/run-text-buffer.js';
 import { boundToolResult } from './runtime/tool-result-bound.js';
 import { WorktreeManager } from './worktree/worktree-manager.js';
@@ -157,6 +170,9 @@ export class RelayOrchestrator {
     this.runtimes.set('claude_code', new ExternalCliRuntime('claude_code'));
     this.runtimes.set('codex', new ExternalCliRuntime('codex'));
     this.runtimes.set('qoder', new ExternalCliRuntime('qoder'));
+    this.runtimes.set('workbuddy', new AcpRuntime('workbuddy'));
+    this.runtimes.set('codebuddy', new AcpRuntime('codebuddy'));
+    this.runtimes.set('acp', new AcpRuntime('acp'));
     this.recoverInterruptedRuns();
   }
 
@@ -291,20 +307,87 @@ export class RelayOrchestrator {
     }
   }
 
-  async projectMessageToExternalIm(requirementId: string, message: Message): Promise<void> {
+  async syncFeishuBridge(customWsFactory?: (url: string) => MinimalWebSocket): Promise<void> {
     const settings = this.db.getSettings();
-    if (!settings.feishuEnabled) return;
-    const req = this.db.getRequirement(requirementId);
-    if (!req) return;
+    if (!settings.feishuEnabled) {
+      if (this.feishuBridge.isConnected()) {
+        await this.feishuBridge.disconnect();
+      }
+      return;
+    }
     this.feishuBridge.configure({
       webhookUrl: settings.feishuWebhookUrl,
       signSecret: settings.feishuSignSecret,
       appId: settings.feishuAppId,
       appSecret: settings.feishuAppSecret,
+      connectionMode: settings.feishuConnectionMode ?? 'webhook',
+      onInboundPayload: (payload) => this.handleFeishuInboundPayload(payload),
+      ...(customWsFactory ? { wsFactory: customWsFactory } : {}),
     });
-    if (!this.feishuBridge.isConnected()) {
+    if (!this.feishuBridge.isConnected() || (settings.feishuConnectionMode === 'websocket' && !this.feishuBridge.isWebSocketActive())) {
       await this.feishuBridge.connect();
     }
+  }
+
+  async handleFeishuInboundPayload(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const parsed = parseFeishuInboundEvent(body);
+    if (parsed.kind === 'url_verification') {
+      return { challenge: parsed.challenge };
+    }
+    if (parsed.kind === 'resolve_gate') {
+      const req = this.db.getRequirement(parsed.requirementId);
+      if (!req) return { ok: false, error: 'requirement_not_found' };
+      await this.resolveGate({
+        requirementId: parsed.requirementId,
+        messageId: parsed.messageId,
+        decision: parsed.decision,
+        feedback: parsed.feedback,
+        autoTriggerRun: true,
+      });
+      return {
+        toast: {
+          type: 'success',
+          content:
+            parsed.decision === 'approved' ? '门控已批准并同步至 Kite' : '已打回修改并同步至 Kite',
+        },
+      };
+    }
+    if (parsed.kind === 'im_message') {
+      const matchedReq = this.db
+        .listRequirements()
+        .find((r) => r.feishuChatId === parsed.chatId);
+      if (!matchedReq) {
+        return { ok: true, matched: false };
+      }
+      if (
+        parsed.externalMsgId &&
+        this.db.listMessages(matchedReq.id).some((m) => m.externalMsgId === parsed.externalMsgId)
+      ) {
+        return { ok: true, deduplicated: true };
+      }
+      await this.sendHumanMessage({
+        requirementId: matchedReq.id,
+        content: parsed.text,
+        sourceChannel: 'feishu',
+        externalMsgId: parsed.externalMsgId || null,
+        senderMeta: {
+          feishuChatType: parsed.chatType,
+          feishuOpenId: parsed.senderOpenId,
+          // P2P 1-on-1 DM with bot is owner-scoped; shared group chat defaults to non-owner ceiling
+          isOwner: parsed.chatType === 'p2p',
+        },
+      });
+      return { ok: true, matched: true, requirementId: matchedReq.id };
+    }
+    return { ok: true };
+  }
+
+  async projectMessageToExternalIm(requirementId: string, message: Message): Promise<void> {
+    const settings = this.db.getSettings();
+    if (!settings.feishuEnabled) return;
+    const req = this.db.getRequirement(requirementId);
+    if (!req) return;
+    await this.syncFeishuBridge();
     const actorName = this.db.getActor(message.actorId)?.name ?? 'Kite';
     await this.feishuBridge.projectMessage(req, message, actorName);
   }
@@ -316,7 +399,16 @@ export class RelayOrchestrator {
   }
 
   saveSettings(patch: Partial<AppSettings>): AppSettings {
-    return this.db.saveSettings(patch);
+    const next = this.db.saveSettings(patch);
+    if (
+      'feishuEnabled' in patch ||
+      'feishuConnectionMode' in patch ||
+      'feishuAppId' in patch ||
+      'feishuAppSecret' in patch
+    ) {
+      void this.syncFeishuBridge().catch(() => {});
+    }
+    return next;
   }
 
   listWorkspaces(): Workspace[] {
@@ -903,6 +995,7 @@ export class RelayOrchestrator {
     dueDate?: string | null;
     initialPrompt?: string;
     autoStartClarify?: boolean;
+    feishuChatId?: string | null;
   }): Promise<Requirement> {
     const kind: WorkItemKind = input.kind ?? 'feature';
     const isQuickChat = kind === 'chat';
@@ -933,6 +1026,10 @@ export class RelayOrchestrator {
       initialStage: resolvedTier === 'lite' ? 'build' : 'clarify',
       initialBatonActorId: resolvedTier === 'lite' ? 'actor_dev' : 'actor_clarifier',
     });
+
+    if (input.feishuChatId) {
+      req = this.db.updateRequirement(req.id, { feishuChatId: input.feishuChatId });
+    }
 
     if (resolvedTier === 'lite' && !isQuickChat) {
       req = await this.ensureRequirementWorktree(req.id);
@@ -1420,10 +1517,17 @@ export class RelayOrchestrator {
     if (msg.requirementId !== requirementId) {
       throw new Error(`Message does not belong to requirement ${requirementId}: ${messageId}`);
     }
+    const title = `${req.id} ${req.title}`;
+    const detail = msg.content.trim();
+    if (isTransientRuntimeErrorNoise(title, detail)) {
+      throw new Error(
+        '该消息主要是瞬态网络/限流原始报错，为避免污染长期经验账本已拦截直接入库。请提炼为明确的规避约定后再沉淀。'
+      );
+    }
     const author = this.db.getActor(msg.actorId)?.name ?? '团队成员';
     const memPath = appendProjectMemory(ws.repoPath, {
-      title: `${req.id} ${req.title}`,
-      detail: msg.content.trim(),
+      title,
+      detail,
       author,
     });
     this.db.appendWorkflowLog(requirementId, '[经验账本]', `已将群消息沉淀至 .kite/memory.md`);
@@ -1516,6 +1620,7 @@ export class RelayOrchestrator {
     attachments?: ImageAttachment[];
     baseline?: DispatchBaseline;
     preferredMode?: RoleKey;
+    senderMeta?: GroupSenderSecurityMeta;
   }): Promise<Message> {
     const req = this.db.getRequirement(input.requirementId);
     if (!req) throw new Error(`Requirement not found: ${input.requirementId}`);
@@ -1528,7 +1633,20 @@ export class RelayOrchestrator {
     const effectiveContent =
       (slashCmd ? slashCmd.strippedText : rawTrimmed) ||
       (safeAttachments.length > 0 ? '（附截图）' : '');
-    const msgPayload = safeAttachments.length > 0 ? { attachments: safeAttachments } : null;
+    const payloadObj: Record<string, unknown> = {};
+    if (safeAttachments.length > 0) payloadObj.attachments = safeAttachments;
+    if (input.senderMeta) Object.assign(payloadObj, input.senderMeta);
+    const msgPayload = Object.keys(payloadObj).length > 0 ? payloadObj : null;
+
+    const settings = this.db.getSettings();
+    const isUntrustedGroupSender = Boolean(
+      input.senderMeta?.untrustedSender ||
+        Array.isArray(input.senderMeta?.allowedToolsCeiling) ||
+        (input.sourceChannel === 'feishu' &&
+          settings.feishuGroupOwnerToolsOnly !== false &&
+          input.senderMeta?.isOwner !== true &&
+          input.senderMeta?.feishuChatType !== 'p2p')
+    );
 
     // Support both single @mention and multi-role parallel @A @B relay (including Human roles!)
     const allRoleActors = this.db
@@ -1543,7 +1661,8 @@ export class RelayOrchestrator {
     const explicitRoleActor = explicitRoleKey ? this.db.getActorByRole(explicitRoleKey) : null;
 
     // Mid-run Streaming Steer: if an agent is actively running and human didn't explicitly @mention
-    // or /mode switch, inject the message live into the running control loop!
+    // or /mode switch, inject the message live into the running control loop — UNLESS the sender is
+    // an untrusted group member (preventing mid-run steer injection into an owner's privileged run!).
     const hasExplicitMention = matchedActors.length > 0 || Boolean(explicitRoleActor);
 
     if (this.hasActiveRun(req.id) && !hasExplicitMention) {
@@ -1557,15 +1676,19 @@ export class RelayOrchestrator {
         externalMsgId: input.externalMsgId ?? null,
       });
       this.emit({ type: 'message_created', requirementId: req.id, message: msg });
-      const queue = this.steerQueues.get(req.id) ?? [];
-      queue.push(effectiveContent);
-      this.steerQueues.set(req.id, queue);
-      this.db.appendWorkflowLog(req.id, '[实时插话]', `已向运行中 Agent 注入实时纠偏指令：${effectiveContent.slice(0, 80)}`);
+      if (!isUntrustedGroupSender) {
+        const queue = this.steerQueues.get(req.id) ?? [];
+        queue.push(effectiveContent);
+        this.steerQueues.set(req.id, queue);
+        this.db.appendWorkflowLog(req.id, '[实时插话]', `已向运行中 Agent 注入实时纠偏指令：${effectiveContent.slice(0, 80)}`);
+      }
       return msg;
     }
 
-    // Human baton-switch or idle prompt: interrupt any running agent on reassignment
-    this.interruptRun(req.id);
+    // Untrusted group messages must not kill an owner's active privileged run
+    if (!isUntrustedGroupSender) {
+      this.interruptRun(req.id);
+    }
 
     const msg = this.db.createMessage({
       requirementId: req.id,
@@ -2913,18 +3036,26 @@ export class RelayOrchestrator {
       this.resumeContexts.delete(requirementId);
     }
     const settings = this.db.getSettings();
+    const allMessages = this.db.listMessages(requirementId);
+    const effectiveAllowedTools = computeEffectiveAllowedTools({
+      actorAllowedTools: runActor.allowedTools,
+      allMessages,
+      actorsById,
+      settings,
+    });
     const ctx = {
       ...compileRunContext({
         requirement: hubCodeView ? { ...runningReq, worktreePath: hubCodeView.dir } : runningReq,
         workspace,
         actor: runActor,
         latestSpec: this.db.getLatestSpec(requirementId),
-        allMessages: this.db.listMessages(requirementId),
+        allMessages,
         actorsById,
         worktreeStatusSummary,
         settings,
       }),
       planMode: this.isPlanModeActive(requirementId),
+      ...(effectiveAllowedTools !== undefined ? { effectiveAllowedTools } : {}),
       ...(resumeContext ? { resumeContext } : {}),
     };
 

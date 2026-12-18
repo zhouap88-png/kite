@@ -94,6 +94,18 @@ export function listStarterTemplates(): StarterTemplateMeta[] {
         '.kite/agents/perf-profiler.md',
       ],
     },
+    {
+      id: 'tencent-memory-pack',
+      name: 'Octop / TencentDB 团队分层记忆与角色装备套件',
+      badge: 'Memory + Loadout',
+      description:
+        '一键挂载 octop-memory Streamable HTTP MCP，并配置按角色隔离装配（PM / 架构研发）的专属技能样例。',
+      files: [
+        '.kite/mcp.json',
+        '.kite/skills/prd-clarity/SKILL.md',
+        '.kite/skills/arch-guardrails/SKILL.md',
+      ],
+    },
   ];
 }
 
@@ -182,6 +194,49 @@ function buildTemplateFiles(repoRoot: string, templateId: StarterTemplateId): Re
     };
   }
 
+  if (templateId === 'tencent-memory-pack') {
+    return {
+      '.kite/mcp.json': `${JSON.stringify(
+        {
+          mcpServers: {
+            'octop-memory': {
+              url: 'http://127.0.0.1:8790/mcp',
+              deferTools: true,
+            },
+          },
+        },
+        null,
+        2
+      )}\n`,
+      '.kite/skills/prd-clarity/SKILL.md': [
+        '---',
+        'name: prd-clarity',
+        'roles: pm',
+        'description: 产品经理专属：需求澄清卡片设计规范与可实证 AC 拆解准则',
+        '---',
+        '',
+        '# 产品澄清与验收契约准则',
+        '',
+        '1. 每次澄清问题不超过 3 个，优先提供带推荐项的结构化单选/多选；',
+        '2. 每条 AC 必须具备客观可检验的输入输出断言，避免“体验流畅”等主观措辞。',
+        '',
+      ].join('\n'),
+      '.kite/skills/arch-guardrails/SKILL.md': [
+        '---',
+        'name: arch-guardrails',
+        'roles: arch, dev',
+        'description: 架构与研发专属：模块边界、向后兼容演进与回滚安全红线',
+        '---',
+        '',
+        '# 架构演进与编码红线',
+        '',
+        '1. 严禁跨包循环依赖或绕过沙箱路径守卫直接操作宿主目录；',
+        '2. 变更核心协议或表结构必须提供幂等迁移与兼容兜底。',
+        '',
+      ].join('\n'),
+    };
+  }
+
   return {
     '.kite/verify.json': `${JSON.stringify(
       { commands: detectSystemsVerifyCommands(repoRoot), timeoutMs: 180000 },
@@ -222,7 +277,12 @@ export function applyStarterTemplate(
   templateId: StarterTemplateId,
   options?: { overwrite?: boolean }
 ): StarterTemplateApplyResult {
-  const validIds: StarterTemplateId[] = ['fullstack-ts', 'python-service', 'go-rust-service'];
+  const validIds: StarterTemplateId[] = [
+    'fullstack-ts',
+    'python-service',
+    'go-rust-service',
+    'tencent-memory-pack',
+  ];
   if (!validIds.includes(templateId)) {
     return {
       ok: false,

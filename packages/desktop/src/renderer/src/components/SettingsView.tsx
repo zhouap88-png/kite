@@ -207,7 +207,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const [feishuAppId, setFeishuAppId] = useState(settings.feishuAppId);
   const [feishuAppSecret, setFeishuAppSecret] = useState(settings.feishuAppSecret);
+  const [feishuConnectionMode, setFeishuConnectionMode] = useState<'webhook' | 'websocket'>(
+    settings.feishuConnectionMode ?? 'websocket'
+  );
+  const [feishuGroupOwnerToolsOnly, setFeishuGroupOwnerToolsOnly] = useState<boolean>(
+    settings.feishuGroupOwnerToolsOnly !== false
+  );
   const [syncServerUrl, setSyncServerUrl] = useState(settings.syncServerUrl);
+  const [memoryProxyEnabled, setMemoryProxyEnabled] = useState<boolean>(
+    Boolean(settings.memoryProxy?.enabled)
+  );
+  const [memoryProxyUserKey, setMemoryProxyUserKey] = useState<string>(
+    settings.memoryProxy?.userKey ?? ''
+  );
+  const [memoryProxyTeamId, setMemoryProxyTeamId] = useState<string>(
+    settings.memoryProxy?.teamId ?? ''
+  );
 
   const escStateRef = useRef({
     onBack,
@@ -354,7 +369,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     })).filter((g) => g.items.length > 0);
   }, [query]);
 
-  const currentMode: PermissionMode = settings.permissionMode ?? 'auto_approve';
+  const isStrictOrg = settings.orgSecurityPosture === 'strict';
+  const currentMode: PermissionMode = isStrictOrg
+    ? 'ask_every_time'
+    : (settings.permissionMode ?? 'auto_approve');
 
   return (
     <div className="flex h-screen w-full text-ink">
@@ -481,19 +499,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   ).map((opt) => {
                     const Icon = opt.icon;
                     const active = currentMode === opt.mode;
+                    const lockedByOrg = isStrictOrg && opt.mode !== 'ask_every_time';
                     return (
                       <button
                         key={opt.mode}
                         type="button"
+                        disabled={lockedByOrg}
                         onClick={() =>
+                          !lockedByOrg &&
                           void persistPatch({ permissionMode: opt.mode }, `权限已切换为「${opt.title}」`)
                         }
                         className={`flex w-full items-center justify-between gap-4 px-4 py-3.5 text-left transition ${
-                          active
-                            ? 'danger' in opt && opt.danger
-                              ? 'bg-[#f6ede8]'
-                              : 'bg-white'
-                            : 'hover:bg-white/60'
+                          lockedByOrg
+                            ? 'cursor-not-allowed opacity-45'
+                            : active
+                              ? 'danger' in opt && opt.danger
+                                ? 'bg-[#f6ede8]'
+                                : 'bg-white'
+                              : 'hover:bg-white/60'
                         }`}
                       >
                         <div className="flex items-start gap-3">
@@ -530,6 +553,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </button>
                     );
                   })}
+                </div>
+              </section>
+
+              {/* Data Privacy & Org Security Baseline (M2 & M6) */}
+              <section className="space-y-2.5">
+                <h2 className="text-[13px] font-semibold text-ink">企业安全与隐私防线</h2>
+                <div className="divide-y divide-black/[0.05] rounded-[18px] bg-canvas ring-1 ring-black/[0.06]">
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-[13.5px] font-medium text-ink">
+                        出站敏感数据自动脱敏（PII 网关）
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-zinc-500">
+                        发往外部模型前自动掩码 API Key、大陆 11 位手机号与 18 位身份证（含国标校验位核验，不影响本地写盘）
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.piiRedactionEnabled !== false}
+                      onChange={(e) =>
+                        void persistPatch(
+                          { piiRedactionEnabled: e.target.checked },
+                          e.target.checked ? '已开启出站 PII 自动脱敏' : '已关闭出站 PII 自动脱敏（仅建议内网私有模型使用）'
+                        )
+                      }
+                      className="h-4 w-4 cursor-pointer accent-ink"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-[13.5px] font-medium text-ink">
+                        组织级单调安全基线（Strict Posture）
+                      </div>
+                      <div className="mt-0.5 text-[12px] text-zinc-500">
+                        开启后强制锁定「每次询问」审批底线，禁止切至免审批完全访问
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={settings.orgSecurityPosture === 'strict'}
+                      onChange={(e) =>
+                        void persistPatch(
+                          {
+                            orgSecurityPosture: e.target.checked ? 'strict' : 'auto',
+                            ...(e.target.checked ? { permissionMode: 'ask_every_time' } : {}),
+                          },
+                          e.target.checked ? '已启用组织严格安全基线' : '已恢复弹性安全基线'
+                        )
+                      }
+                      className="h-4 w-4 cursor-pointer accent-ink"
+                    />
+                  </div>
                 </div>
               </section>
 
@@ -1579,9 +1654,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 </div>
 
-                <div className="space-y-2 border-t border-black/[0.06] pt-4">
-                  <div className="text-[12px] font-medium text-zinc-600">
-                    方式二：飞书企业自建应用 OpenAPI（按需求绑定群 Chat ID 双向收发）
+                <div className="space-y-2.5 border-t border-black/[0.06] pt-4">
+                  <div className="flex items-center justify-between">
+                    <div className="text-[12px] font-medium text-zinc-600">
+                      方式二：飞书企业自建应用（支持免公网 IP WebSocket 长连接）
+                    </div>
+                    <select
+                      value={feishuConnectionMode}
+                      onChange={(e) =>
+                        setFeishuConnectionMode(e.target.value as 'webhook' | 'websocket')
+                      }
+                      className="input-field rounded-lg px-2.5 py-1 text-[11.5px] text-ink outline-none"
+                    >
+                      <option value="websocket">WebSocket 长连接（免公网 IP 推荐）</option>
+                      <option value="webhook">HTTP Webhook 回调</option>
+                    </select>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
                     <input
@@ -1598,6 +1685,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
                     />
                   </div>
+                  <label className="flex cursor-pointer items-center justify-between rounded-xl bg-white/70 px-3 py-2 text-[12px] text-zinc-600 ring-1 ring-black/[0.04]">
+                    <span>群聊非 Owner 成员安全熔断（群成员 @分身 仅允许只读查进度，禁止写代码/跑命令）</span>
+                    <input
+                      type="checkbox"
+                      checked={feishuGroupOwnerToolsOnly}
+                      onChange={(e) => setFeishuGroupOwnerToolsOnly(e.target.checked)}
+                      className="h-4 w-4 accent-ink"
+                    />
+                  </label>
+                </div>
+
+                <div className="space-y-2 border-t border-black/[0.06] pt-4">
+                  <label className="flex cursor-pointer items-center justify-between text-[12px] font-medium text-zinc-700">
+                    <span>跨工具共享记忆中台（TencentDB-Agent-Memory Proxy 头注入）</span>
+                    <input
+                      type="checkbox"
+                      checked={memoryProxyEnabled}
+                      onChange={(e) => setMemoryProxyEnabled(e.target.checked)}
+                      className="h-4 w-4 accent-ink"
+                    />
+                  </label>
+                  {memoryProxyEnabled && (
+                    <div className="grid grid-cols-2 gap-3 pt-1">
+                      <input
+                        type="password"
+                        value={memoryProxyUserKey}
+                        onChange={(e) => setMemoryProxyUserKey(e.target.value)}
+                        placeholder="X-Memory-User-Key"
+                        className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                      />
+                      <input
+                        value={memoryProxyTeamId}
+                        onChange={(e) => setMemoryProxyTeamId(e.target.value)}
+                        placeholder="X-Memory-Team-Id（可选）"
+                        className="input-field rounded-xl px-3 py-2 text-[12.5px] text-ink outline-none"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="border-t border-black/[0.06] pt-4">
@@ -1624,6 +1749,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           feishuVerificationToken: feishuVerificationToken.trim(),
                           feishuAppId: feishuAppId.trim(),
                           feishuAppSecret: feishuAppSecret.trim(),
+                          feishuConnectionMode,
+                          feishuGroupOwnerToolsOnly,
+                          memoryProxy: {
+                            enabled: memoryProxyEnabled,
+                            userKey: memoryProxyUserKey.trim(),
+                            teamId: memoryProxyTeamId.trim(),
+                          },
                           syncServerUrl: syncServerUrl.trim(),
                         },
                         '已保存连接与协同配置'

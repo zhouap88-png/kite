@@ -251,3 +251,25 @@
   - **坚决吸收**：① `U-12` 后台预览面板自动探测包管理器与 ANSI 清洗后的预览链接；② `U-13` `@relay-space/eval` 保持默认 5 项兼容既有 CI，扩展 `--all`（8 项全内核覆盖）与 `--live` 真实模型微仓库跑分器；③ `U-14` 在 `kite-server` 内置零外部打包依赖的单页响应式 Web 协同工作台（`/` 与 `/app`），并补齐 Runner 心跳超时自动清理关闭 `GAP-04`；④ `U-15` 内置一键初始化 `.kite/` 工程最佳实践模板库并补齐 `README` 部署文档关闭 `GAP-08`。
   - **刻意拒绝**：Web 瘦客户端严格保持只读代码 + Spec 共编 + Gate 审批边界，绝不在浏览器端开放本地路径或 Shell 执行。
 - **可落地的拆解提案**：`[U-12]`、`[U-13]`、`[U-14]`、`[U-15]`。
+
+
+---
+
+## R-O01 · 腾讯云 Octop 开源矩阵（`Octop` / `octop-harness` / `octop-memory` / `octop-gateway` / `TencentDB-Agent-Memory`）与 Kite 的互补边界 (2026-12-18 · 分支 `feat/v3-octop-complementarity`)
+- **对象与事实**：
+  - `TencentCloud/Octop`（13.6k ★）是基于 Python 3.12 + FastAPI + LangGraph/`deepagents` 的个人/通用自托管 AI 助手；其路线图中 `Project (project-scoped workspaces)` 尚未实现，社区企业版 `colorAi/Octop-Enterprise` 亦在 README 中明确说明「本机工具使用员工的系统权限，项目目录不是操作系统沙箱；跨设备查看历史不会自动同步项目文件」。
+  - 腾讯拆出的独立底座极具工程参考与协议级互补价值：
+    1. **`octop-harness`**：默认开启 `defer_mcp_tools=True, tool_search_mode="client"`，将冗余 MCP 工具 JSON Schema 隐藏在轻量引用后，通过内置 `tool_search` 按需动态加载；内置出站本土 PII 脱敏中间件（API Key、大陆 11 位手机号、18 位身份证号校验位）。
+    2. **`octop-memory` & `TencentDB-Agent-Memory`（31.5k ★）**：`octop-memory` 将动态召回记忆追加在 User Message 尾部而非拼入 System Prompt，保证大模型 Prefix KV Cache 100% 稳定，且过滤运行时报错不入长期记忆；`TencentDB-Agent-Memory` 提供透明 OpenAI/Anthropic 兼容 `MemoryProxy` 与按角色装配（Loadout）的 `ChatMemory + Skill + Wiki + CodeGraph`。
+    3. **`octop-gateway`**：支持飞书/钉钉 WebSocket 长连接（零公网 IP、免内网穿透回调），并提供 `owner_tools_only` 群聊非 Owner 工具权限熔断（合并消息取权限交集，防止越权注入）。
+    4. **双向 `ACP (Agent Client Protocol)`**：通过 JSON-RPC over stdio 驱动 `WorkBuddy / CodeBuddy / Claude Code / Codex / OpenCode`，获取结构化工具轨迹与交互式权限审批回调。
+- **对 Kite 的差异化取舍**：
+  - **坚守护城河**：绝不退化为大杂烩个人助手，不在安装包内塞入 Python 双运行时；继续强化 Git Worktree 隔离、Seatbelt 沙箱、Living Spec/AC 契约与写时诊断。
+  - **坚决吸收与插拔互补**：① `[M1]` MCP 工具延迟按需搜索激活（`deferTools` + `tool_search`）；② `[M2]` 出站本土 PII 脱敏网关（含 GB 11643-1999 身份证校验位零误伤核验）；③ `[M3]` 飞书 WebSocket 免公网长连接 + 群聊非 Owner 工具权限天花板；④ `[M4]` Prefix-Stable 上下文编译（动态块移至 User 尾部）+ 角色专属 Skill/Memory Loadout + `TencentDB-Agent-Memory` Proxy Header / `octop-memory` 模板对接；⑤ `[M5]` 标准 `ACP v1` 运行时适配器原生接入 `WorkBuddy / CodeBuddy / Claude Code / Codex`。
+
+## R-O02 · Microsoft Research `FreeHand`（The Bitter Lesson）与 YC `qm` 组织级单调安全基线 (2026-12-18 · 分支 `feat/v3-octop-complementarity`)
+- **对象与事实**：
+  - `microsoft/FreeHand`（13.1k ★，`arXiv:2612.02442`）实证显示：面对顶级旗舰模型（Claude Opus 5.5 / GPT-6 级），薄循环 + 每轮向模型回显自身预算仪表盘（`Runtime Meter`：步数、Token 占比、已耗时间）比繁琐预设规则得分高 5.1 分、成本低 45%；但面对轻量高速模型（论文点名实测 `DeepSeek V4.1 Flash`），强结构化工具护栏与写时诊断反超裸跑 5.1 分（`28.9%` vs `23.8%`）。
+  - `yc-software/qm`（16.7k ★）采用组织级安全基线单调收紧（`Monotonic Security Posture`）：企业管理员设置 `strict` 底线后，下级作用域只能收紧、不可私自切至免审批裸跑。
+- **对 Kite 的差异化取舍**：
+  - **坚决吸收**：`[M6]` 实现模型能力档位推断（`frontier | standard | flash`）与每批次 `[Runtime Meter]` 自省反馈，并在企业中台与桌面端实现 `orgSecurityPosture` 单调收紧守卫（结合 v0.2.3 已落地的对话 + Git Worktree 双分叉形成完整实验与管控闭环）。
