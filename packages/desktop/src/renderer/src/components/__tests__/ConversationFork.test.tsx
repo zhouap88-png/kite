@@ -72,33 +72,54 @@ describe('Conversation Fork UI (MessageItem & ForkModeMenu)', () => {
       forkBtn!.click();
     });
 
-    const menu = container.querySelector('[data-testid="fork-mode-menu"]');
+    // Menu renders via createPortal directly into document.body (outside message transform stacking context)
+    expect(container.querySelector('[data-testid="fork-mode-menu"]')).toBeNull();
+    const menu = document.body.querySelector('[data-testid="fork-mode-menu"]') as HTMLElement | null;
     expect(menu).not.toBeNull();
+    expect(menu!.style.position).toBe('fixed');
+    expect(menu!.className).toContain('z-[90]');
     expect(menu!.textContent).toContain('在此目录分叉对话');
     expect(menu!.textContent).toContain('分叉到新建隔离 Worktree');
 
-    const wtBtn = container.querySelector('[data-testid="fork-mode-worktree"]') as HTMLButtonElement;
+    const wtBtn = document.body.querySelector('[data-testid="fork-mode-worktree"]') as HTMLButtonElement;
     await act(async () => {
       wtBtn.click();
     });
     expect(onFork).toHaveBeenCalledWith('msg_turn_2', 'new_worktree');
-    expect(container.querySelector('[data-testid="fork-mode-menu"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="fork-mode-menu"]')).toBeNull();
   });
 
-  it('closes header ForkModeMenu cleanly when pressing Escape', () => {
+  it('flips upward when near the bottom of the viewport and closes cleanly on Escape', () => {
+    Object.defineProperty(window, 'innerHeight', { value: 600, configurable: true });
     act(() => {
       root.render(<ForkModeMenu align="right" onSelect={async () => {}} />);
     });
 
     const trigger = container.querySelector('[data-testid="header-fork-btn"]') as HTMLButtonElement;
+    trigger.getBoundingClientRect = () =>
+      ({
+        top: 540,
+        bottom: 564,
+        left: 200,
+        right: 260,
+        width: 60,
+        height: 24,
+        x: 200,
+        y: 540,
+        toJSON: () => ({}),
+      }) as DOMRect;
+
     act(() => {
       trigger.click();
     });
-    expect(container.querySelector('[data-testid="fork-mode-menu"]')).not.toBeNull();
+    const menu = document.body.querySelector('[data-testid="fork-mode-menu"]') as HTMLElement | null;
+    expect(menu).not.toBeNull();
+    // Near bottom (spaceBelow = 36 < 176), flips upward using `bottom` instead of `top`
+    expect(menu!.style.bottom).not.toBe('');
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
-    expect(container.querySelector('[data-testid="fork-mode-menu"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="fork-mode-menu"]')).toBeNull();
   });
 });
