@@ -11,6 +11,7 @@ import {
   backgroundSessionManager,
   detectDefaultDevCommand,
 } from './runtime/background-sessions.js';
+import { sharedMcpConnectionPool } from './runtime/mcp-client.js';
 import { evaluateCommandPolicy } from './runtime/tool-policy.js';
 import {
   detectInstalledRuntimes,
@@ -2425,6 +2426,7 @@ export class RelayOrchestrator {
     while (this.inflightRuns.size > 0) {
       await Promise.allSettled([...this.inflightRuns]);
     }
+    await sharedMcpConnectionPool.closeAll();
   }
 
   interruptRun(requirementId: string): boolean {

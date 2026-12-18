@@ -23,6 +23,7 @@ import {
   RelayOrchestrator,
   resolveSafePath,
   sameRemote,
+  sharedMcpConnectionPool,
   WorktreeManager,
   type AcItem,
   type Actor,
@@ -1382,6 +1383,7 @@ function registerIpcHandlers(): void {
       }
       fs.mkdirSync(path.dirname(mcpPath), { recursive: true });
       fs.writeFileSync(mcpPath, `${JSON.stringify({ ...existing, mcpServers: servers }, null, 2)}\n`, 'utf-8');
+      await sharedMcpConnectionPool.closeWorkspace(repoPath);
       return loadWorkspaceMcpConfigs(repoPath);
     }
   );
@@ -1400,6 +1402,7 @@ function registerIpcHandlers(): void {
           fs.writeFileSync(mcpPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf-8');
         }
       }
+      await sharedMcpConnectionPool.closeWorkspace(repoPath);
       return loadWorkspaceMcpConfigs(repoPath);
     }
   );

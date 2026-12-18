@@ -539,3 +539,12 @@
 - **TDD 实现**：先写 `packages/core/src/__tests__/starter-templates.test.ts`（2 用例）与 `packages/desktop/src/renderer/src/components/__tests__/StarterTemplatesSettings.test.tsx`（1 用例），首跑失败；实现 `listStarterTemplates` 与无损写入的 `applyStarterTemplate`，透出 `relay:listStarterTemplates` / `relay:applyStarterTemplate` IPC 并在 `SettingsView`「工作区与 Git」页渲染一键初始化卡片；同步在 `README.md`、`README.zh-CN.md` 补齐 13 项 `KITE_*` 环境变量文档关闭 `GAP-08`，更新 `docs/ROADMAP.md` 与 `docs/FEATURE_MAP.md`。
 - **改动文件**：`packages/core/src/types.ts`, `packages/core/src/runtime/starter-templates.ts`, `packages/core/src/index.ts`, `packages/core/src/__tests__/starter-templates.test.ts`, `packages/desktop/src/main/index.ts`, `packages/desktop/src/preload/index.ts`, `packages/desktop/src/renderer/src/components/SettingsView.tsx`, `packages/desktop/src/renderer/src/components/__tests__/StarterTemplatesSettings.test.tsx`, `README.md`, `README.zh-CN.md`, `docs/ROADMAP.md`, `docs/FEATURE_MAP.md`, `BACKLOG.md`, `LOG.md`。
 - **验证**：全仓 `pnpm build && pnpm typecheck && pnpm test && pnpm eval -- --all` 全绿。
+
+## P-Round 1~4 · [P-01 ~ P-04] 产品精细化打磨：结构化 Diff 审阅与单文件回滚、首次启动 10 秒引导卡、MCP 热连接池与冗余依赖清理（分支 `iter/v5-product-polish`，2026-12-18）
+- **问题证据**：① `packages/desktop/package.json` 含零引用 `zustand`（`GAP-07`）；② `SpecRightPanel.tsx:1079` 用裸 `<pre>` 渲染 Diff，新建未跟踪文件不可见且无法单文件回滚或点行号引用；③ 首次启动停留在零 Key 演示态缺少快速绑定本机 CLI / API Key 向导；④ `mcp-client.ts` 每次 `run()` 冷启动 stdio 子进程。
+- **TDD 实现**：
+  - `P-01`：移除 `zustand` 并同步 `pnpm-lock.yaml`（关闭 `GAP-07`）；
+  - `P-02`：先写 `diff-and-discard.test.ts` 与 `StructuredDiffViewer.test.tsx` 确认首跑失败，实现 `parseUnifiedDiff`、`formatDiffLineRangeRef`、未跟踪新文件合成 Diff、`discardFileChanges` / `relay:discardWorktreeFile` 与 `<StructuredDiffViewer />`；
+  - `P-03`：先写 `OnboardingGuideCard.test.tsx` 确认首跑失败，实现 `<OnboardingGuideCard />` 与 `isDemoModeUnconfigured` 接入 `App.tsx`；
+  - `P-04`：先写 `mcp-pool.test.ts` 确认首跑失败，实现 `McpConnectionPool` / `sharedMcpConnectionPool`（含空闲 TTL、崩溃即时自愈与退出/改配置确定性回收）接入 `NativeRuntime`。
+- **验证**：全仓 `pnpm build && pnpm typecheck && pnpm test`（Core 49 文件 / 241 项 + Server 20 项 + Eval 3 组 + Desktop 13 文件 / 31 项 = **295/295 全绿**）`&& pnpm eval -- --all`（8/8 100% PASS）。
