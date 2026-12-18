@@ -201,3 +201,106 @@ test('POST /api/requirements/:id/fork clones conversation up to upToMessageId an
     await hub.close();
   }
 });
+
+test('GET /api/inbox returns actionable items and /api/actors syncs custom team expert templates with creator ownership', async () => {
+  const hub = await createKiteSyncServer({ dbPath: null, port: 0, companyName: 'Fosun AI' });
+  try {
+    const base = `http://127.0.0.1:${hub.port}`;
+
+    // Register two employees
+    const regA = await (
+      await fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'alice@fosun.com',
+          name: 'Alice',
+          roleTitle: '架构师',
+          password: 'password123',
+        }),
+      })
+    ).json();
+    const regB = await (
+      await fetch(`${base}/api/auth/register`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'bob@fosun.com',
+          name: 'Bob',
+          roleTitle: '研发',
+          password: 'password123',
+        }),
+      })
+    ).json();
+
+    const headersA = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${regA.token}`,
+    };
+    const headersB = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${regB.token}`,
+    };
+
+    // Alice creates a custom team expert role -> visible to Bob, but Bob cannot delete Alice's template
+    const createRes = await fetch(`${base}/api/actors`, {
+      method: 'POST',
+      headers: headersA,
+      body: JSON.stringify({
+        name: '安全审计专家',
+        kind: 'agent',
+        avatar: 'shield',
+        systemPrompt: '专注 OWASP 审计',
+        allowedTools: ['read_file', 'grep_search'],
+      }),
+    });
+    assert.equal(createRes.status, 201);
+    const customActor = await createRes.json();
+
+    const actorsForBob = await (await fetch(`${base}/api/actors`, { headers: headersB })).json();
+    assert.ok(actorsForBob.some((a) => a.id === customActor.id));
+
+    const forbiddenDelete = await fetch(`${base}/api/actors/${customActor.id}`, {
+      method: 'DELETE',
+      headers: headersB,
+    });
+    assert.equal(forbiddenDelete.status, 403);
+
+    const ownerPatch = await fetch(`${base}/api/actors/${customActor.id}`, {
+      method: 'PATCH',
+      headers: headersA,
+      body: JSON.stringify({ name: '首席安全专家' }),
+    });
+    assert.equal(ownerPatch.status, 200);
+
+    // Inbox isolation: assign baton to Bob -> Bob sees 1 item in GET /api/inbox, Alice sees 0
+    const ws = await hub.orchestrator.createWorkspace({ name: 'kite', repoPath: os.tmpdir() });
+    const req = await hub.orchestrator.createRequirement({
+      workspaceId: ws.id,
+      title: '支付签名校验',
+      autoStartClarify: false,
+    });
+    hub.orchestrator.db.updateRequirement(req.id, {
+      batonActorId: regB.actor.id,
+      status: 'waiting_human',
+    });
+    hub.orchestrator.db.createMessage({
+      requirementId: req.id,
+      actorId: regA.actor.id,
+      msgType: 'text',
+      content: '@Bob 请接手实现签名校验',
+    });
+
+    const bobInbox = await (
+      await fetch(`${base}/api/inbox?workspaceId=${ws.id}`, { headers: headersB })
+    ).json();
+    const aliceInbox = await (
+      await fetch(`${base}/api/inbox?workspaceId=${ws.id}`, { headers: headersA })
+    ).json();
+    assert.equal(bobInbox.length, 1);
+    assert.equal(bobInbox[0].requirementId, req.id);
+    assert.equal(aliceInbox.length, 0);
+  } finally {
+    await hub.close();
+  }
+});

@@ -12,6 +12,7 @@ import type {
   GitCheckpoint,
   HubAuthInfo,
   HubConnectionStatus,
+  InboxItem,
   ManualVerificationResult,
   Message,
   Milestone,
@@ -93,6 +94,7 @@ export interface RelayDesktopApi {
     checkpointId: string
   ) => Promise<{ ok: boolean; message: string }>;
   generateStandupSummary: (workspaceId?: string) => Promise<StandupSummary>;
+  listInboxItems: (workspaceId?: string) => Promise<InboxItem[]>;
   createPullRequest: (
     requirementId: string
   ) => Promise<{ ok: boolean; prUrl?: string; message: string }>;
@@ -294,6 +296,8 @@ export interface RelayDesktopApi {
       baseDir: string;
       sourceDir: string;
       resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
     }>
   >;
   saveWorkspaceSkill: (input: {
@@ -311,6 +315,8 @@ export interface RelayDesktopApi {
       baseDir: string;
       sourceDir: string;
       resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
     }>
   >;
   deleteWorkspaceSkill: (input: { workspaceId: string; filePath: string }) => Promise<
@@ -322,8 +328,61 @@ export interface RelayDesktopApi {
       baseDir: string;
       sourceDir: string;
       resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
     }>
   >;
+  pickAndImportSkill: (input: {
+    workspaceId: string;
+    mode: 'directory' | 'archive';
+    scope?: 'workspace' | 'global';
+  }) => Promise<{
+    imported: boolean;
+    skillName?: string;
+    skills: Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
+    }>;
+  }>;
+  importSkillFromUrl: (input: {
+    workspaceId: string;
+    url: string;
+    scope?: 'workspace' | 'global';
+  }) => Promise<{
+    skillName: string;
+    skills: Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
+    }>;
+  }>;
+  refreshWorkspaceSkill: (input: { workspaceId: string; filePath: string }) => Promise<{
+    skillName: string;
+    skills: Array<{
+      name: string;
+      description: string;
+      filePath: string;
+      content: string;
+      baseDir: string;
+      sourceDir: string;
+      resources: string[];
+      originUrl?: string;
+      canRefresh?: boolean;
+    }>;
+  }>;
   listWorkspaceMcpConfigs: (workspaceId: string) => Promise<
     Array<{
       name: string;
@@ -435,6 +494,8 @@ const api: RelayDesktopApi = {
     ipcRenderer.invoke('relay:restoreCheckpoint', requirementId, checkpointId),
   generateStandupSummary: (workspaceId) =>
     ipcRenderer.invoke('relay:generateStandupSummary', workspaceId),
+  listInboxItems: (workspaceId) =>
+    ipcRenderer.invoke('relay:listInboxItems', workspaceId),
   createPullRequest: (requirementId) => ipcRenderer.invoke('relay:createPullRequest', requirementId),
   mergeToMain: (requirementId) => ipcRenderer.invoke('relay:mergeToMain', requirementId),
   syncPrComments: (requirementId) => ipcRenderer.invoke('relay:syncPrComments', requirementId),
@@ -495,6 +556,9 @@ const api: RelayDesktopApi = {
     ipcRenderer.invoke('relay:listWorkspaceSkills', workspaceId),
   saveWorkspaceSkill: (input) => ipcRenderer.invoke('relay:saveWorkspaceSkill', input),
   deleteWorkspaceSkill: (input) => ipcRenderer.invoke('relay:deleteWorkspaceSkill', input),
+  pickAndImportSkill: (input) => ipcRenderer.invoke('relay:pickAndImportSkill', input),
+  importSkillFromUrl: (input) => ipcRenderer.invoke('relay:importSkillFromUrl', input),
+  refreshWorkspaceSkill: (input) => ipcRenderer.invoke('relay:refreshWorkspaceSkill', input),
   listWorkspaceMcpConfigs: (workspaceId) =>
     ipcRenderer.invoke('relay:listWorkspaceMcpConfigs', workspaceId),
   saveWorkspaceMcpServer: (input) => ipcRenderer.invoke('relay:saveWorkspaceMcpServer', input),

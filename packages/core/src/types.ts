@@ -337,6 +337,27 @@ export interface MergePreflightResult {
   message?: string;
 }
 
+export type InboxItemKind =
+  | 'tool_approval'
+  | 'gate_approval'
+  | 'clarification'
+  | 'baton_assigned';
+
+export interface InboxItem {
+  id: string;
+  kind: InboxItemKind;
+  requirementId: string;
+  requirementTitle: string;
+  requirementKind: WorkItemKind;
+  stage: RequirementStage;
+  priority: RequirementPriority;
+  messageId: string | null;
+  title: string;
+  summary: string;
+  fromActorName: string;
+  createdAt: number;
+}
+
 export interface BackgroundSessionInfo {
   sessionId: string;
   requirementId: string;

@@ -22,6 +22,7 @@ import {
   loadProjectMemory,
   loadWorkspaceMcpServers,
   loadWorkspaceSkills,
+  readSkillFile,
 } from './skills-memory.js';
 import { buildRepoMap } from './repo-map.js';
 
@@ -177,6 +178,34 @@ export function compileRunContext(params: {
   return compiled;
 }
 
+const BUILTIN_MODE_SLASHES = new Set(['编码', '方案', '澄清', '评审']);
+
+/**
+ * Extracts `/skill-name` tokens explicitly typed by the human in the latest turn
+ * so those skills are eagerly mounted with full `SKILL.md` content on turn 0.
+ */
+export function extractInvokedSkillNames(
+  text: string,
+  availableSkillNames: string[]
+): string[] {
+  if (!text || availableSkillNames.length === 0) return [];
+  const byLower = new Map(availableSkillNames.map((n) => [n.toLowerCase(), n]));
+  const matched: string[] = [];
+  const seen = new Set<string>();
+  const regex = /(?:^|[\s(（[【,;，；])\/([A-Za-z0-9\u4e00-\u9fa5_-]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(text)) !== null) {
+    const rawToken = m[1];
+    if (BUILTIN_MODE_SLASHES.has(rawToken)) continue;
+    const canonical = byLower.get(rawToken.toLowerCase());
+    if (canonical && !seen.has(canonical.toLowerCase())) {
+      seen.add(canonical.toLowerCase());
+      matched.push(canonical);
+    }
+  }
+  return matched;
+}
+
 /**
  * Sections `buildSystemPrompt` injects on every run regardless of the dialogue budget.
  * Shared by the prompt builder and the budget estimate so the two can never drift apart.
@@ -198,6 +227,34 @@ function collectPinnedSections(ctx: CompiledRunContext): string[] {
         ...skillLines,
       ].join('\n')
     );
+
+    // If the latest human turn explicitly invoked `/skill-name`, eagerly mount its full SKILL.md!
+    const lastHumanMsg = [...ctx.recentMessages]
+      .reverse()
+      .find((m) => m.actorKind !== 'agent' && m.msgType === 'text');
+    if (lastHumanMsg) {
+      const invoked = extractInvokedSkillNames(
+        lastHumanMsg.content,
+        skills.map((s) => s.name)
+      ).slice(0, 2);
+      for (const skillName of invoked) {
+        const target = skills.find((s) => s.name.toLowerCase() === skillName.toLowerCase());
+        if (!target) continue;
+        try {
+          const fullBody = readSkillFile(target, undefined, 8000);
+          sections.push(
+            [
+              `## 本轮显式激活技能 (Active Skill: ${target.name})`,
+              `用户在本轮消息中通过 \`/${target.name}\` 显式调用了该技能，以下为完整 \`SKILL.md\`，请直接遵循执行（如需读取附属资源可继续调用 \`read_skill("${target.name}", resource)\`）：`,
+              '',
+              fullBody,
+            ].join('\n')
+          );
+        } catch {
+          // ignore unreadable skill file
+        }
+      }
+    }
   }
 
   // Inject Custom Agent roster (`.kite/agents/*.md`, `.claude/agents/*.md`)

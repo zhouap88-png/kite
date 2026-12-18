@@ -14,6 +14,9 @@ import {
   detectAvailableExternalApps,
   FORWARDED_RUN_EXCLUDED_TOOLS,
   GLOBAL_MCP_SOURCE_FILE,
+  importSkillFromArchive,
+  importSkillFromDirectory,
+  importSkillFromUrl,
   isTrustedMcpSourceFile,
   listStarterTemplates,
   listWorkspaceFiles,
@@ -22,6 +25,7 @@ import {
   MODE_LABELS,
   NativeRuntime,
   normalizeRemoteUrl,
+  refreshImportedSkill,
   RelayDatabase,
   RelayOrchestrator,
   resolveExternalUrlAction,
@@ -867,6 +871,15 @@ function registerIpcHandlers(): void {
     return orch.generateStandupSummary(workspaceId);
   });
 
+  ipcMain.handle('relay:listInboxItems', async (_e, workspaceId?: string) => {
+    if (hubClient.isActive()) {
+      const q = workspaceId ? `?workspaceId=${encodeURIComponent(workspaceId)}` : '';
+      return hubClient.request('GET', `/api/inbox${q}`);
+    }
+    const orch = await initOrchestrator();
+    return orch.listInboxItems({ workspaceId, viewerActorId: 'actor_human_local' });
+  });
+
   ipcMain.handle('relay:createPullRequest', async (_e, requirementId: string) => {
     if (hubClient.isActive()) return { ok: false, message: HUB_LOCAL_ONLY };
     const orch = await initOrchestrator();
@@ -932,6 +945,14 @@ function registerIpcHandlers(): void {
     return orch.getActorsPresence();
   });
 
+  const BUILTIN_ACTOR_IDS = new Set([
+    'actor_human_local',
+    'actor_clarifier',
+    'actor_arch',
+    'actor_dev',
+    'actor_reviewer',
+  ]);
+
   ipcMain.handle(
     'relay:createActor',
     async (
@@ -945,6 +966,9 @@ function registerIpcHandlers(): void {
         runtimeType?: 'native' | 'claude_code' | 'codex' | 'qoder';
       }
     ) => {
+      if (hubClient.isActive()) {
+        return hubClient.request<Actor>('POST', '/api/actors', input);
+      }
       const orch = await initOrchestrator();
       return orch.createCustomAgentActor(input);
     }
@@ -965,11 +989,21 @@ function registerIpcHandlers(): void {
       }>
     ) => {
       const orch = await initOrchestrator();
+      if (hubClient.isActive() && !BUILTIN_ACTOR_IDS.has(id)) {
+        return hubClient.request<Actor>('PATCH', `/api/actors/${encodeURIComponent(id)}`, patch);
+      }
       return orch.updateActor(id, patch);
     }
   );
 
   ipcMain.handle('relay:deleteActor', async (_e, id: string) => {
+    if (hubClient.isActive()) {
+      const res = await hubClient.request<{ deleted: boolean }>(
+        'DELETE',
+        `/api/actors/${encodeURIComponent(id)}`
+      );
+      return res.deleted;
+    }
     const orch = await initOrchestrator();
     return orch.deleteActor(id);
   });
@@ -1532,6 +1566,99 @@ function registerIpcHandlers(): void {
         fs.rmSync(target, { force: true });
       }
       return loadWorkspaceSkills(repoPath);
+    }
+  );
+
+  ipcMain.handle(
+    'relay:pickAndImportSkill',
+    async (
+      _e,
+      input: {
+        workspaceId: string;
+        mode: 'directory' | 'archive';
+        scope?: 'workspace' | 'global';
+      }
+    ) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      const scope = input.scope ?? 'global';
+      if (input.mode === 'directory') {
+        const picked = await dialog.showOpenDialog({
+          title: '选择包含 SKILL.md 的本地技能文件夹',
+          properties: ['openDirectory'],
+        });
+        if (picked.canceled || picked.filePaths.length === 0) {
+          return { imported: false, skills: loadWorkspaceSkills(repoPath) };
+        }
+        const saved = importSkillFromDirectory({
+          sourceDir: picked.filePaths[0],
+          repoRoot: repoPath,
+          scope,
+          overwrite: true,
+        });
+        return {
+          imported: true,
+          skillName: saved.name,
+          skills: loadWorkspaceSkills(repoPath),
+        };
+      }
+      const picked = await dialog.showOpenDialog({
+        title: '选择技能压缩包 (.zip / .skill)',
+        properties: ['openFile'],
+        filters: [{ name: 'Skill Archive', extensions: ['zip', 'skill'] }],
+      });
+      if (picked.canceled || picked.filePaths.length === 0) {
+        return { imported: false, skills: loadWorkspaceSkills(repoPath) };
+      }
+      const saved = await importSkillFromArchive({
+        archivePath: picked.filePaths[0],
+        repoRoot: repoPath,
+        scope,
+        overwrite: true,
+      });
+      return {
+        imported: true,
+        skillName: saved.name,
+        skills: loadWorkspaceSkills(repoPath),
+      };
+    }
+  );
+
+  ipcMain.handle(
+    'relay:importSkillFromUrl',
+    async (
+      _e,
+      input: {
+        workspaceId: string;
+        url: string;
+        scope?: 'workspace' | 'global';
+      }
+    ) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      const saved = await importSkillFromUrl({
+        url: input.url,
+        repoRoot: repoPath,
+        scope: input.scope ?? 'global',
+        overwrite: true,
+      });
+      return {
+        skillName: saved.name,
+        skills: loadWorkspaceSkills(repoPath),
+      };
+    }
+  );
+
+  ipcMain.handle(
+    'relay:refreshWorkspaceSkill',
+    async (_e, input: { workspaceId: string; filePath: string }) => {
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId);
+      const saved = await refreshImportedSkill({
+        filePath: input.filePath,
+        repoRoot: repoPath,
+      });
+      return {
+        skillName: saved.name,
+        skills: loadWorkspaceSkills(repoPath),
+      };
     }
   );
 

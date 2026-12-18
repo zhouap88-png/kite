@@ -63,6 +63,8 @@ import type {
   DefectSource,
   DerivedWorkflowState,
   ImageAttachment,
+  InboxItem,
+  InboxItemKind,
   MergePreflightResult,
   DispatchBaseline,
   ExecutedBy,
@@ -1239,6 +1241,155 @@ export class RelayOrchestrator {
     this.db.appendWorkflowLog(requirementId, '[流程升级]', '由「轻量直通」升级为「标准全流程」');
     this.emit({ type: 'requirement_updated', requirement: updated });
     return updated;
+  }
+
+  /**
+   * Aggregates ONLY actionable items currently blocked on the human viewer (`viewerActorId`):
+   * 1) Pending tool execution approvals (`tool_approval_card` with `decision === 'pending'`)
+   * 2) Pending stage/plan gates (`gate_card` with `decision === 'pending'`)
+   * 3) Unanswered structured clarifications (`clarification_card` with `answered === false`)
+   * 4) Direct human baton assignments / @mentions (`status === 'waiting_human'` & `batonActorId === viewer`)
+   */
+  listInboxItems(input?: { workspaceId?: string; viewerActorId?: string }): InboxItem[] {
+    const viewerId = input?.viewerActorId || 'actor_human_local';
+    const onHub = this.executionLocation === 'hub';
+    const isSoloLocal = !onHub && viewerId === 'actor_human_local';
+    const actorsMap = new Map(this.db.listActors().map((a) => [a.id, a]));
+    const items: InboxItem[] = [];
+
+    const cleanSummary = (raw: string) =>
+      raw
+        .replace(/[#*`>|]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140);
+
+    for (const req of this.db.listRequirements(input?.workspaceId)) {
+      if (req.stage === 'done' || req.stage === 'archived') continue;
+
+      const batonActor = req.batonActorId ? actorsMap.get(req.batonActorId) : undefined;
+      const batonIsOtherHuman =
+        !isSoloLocal &&
+        batonActor !== undefined &&
+        batonActor.kind !== 'agent' &&
+        batonActor.id !== viewerId;
+
+      const msgs = this.db.listMessages(req.id);
+      const owner = onHub ? this.resolveRunOwner(req.id) : null;
+      const viewerParticipated =
+        isSoloLocal ||
+        req.batonActorId === viewerId ||
+        owner?.id === viewerId ||
+        msgs.some((m) => m.actorId === viewerId) ||
+        !msgs.some((m) => {
+          const a = actorsMap.get(m.actorId);
+          return a && a.kind !== 'agent' && a.id !== 'actor_human_local';
+        });
+
+      let matchedCardOnReq = false;
+
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        const msg = msgs[i];
+        const fromName = actorsMap.get(msg.actorId)?.name ?? msg.actorId;
+
+        if (msg.msgType === 'tool_approval_card' && msg.payload) {
+          const p = msg.payload as ToolApprovalCardPayload;
+          if (p.decision === 'pending' && (isSoloLocal || viewerParticipated)) {
+            matchedCardOnReq = true;
+            items.push({
+              id: `inbox_appr_${msg.id}`,
+              kind: 'tool_approval',
+              requirementId: req.id,
+              requirementTitle: req.title,
+              requirementKind: req.kind,
+              stage: req.stage,
+              priority: req.priority,
+              messageId: msg.id,
+              title: p.title,
+              summary: cleanSummary(p.detail),
+              fromActorName: fromName,
+              createdAt: msg.createdAt,
+            });
+          }
+        } else if (req.kind !== 'chat' && msg.msgType === 'gate_card' && msg.payload) {
+          const p = msg.payload as GateCardPayload;
+          if (p.decision === 'pending' && !batonIsOtherHuman && viewerParticipated) {
+            matchedCardOnReq = true;
+            items.push({
+              id: `inbox_gate_${msg.id}`,
+              kind: 'gate_approval',
+              requirementId: req.id,
+              requirementTitle: req.title,
+              requirementKind: req.kind,
+              stage: req.stage,
+              priority: req.priority,
+              messageId: msg.id,
+              title: p.gateTitle,
+              summary: cleanSummary(p.description),
+              fromActorName: fromName,
+              createdAt: msg.createdAt,
+            });
+          }
+        } else if (req.kind !== 'chat' && msg.msgType === 'clarification_card' && msg.payload) {
+          const p = msg.payload as ClarificationCardPayload;
+          if (!p.answered && !batonIsOtherHuman && viewerParticipated) {
+            matchedCardOnReq = true;
+            const qPreview = p.questions.map((q) => q.question).join(' · ');
+            items.push({
+              id: `inbox_clarify_${msg.id}`,
+              kind: 'clarification',
+              requirementId: req.id,
+              requirementTitle: req.title,
+              requirementKind: req.kind,
+              stage: req.stage,
+              priority: req.priority,
+              messageId: msg.id,
+              title: p.title,
+              summary: cleanSummary(qPreview),
+              fromActorName: fromName,
+              createdAt: msg.createdAt,
+            });
+          }
+        }
+      }
+
+      if (
+        !matchedCardOnReq &&
+        req.kind !== 'chat' &&
+        req.status === 'waiting_human' &&
+        req.batonActorId === viewerId
+      ) {
+        const lastIncoming = [...msgs]
+          .reverse()
+          .find((m) => m.msgType === 'text' && m.actorId !== viewerId);
+        const fallbackMsg = lastIncoming ?? msgs[msgs.length - 1];
+        items.push({
+          id: `inbox_baton_${req.id}`,
+          kind: 'baton_assigned',
+          requirementId: req.id,
+          requirementTitle: req.title,
+          requirementKind: req.kind,
+          stage: req.stage,
+          priority: req.priority,
+          messageId: fallbackMsg?.id ?? null,
+          title: `接力棒已交给你跟进（${STAGE_LABELS[req.stage]}）`,
+          summary: cleanSummary(fallbackMsg?.content ?? req.title),
+          fromActorName: fallbackMsg
+            ? (actorsMap.get(fallbackMsg.actorId)?.name ?? fallbackMsg.actorId)
+            : '系统',
+          createdAt: fallbackMsg?.createdAt ?? req.updatedAt,
+        });
+      }
+    }
+
+    const kindRank: Record<InboxItemKind, number> = {
+      tool_approval: 0,
+      gate_approval: 1,
+      clarification: 2,
+      baton_assigned: 3,
+    };
+    items.sort((a, b) => kindRank[a.kind] - kindRank[b.kind] || b.createdAt - a.createdAt);
+    return items;
   }
 
   async rollbackRequirementWorktree(requirementId: string): Promise<{ ok: boolean; message: string }> {
