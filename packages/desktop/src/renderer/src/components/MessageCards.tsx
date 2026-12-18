@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { ArrowRight, Check, ChevronRight, ShieldAlert, Terminal, Wrench, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, ChevronRight, FolderGit2, GitFork, Loader2, ShieldAlert, Terminal, Wrench, X } from 'lucide-react';
 import type {
   Actor,
   ActorPresenceInfo,
   ClarificationCardPayload,
+  ForkMode,
   GateCardPayload,
   HandoffCardPayload,
   Message,
@@ -42,6 +43,7 @@ interface MessageCardProps {
   ) => Promise<void>;
   onPromoteToAc?: (messageId: string) => Promise<void>;
   onPromoteToMemory?: (messageId: string) => Promise<void>;
+  onForkFromMessage?: (messageId: string, mode: ForkMode) => Promise<void>;
 }
 
 const ExecutedByBadge: React.FC<{ payload: unknown; currentActorId: string }> = ({ payload, currentActorId }) => {
@@ -60,15 +62,163 @@ const ExecutedByBadge: React.FC<{ payload: unknown; currentActorId: string }> = 
   );
 };
 
+export const ForkModeMenu: React.FC<{
+  onSelect: (mode: ForkMode) => Promise<void>;
+  align?: 'left' | 'right';
+  compact?: boolean;
+  triggerLabel?: string;
+  testId?: string;
+  onOpenChange?: (open: boolean) => void;
+}> = ({
+  onSelect,
+  align = 'left',
+  compact = false,
+  triggerLabel,
+  testId,
+  onOpenChange,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [busyMode, setBusyMode] = useState<ForkMode | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  const setMenuOpen = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.stopPropagation();
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [open]);
+
+  const handleChoose = async (mode: ForkMode) => {
+    if (busyMode) return;
+    setBusyMode(mode);
+    try {
+      await onSelect(mode);
+      setMenuOpen(false);
+    } finally {
+      setBusyMode(null);
+    }
+  };
+
+  return (
+    <div ref={rootRef} className="relative inline-flex">
+      <button
+        type="button"
+        data-testid={testId ?? (compact ? 'fork-message-btn' : 'header-fork-btn')}
+        disabled={busyMode !== null}
+        title="从此处分叉出一个独立会话或隔离 Git Worktree"
+        onClick={() => setMenuOpen(!open)}
+        className={
+          compact
+            ? 'inline-flex items-center gap-1 rounded-full bg-inset px-2 py-0.5 text-[10px] font-medium text-zinc-500 ring-1 ring-inset ring-black/[0.04] transition-all duration-150 hover:bg-white hover:text-ink hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)] active:scale-95 disabled:opacity-50'
+            : 'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-black/10 px-2.5 py-0.5 text-[10.5px] font-medium text-zinc-600 transition-all duration-150 hover:border-ink hover:bg-white hover:text-ink active:scale-95 disabled:opacity-50'
+        }
+      >
+        {busyMode ? (
+          <Loader2 className={compact ? 'h-2.5 w-2.5 animate-spin' : 'h-3 w-3 animate-spin'} />
+        ) : (
+          <GitFork className={compact ? 'h-2.5 w-2.5' : 'h-3 w-3'} />
+        )}
+        <span>{triggerLabel ?? (compact ? '从此处分叉' : '分叉')}</span>
+      </button>
+
+      {open && (
+        <div
+          role="menu"
+          data-testid="fork-mode-menu"
+          className={`absolute top-full z-40 mt-1.5 w-[268px] rounded-[16px] bg-white/98 p-1.5 text-left shadow-[0_14px_34px_rgba(0,0,0,0.14)] ring-1 ring-black/[0.08] backdrop-blur-xl ${
+            align === 'right' ? 'right-0' : 'left-0'
+          }`}
+        >
+          <div className="px-2.5 py-1 text-[10px] font-semibold tracking-tight text-zinc-400">
+            选择会话分叉方式
+          </div>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="fork-mode-context"
+            disabled={busyMode !== null}
+            onClick={() => void handleChoose('context_only')}
+            className="flex w-full items-start gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors hover:bg-zinc-100/90 disabled:opacity-50"
+          >
+            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-zinc-700 ring-1 ring-black/[0.05]">
+              {busyMode === 'context_only' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <GitFork className="h-3.5 w-3.5" />
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[12px] font-semibold text-ink">在此目录分叉对话</span>
+              <span className="mt-0.5 block text-[10.5px] leading-snug text-zinc-500">
+                复制截至此处的对话与 Spec，共享当前目录
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="fork-mode-worktree"
+            disabled={busyMode !== null}
+            onClick={() => void handleChoose('new_worktree')}
+            className="mt-0.5 flex w-full items-start gap-2.5 rounded-[11px] px-2.5 py-2 text-left transition-colors hover:bg-indigo-50/70 disabled:opacity-50"
+          >
+            <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 ring-1 ring-indigo-500/15">
+              {busyMode === 'new_worktree' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FolderGit2 className="h-3.5 w-3.5" />
+              )}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[12px] font-semibold text-ink">
+                分叉到新建隔离 Worktree
+              </span>
+              <span className="mt-0.5 block text-[10.5px] leading-snug text-zinc-500">
+                新建独立分支并同步未提交改动，互不干扰
+              </span>
+            </span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const QuickActions: React.FC<{
   promotedLabel: string | null;
   onPromoteToAc?: () => Promise<void>;
   onPromoteToMemory?: () => Promise<void>;
+  onFork?: (mode: ForkMode) => Promise<void>;
+  alignRight?: boolean;
   onPromoted: (label: string) => void;
-}> = ({ promotedLabel, onPromoteToAc, onPromoteToMemory, onPromoted }) => {
-  if (!onPromoteToAc && !onPromoteToMemory) return null;
+}> = ({ promotedLabel, onPromoteToAc, onPromoteToMemory, onFork, alignRight = false, onPromoted }) => {
+  const [forkMenuOpen, setForkMenuOpen] = useState(false);
+  if (!onPromoteToAc && !onPromoteToMemory && !onFork) return null;
   return (
-    <div className="quick-actions mt-1.5 flex items-center gap-1">
+    <div
+      className={`quick-actions mt-1.5 flex items-center gap-1 ${
+        forkMenuOpen ? '!translate-y-0 !opacity-100' : ''
+      }`}
+    >
       {promotedLabel ? (
         <span className="inline-flex items-center gap-1 text-[10px] font-medium text-success">
           <Check className="h-3 w-3" />
@@ -102,6 +252,14 @@ const QuickActions: React.FC<{
           )}
         </>
       )}
+      {onFork && (
+        <ForkModeMenu
+          compact
+          align={alignRight ? 'right' : 'left'}
+          onOpenChange={setForkMenuOpen}
+          onSelect={onFork}
+        />
+      )}
     </div>
   );
 };
@@ -118,6 +276,7 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   onResolveToolApproval,
   onPromoteToAc,
   onPromoteToMemory,
+  onForkFromMessage,
 }) => {
   const [promotedLabel, setPromotedLabel] = useState<string | null>(null);
   if (message.msgType === 'tool_trace') {
@@ -211,6 +370,9 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             promotedLabel={promotedLabel}
             onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
             onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
+            onFork={
+              onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined
+            }
             onPromoted={setPromotedLabel}
           />
         </div>
@@ -271,6 +433,8 @@ export const MessageItem: React.FC<MessageCardProps> = ({
           promotedLabel={promotedLabel}
           onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
           onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
+          onFork={onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined}
+          alignRight
           onPromoted={setPromotedLabel}
         />
       </div>
@@ -317,6 +481,9 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             promotedLabel={promotedLabel}
             onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
             onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
+            onFork={
+              onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined
+            }
             onPromoted={setPromotedLabel}
           />
         </div>
@@ -356,6 +523,9 @@ export const MessageItem: React.FC<MessageCardProps> = ({
               onPromoteToMemory={
                 onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined
               }
+              onFork={
+                onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined
+              }
               onPromoted={setPromotedLabel}
             />
           </>
@@ -370,7 +540,16 @@ export const MessageItem: React.FC<MessageCardProps> = ({
         )}
 
         {message.msgType === 'handoff_card' && (
-          <HandoffCard payload={message.payload as HandoffCardPayload} />
+          <>
+            <HandoffCard payload={message.payload as HandoffCardPayload} />
+            <QuickActions
+              promotedLabel={promotedLabel}
+              onFork={
+                onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined
+              }
+              onPromoted={setPromotedLabel}
+            />
+          </>
         )}
 
         {message.msgType === 'gate_card' && (

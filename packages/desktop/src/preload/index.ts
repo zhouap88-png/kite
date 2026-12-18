@@ -149,6 +149,12 @@ export interface RelayDesktopApi {
   }) => Promise<Requirement>;
   upgradeToFullWorkflow: (requirementId: string) => Promise<Requirement>;
   promoteChatToRequirement: (requirementId: string) => Promise<Requirement>;
+  forkRequirement: (input: {
+    sourceRequirementId: string;
+    upToMessageId?: string | null;
+    mode?: 'context_only' | 'new_worktree';
+    title?: string;
+  }) => Promise<Requirement>;
   rollbackWorktree: (requirementId: string) => Promise<{ ok: boolean; message: string }>;
   discardWorktreeFile: (input: {
     requirementId: string;
@@ -436,6 +442,7 @@ const api: RelayDesktopApi = {
     ipcRenderer.invoke('relay:upgradeToFullWorkflow', requirementId),
   promoteChatToRequirement: (requirementId) =>
     ipcRenderer.invoke('relay:promoteChatToRequirement', requirementId),
+  forkRequirement: (input) => ipcRenderer.invoke('relay:forkRequirement', input),
   rollbackWorktree: (requirementId) => ipcRenderer.invoke('relay:rollbackWorktree', requirementId),
   discardWorktreeFile: (input) => ipcRenderer.invoke('relay:discardWorktreeFile', input),
   exportSpecMarkdown: (requirementId) =>

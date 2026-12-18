@@ -100,6 +100,110 @@ export class WorktreeManager {
   }
 
   /**
+   * Creates an isolated Git worktree branched from `sourceWorkDir`'s HEAD (or `repoPath` HEAD),
+   * copying any uncommitted modified, added, deleted, or untracked working-tree changes into the
+   * new worktree while leaving `sourceWorkDir` completely untouched (Antigravity Fork semantics).
+   */
+  async forkWorktree(
+    repoPath: string,
+    newRequirementId: string,
+    slugTitle: string,
+    sourceWorkDir?: string | null
+  ): Promise<WorktreeInfo & { copiedDirtyFiles: number }> {
+    const isGit = await this.isGitRepo(repoPath);
+    if (!isGit) {
+      return { worktreePath: repoPath, branchName: 'local', copiedDirtyFiles: 0 };
+    }
+
+    const effectiveSource =
+      sourceWorkDir && fs.existsSync(sourceWorkDir) && (await this.isGitRepo(sourceWorkDir))
+        ? sourceWorkDir
+        : repoPath;
+
+    let startPoint = 'HEAD';
+    try {
+      const { stdout } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: effectiveSource });
+      if (stdout.trim()) startPoint = stdout.trim();
+    } catch {
+      startPoint = 'HEAD';
+    }
+
+    const info = await this.ensureWorktree(repoPath, newRequirementId, slugTitle, { startPoint });
+
+    let copiedDirtyFiles = 0;
+    if (path.resolve(effectiveSource) !== path.resolve(info.worktreePath)) {
+      try {
+        const { stdout: statusOut } = await execFileAsync(
+          'git',
+          ['status', '--porcelain', '-z', '-uall'],
+          { cwd: effectiveSource, maxBuffer: 8 * 1024 * 1024 }
+        );
+        const tokens = statusOut.split('\0');
+        const isIgnoredInternal = (relPath: string): boolean => {
+          const norm = relPath.replace(/\\/g, '/').replace(/^\.\//, '');
+          return (
+            !norm ||
+            norm === '.git' ||
+            norm.startsWith('.git/') ||
+            norm.startsWith('node_modules/') ||
+            norm.startsWith('.relay-worktrees/') ||
+            norm.startsWith('.kite/traces/')
+          );
+        };
+
+        for (let i = 0; i < tokens.length; i++) {
+          const entry = tokens[i];
+          if (!entry || entry.length < 4) continue;
+          const xy = entry.slice(0, 2);
+          const relPath = entry.slice(3);
+          const isRenameOrCopy = xy[0] === 'R' || xy[0] === 'C' || xy[1] === 'R' || xy[1] === 'C';
+          const origRelPath = isRenameOrCopy && i + 1 < tokens.length ? tokens[++i] : null;
+
+          if (origRelPath && (xy[0] === 'R' || xy[1] === 'R') && !isIgnoredInternal(origRelPath)) {
+            const origSrc = path.resolve(effectiveSource, origRelPath);
+            const origDst = path.resolve(info.worktreePath, origRelPath);
+            if (!fs.existsSync(origSrc) && fs.existsSync(origDst)) {
+              fs.rmSync(origDst, { force: true });
+            }
+          }
+
+          if (isIgnoredInternal(relPath)) continue;
+          const srcFull = path.resolve(effectiveSource, relPath);
+          const dstFull = path.resolve(info.worktreePath, relPath);
+          // Guard against path traversal outside worktree
+          if (
+            !dstFull.startsWith(path.resolve(info.worktreePath) + path.sep)
+          ) {
+            continue;
+          }
+
+          if (fs.existsSync(srcFull)) {
+            const stat = fs.lstatSync(srcFull);
+            if (stat.isFile()) {
+              fs.mkdirSync(path.dirname(dstFull), { recursive: true });
+              fs.copyFileSync(srcFull, dstFull);
+              copiedDirtyFiles += 1;
+            } else if (stat.isSymbolicLink()) {
+              const linkTarget = fs.readlinkSync(srcFull);
+              fs.mkdirSync(path.dirname(dstFull), { recursive: true });
+              fs.rmSync(dstFull, { force: true });
+              fs.symlinkSync(linkTarget, dstFull);
+              copiedDirtyFiles += 1;
+            }
+          } else if (fs.existsSync(dstFull)) {
+            fs.rmSync(dstFull, { force: true });
+            copiedDirtyFiles += 1;
+          }
+        }
+      } catch {
+        // Best-effort dirty working tree sync; base commit is already guaranteed by git worktree add
+      }
+    }
+
+    return { ...info, copiedDirtyFiles };
+  }
+
+  /**
    * Builds the worktree a dispatched task runs in. The requirement branch on the remote wins, so a second
    * person continues the first person's work; otherwise it starts from the sender's pushed baseline.
    * Throws with a human-readable reason on failure.

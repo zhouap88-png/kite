@@ -131,3 +131,73 @@ test('dbPath: null stays isolated in-memory even when KITE_DATABASE_URL is set, 
     if (hub) await hub.close();
   }
 });
+
+test('POST /api/requirements/:id/fork clones conversation up to upToMessageId and preserves Spec', async () => {
+  const hub = await createKiteSyncServer({ dbPath: null, port: 0 });
+  try {
+    const base = `http://127.0.0.1:${hub.port}`;
+    const ws = await hub.orchestrator.createWorkspace({ name: 'fork-repo', repoPath: os.tmpdir() });
+    const src = await hub.orchestrator.createRequirement({
+      workspaceId: ws.id,
+      title: '自由对话 04:13 PM',
+      kind: 'chat',
+      autoStartClarify: false,
+    });
+    // Switch to non-demo without key or insert via orchestrator.db so sendHumanMessage doesn't auto-run demo
+    const m1 = hub.orchestrator.db.createMessage({
+      requirementId: src.id,
+      actorId: 'actor_human_local',
+      msgType: 'text',
+      content: 'Turn 1',
+      createdAt: 100,
+    });
+    const m2 = hub.orchestrator.db.createMessage({
+      requirementId: src.id,
+      actorId: 'actor_arch',
+      msgType: 'text',
+      content: 'Turn 2',
+      createdAt: 200,
+    });
+    hub.orchestrator.db.createMessage({
+      requirementId: src.id,
+      actorId: 'actor_dev',
+      msgType: 'text',
+      content: 'Turn 3 (discarded after fork)',
+      createdAt: 300,
+    });
+    await fetch(`${base}/api/requirements/${src.id}/spec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contentMd: '# Forked Spec',
+        acChecklist: [{ id: 'AC-1', text: 'Keep spec', status: 'todo' }],
+      }),
+    });
+
+    const badRes = await fetch(`${base}/api/requirements/${src.id}/fork`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ upToMessageId: 'msg_nonexistent', mode: 'context_only' }),
+    });
+    assert.equal(badRes.status, 400);
+
+    const forkRes = await fetch(`${base}/api/requirements/${src.id}/fork`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ upToMessageId: m2.id, mode: 'context_only' }),
+    });
+    assert.equal(forkRes.status, 201);
+    const forked = await forkRes.json();
+    assert.equal(forked.forkedFromId, src.id);
+    assert.equal(forked.forkedFromMessageId, m2.id);
+
+    const detail = await (await fetch(`${base}/api/requirements/${forked.id}`)).json();
+    assert.deepEqual(
+      detail.messages.map((m) => m.content),
+      [m1.content, m2.content]
+    );
+    assert.equal(detail.specs[0].contentMd, '# Forked Spec');
+  } finally {
+    await hub.close();
+  }
+});

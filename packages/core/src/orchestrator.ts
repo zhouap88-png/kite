@@ -1007,6 +1007,166 @@ export class RelayOrchestrator {
   }
 
   /**
+   * Forks an existing conversation/requirement from either a specific message turn (`upToMessageId`)
+   * or its latest turn into an independent requirement, optionally creating a fresh Git worktree
+   * that inherits uncommitted file edits without mutating the source folder.
+   */
+  async forkRequirement(input: {
+    sourceRequirementId: string;
+    upToMessageId?: string | null;
+    mode?: import('./types.js').ForkMode;
+    title?: string;
+  }): Promise<Requirement> {
+    const source = this.db.getRequirement(input.sourceRequirementId);
+    if (!source) {
+      throw new Error(`Requirement not found: ${input.sourceRequirementId}`);
+    }
+    const ws = this.db.getWorkspace(source.workspaceId);
+    if (!ws) {
+      throw new Error(`Workspace not found: ${source.workspaceId}`);
+    }
+
+    const mode: import('./types.js').ForkMode =
+      input.mode === 'new_worktree' ? 'new_worktree' : 'context_only';
+
+    const allMessages = this.db.listMessages(source.id);
+    let messagesToCopy = allMessages;
+    let cutoffMessageId: string | null =
+      allMessages.length > 0 ? allMessages[allMessages.length - 1].id : null;
+
+    if (input.upToMessageId) {
+      const idx = allMessages.findIndex((m) => m.id === input.upToMessageId);
+      if (idx < 0) {
+        throw new Error(
+          `Message not found in requirement ${source.id}: ${input.upToMessageId}`
+        );
+      }
+      messagesToCopy = allMessages.slice(0, idx + 1);
+      cutoffMessageId = allMessages[idx].id;
+    }
+
+    const baseTitle = source.title.replace(/\s*\(分叉(?:\s*#?\d+)?\)\s*$/, '').trim() || source.title;
+    const siblingForkCount =
+      this.db
+        .listRequirements(source.workspaceId)
+        .filter((r) => r.forkedFromId === source.id).length + 1;
+    const derivedTitle =
+      input.title?.trim() ||
+      (siblingForkCount > 1 ? `${baseTitle} (分叉 ${siblingForkCount})` : `${baseTitle} (分叉)`);
+
+    const resetDoneStage = source.stage === 'done' || source.stage === 'archived';
+    const nextStage: RequirementStage = resetDoneStage
+      ? source.kind === 'chat'
+        ? 'clarify'
+        : 'build'
+      : source.stage;
+    const nextBatonActorId = resetDoneStage
+      ? 'actor_dev'
+      : source.batonActorId ?? (source.workflowTier === 'lite' ? 'actor_dev' : 'actor_clarifier');
+
+    let forked = this.db.createRequirement({
+      workspaceId: source.workspaceId,
+      projectId: source.projectId,
+      milestoneId: source.milestoneId,
+      kind: source.kind,
+      parentRequirementId: source.parentRequirementId,
+      forkedFromId: source.id,
+      forkedFromMessageId: cutoffMessageId,
+      title: derivedTitle,
+      priority: source.priority,
+      workflowTier: source.workflowTier,
+      initialStage: nextStage,
+      dueDate: source.dueDate,
+      initialBatonActorId: nextBatonActorId,
+    });
+
+    // Clone messages up to the chosen turn in chronological order without re-broadcasting to Feishu
+    let lastTs = 0;
+    for (const msg of messagesToCopy) {
+      const ts = msg.createdAt > lastTs ? msg.createdAt : lastTs + 1;
+      lastTs = ts;
+      let clonedPayload = msg.payload;
+      if (
+        msg.msgType === 'tool_approval_card' &&
+        clonedPayload &&
+        typeof clonedPayload === 'object' &&
+        (clonedPayload as { decision?: string }).decision === 'pending'
+      ) {
+        clonedPayload = { ...(clonedPayload as Record<string, unknown>), decision: 'rejected' };
+      }
+      this.db.createMessage({
+        requirementId: forked.id,
+        actorId: msg.actorId,
+        msgType: msg.msgType,
+        content: msg.content,
+        payload: clonedPayload,
+        sourceChannel: msg.sourceChannel,
+        syncToIm: false,
+        createdAt: ts,
+      });
+    }
+
+    // Clone latest Living Spec + AC checklist if present
+    const latestSpec = this.db.getLatestSpec(source.id);
+    if (latestSpec) {
+      this.db.createSpecVersion({
+        requirementId: forked.id,
+        contentMd: latestSpec.contentMd,
+        acChecklist: latestSpec.acChecklist.map((ac) => ({ ...ac })),
+        authorActorId: latestSpec.authorActorId,
+        changeSummary: `分叉继承自 ${source.id} (v${latestSpec.version})`,
+        isLocked: latestSpec.isLocked,
+      });
+    }
+
+    let copiedDirtyFiles = 0;
+    if (mode === 'new_worktree') {
+      const wt = await this.worktreeManager.forkWorktree(
+        ws.repoPath,
+        forked.id,
+        forked.title,
+        source.worktreePath || ws.repoPath
+      );
+      copiedDirtyFiles = wt.copiedDirtyFiles;
+      forked = this.db.updateRequirement(forked.id, {
+        worktreePath: wt.worktreePath,
+        branchName: wt.branchName,
+      });
+      if (latestSpec && wt.worktreePath) {
+        try {
+          const specDir = path.join(wt.worktreePath, '.kite', 'specs');
+          fs.mkdirSync(specDir, { recursive: true });
+          fs.writeFileSync(
+            path.join(specDir, `${forked.id}.md`),
+            latestSpec.contentMd,
+            'utf-8'
+          );
+        } catch {
+          // Non-fatal if workspace path does not exist on a remote server host
+        }
+      }
+    }
+
+    const modeDesc =
+      mode === 'new_worktree'
+        ? `隔离 Worktree 分支 ${forked.branchName ?? 'local'}${copiedDirtyFiles > 0 ? `（已同步 ${copiedDirtyFiles} 个未提交文件）` : ''}`
+        : '共享当前目录（仅复制对话与 Spec 上下文）';
+    this.db.appendWorkflowLog(
+      forked.id,
+      '[会话分叉]',
+      `分叉自 ${source.id}「${source.title}」（保留 ${messagesToCopy.length} 条历史消息 · ${modeDesc}）`
+    );
+    this.db.appendWorkflowLog(
+      source.id,
+      '[派生分叉]',
+      `从第 ${messagesToCopy.length}/${allMessages.length} 条消息处派生新会话 ${forked.id}「${forked.title}」`
+    );
+
+    this.emit({ type: 'requirement_updated', requirement: forked });
+    return forked;
+  }
+
+  /**
    * Budget of the most recent compiled run for a requirement, or `null` when it has not run yet.
    * In-memory only: it is live telemetry, not a record worth persisting.
    */

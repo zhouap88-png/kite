@@ -1162,6 +1162,35 @@ export async function createKiteSyncServer(options?: {
         return;
       }
 
+      const forkMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/fork$/);
+      if (req.method === 'POST' && forkMatch) {
+        const requirementId = requireRequirement(forkMatch[1]);
+        const body = await readJsonBody<{
+          upToMessageId?: string | null;
+          mode?: 'context_only' | 'new_worktree';
+          title?: string;
+        }>(req);
+        if (body.mode && body.mode !== 'context_only' && body.mode !== 'new_worktree') {
+          throw new HttpError(400, 'mode 仅支持 context_only 或 new_worktree');
+        }
+        try {
+          const forked = await orchestrator.forkRequirement({
+            sourceRequirementId: requirementId,
+            upToMessageId: body.upToMessageId ?? null,
+            mode: body.mode ?? 'context_only',
+            title: body.title,
+          });
+          sendJson(res, 201, forked);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.startsWith('Message not found')) {
+            throw new HttpError(400, msg);
+          }
+          throw err;
+        }
+        return;
+      }
+
       const remoteToolMatch = pathname.match(/^\/api\/requirements\/([^/]+)\/remote-tool$/);
       if (req.method === 'POST' && remoteToolMatch) {
         const requirementId = requireRequirement(remoteToolMatch[1]);

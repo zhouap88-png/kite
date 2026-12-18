@@ -33,6 +33,7 @@ export interface RemoteDispatchBridgeOptions {
   onClosed: () => void;
   worktreeManager?: WorktreeManager;
   flushIntervalMs?: number;
+  requestToolApproval?: RuntimeToolCallbacks['requestToolApproval'];
 }
 
 /** Tools a forwarded run may use: everything the Hub can record for it, plus local code work. */
@@ -169,6 +170,7 @@ export function createRemoteDispatchBridge(opts: RemoteDispatchBridgeOptions) {
     spawnSubagent: async () => {
       throw new Error('本机执行不能派生子 agent');
     },
+    ...(opts.requestToolApproval ? { requestToolApproval: opts.requestToolApproval } : {}),
   };
 
   return {

@@ -113,8 +113,10 @@ export class NativeRuntime implements AgentRuntime {
 
     const budgetCfg = ctx.runBudget ?? ctx.actor.modelConfig?.budget;
     const maxSteps = budgetCfg?.maxSteps ?? 40;
-    const maxTokens = budgetCfg?.maxTokens ?? 180_000;
-    const maxDurationMs = budgetCfg?.maxDurationMs ?? 300_000;
+    // Multi-step tool loops re-send conversation context on every step (e.g. 25 steps * ~25k = ~625k
+    // cumulative promptTokens even with provider prompt caching), so 1M avoids aborting normal runs.
+    const maxTokens = budgetCfg?.maxTokens ?? 1_000_000;
+    const maxDurationMs = budgetCfg?.maxDurationMs ?? 600_000;
     const startedAt = Date.now();
 
     let model = this.resolveModel(ctx);
