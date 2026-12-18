@@ -447,12 +447,6 @@
       0 8px 24px rgb(0 0 0 / 0.06),
       0 18px 44px rgb(0 0 0 / 0.07);
   }
-
-  /* ── Waterfall Agent Trace Span Bar (21st.dev agent-trace) ─────── */
-  .trace-span-bar {
-    transform-origin: left center;
-    animation: span-grow 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
-  }
 }
 
 .drag-region {

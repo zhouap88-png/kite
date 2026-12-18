@@ -9,6 +9,7 @@ import { evaluateCommandPolicy } from './tool-policy.js';
 import { execInSeatbeltSandbox } from './seatbelt-sandbox.js';
 import { runLifecycleHooks } from './hooks-runner.js';
 import { checkWrittenFileDiagnostics } from './diagnostics.js';
+import { computeTextDiffStats } from '../state-machine/diff-parser.js';
 import { backgroundSessionManager } from './background-sessions.js';
 import {
   appendProjectMemory,
@@ -588,6 +589,9 @@ export function createRuntimeTools(
               error: pre.output || `Blocked by preToolUse hook: ${pre.failedCommand}`,
             };
           }
+          const existed = fs.existsSync(target);
+          const prevContent = existed ? fs.readFileSync(target, 'utf-8') : '';
+          const lineStats = computeTextDiffStats(prevContent, content);
           fs.mkdirSync(path.dirname(target), { recursive: true });
           fs.writeFileSync(target, content, 'utf-8');
           await runLifecycleHooks({
@@ -603,6 +607,9 @@ export function createRuntimeTools(
           return {
             ok: true,
             filePath,
+            isNewFile: !existed,
+            addedLines: lineStats.addedLines,
+            removedLines: lineStats.removedLines,
             bytes: Buffer.byteLength(content, 'utf-8'),
             ...(diagnostics.length > 0
               ? {
@@ -683,9 +690,11 @@ export function createRuntimeTools(
           }
           const original = fs.readFileSync(full, 'utf-8');
           let updated = original;
+          const hunkStartLines: number[] = [];
           for (let i = 0; i < editList.length; i++) {
             const item = editList[i];
-            if (!updated.includes(item.target)) {
+            const matchIdx = updated.indexOf(item.target);
+            if (matchIdx === -1) {
               return {
                 ok: false,
                 failedIndex: i,
@@ -696,8 +705,11 @@ export function createRuntimeTools(
                     : `Target snippet #${i} not found in file; no edits applied (atomic rollback).`,
               };
             }
+            const startLine = updated.slice(0, matchIdx).split('\n').length;
+            hunkStartLines.push(startLine);
             updated = updated.replace(item.target, item.replacement);
           }
+          const lineStats = computeTextDiffStats(original, updated);
           fs.writeFileSync(full, updated, 'utf-8');
           await runLifecycleHooks({
             repoRoot: ctx.workspace.repoPath,
@@ -713,6 +725,9 @@ export function createRuntimeTools(
             ok: true,
             filePath,
             appliedEdits: editList.length,
+            addedLines: lineStats.addedLines,
+            removedLines: lineStats.removedLines,
+            hunkStartLines,
             ...(diagnostics.length > 0
               ? {
                   diagnostics,
