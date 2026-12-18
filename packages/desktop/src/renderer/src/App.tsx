@@ -2049,6 +2049,9 @@ export default function App() {
                                 key={item.id}
                                 messages={item.messages}
                                 actor={actorsById.get(item.actorId)}
+                                workspaceId={activeWorkspaceId}
+                                requirementId={activeReq?.id}
+                                onQuoteFileRef={insertDiffReference}
                               />
                             ) : (
                               <div key={item.message.id} id={`msg-${item.message.id}`}>

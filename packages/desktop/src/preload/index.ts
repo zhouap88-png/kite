@@ -340,6 +340,20 @@ export interface RelayDesktopApi {
     workspaceId: string;
     requirementId?: string | null;
   }) => Promise<string[]>;
+  inspectTraceFile: (input: {
+    workspaceId?: string | null;
+    requirementId?: string | null;
+    filePath: string;
+  }) => Promise<{
+    ok: boolean;
+    displayPath: string;
+    resolvedPath?: string;
+    content?: string;
+    totalLines?: number;
+    truncated?: boolean;
+    gitDiff?: string;
+    error?: string;
+  }>;
   listStarterTemplates: () => Promise<StarterTemplateMeta[]>;
   applyStarterTemplate: (input: {
     workspaceId: string;
@@ -616,6 +630,7 @@ const api: RelayDesktopApi = {
   openInExternalApp: (input) => ipcRenderer.invoke('relay:openInExternalApp', input),
   getContextBudget: (requirementId) => ipcRenderer.invoke('relay:getContextBudget', requirementId),
   listWorkspaceFiles: (input) => ipcRenderer.invoke('relay:listWorkspaceFiles', input),
+  inspectTraceFile: (input) => ipcRenderer.invoke('relay:inspectTraceFile', input),
   listStarterTemplates: () => ipcRenderer.invoke('relay:listStarterTemplates'),
   applyStarterTemplate: (input) => ipcRenderer.invoke('relay:applyStarterTemplate', input),
   listWorkspaceSkills: (workspaceId) =>

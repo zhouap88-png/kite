@@ -1745,6 +1745,140 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle(
+    'relay:inspectTraceFile',
+    async (
+      _e,
+      input: { workspaceId?: string | null; requirementId?: string | null; filePath: string }
+    ) => {
+      const rawPath = String(input?.filePath ?? '').trim();
+      if (!rawPath) {
+        return { ok: false, displayPath: '', error: '文件路径为空' };
+      }
+
+      const orch = await initOrchestrator();
+      const repoPath = await resolveWorkspaceRepo(input.workspaceId ?? '');
+      let workingDir = repoPath;
+
+      if (input.requirementId) {
+        if (!hubClient.isActive()) {
+          try {
+            const { requirement } = orch.getRequirementDetail(input.requirementId);
+            if (requirement.worktreePath && fs.existsSync(requirement.worktreePath)) {
+              workingDir = requirement.worktreePath;
+            }
+          } catch {
+            // fall back to repoPath
+          }
+        } else {
+          const candidateWorktree = path.join(repoPath, '.relay-worktrees', input.requirementId);
+          if (fs.existsSync(candidateWorktree)) {
+            workingDir = candidateWorktree;
+          }
+        }
+      }
+
+      const kiteHomeRoot = path.join(os.homedir(), '.kite');
+      const expandedInput = rawPath.startsWith('~/')
+        ? path.join(os.homedir(), rawPath.slice(2))
+        : rawPath;
+
+      let resolved: string | null = null;
+      let gitRoot: string | null = null;
+      let relToGit: string | null = null;
+
+      const tryResolveUnder = (root: string, candidate: string): string | null => {
+        try {
+          if (!root || !fs.existsSync(root)) return null;
+          const rel = path.isAbsolute(candidate) ? path.relative(root, candidate) : candidate;
+          if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+          return resolveSafePath(root, rel);
+        } catch {
+          return null;
+        }
+      };
+
+      resolved =
+        tryResolveUnder(workingDir, expandedInput) ??
+        (workingDir !== repoPath ? tryResolveUnder(repoPath, expandedInput) : null);
+
+      if (resolved) {
+        gitRoot = fs.existsSync(workingDir) && resolved.startsWith(path.resolve(workingDir))
+          ? workingDir
+          : repoPath;
+        relToGit = path.relative(gitRoot, resolved);
+      } else {
+        resolved = tryResolveUnder(kiteHomeRoot, expandedInput);
+      }
+
+      if (!resolved) {
+        return {
+          ok: false,
+          displayPath: rawPath,
+          error: '仅支持预览当前工作区、需求 Worktree 或 ~/.kite 下的文件',
+        };
+      }
+
+      if (!fs.existsSync(resolved)) {
+        return {
+          ok: false,
+          displayPath: relToGit || rawPath,
+          resolvedPath: resolved,
+          error: '文件在当前工作区中不存在（可能已被删除或位于远端同事机器）',
+        };
+      }
+
+      const stat = fs.statSync(resolved);
+      if (!stat.isFile()) {
+        return {
+          ok: false,
+          displayPath: relToGit || rawPath,
+          resolvedPath: resolved,
+          error: '目标路径是目录而非文件',
+        };
+      }
+
+      const MAX_PREVIEW_CHARS = 120_000;
+      const rawContent = fs.readFileSync(resolved, 'utf-8');
+      const totalLines = rawContent.length === 0 ? 0 : rawContent.split(/\r?\n/).length;
+      const truncated = rawContent.length > MAX_PREVIEW_CHARS;
+      const content = truncated ? rawContent.slice(0, MAX_PREVIEW_CHARS) : rawContent;
+
+      let gitDiff = '';
+      if (gitRoot && relToGit && !relToGit.startsWith('..')) {
+        try {
+          const execFileAsync = promisify(execFile);
+          const { stdout } = await execFileAsync(
+            'git',
+            ['diff', 'HEAD', '--', relToGit],
+            { cwd: gitRoot, timeout: 2500, maxBuffer: 2 * 1024 * 1024 }
+          );
+          gitDiff = stdout.trim();
+          if (!gitDiff) {
+            const { stdout: lastCommitDiff } = await execFileAsync(
+              'git',
+              ['diff', 'HEAD~1', 'HEAD', '--', relToGit],
+              { cwd: gitRoot, timeout: 2500, maxBuffer: 2 * 1024 * 1024 }
+            ).catch(() => ({ stdout: '' }));
+            gitDiff = lastCommitDiff.trim();
+          }
+        } catch {
+          // Non-git folder or untracked file; synthetic step diff handles preview
+        }
+      }
+
+      return {
+        ok: true,
+        displayPath: relToGit || rawPath,
+        resolvedPath: resolved,
+        content,
+        totalLines,
+        truncated,
+        ...(gitDiff ? { gitDiff } : {}),
+      };
+    }
+  );
+
+  ipcMain.handle(
     'relay:saveWorkspaceSkill',
     async (
       _e,
