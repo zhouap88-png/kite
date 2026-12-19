@@ -69,4 +69,4 @@ Small teams shouldn't be limited to small-team output. Hold the line steady, and
 
 ## Where We Are Now
 
-This document describes why Kite exists, not vaporware. Every capability shipped today — backed by **318 automated tests and an 8/8 Harness Eval scorecard** — is documented in **[README.md](README.md)** and **[docs/FEATURE_MAP.md](docs/FEATURE_MAP.md)**.
+This document describes why Kite exists, not vaporware. Every capability shipped today — backed by **343 automated tests and an 8/8 Harness Eval scorecard** — is documented in **[README.md](README.md)**, **[docs/CAPABILITIES.md](docs/CAPABILITIES.md)**, and **[docs/FEATURE_MAP.md](docs/FEATURE_MAP.md)**.

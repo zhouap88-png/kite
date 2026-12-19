@@ -6,18 +6,18 @@
 
 **面向研发团队的 AI-Native 协同工作台与确定性 Agent Harness。**
 
-Kite 把团队已经在用的 **Claude Code、Codex、Qoder** 与自配大模型智能体接到同一间需求作战室。<br/>
+Kite 把团队已经在用的 **Claude Code、Codex、Qoder、WorkBuddy** 与自配大模型智能体接到同一间需求作战室。<br/>
 需求有版本化的 **Living Spec** 锚定、代码跑在持棒人自己的电脑与 **OS 内核沙箱**里、交棒前由**宿主强制跑通测试门禁**背书，<br/>
-支持在任意对话轮次一键**分叉隔离 Worktree**，并通过 **PostgreSQL 企业轻中台 + 员工 AI 数字分身**让全队共同验收每一次交付。
+支持在任意对话轮次一键**分叉隔离 Worktree**，提供精准聚合的**「待我处理 Inbox」**，并通过 **PostgreSQL 企业轻中台 + 员工 AI 数字分身**让全队共同验收每一次交付。
 
 [![CI](https://github.com/zhouap88-png/kite/actions/workflows/ci.yml/badge.svg)](https://github.com/zhouap88-png/kite/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/zhouap88-png/kite?style=flat&color=0A70FA&label=macOS%20Release)](https://github.com/zhouap88-png/kite/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/zhouap88-png/kite?style=flat)](https://github.com/zhouap88-png/kite/stargazers)
-[![Tests](https://img.shields.io/badge/Tests-318%20passed-10B981?style=flat)](./docs/FEATURE_MAP.md)
+[![Tests](https://img.shields.io/badge/Tests-343%20passed-10B981?style=flat)](./docs/CAPABILITIES.md)
 [![Harness Eval](https://img.shields.io/badge/Harness%20Eval-8%2F8%20PASS-7C3AED?style=flat)](./packages/eval)
 [![License](https://img.shields.io/badge/License-Open--Core-18181B?style=flat)](./LICENSE)
 
-[下载桌面端](https://github.com/zhouap88-png/kite/releases/latest) · [快速开始](#五分钟跑通第一个需求) · [功能地图](docs/FEATURE_MAP.md) · [愿景](VISION.zh-CN.md) · [自托管中台](#开始使用) · [评测基准](#架构与内置评测基准) · [常见问题](docs/FAQ.md) · [Discussions](https://github.com/zhouap88-png/kite/discussions)
+[下载桌面端](https://github.com/zhouap88-png/kite/releases/latest) · [快速开始](#五分钟跑通第一个需求) · [能力全景](docs/CAPABILITIES.md) · [功能地图](docs/FEATURE_MAP.md) · [愿景](VISION.zh-CN.md) · [自托管中台](#开始使用) · [评测基准](#架构与内置评测基准) · [常见问题](docs/FAQ.md) · [Discussions](https://github.com/zhouap88-png/kite/discussions)
 
 **[English](README.md) | 简体中文 | [日本語](README.ja.md) | [llms.txt](llms.txt)**
 
@@ -74,10 +74,10 @@ Kite 把团队已经在用的 **Claude Code、Codex、Qoder** 与自配大模型
   <img src="./docs/assets/showcase-team-twins.svg" alt="多运行时角色混编与企业中台员工 AI 数字分身意图分流" width="100%" />
 </p>
 
-- **[你已经在用的编程 CLI](#支持的智能体运行时与模型生态) →** 自动探测本机安装好的 `Claude Code`、`Codex`、`Qoder CN`，也能配置 Anthropic、OpenAI、DeepSeek、OpenRouter、Ollama 等任意多套模型 Profile 秒切。
-- **[按角色分工接力](docs/FEATURE_MAP.md#m-02--接力状态机与-brigade-派生工作流-core--relay--brigade-state-machine) →** 内置产品经理、架构师、研发、评审四棒协同与自定义专家角色（`.kite/agents/*.md`），支持切换「编码直出 / 架构方案 / 需求澄清 / 严格评审」工作模式。
+- **[你已经在用的编程 CLI 与 ACP 引擎](#支持的智能体运行时与模型生态) →** 自动探测本机安装好的 `WorkBuddy` / `CodeBuddy`（标准双向 `ACP v1` 协议，实时流式工具轨迹与原生权限弹窗回调）、`Claude Code`、`Codex`、`Qoder CN`，也能配置 Anthropic、OpenAI、DeepSeek、OpenRouter、Ollama 等多套模型 Profile 秒切。
+- **[按角色分工接力与真人优先移交](docs/FEATURE_MAP.md#m-02--接力状态机与-brigade-派生工作流-core--relay--brigade-state-machine) →** 支持切换「编码直出 / 架构方案 / 需求澄清 / 严格评审」四档工作模式与团队共享自定义专家模板（`/api/actors` 跨端同步），门控卡自动优先推荐在线真人同事接棒。
 - **[员工 AI 数字分身](docs/AI_NATIVE_COLLAB_MODEL_SPEC.md) →** 接入企业轻中台后，每位同事都有一位懂分寸的 AI 分身（支持 `关闭` / `副驾待确认` / `自动托管`）：被 `@` 时自动区分轻咨询代答、研发任务本机派发与必须本人拍板的门控。
-- **[真 MCP 客户端与渐进式 Skills](docs/FEATURE_MAP.md#m-04--上下文编译器技能记忆与-mcp-连接-core--context-memory--mcp-discovery) →** 内置 JSON-RPC 2.0 `stdio` 与 `HTTP/SSE` MCP 热连接池（设置页支持一键连通性测试）；自动加载仓库级 `.kite/.claude/.agents/skills` 与用户全局 `~/.kite/skills`（仅注入索引、按需读取正文，不撑爆上下文）。
+- **[真 MCP 延迟搜索与多源 Skills 管理](docs/FEATURE_MAP.md#m-04--上下文编译器技能记忆与-mcp-连接-core--context-memory--mcp-discovery) →** 支持一句话对话直装（`upsert_skill` / `upsert_mcp_server`）、全局（`~/.kite/mcp.json`）与仓库双作用域热连接池及 `tool_search` 渐进式按需解锁（省 70%+ Schema Token）；Skill 支持从**本地文件夹、`.zip`、GitHub/GitLab URL** 一键导入与同步更新，输入 `/skill名` 当轮自动挂载全文。
 - **[代码永远跑在持棒人本机](docs/FEATURE_MAP.md#m-09--多端实时同步零安装网页协同台与-runner-注册服务端-server--multi-client-sync-hub--web-workbench) →** 企业中台只同步状态与只读审阅，真正的编码执行严格落在负责人自己的电脑隔离分支上，源码不出门。
 
 ---
@@ -90,7 +90,7 @@ Kite 把团队已经在用的 **Claude Code、Codex、Qoder** 与自配大模型
   <img src="./docs/assets/showcase-spec-fork.svg" alt="Living Spec 活文档与任意消息轮次双模式会话及 Worktree 分叉" width="100%" />
 </p>
 
-- **[自由对话 & `⌘K` 极速直出](docs/用户路径.md) →** 日常问答、装 MCP/Skill 直接进零仪式的「自由对话」；敲 `⌘K` 输入一句话即可秒建独立 Git Worktree 直奔编码，需要多人对齐时一键「转为正式需求」或「升级全流程」。
+- **[自由对话、`⌘K` 极速直出 & 待我处理 Inbox](docs/用户路径.md) →** 日常问答、装 MCP/Skill 直接进零仪式的「自由对话」（不建分支、不弹交棒）；侧边栏顶部**「待我处理」**实时汇总待批权限、门控、澄清与 `@` 接棒事项；敲 `⌘K` 一句话秒建独立 Git Worktree 直奔编码。
 - **[Living Spec 一等公民活文档](docs/FEATURE_MAP.md#m-03--需求编排中枢与活文档引擎-core--relay-orchestrator--living-spec) →** 需求规格与 AC 验收清单锚定在聊天右侧并双向落盘 `.kite/specs/<REQ>.md`；澄清卡片选「暂定」自动记入待决风险，群聊里的好结论点一下「+ 转为 AC」或「+ 存经验」即刻沉淀。
 - **[任意轮次会话与 Worktree 分叉（Fork）](docs/FEATURE_MAP.md#m-07--git-worktree-隔离快照回滚与-pr-协同-core--worktree-checkpoints--pr-sync) →** 对标 Antigravity 的分叉体验：在任意一条历史消息下点「从此处分叉」，既可**仅在当前目录分叉干净上下文**，也可**分叉到新建隔离 Worktree（自动复制全部未提交增删改与未跟踪文件，源目录零改动）**。
 - **[多模态输入与精准代码切片](docs/FEATURE_MAP.md#m-04--上下文编译器技能记忆与-mcp-连接-core--context-memory--mcp-discovery) →** 输入框直接 `⌘V` 粘贴报错/UI 截图，或用 `@src/app.ts#L10-50` 精准喂入代码片段；自动生成按相关性排序的仓库符号骨架地图（Repo Map）。
@@ -107,8 +107,8 @@ Kite 把团队已经在用的 **Claude Code、Codex、Qoder** 与自配大模型
 </p>
 
 - **[宿主强制验收门禁（绝不信口头自评）](docs/HARNESS_UPGRADE_SPEC.md) →** 仓库配置 `.kite/verify.json`（可在设置页一键初始化工程模板）后，研发交棒前由 Kite 宿主亲自跑通校验命令与本地预览端口 HTTP 探活；失败当场拦截打回，通过后自动盖上不可伪造的 `宿主实测通过` 印章。
-- **[macOS Seatbelt 内核级写沙箱](docs/FEATURE_MAP.md#m-06--沙箱工具箱生命周期钩子与后台会话-core--runtime-tools-sandbox--command-policy) →** 默认通过 `/usr/bin/sandbox-exec` 将终端命令写入权限严密锁死在当前需求 Worktree 内（连 `node -e` 越界写外部目录都会被内核直接阻断），配合 `.kite/hooks.json` 确定性钩子与高危命令拦截策略。
-- **[瀑布流轨迹与运行中实时插话（Streaming Steer）](docs/FEATURE_MAP.md#m-05--内置原生与外部-cli-双模运行时-core--native--external-cli-runtimes) →** 智能体干活时无需点停止重来，直接在输入框发话即可在下一步实时纠偏方向；每次工具调用、毫秒级写时语法诊断、耗时与美元成本按会话清晰统计。
+- **[macOS Seatbelt 内核级写沙箱 + 本土 PII 出站脱敏](docs/FEATURE_MAP.md#m-06--沙箱工具箱生命周期钩子与后台会话-core--runtime-tools-sandbox--command-policy) →** 默认通过 `/usr/bin/sandbox-exec` 将前台命令与后台服务写入锁死在当前 Worktree 内；发往云端模型前自动掩码 API Key、手机号与 **GB 11643-1999 校验位 18 位身份证号**（雪花订单号零误伤），配合本机 `PiiRedactionVault` 落盘无损回填真实密钥。
+- **[瀑布流轨迹、Prefix KV-Cache 零抖动与实时插话](docs/FEATURE_MAP.md#m-05--内置原生与外部-cli-双模运行时-core--native--external-cli-runtimes) →** 静态系统提示词与动态 `<turn_context>` 物理分离，100% 保护大模型前缀缓存；智能体运行中直接发话即可在下一步实时纠偏（`Streaming Steer`），每步耗时、语法诊断、`[Runtime Meter]` 与美元成本清晰可见。
 - **[Plan-First 规划锁与三档权限审批](docs/FEATURE_MAP.md#m-06--沙箱工具箱生命周期钩子与后台会话-core--runtime-tools-sandbox--command-policy) →** 开启只读规划锁后，智能体必须先探索代码提交执行方案，获批后才解锁写权限；支持「每次询问 / 自动审批安全操作 / 完全访问」三档权限与群内审批卡（跨机派发时在持棒人本机弹出原生确认框）。
 - **[Git 时间旅行快照与 JSONL 断点续跑](docs/FEATURE_MAP.md#m-07--git-worktree-隔离快照回滚与-pr-协同-core--worktree-checkpoints--pr-sync) →** 每次编码运行前自动打下 Git Checkpoint 快照，支持单文件无损回滚或整仓时光倒流；运行中断或触达预算上限时自动生成 `.kite/traces/<runId>.jsonl` 续跑断点。
 
@@ -120,7 +120,7 @@ Kite 把团队已经在用的 **Claude Code、Codex、Qoder** 与自配大模型
 
 - **[一行命令自托管企业轻中台](#开始使用) →** 基于 PostgreSQL 16 + SSE，配置一个 `KITE_INVITE_CODE` 公司邀请口令即可拉起团队空间；员工输入邮箱注册即刻出现在群聊 `@` 名单，登录态由 macOS 系统钥匙串（`safeStorage`）加密保存。
 - **[零安装浏览器 Web 协同台](docs/FEATURE_MAP.md#m-09--多端实时同步零安装网页协同台与-runner-注册服务端-server--multi-client-sync-hub--web-workbench) →** 产品经理、架构师与业务评审无需安装桌面端，浏览器直接打开 `http://<中台IP>:7878/` 即可审阅 Living Spec、回答澄清卡、查看持棒人上报的 `需求分支状态板` 并拍板放行。
-- **[飞书群双向交互卡片桥接](docs/FEATURE_MAP.md#m-08--外部-im-渠道投影桥接-core--external-im-channel-bridge) →** 支持飞书群自定义机器人（HMAC-SHA256 验签）与企业自建应用 OpenAPI，门控卡、澄清卡与交接单自动投递飞书群（过滤 `tool_trace` 刷屏噪音），群内点击按钮即可同步审批回流。
+- **[飞书群免公网长连接与双向交互卡片](docs/FEATURE_MAP.md#m-08--外部-im-渠道投影桥接-core--external-im-channel-bridge) →** 同时支持飞书**免公网 IP 官方 WebSocket 长连接（`pbbp2`）**、群机器人 Webhook（HMAC-SHA256）与自建应用 OpenAPI，门控卡与交接单自动投递并支持群内按钮回流，群聊非 Owner 消息自动施加只读工具天花板。
 - **[聚焦看板、里程碑、线上热修与站会摘要](docs/FEATURE_MAP.md#m-12--项目管理全屏设置中心与全局命令面板-desktop--project-board-settings--cmdk) →** 内置「球在谁手里」聚焦视图、拖拽阶段看板、里程碑发版说明导出、关联原需求的线上 Bug 修复前滚单（`D1 / D2`）与一键生成每日站会摘要。
 - **[内置在线自更新](docs/BUILD_AND_PACKAGE.md) →** 基于 GitHub Releases，侧边栏点击「检查更新」即可流式下载新包并自动替换重启。
 
@@ -205,9 +205,9 @@ Kite 不绑架你的工具链——同一个需求群里，不同角色可以混
 
 | 接入类型 | 已支持引擎 / 工具 | 典型用法与说明 |
 | :--- | :--- | :--- |
-| **本机无头编程 CLI** | `Claude Code` (`claude`) · `OpenAI Codex` (`codex`) · `Qoder CN` (`qoderclicn`) | 自动探测本机二进制路径，复用你已登录的订阅账号，按角色读写权限自动映射 `--permission-mode` 与 `--sandbox` |
-| **内置原生多模型 SDK** | `Anthropic` · `OpenAI` · `DeepSeek` · `OpenRouter` · `Ollama` · **任意 OpenAI 兼容接口**（通义千问 / Kimi / SiliconFlow / 智谱 / vLLM） | 支持保存多套 `ModelProfile` 在输入框底部随时秒切；支持 429/5xx 指数退避重试与备用 `fallbackModel` 自动降级 |
-| **外部工具与技能标准** | `MCP`（`stdio` & `HTTP/SSE`） · `SKILL.md`（`.kite` / `.claude` / `.agents`） · 自定义子智能体（`.kite/agents/*.md`） | 兼容 Claude Code 与主流 Agent 技能目录，仓库级与 `~/.kite/skills` 全局共享 |
+| **双向 `ACP v1` 与无头编程 CLI** | `WorkBuddy` / `CodeBuddy` (`ACP v1`) · `Claude Code` (`claude`) · `OpenAI Codex` (`codex`) · `Qoder CN` (`qoderclicn`) | `ACP v1` 双向协议实时渲染外部 Agent 工具轨迹并回调 Kite 原生审批弹窗；CLI 复用已登录订阅账号并自动映射沙箱权限 |
+| **内置原生多模型 SDK** | `Anthropic` · `OpenAI` · `DeepSeek` · `OpenRouter` · `Ollama` · **任意 OpenAI 兼容接口**（通义千问 / Kimi / SiliconFlow / 智谱 / vLLM） | 支持保存多套 `ModelProfile` 秒切、429/5xx 退避与 `fallbackModel` 降级，以及 `TencentDB-Agent-Memory` 代理头互通 |
+| **外部工具与技能标准** | `MCP`（全局 `~/.kite/mcp.json` + 仓库级，`tool_search` 延迟解锁） · `SKILL.md`（本地目录/`.zip`/URL 导入与同步更新） · `.kite/agents/*.md` | 支持自由对话一句话直装（`upsert_skill` / `upsert_mcp_server`）、`/` 当轮全文激活与 `roles:` 角色专属装备单 |
 | **本地 IDE 与 Git 平台** | `Cursor` · `Qoder` · `Trae` · `VS Code` · `Terminal` · `GitHub` (`gh`) · `GitLab` (`glab` 或原生 `git push -o merge_request.create`) | 一键在常用 IDE 打开当前隔离 Worktree；不装 `glab` 也能生成 GitLab MR 创建链接 |
 
 ---
@@ -216,6 +216,7 @@ Kite 不绑架你的工具链——同一个需求群里，不同角色可以混
 
 | 我想…… | 从这里看 |
 | :--- | :--- |
+| 一页看全所有已落地能力与当前真实剩余缺口 | **[现有能力全景与缺口审查清单 (CAPABILITIES.md)](docs/CAPABILITIES.md)** |
 | 理解 Kite 背后的设计哲学与长期方向 | [项目愿景 (VISION.zh-CN.md)](VISION.zh-CN.md) · [竞品与演进调研档案](docs/RESEARCH.md) |
 | 看懂单人极速直出与多人协同的完整操作动线 | [核心用户路径指南](docs/用户路径.md) · [常见问题 FAQ](docs/FAQ.md) |
 | 在 30 秒内摸清全仓 13 个模块的架构边界与接口 | [功能模块地图 (FEATURE_MAP.md)](docs/FEATURE_MAP.md) |
@@ -251,9 +252,9 @@ Kite 不绑架你的工具链——同一个需求群里，不同角色可以混
 
 | 包路径 | 技术栈与职责 |
 | :--- | :--- |
-| `packages/core` | TypeScript 领域内核：接力状态机、Living Spec、上下文编译器、Repo Map、Seatbelt 沙箱、真 MCP 客户端、`sql.js` 崩溃容错持久化（**250 项单测**） |
-| `packages/desktop` | Electron 35 + React 19 + Tailwind v4 原生 macOS 桌面工作台、双模式会话分叉、安全 IPC 桥与 GitHub Releases 自动更新（**42 项组件测试**） |
-| `packages/server` | 零框架依赖 Node HTTP + SSE 企业轻中台、PostgreSQL 16 写穿存储、`scrypt` 鉴权、飞书双向回调与内嵌零安装 Web 协同台（**23 项集成测试**） |
+| `packages/core` | TypeScript 领域内核：接力状态机、Living Spec、Prefix-Stable 上下文编译器、Seatbelt 沙箱、PII 脱敏保险箱、`ACP v1` 与真 MCP 延迟搜索池（**272 项单测**） |
+| `packages/desktop` | Electron 35 + React 19 + Tailwind v4 原生 macOS 桌面工作台、待我处理 Inbox、双模式会话分叉、81 项类型安全 IPC 桥与自动更新（**44 项组件测试**） |
+| `packages/server` | 零框架依赖 Node HTTP + SSE 企业轻中台、PostgreSQL 16 写穿存储、`scrypt` 鉴权、飞书双向回调与内嵌零安装 Web 协同台（**24 项集成测试**） |
 | `packages/eval` | 微仓库确定性防线回归评测与真实大模型修复跑分器，输出耗时、步数与美元成本记分卡（**8/8 基准任务 100% 通过**） |
 
 ### 开发与运行验证
@@ -266,7 +267,7 @@ cd kite
 pnpm install
 
 pnpm dev              # 启动 macOS 桌面端开发环境
-pnpm test             # 运行全仓 318 项自动化测试（core + server + eval + desktop）
+pnpm test             # 运行全仓 343 项自动化测试（core + server + eval + desktop）
 pnpm eval -- --all    # 运行 8 项 Harness 确定性回归评测记分卡
 ```
 

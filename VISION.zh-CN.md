@@ -77,4 +77,4 @@
 
 ## 今天已经能用什么
 
-这份文档阐述的是 Kite 为什么存在，而不是期货清单。今天已经落地并通过 **318 项自动化测试与 8/8 评测基准**的全部能力，见 **[README.zh-CN.md](README.zh-CN.md)** 与 **[功能模块地图](docs/FEATURE_MAP.md)**。
+这份文档阐述的是 Kite 为什么存在，而不是期货清单。今天已经落地并通过 **343 项自动化测试与 8/8 评测基准**的全部能力，见 **[README.zh-CN.md](README.zh-CN.md)**、**[现有能力全景与缺口审查](docs/CAPABILITIES.md)** 与 **[功能模块地图](docs/FEATURE_MAP.md)**。

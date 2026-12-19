@@ -126,8 +126,8 @@
 - [x] P1：持棒人离线时 @研发，消息提示排队，Hub 上没有执行记录；上线后自动开始执行。（core：离线排队 + `flushQueuedDispatches`；server 在持棒人 SSE 连上时触发）
 - [~] P1：小六子本机有 3 个未推送提交时，其他人的变更面板显示「小六子本机开发中 · 3 个提交未推送」，回滚 / 回退按钮不可点；推送后变成「已推送」，变更预览和远程分支一致。（状态板文案与状态切换有 jsdom 渲染测试；Hub 模式下不显示本机 git 按钮，改为「在 X 本机进行」；Electron 实机界面需人工验证。变更预览是本机上传的「分叉点 vs 本机工作区」，含未推送部分）
 - [x] P1：build → verify 交棒后，远程 `req/<id>` 的 HEAD 等于交棒时本机的 HEAD；推送失败时交棒不发生。（core：`commitAndPush` 推送后远程 HEAD 校验、bridge 推送失败不转发交棒、Hub 门禁看上报状态三条）
-- [ ] P2：需求的 `batonActorId` 全部指向人；老库迁移后没有需求的持棒人是 agent。
-- [ ] 每一项都有对应的自动化测试，现有测试全部通过。
+- [~] P2：工作模式胶囊（P2-3）、门控卡真人接棒优先排序与自定义专家模板同步 Hub（P2-4）已落地；数据库 `requirements.batonActorId` 仍保留对内置 `agent` ID 的兼容赋值，尚未彻底拆分为纯人类 `ownerActorId` + `activeMode`（见下节 P2 实施进度与 `GAP-15`）。
+- [x] P0 / P1 / P2 已落地项均有对应的自动化测试，全仓 **343 项自动化测试**全部通过。
 
 ## 四之一、P0 实施结果（2026-12-17，分支 `feat/collab-model-p0`）
 
@@ -167,7 +167,16 @@
 - **偏离**：Hub 模式下不显示快照列表、回滚、回退按钮，统一提示「在 X 本机进行」；没有做「持棒人切换远程 / 本机视图」，变更预览始终是本机上传的那份（含未推送部分）。
 - @同事（分身 autopilot）派发的写代码任务也走同一条派发记录；copilot 模式要本人在本机确认，可「拒绝」，拒绝后需求转 blocked。
 
-测试（截至 `iter/v3-usability-harness` 统一审查与扩展后）：core 47 文件 / 238 条、server 10 文件 / 20 条、eval 3 组（8/8 离线基准 + Live Runner）、desktop 11 文件 / 28 条，共 **289+ 条自动化测试**全部通过；四个包 `typecheck` 与 `build` 全绿。下一阶段协作收口聚焦上方 **P2-1 ～ P2-4（人持棒 + 工作模式彻底去虚拟化）**。
+测试（截至 `v0.2.7` 统一审查后）：core 62 文件 / 272 条、server 11 文件 / 24 条、eval 3 组（8/8 离线基准 + Live Runner）、desktop 20 文件 / 44 条，共 **343 条自动化测试**全部通过；四个包 `typecheck` 与 `build` 全绿。
+
+## 四之三、P2 实施进度与剩余收口项（2026-12-18，`v0.2.6 ~ v0.2.7`）
+
+| 项 | 状态 | 落点与说明 |
+| :--- | :---: | :--- |
+| P2-1（门控交棒选真人） | **已落地 UI 优先排序 / 待收口底层字段** | `MessageCards.tsx` 的 `rankHandoffCandidates` 与 `GateCard` 已在多成员工作区将在线真人同事置顶为默认第一推荐接棒人；但 AI 调用 `handoff_baton(toRole)` 在未触发人工门控的直通阶段仍暂设 `batonActorId` 为对应内置模式角色。 |
+| P2-2（移除内置虚拟员工记录、迁移老库 `batonActorId`） | **待收口（`GAP-15`）** | 为兼容单机与既有历史库，4 个内置角色仍保留在 `actors` 表中，Hub 跨机派发暂通过 `resolveRunOwner` 取最近发言/审批的真人；后续需拆分为持久化的 `ownerActorId`（恒为人类）+ `activeMode: RoleKey`。 |
+| P2-3（输入框移除公共 AI、改工作模式胶囊 + 免 `@` 路由） | **已完成** | `ComposerControls.tsx` 已提供「编码直出 / 架构方案 / 需求澄清 / 严格评审」四档工作模式胶囊与 `/编码 /方案 /澄清 /评审` 斜杠指令，支持免敲 `@研发` 直发推进（`WorkModeComposer.test.tsx`）。 |
+| P2-4（自定义专家模板同步至 Hub 并绑定创建者） | **已完成** | `server/src/index.ts` 已新增 `POST / PATCH / DELETE /api/actors`（写入 `externalId: owner:<actorId>` 归属校验并广播 `actor_joined`），桌面端 `DesktopHubClient` 已全链路打通（`InboxAndHandoffPriority.test.tsx` + `server.test.mjs`）。 |
 
 ## 五、风险
 
