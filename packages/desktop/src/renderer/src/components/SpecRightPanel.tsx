@@ -52,7 +52,7 @@ import {
 } from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFBranchIcon, SFDocIcon } from './SFIcons';
 import { SegmentedControl } from './ui';
-import { MarkdownView } from './MarkdownView';
+import { MarkdownView, type OpenFileCallback } from './MarkdownView';
 import { StructuredDiffViewer } from './StructuredDiffViewer';
 
 interface SpecRightPanelProps {
@@ -103,6 +103,7 @@ interface SpecRightPanelProps {
   codeIsRemote?: boolean;
   externalTab?: 'overview' | 'spec' | 'tasks' | 'diff' | null;
   onExternalTabHandled?: () => void;
+  onOpenFile?: OpenFileCallback;
 }
 
 const SUBTASK_STATUS_CLS: Record<Subtask['status'], string> = {
@@ -214,6 +215,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   codeIsRemote = false,
   externalTab,
   onExternalTabHandled,
+  onOpenFile,
 }) => {
   const [tab, setTab] = useState<'overview' | 'spec' | 'tasks' | 'diff'>('overview');
 
@@ -584,7 +586,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
           </div>
           <div className="rounded-[18px] bg-white p-5 shadow-card ring-1 ring-black/[0.05]">
             <div className="mb-2 text-[11px] font-medium text-zinc-400">实时渲染预览</div>
-            <MarkdownView content={draftMd} />
+            <MarkdownView content={draftMd} onOpenFile={onOpenFile} />
           </div>
         </div>
       ) : (
@@ -603,7 +605,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
               title="双击切换为源文件编辑"
               className="cursor-text"
             >
-              <MarkdownView content={latestSpec?.contentMd ?? draftMd} />
+              <MarkdownView content={latestSpec?.contentMd ?? draftMd} onOpenFile={onOpenFile} />
             </div>
           ) : (
             <div

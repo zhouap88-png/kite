@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, Check, ChevronRight, FolderGit2, GitFork, Loader2, ShieldAlert, Terminal, Wrench, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronRight, Copy, FolderGit2, GitFork, Loader2, ShieldAlert, Terminal, Wrench, X } from 'lucide-react';
 import type {
   Actor,
   ActorPresenceInfo,
@@ -22,15 +22,18 @@ import {
   STAGE_LABELS,
 } from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
-import { MarkdownView } from './MarkdownView';
+import { MarkdownView, type OpenFileCallback } from './MarkdownView';
+import { parseFileReferenceToken } from './AgentTraceCard';
 
 interface MessageCardProps {
   message: Message;
   actor?: Actor;
   currentActorId?: string;
+  isChatMode?: boolean;
   candidateActors?: Actor[];
   presenceById?: Map<string, ActorPresenceInfo>;
   onOpenSpec?: () => void;
+  onOpenFile?: OpenFileCallback;
   onSubmitClarification: (messageId: string, answers: Record<string, string>) => Promise<void>;
   onResolveGate: (
     messageId: string,
@@ -258,23 +261,61 @@ export const ForkModeMenu: React.FC<{
 };
 
 const QuickActions: React.FC<{
+  copyText?: string;
   promotedLabel: string | null;
   onPromoteToAc?: () => Promise<void>;
   onPromoteToMemory?: () => Promise<void>;
   onFork?: (mode: ForkMode) => Promise<void>;
   alignRight?: boolean;
   onPromoted: (label: string) => void;
-}> = ({ promotedLabel, onPromoteToAc, onPromoteToMemory, onFork, alignRight = false, onPromoted }) => {
+}> = ({
+  copyText,
+  promotedLabel,
+  onPromoteToAc,
+  onPromoteToMemory,
+  onFork,
+  alignRight = false,
+  onPromoted,
+}) => {
   const [forkMenuOpen, setForkMenuOpen] = useState(false);
-  if (!onPromoteToAc && !onPromoteToMemory && !onFork) return null;
+  const [copied, setCopied] = useState(false);
+  if (!copyText && !onPromoteToAc && !onPromoteToMemory && !onFork) return null;
+
+  const keepVisible = forkMenuOpen || Boolean(promotedLabel) || copied;
+
   return (
     <div
-      className={`quick-actions mt-1.5 flex items-center gap-1 ${
-        forkMenuOpen ? '!translate-y-0 !opacity-100' : ''
-      }`}
+      className={`quick-actions mt-1.5 flex items-center gap-1 transition-opacity duration-150 ${
+        alignRight ? 'justify-end' : ''
+      } ${keepVisible ? '!translate-y-0 !opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'}`}
     >
+      {copyText && (
+        <button
+          type="button"
+          title="复制消息内容"
+          onClick={() => {
+            void navigator.clipboard?.writeText(copyText);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 1500);
+          }}
+          className="inline-flex items-center gap-1 rounded-full bg-inset px-2 py-0.5 text-[10px] font-medium text-zinc-500 ring-1 ring-inset ring-black/[0.04] transition-all duration-150 hover:bg-white hover:text-ink hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)] active:scale-95"
+        >
+          {copied ? (
+            <>
+              <Check className="h-2.5 w-2.5 text-emerald-600" />
+              <span className="text-emerald-600">已复制</span>
+            </>
+          ) : (
+            <>
+              <Copy className="h-2.5 w-2.5" />
+              <span>复制</span>
+            </>
+          )}
+        </button>
+      )}
+
       {promotedLabel ? (
-        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-success">
+        <span className="inline-flex items-center gap-1 px-1.5 text-[10px] font-medium text-success">
           <Check className="h-3 w-3" />
           {promotedLabel}
         </span>
@@ -322,9 +363,11 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   message,
   actor,
   currentActorId = 'actor_human_local',
+  isChatMode = false,
   candidateActors = [],
   presenceById,
   onOpenSpec,
+  onOpenFile,
   onSubmitClarification,
   onResolveGate,
   onResolveToolApproval,
@@ -418,11 +461,14 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             </span>
           </div>
           <div className="rounded-[18px] rounded-tl-[6px] bg-gradient-to-br from-violet-50/70 via-white to-white px-4 py-3 text-[13.5px] leading-[1.65] text-zinc-900 shadow-[0_2px_10px_rgba(124,58,237,0.06)] ring-1 ring-violet-200/70">
-            <MarkdownView content={message.content} />
+            <MarkdownView content={message.content} onOpenFile={onOpenFile} />
           </div>
           <QuickActions
+            copyText={message.content}
             promotedLabel={promotedLabel}
-            onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
+            onPromoteToAc={
+              !isChatMode && onPromoteToAc ? () => onPromoteToAc(message.id) : undefined
+            }
             onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
             onFork={
               onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined
@@ -484,8 +530,11 @@ export const MessageItem: React.FC<MessageCardProps> = ({
           </div>
         </div>
         <QuickActions
+          copyText={message.content}
           promotedLabel={promotedLabel}
-          onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
+          onPromoteToAc={
+            !isChatMode && onPromoteToAc ? () => onPromoteToAc(message.id) : undefined
+          }
           onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
           onFork={onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined}
           alignRight
@@ -532,8 +581,11 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             <div className="whitespace-pre-wrap">{message.content}</div>
           </div>
           <QuickActions
+            copyText={message.content}
             promotedLabel={promotedLabel}
-            onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
+            onPromoteToAc={
+              !isChatMode && onPromoteToAc ? () => onPromoteToAc(message.id) : undefined
+            }
             onPromoteToMemory={onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined}
             onFork={
               onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined
@@ -570,10 +622,13 @@ export const MessageItem: React.FC<MessageCardProps> = ({
 
         {message.msgType === 'text' && (
           <>
-            <MarkdownView content={message.content} />
+            <MarkdownView content={message.content} onOpenFile={onOpenFile} />
             <QuickActions
+              copyText={message.content}
               promotedLabel={promotedLabel}
-              onPromoteToAc={onPromoteToAc ? () => onPromoteToAc(message.id) : undefined}
+              onPromoteToAc={
+                !isChatMode && onPromoteToAc ? () => onPromoteToAc(message.id) : undefined
+              }
               onPromoteToMemory={
                 onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined
               }
@@ -595,8 +650,12 @@ export const MessageItem: React.FC<MessageCardProps> = ({
 
         {message.msgType === 'handoff_card' && (
           <>
-            <HandoffCard payload={message.payload as HandoffCardPayload} />
+            <HandoffCard
+              payload={message.payload as HandoffCardPayload}
+              onOpenFile={onOpenFile}
+            />
             <QuickActions
+              copyText={(message.payload as HandoffCardPayload | null)?.summary}
               promotedLabel={promotedLabel}
               onFork={
                 onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined
@@ -612,6 +671,7 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             payload={message.payload as GateCardPayload}
             candidateActors={candidateActors}
             presenceById={presenceById}
+            onOpenFile={onOpenFile}
             onResolve={onResolveGate}
           />
         )}
@@ -871,7 +931,10 @@ const ClarificationCard: React.FC<{
   );
 };
 
-const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => {
+const HandoffCard: React.FC<{
+  payload: HandoffCardPayload;
+  onOpenFile?: OpenFileCallback;
+}> = ({ payload, onOpenFile }) => {
   const att = payload.harnessAttestation;
   return (
     <div className="group/handoff mt-2 rounded-[18px] bg-inset/80 p-4 ring-1 ring-inset ring-black/[0.05] transition-shadow duration-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.05)]">
@@ -890,12 +953,10 @@ const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => 
           </span>
         )}
       </div>
-      <MarkdownView content={payload.summary} />
+      <MarkdownView content={payload.summary} onOpenFile={onOpenFile} />
       {att?.verifiedByHarness && (att.verificationRuns.length > 0 || att.diffStat) && (
         <div className="mt-2.5 space-y-1.5 rounded-xl bg-white/85 px-3 py-2 text-[11px] ring-1 ring-inset ring-emerald-600/15">
-          {att.diffStat && (
-            <div className="font-mono text-zinc-600">{att.diffStat}</div>
-          )}
+          {att.diffStat && <div className="font-mono text-zinc-600">{att.diffStat}</div>}
           {att.verificationRuns.map((run, idx) => (
             <div key={idx} className="flex items-center justify-between gap-2 font-mono">
               <span className="truncate text-zinc-700">$ {run.command}</span>
@@ -908,14 +969,36 @@ const HandoffCard: React.FC<{ payload: HandoffCardPayload }> = ({ payload }) => 
       )}
       {payload.artifacts.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {payload.artifacts.map((art, i) => (
-            <span
-              key={i}
-              className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] text-zinc-600 ring-1 ring-inset ring-black/[0.06] transition-shadow duration-150 hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
-            >
-              {art}
-            </span>
-          ))}
+          {payload.artifacts.map((art, i) => {
+            const fileRef = onOpenFile ? parseFileReferenceToken(art) : null;
+            if (fileRef && onOpenFile) {
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  title={`点击查看 ${fileRef.filePath}`}
+                  onClick={() =>
+                    onOpenFile(
+                      fileRef.filePath,
+                      fileRef.highlightRange?.start,
+                      fileRef.highlightRange?.end
+                    )
+                  }
+                  className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.08] transition-all duration-150 hover:text-accent hover:ring-accent/35 hover:shadow-[0_1px_4px_rgba(0,0,0,0.08)]"
+                >
+                  {art}
+                </button>
+              );
+            }
+            return (
+              <span
+                key={i}
+                className="rounded-full bg-white px-2.5 py-0.5 font-mono text-[11px] text-zinc-600 ring-1 ring-inset ring-black/[0.06]"
+              >
+                {art}
+              </span>
+            );
+          })}
         </div>
       )}
       {payload.openRisks.length > 0 && (
@@ -963,13 +1046,14 @@ const GateCard: React.FC<{
   payload: GateCardPayload;
   candidateActors: Actor[];
   presenceById?: Map<string, ActorPresenceInfo>;
+  onOpenFile?: OpenFileCallback;
   onResolve: (
     messageId: string,
     decision: 'approved' | 'rejected',
     feedback?: string,
     nextActorId?: string
   ) => Promise<void>;
-}> = ({ messageId, payload, candidateActors, presenceById, onResolve }) => {
+}> = ({ messageId, payload, candidateActors, presenceById, onOpenFile, onResolve }) => {
   const [feedback, setFeedback] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -1054,7 +1138,7 @@ const GateCard: React.FC<{
         )}
       </div>
       <div className="mb-3.5">
-        <MarkdownView content={payload.description} />
+        <MarkdownView content={payload.description} onOpenFile={onOpenFile} />
       </div>
 
       {payload.decision === 'pending' && (

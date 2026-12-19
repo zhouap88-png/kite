@@ -140,6 +140,26 @@ export class RemoteDispatchClosedError extends Error {
   }
 }
 
+export function deriveQuickChatTitle(rawText: string): string | null {
+  const firstMeaningfulLine = rawText
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/@[\w\u4e00-\u9fa5.-]+/g, '')
+        .replace(/(?:^|\s)\/[A-Za-z0-9_\u4e00-\u9fa5-]+/g, ' ')
+        .replace(/^#+\s*/, '')
+        .replace(/https?:\/\/\S+/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+    )
+    .find((line) => line.length >= 2);
+
+  if (!firstMeaningfulLine) return null;
+  return firstMeaningfulLine.length > 26
+    ? `${firstMeaningfulLine.slice(0, 26).trimEnd()}…`
+    : firstMeaningfulLine;
+}
+
 export class RelayOrchestrator {
   readonly db: RelayDatabase;
   readonly worktreeManager: WorktreeManager;
@@ -1879,13 +1899,22 @@ export class RelayOrchestrator {
     preferredMode?: RoleKey;
     senderMeta?: GroupSenderSecurityMeta;
   }): Promise<Message> {
-    const req = this.db.getRequirement(input.requirementId);
+    let req = this.db.getRequirement(input.requirementId);
     if (!req) throw new Error(`Requirement not found: ${input.requirementId}`);
     if (input.actorId) this.runInitiators.set(req.id, input.actorId);
     if (input.baseline) this.requirementBaselines.set(req.id, input.baseline);
 
     const safeAttachments = sanitizeImageAttachments(input.attachments);
     const rawTrimmed = input.content.trim();
+
+    // Auto-derive a concise semantic title when sending the first prompt in an untitled Quick Chat
+    if (req.kind === 'chat' && /^自由对话(?:\s|$)/.test(req.title.trim()) && rawTrimmed) {
+      const derivedTitle = deriveQuickChatTitle(rawTrimmed);
+      if (derivedTitle) {
+        req = this.db.updateRequirement(req.id, { title: derivedTitle });
+        this.emit({ type: 'requirement_updated', requirement: req });
+      }
+    }
     const slashCmd = parseSlashModeCommand(rawTrimmed);
     const effectiveContent =
       (slashCmd ? slashCmd.strippedText : rawTrimmed) ||

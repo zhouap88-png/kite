@@ -1684,21 +1684,37 @@ function registerIpcHandlers(): void {
     'relay:openInExternalApp',
     async (
       _e,
-      input: { workspaceId: string; requirementId?: string | null; appId: ExternalAppId }
-    ): Promise<{ ok: boolean; message: string }> => {
-      if (hubClient.isActive()) {
-        return { ok: false, message: HUB_LOCAL_ONLY };
+      input: {
+        workspaceId: string;
+        requirementId?: string | null;
+        appId: ExternalAppId;
+        filePath?: string;
+        line?: number;
       }
+    ): Promise<{ ok: boolean; message: string }> => {
       try {
         const orch = await initOrchestrator();
         let targetDir = await resolveWorkspaceRepo(input.workspaceId);
         if (input.requirementId) {
-          const { requirement } = orch.getRequirementDetail(input.requirementId);
-          if (requirement.worktreePath && fs.existsSync(requirement.worktreePath)) {
-            targetDir = requirement.worktreePath;
+          if (!hubClient.isActive()) {
+            const { requirement } = orch.getRequirementDetail(input.requirementId);
+            if (requirement.worktreePath && fs.existsSync(requirement.worktreePath)) {
+              targetDir = requirement.worktreePath;
+            }
+          } else {
+            const candidateWt = path.join(targetDir, '.relay-worktrees', input.requirementId);
+            if (fs.existsSync(candidateWt)) {
+              targetDir = candidateWt;
+            }
           }
         }
-        const { command, args } = buildOpenInAppArgs(input.appId, targetDir);
+        const { command, args } = buildOpenInAppArgs(
+          input.appId,
+          targetDir,
+          undefined,
+          undefined,
+          input.filePath ? { filePath: input.filePath, line: input.line } : undefined
+        );
         await execFileAsync(command, args);
         const appLabel =
           detectAvailableExternalApps().find((a) => a.id === input.appId)?.label ?? input.appId;

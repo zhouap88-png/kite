@@ -334,6 +334,8 @@ export interface RelayDesktopApi {
     workspaceId: string;
     requirementId?: string | null;
     appId: 'cursor' | 'vscode' | 'qoder' | 'trae' | 'iterm' | 'warp' | 'terminal' | 'finder';
+    filePath?: string;
+    line?: number;
   }) => Promise<{ ok: boolean; message: string }>;
   getContextBudget: (requirementId: string) => Promise<ContextBudgetEstimate | null>;
   listWorkspaceFiles: (input: {
