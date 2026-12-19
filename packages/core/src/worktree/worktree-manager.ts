@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { buildAugmentedCliPath } from '../runtime/acp-runtime.js';
 import type { MergePreflightResult } from '../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -757,31 +758,70 @@ export class WorktreeManager {
       // proceed with existing commits if auto-commit fails
     }
 
+    const cliEnv = { ...process.env, PATH: buildAugmentedCliPath() };
     const isGitHub = /github\.com/i.test(remoteUrl);
     if (isGitHub) {
       try {
-        await execFileAsync('git', ['push', '-u', 'origin', 'HEAD'], { cwd: workingDir });
+        await execFileAsync('git', ['push', '-u', 'origin', 'HEAD'], {
+          cwd: workingDir,
+          env: cliEnv,
+        });
+        // Check if an open PR already exists for this branch before calling `gh pr create`
+        const existingPr = await execFileAsync(
+          'gh',
+          ['pr', 'view', '--json', 'url,state'],
+          { cwd: workingDir, env: cliEnv, timeout: 6000 }
+        )
+          .then(({ stdout }) => JSON.parse(stdout) as { url?: string; state?: string })
+          .catch(() => null);
+        if (existingPr?.url && existingPr.state === 'OPEN') {
+          return {
+            ok: true,
+            prUrl: existingPr.url,
+            message: `该分支已存在打开的 PR：${existingPr.url}`,
+          };
+        }
+
         const { stdout } = await execFileAsync(
           'gh',
           ['pr', 'create', '--title', title, '--body', body],
-          { cwd: workingDir }
+          { cwd: workingDir, env: cliEnv }
         );
         const prUrl = stdout.trim().split('\n').pop()?.trim();
         return { ok: true, prUrl, message: prUrl ? `已创建 GitHub PR：${prUrl}` : 'PR 创建成功' };
       } catch (err) {
-        const stderr = (err as { stderr?: string } | null)?.stderr?.trim();
-        const raw = stderr || (err instanceof Error ? err.message : String(err));
-        const urlInErr = raw.match(/https?:\/\/github\.com\/[^\s]+/);
-        if (/already exists/i.test(raw) && urlInErr) {
+        const code = (err as { code?: string } | null)?.code;
+        if (code === 'ENOENT') {
+          return {
+            ok: false,
+            message: '未在本机检测到 GitHub CLI (`gh`)。请执行 `brew install gh && gh auth login`，或直接使用「合并主分支」。',
+          };
+        }
+        const stderr = (err as { stderr?: string } | null)?.stderr?.trim() ?? '';
+        // Strip Node's `Command failed: gh pr create --title ... --body <4000 chars>` argv echo!
+        const rawErr =
+          stderr ||
+          (err instanceof Error
+            ? err.message.replace(/^Command failed:\s*gh\s+pr\s+create[\s\S]*$/i, 'gh pr create 执行失败')
+            : String(err));
+        const urlInErr = rawErr.match(/https?:\/\/github\.com\/[^\s]+/);
+        if (/already exists/i.test(rawErr) && urlInErr) {
           return {
             ok: true,
             prUrl: urlInErr[0],
             message: `该分支已存在 PR：${urlInErr[0]}`,
           };
         }
+        if (/auth login|not logged into/i.test(rawErr)) {
+          return {
+            ok: false,
+            message: 'GitHub CLI (`gh`) 尚未登录，请在终端执行 `gh auth login` 后重试。',
+          };
+        }
+        const firstLine = rawErr.split(/\r?\n/).find((l) => l.trim().length > 0) ?? rawErr;
         return {
           ok: false,
-          message: `创建 GitHub PR 失败：${raw.slice(0, 260)}`,
+          message: `创建 GitHub PR 失败：${firstLine.slice(0, 200)}`,
         };
       }
     }
@@ -791,7 +831,7 @@ export class WorktreeManager {
       const { stdout } = await execFileAsync(
         'glab',
         ['mr', 'create', '--title', title, '--description', body, '--yes'],
-        { cwd: workingDir }
+        { cwd: workingDir, env: cliEnv }
       );
       const prUrl = stdout.trim().split('\n').find((l) => l.startsWith('http'));
       return { ok: true, prUrl, message: prUrl ? `已创建 MR：${prUrl}` : 'MR 创建成功' };

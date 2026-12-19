@@ -5,8 +5,10 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  ExternalLink,
   FileText,
   FolderOpen,
+  Loader2,
   MessageSquarePlus,
   Search,
   Terminal,
@@ -47,11 +49,20 @@ export function formatRunTelemetrySummary(runs: AgentRun[]): string | null {
   return costLabel ? `${tokLabel} tok · ${costLabel}` : `${tokLabel} tok`;
 }
 
+export interface InFlightToolCall {
+  callId: string;
+  actorId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  startedAt: number;
+}
+
 export interface AgentTraceCardProps {
   messages: Message[];
   actor?: Actor;
   workspaceId?: string | null;
   requirementId?: string | null;
+  inFlightStep?: InFlightToolCall | null;
   onQuoteFileRef?: (ref: string) => void;
 }
 
@@ -60,7 +71,16 @@ type TraceStepKind = 'file_mutation' | 'file_read' | 'command' | 'search' | 'dir
 export interface NormalizedTraceStep {
   id: string;
   kind: TraceStepKind;
-  actionVerb: 'Edited' | 'Created' | 'Updated' | 'Deleted' | 'Read' | 'Ran' | 'Searched' | 'Listed' | 'Called';
+  actionVerb:
+    | 'Edited'
+    | 'Created'
+    | 'Updated'
+    | 'Deleted'
+    | 'Read'
+    | 'Ran'
+    | 'Searched'
+    | 'Listed'
+    | 'Called';
   toolName: string;
   hasError: boolean;
   filePath?: string;
@@ -86,7 +106,7 @@ export interface NormalizedTraceStep {
   fallbackText?: string;
 }
 
-function splitPathParts(rawPath: string): { basename: string; parentHint: string } {
+export function splitPathParts(rawPath: string): { basename: string; parentHint: string } {
   const clean = rawPath.replace(/\\/g, '/').replace(/\/+$/, '');
   const segs = clean.split('/').filter(Boolean);
   const basename = segs[segs.length - 1] || clean;
@@ -94,9 +114,73 @@ function splitPathParts(rawPath: string): { basename: string; parentHint: string
   return { basename, parentHint };
 }
 
+/**
+ * Parses a file reference token (from Markdown links, inline code spans, or handoff artifacts)
+ * such as `file:///Users/.../packages/core/src/tools.ts#L10-L25`, `src/App.tsx:120`, or `docs/ROADMAP.md`.
+ */
+export function parseFileReferenceToken(raw: string): {
+  filePath: string;
+  basename: string;
+  highlightRange?: { start: number; end: number };
+} | null {
+  let text = raw.trim().replace(/^@/, '');
+  if (!text || /\s/.test(text)) return null;
+  if (/^(https?:|mailto:|data:|javascript:)/i.test(text)) return null;
+
+  if (text.startsWith('file://')) {
+    try {
+      const url = new URL(text);
+      text = decodeURIComponent(url.pathname) + (url.hash || '');
+    } catch {
+      text = text.replace(/^file:\/\//i, '');
+    }
+  }
+
+  let startLine: number | undefined;
+  let endLine: number | undefined;
+
+  const hashMatch = text.match(/^(.*?)#L(\d+)(?:-L?(\d+))?$/i);
+  if (hashMatch) {
+    text = hashMatch[1]!;
+    startLine = Number(hashMatch[2]);
+    endLine = hashMatch[3] ? Number(hashMatch[3]) : startLine;
+  } else {
+    const colonMatch = text.match(/^(.*?):(\d+)(?:-(\d+))?(?::\d+)?$/);
+    if (colonMatch) {
+      text = colonMatch[1]!;
+      startLine = Number(colonMatch[2]);
+      endLine = colonMatch[3] ? Number(colonMatch[3]) : startLine;
+    }
+  }
+
+  const cleanedPath = text.replace(/^[./]+/, (m) => (m === './' ? '' : m));
+  if (!cleanedPath) return null;
+
+  // Must either contain a known code/doc extension or known repo filename
+  const hasKnownExt =
+    /\.(ts|tsx|js|jsx|mjs|cjs|json|md|mdx|css|scss|html|vue|svelte|py|go|rs|java|kt|swift|c|cc|cpp|h|sql|yml|yaml|toml|sh|zsh|env|lock|txt)$/i.test(
+      cleanedPath
+    ) || /(?:^|\/)(?:Dockerfile|Makefile|SKILL\.md)$/i.test(cleanedPath);
+
+  if (!hasKnownExt) return null;
+
+  const { basename } = splitPathParts(cleanedPath);
+  return {
+    filePath: cleanedPath,
+    basename,
+    ...(startLine && Number.isFinite(startLine)
+      ? {
+          highlightRange: {
+            start: Math.max(1, startLine),
+            end: Math.max(startLine, endLine ?? startLine),
+          },
+        }
+      : {}),
+  };
+}
+
 function stripCommandBoilerplate(cmd: string): string {
   let cleaned = cmd.trim().replace(/\s+/g, ' ');
-  // Strip noisy leading `cd "$(pwd)" && ` or `cd /abs/path && ` prefixes
   cleaned = cleaned.replace(/^cd\s+(?:"\$\(pwd\)"|'[^']+'|"[^"]+"|\S+)\s*&&\s*/i, '');
   return cleaned;
 }
@@ -112,6 +196,76 @@ function isErrorPayload(payload: ToolTracePayload | null): boolean {
   }
   return false;
 }
+
+export function describeInFlightCall(step: {
+  toolName: string;
+  args: Record<string, unknown>;
+}): { verb: string; target: string } {
+  const lower = step.toolName.toLowerCase();
+  const a = step.args || {};
+  if (lower === 'edit_file' || lower.includes('edit')) {
+    const p = String(a.filePath ?? a.path ?? '');
+    return { verb: 'Editing', target: p ? splitPathParts(p).basename : step.toolName };
+  }
+  if (lower === 'write_file') {
+    const p = String(a.filePath ?? a.path ?? '');
+    return { verb: 'Writing', target: p ? splitPathParts(p).basename : step.toolName };
+  }
+  if (lower === 'upsert_skill' || lower === 'upsert_mcp_server') {
+    return { verb: 'Updating', target: String(a.name ?? step.toolName) };
+  }
+  if (lower === 'read_file' || lower === 'read_skill') {
+    const p = String(a.filePath ?? a.path ?? a.name ?? '');
+    return { verb: 'Reading', target: p ? splitPathParts(p).basename : step.toolName };
+  }
+  if (lower === 'run_command' || lower === 'start_bg_session') {
+    const cmd = stripCommandBoilerplate(String(a.command ?? a.cmd ?? ''));
+    return { verb: 'Running', target: cmd.length > 56 ? `${cmd.slice(0, 56)}…` : cmd || step.toolName };
+  }
+  if (lower === 'grep_search' || lower === 'tool_search') {
+    const q = String(a.query ?? a.pattern ?? '');
+    return { verb: 'Searching', target: q ? `"${q.slice(0, 40)}"` : step.toolName };
+  }
+  if (lower === 'list_dir') {
+    return { verb: 'Listing', target: String(a.subdir ?? a.dirPath ?? '.') };
+  }
+  return { verb: 'Calling', target: step.toolName };
+}
+
+export const InFlightToolRow: React.FC<{
+  step: InFlightToolCall;
+  compact?: boolean;
+}> = ({ step, compact = false }) => {
+  const [elapsedSec, setElapsedSec] = useState<number>(() =>
+    Math.max(0, (Date.now() - step.startedAt) / 1000)
+  );
+
+  useEffect(() => {
+    setElapsedSec(Math.max(0, (Date.now() - step.startedAt) / 1000));
+    const timer = setInterval(() => {
+      setElapsedSec(Math.max(0, (Date.now() - step.startedAt) / 1000));
+    }, 200);
+    return () => clearInterval(timer);
+  }, [step.callId, step.startedAt]);
+
+  const { verb, target } = describeInFlightCall(step);
+
+  return (
+    <div
+      data-testid="inflight-tool-row"
+      className={`flex min-w-0 items-center gap-2 text-[12.5px] ${
+        compact ? 'py-1 pr-2' : 'my-2 pl-11 py-1'
+      }`}
+    >
+      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" strokeWidth={2} />
+      <span className="shrink-0 font-medium text-zinc-600">{verb}</span>
+      <span className="min-w-0 truncate font-mono text-[12px] text-zinc-800">{target}</span>
+      <span className="shrink-0 font-mono text-[11px] tabular-nums text-zinc-400">
+        {elapsedSec.toFixed(1)}s
+      </span>
+    </div>
+  );
+};
 
 export function normalizeTraceStep(msg: Message): NormalizedTraceStep {
   const payload = (msg.payload ?? null) as ToolTracePayload | null;
@@ -196,7 +350,10 @@ export function normalizeTraceStep(msg: Message): NormalizedTraceStep {
     const filePath = String(args.filePath ?? args.path ?? result.filePath ?? '').trim();
     const { basename, parentHint } = splitPathParts(filePath);
 
-    if (lower === 'write_file' || (!args.edits && typeof args.content === 'string' && args.target === undefined)) {
+    if (
+      lower === 'write_file' ||
+      (!args.edits && typeof args.content === 'string' && args.target === undefined)
+    ) {
       const content = typeof args.content === 'string' ? args.content : '';
       const isNewFile = typeof result.isNewFile === 'boolean' ? result.isNewFile : true;
       const fallbackStats = computeTextDiffStats('', content);
@@ -364,7 +521,12 @@ export function normalizeTraceStep(msg: Message): NormalizedTraceStep {
   }
 
   // 4) Search: grep_search / tool_search
-  if (lower === 'grep_search' || lower === 'tool_search' || lower.includes('search') || lower.includes('grep')) {
+  if (
+    lower === 'grep_search' ||
+    lower === 'tool_search' ||
+    lower.includes('search') ||
+    lower.includes('grep')
+  ) {
     const q = String(args.query ?? args.pattern ?? '').trim();
     const rawMatches = Array.isArray(result.matches) ? result.matches : [];
     const searchMatches = rawMatches
@@ -408,7 +570,9 @@ export function normalizeTraceStep(msg: Message): NormalizedTraceStep {
           typeof e === 'string'
             ? e
             : e && typeof e === 'object'
-              ? `${String((e as { name?: unknown }).name ?? '')}${(e as { type?: unknown }).type === 'dir' ? '/' : ''}`
+              ? `${String((e as { name?: unknown }).name ?? '')}${
+                  (e as { type?: unknown }).type === 'dir' ? '/' : ''
+                }`
               : String(e)
         )
       : undefined;
@@ -425,9 +589,9 @@ export function normalizeTraceStep(msg: Message): NormalizedTraceStep {
   }
 
   // 6) Fallback for MCP / AC / git_diff / custom tools
-  const firstArg = Object.values(args).find((v) => typeof v === 'string' && v.trim().length > 0) as
-    | string
-    | undefined;
+  const firstArg = Object.values(args).find(
+    (v) => typeof v === 'string' && v.trim().length > 0
+  ) as string | undefined;
   return {
     id: msg.id,
     kind: 'other',
@@ -487,7 +651,7 @@ function summarizeTraceGroup(steps: NormalizedTraceStep[], actorName?: string): 
   return parts.join('，');
 }
 
-function FileTypeMicroBadge({ filename }: { filename: string }) {
+export function FileTypeMicroBadge({ filename }: { filename: string }) {
   const lower = filename.toLowerCase();
   if (lower.endsWith('.md') || lower.endsWith('.mdx')) {
     return (
@@ -532,7 +696,7 @@ function FileTypeMicroBadge({ filename }: { filename: string }) {
   return <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" strokeWidth={1.6} />;
 }
 
-interface InspectedFileModalState {
+export interface InspectedFileModalState {
   filePath: string;
   basename: string;
   actionVerb: NormalizedTraceStep['actionVerb'];
@@ -543,7 +707,7 @@ interface InspectedFileModalState {
   highlightRange?: { start: number; end: number };
 }
 
-const TraceFileInspectorModal: React.FC<{
+export const TraceFileInspectorModal: React.FC<{
   target: InspectedFileModalState;
   workspaceId?: string | null;
   requirementId?: string | null;
@@ -558,29 +722,56 @@ const TraceFileInspectorModal: React.FC<{
   const [diskData, setDiskData] = useState<{
     ok: boolean;
     displayPath: string;
+    resolvedPath?: string;
     content?: string;
     totalLines?: number;
     truncated?: boolean;
     gitDiff?: string;
     error?: string;
   } | null>(null);
+  const [preferredIde, setPreferredIde] = useState<{
+    id: 'cursor' | 'vscode' | 'qoder' | 'trae';
+    label: string;
+  } | null>(null);
   const [copied, setCopied] = useState(false);
   const highlightRowRef = useRef<HTMLTableRowElement | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [onClose]);
 
   useEffect(() => {
     let cancelled = false;
-    const api = (window as unknown as { relayApi?: { inspectTraceFile?: Function } }).relayApi;
+    const api = (
+      window as unknown as {
+        relayApi?: {
+          inspectTraceFile?: Function;
+          listExternalApps?: () => Promise<Array<{ id: string; label: string; kind: string }>>;
+        };
+      }
+    ).relayApi;
+
+    if (api?.listExternalApps) {
+      void api
+        .listExternalApps()
+        .then((apps) => {
+          if (cancelled) return;
+          const firstIde = apps.find((a) => a.kind === 'ide') as
+            | { id: 'cursor' | 'vscode' | 'qoder' | 'trae'; label: string }
+            | undefined;
+          if (firstIde) setPreferredIde(firstIde);
+        })
+        .catch(() => {});
+    }
+
     if (!api?.inspectTraceFile || !target.filePath) return;
 
     setLoading(true);
@@ -611,7 +802,10 @@ const TraceFileInspectorModal: React.FC<{
 
   useEffect(() => {
     if (activeTab === 'source' && highlightRowRef.current) {
-      highlightRowRef.current.scrollIntoView?.({ block: 'center', behavior: 'instant' as ScrollBehavior });
+      highlightRowRef.current.scrollIntoView?.({
+        block: 'center',
+        behavior: 'instant' as ScrollBehavior,
+      });
     }
   }, [activeTab, diskData]);
 
@@ -633,6 +827,30 @@ const TraceFileInspectorModal: React.FC<{
     setTimeout(() => setCopied(false), 1500);
   };
 
+  const handleOpenInIde = () => {
+    const api = (
+      window as unknown as {
+        relayApi?: {
+          openInExternalApp?: (input: {
+            workspaceId: string;
+            requirementId?: string | null;
+            appId: string;
+            filePath?: string;
+            line?: number;
+          }) => Promise<unknown>;
+        };
+      }
+    ).relayApi;
+    if (!preferredIde || !api?.openInExternalApp) return;
+    void api.openInExternalApp({
+      workspaceId: workspaceId ?? '',
+      requirementId: requirementId ?? null,
+      appId: preferredIde.id,
+      filePath: diskData?.resolvedPath || displayPath,
+      line: target.highlightRange?.start ?? 1,
+    });
+  };
+
   const modalNode = (
     <div
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/25 p-4 backdrop-blur-[2px]"
@@ -646,7 +864,7 @@ const TraceFileInspectorModal: React.FC<{
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-black/[0.06] bg-zinc-50/80 px-5 py-3.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-black/[0.06] bg-zinc-50/80 px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <FileTypeMicroBadge filename={target.basename} />
             <div className="min-w-0">
@@ -710,6 +928,18 @@ const TraceFileInspectorModal: React.FC<{
                 文件内容
               </button>
             </div>
+
+            {preferredIde && diskData?.ok && (
+              <button
+                type="button"
+                onClick={handleOpenInIde}
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-700 ring-1 ring-inset ring-black/[0.08] transition-colors hover:bg-zinc-50"
+                title={`在 ${preferredIde.label} 中打开并定位到第 ${target.highlightRange?.start ?? 1} 行`}
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-zinc-500" />
+                <span>在 {preferredIde.label} 打开</span>
+              </button>
+            )}
 
             {onQuoteFileRef && (
               <button
@@ -813,7 +1043,9 @@ const TraceFileInspectorModal: React.FC<{
                               : undefined
                           }
                           className={
-                            isHighlighted ? 'bg-amber-50/70 hover:bg-amber-100/60' : 'hover:bg-zinc-50'
+                            isHighlighted
+                              ? 'bg-amber-50/70 hover:bg-amber-100/60'
+                              : 'hover:bg-zinc-50'
                           }
                         >
                           <td className="w-12 select-none border-r border-black/[0.05] px-2.5 text-right text-[10.5px] text-zinc-400">
@@ -845,6 +1077,7 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
   actor,
   workspaceId,
   requirementId,
+  inFlightStep,
   onQuoteFileRef,
 }) => {
   const steps = useMemo(() => messages.map(normalizeTraceStep), [messages]);
@@ -854,21 +1087,22 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
     [steps]
   );
   const errorCount = useMemo(() => steps.filter((s) => s.hasError).length, [steps]);
+  const hasInFlight = Boolean(inFlightStep);
 
-  // Auto-expand when files were modified or an error occurred so file changes are immediately visible & clickable!
-  const [expanded, setExpanded] = useState<boolean>(() => hasFileMutations || errorCount > 0);
-  const autoOpenedRef = useRef<boolean>(hasFileMutations || errorCount > 0);
+  const [expanded, setExpanded] = useState<boolean>(
+    () => hasFileMutations || errorCount > 0 || hasInFlight
+  );
+  const autoOpenedRef = useRef<boolean>(hasFileMutations || errorCount > 0 || hasInFlight);
   const [openStepId, setOpenStepId] = useState<string | null>(null);
   const [inspectedFile, setInspectedFile] = useState<InspectedFileModalState | null>(null);
 
   useEffect(() => {
-    if (!autoOpenedRef.current && (hasFileMutations || errorCount > 0)) {
+    if (!autoOpenedRef.current && (hasFileMutations || errorCount > 0 || hasInFlight)) {
       autoOpenedRef.current = true;
       setExpanded(true);
     }
-  }, [hasFileMutations, errorCount]);
+  }, [hasFileMutations, errorCount, hasInFlight]);
 
-  // Detect duplicate basenames inside this trace so we only show parent folder hints when needed
   const duplicateBasenames = useMemo(() => {
     const pathSetByBase = new Map<string, Set<string>>();
     for (const s of steps) {
@@ -977,7 +1211,7 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
         />
       </button>
 
-      {/* Clean High-Density Step List (Zero fake waterfall bars or bouncing dots) */}
+      {/* Clean High-Density Step List */}
       {expanded && (
         <div className="mt-1 space-y-0.5 border-l border-black/[0.07] pl-3.5">
           {steps.map((step) => {
@@ -1040,7 +1274,6 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
               );
             }
 
-            // Expandable Command / Search / Directory / Other Step Row
             const hasExpandableDetail = Boolean(
               step.commandDetail ||
                 (step.searchMatches && step.searchMatches.length > 0) ||
@@ -1104,7 +1337,6 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
                   )}
                 </button>
 
-                {/* Clean Formatted Detail Drawer (No Raw Escaped JSON!) */}
                 {isDetailOpen && (
                   <div className="mt-1 mb-2 ml-16 overflow-hidden rounded-xl bg-zinc-900/[0.03] ring-1 ring-inset ring-black/[0.06]">
                     {step.commandDetail ? (
@@ -1184,6 +1416,8 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
               </div>
             );
           })}
+
+          {inFlightStep && <InFlightToolRow step={inFlightStep} compact />}
         </div>
       )}
 

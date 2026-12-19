@@ -5,23 +5,38 @@ import type { ExternalAppId, ExternalAppOption } from '../types.js';
 
 interface ExternalAppSpec extends ExternalAppOption {
   macBundles: string[];
+  macCliRelPath?: string;
   alwaysAvailableOnMac?: boolean;
 }
 
 const APP_SPECS: ExternalAppSpec[] = [
-  { id: 'cursor', label: 'Cursor', kind: 'ide', macBundles: ['Cursor.app'] },
+  {
+    id: 'cursor',
+    label: 'Cursor',
+    kind: 'ide',
+    macBundles: ['Cursor.app'],
+    macCliRelPath: 'Contents/Resources/app/bin/cursor',
+  },
   {
     id: 'qoder',
     label: 'Qoder',
     kind: 'ide',
     macBundles: ['Qoder CN IDE.app', 'Qoder.app', 'Qoder CN.app'],
+    macCliRelPath: 'Contents/Resources/app/bin/qoder',
   },
-  { id: 'trae', label: 'Trae', kind: 'ide', macBundles: ['Trae.app', 'Trae CN.app'] },
+  {
+    id: 'trae',
+    label: 'Trae',
+    kind: 'ide',
+    macBundles: ['Trae.app', 'Trae CN.app'],
+    macCliRelPath: 'Contents/Resources/app/bin/trae',
+  },
   {
     id: 'vscode',
     label: 'VS Code',
     kind: 'ide',
     macBundles: ['Visual Studio Code.app', 'Visual Studio Code - Insiders.app'],
+    macCliRelPath: 'Contents/Resources/app/bin/code',
   },
   { id: 'iterm', label: 'iTerm', kind: 'terminal', macBundles: ['iTerm.app'] },
   { id: 'warp', label: 'Warp', kind: 'terminal', macBundles: ['Warp.app'] },
@@ -76,7 +91,8 @@ export function buildOpenInAppArgs(
   appId: ExternalAppId,
   targetDir: string,
   searchDirs: string[] = defaultMacAppDirs(),
-  platform: NodeJS.Platform = process.platform
+  platform: NodeJS.Platform = process.platform,
+  fileTarget?: { filePath: string; line?: number }
 ): { command: string; args: string[] } {
   const spec = APP_SPECS.find((s) => s.id === appId);
   if (!spec) {
@@ -88,7 +104,30 @@ export function buildOpenInAppArgs(
     throw new Error(`Target directory does not exist: ${resolvedTarget}`);
   }
 
+  let resolvedFile: string | null = null;
+  if (fileTarget?.filePath) {
+    const raw = fileTarget.filePath.startsWith('~/')
+      ? path.join(os.homedir(), fileTarget.filePath.slice(2))
+      : fileTarget.filePath;
+    const candidate = path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(resolvedTarget, raw);
+    const kiteHome = path.resolve(path.join(os.homedir(), '.kite'));
+    if (
+      (candidate.startsWith(`${resolvedTarget}${path.sep}`) ||
+        candidate.startsWith(`${kiteHome}${path.sep}`)) &&
+      fs.existsSync(candidate) &&
+      fs.statSync(candidate).isFile()
+    ) {
+      resolvedFile = candidate;
+    }
+  }
+
   if (platform !== 'darwin' || appId === 'finder') {
+    if (platform === 'darwin' && appId === 'finder' && resolvedFile) {
+      return {
+        command: 'open',
+        args: ['-R', resolvedFile],
+      };
+    }
     return {
       command: platform === 'darwin' ? 'open' : 'xdg-open',
       args: [resolvedTarget],
@@ -106,6 +145,23 @@ export function buildOpenInAppArgs(
   const bundlePath = findMacBundlePath(spec, searchDirs);
   if (!bundlePath) {
     throw new Error(`未在本机检测到已安装的 ${spec.label}`);
+  }
+
+  if (resolvedFile && spec.kind === 'ide') {
+    if (spec.macCliRelPath) {
+      const cliBin = path.join(bundlePath, spec.macCliRelPath);
+      if (fs.existsSync(cliBin)) {
+        const line = Math.max(1, Math.floor(fileTarget?.line ?? 1));
+        return {
+          command: cliBin,
+          args: ['--reuse-window', '-g', `${resolvedFile}:${line}`, resolvedTarget],
+        };
+      }
+    }
+    return {
+      command: 'open',
+      args: ['-a', bundlePath, resolvedFile],
+    };
   }
 
   return {

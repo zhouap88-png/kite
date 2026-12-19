@@ -71,7 +71,15 @@ import {
   type Workspace,
 } from '@relay-space/core/shared';
 import { ForkModeMenu, MessageItem } from './components/MessageCards';
-import { AgentTraceCard, formatRunTelemetrySummary } from './components/AgentTraceCard';
+import {
+  AgentTraceCard,
+  formatRunTelemetrySummary,
+  InFlightToolRow,
+  splitPathParts,
+  TraceFileInspectorModal,
+  type InFlightToolCall,
+  type InspectedFileModalState,
+} from './components/AgentTraceCard';
 import {
   applyComposerSuggestion,
   buildComposerSuggestions,
@@ -234,7 +242,32 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [updateModalOpen]);
   const [deliveryActionMsg, setDeliveryActionMsg] = useState<string | null>(null);
+  const [deliveryDetailOpen, setDeliveryDetailOpen] = useState(false);
   const [deliveryBusy, setDeliveryBusy] = useState(false);
+  const [activeToolCall, setActiveToolCall] = useState<InFlightToolCall | null>(null);
+  const [chatInspectedFile, setChatInspectedFile] = useState<InspectedFileModalState | null>(null);
+  const [editingTitleId, setEditingTitleId] = useState<string | null>(null);
+  const [editingTitleDraft, setEditingTitleDraft] = useState('');
+  const titleCommitLockRef = useRef(false);
+
+  useEffect(() => {
+    setActiveToolCall(null);
+    setDeliveryActionMsg(null);
+    setDeliveryDetailOpen(false);
+    setEditingTitleId(null);
+  }, [activeReqId]);
+
+  const handleOpenFileFromChat = (filePath: string, startLine?: number, endLine?: number) => {
+    const { basename } = splitPathParts(filePath);
+    setChatInspectedFile({
+      filePath,
+      basename,
+      actionVerb: 'Read',
+      ...(startLine
+        ? { highlightRange: { start: startLine, end: endLine ?? startLine } }
+        : {}),
+    });
+  };
 
   const COMPOSER_PLACEHOLDERS = [
     '输入 @ 检索代码文件或成员，输入 / 调用技能，直接描述你要改什么...',
@@ -547,6 +580,19 @@ export default function App() {
             ? { actorId: event.actorId, text: prev.text + event.text }
             : { actorId: event.actorId, text: event.text }
         );
+      } else if (event.type === 'tool_call' && event.requirementId === activeReqId) {
+        setActiveToolCall({
+          callId: event.callId,
+          actorId: event.actorId,
+          toolName: event.toolName,
+          args:
+            event.args && typeof event.args === 'object'
+              ? (event.args as Record<string, unknown>)
+              : {},
+          startedAt: Date.now(),
+        });
+      } else if (event.type === 'tool_result' && event.requirementId === activeReqId) {
+        setActiveToolCall((prev) => (prev?.callId === event.callId ? null : prev));
       } else if (event.type === 'message_created' && event.requirementId === activeReqId) {
         if (event.message.msgType === 'text') {
           setStreamingText(null);
@@ -558,7 +604,6 @@ export default function App() {
         setSpecs((prev) => [event.spec, ...prev.filter((s) => s.id !== event.spec.id)]);
       } else if (event.type === 'run_started' && event.run.requirementId === activeReqId) {
         setRuns((prev) => [event.run, ...prev]);
-        // The budget is compiled at run start, so this is when the pinned size can change.
         void reloadContextBudget(activeReqId);
       } else if (event.type === 'run_finished') {
         if (activeWorkspaceId) {
@@ -570,6 +615,7 @@ export default function App() {
         }
         if (event.run.requirementId === activeReqId) {
           setStreamingText(null);
+          setActiveToolCall(null);
           setRuns((prev) => prev.map((r) => (r.id === event.run.id ? event.run : r)));
           if (activeReqId) void reloadDetail(activeReqId);
         }
@@ -836,6 +882,7 @@ export default function App() {
       projectId: string | null;
       milestoneId: string | null;
       cycleId: string | null;
+      title: string;
       priority: RequirementPriority;
       estimatePoints: number | null;
       triageStatus: TriageStatus;
@@ -1709,12 +1756,62 @@ export default function App() {
                     <ArrowLeft className="h-3 w-3" />
                     <span>看板</span>
                   </button>
-                  <h1
-                    title={activeReq.title}
-                    className="min-w-0 max-w-[360px] truncate text-[14px] font-semibold tracking-tight text-ink"
-                  >
-                    {activeReq.title}
-                  </h1>
+                  {editingTitleId === activeReq.id ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      value={editingTitleDraft}
+                      onChange={(e) => setEditingTitleDraft(e.target.value)}
+                      onBlur={async () => {
+                        if (titleCommitLockRef.current) return;
+                        titleCommitLockRef.current = true;
+                        const trimmed = editingTitleDraft.trim();
+                        setEditingTitleId(null);
+                        try {
+                          if (trimmed && trimmed !== activeReq.title) {
+                            await handleUpdateRequirementMeta(activeReq.id, { title: trimmed });
+                          }
+                        } finally {
+                          titleCommitLockRef.current = false;
+                        }
+                      }}
+                      onKeyDown={async (e) => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          if (titleCommitLockRef.current) return;
+                          titleCommitLockRef.current = true;
+                          const trimmed = editingTitleDraft.trim();
+                          setEditingTitleId(null);
+                          try {
+                            if (trimmed && trimmed !== activeReq.title) {
+                              await handleUpdateRequirementMeta(activeReq.id, { title: trimmed });
+                            }
+                          } finally {
+                            titleCommitLockRef.current = false;
+                          }
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault();
+                          titleCommitLockRef.current = true;
+                          setEditingTitleId(null);
+                          setTimeout(() => {
+                            titleCommitLockRef.current = false;
+                          }, 0);
+                        }
+                      }}
+                      className="min-w-[180px] max-w-[360px] rounded-lg bg-inset px-2 py-0.5 text-[13.5px] font-semibold text-ink ring-1 ring-accent/40 outline-none"
+                    />
+                  ) : (
+                    <h1
+                      title="双击可重命名标题"
+                      onDoubleClick={() => {
+                        setEditingTitleId(activeReq.id);
+                        setEditingTitleDraft(activeReq.title);
+                      }}
+                      className="min-w-0 max-w-[360px] cursor-text truncate rounded-md px-1 py-0.5 text-[14px] font-semibold tracking-tight text-ink transition-colors hover:bg-black/[0.03]"
+                    >
+                      {activeReq.title}
+                    </h1>
+                  )}
                   {activeReq.kind === 'chat' ? (
                     <>
                       <span className="shrink-0 whitespace-nowrap rounded-full bg-inset px-2.5 py-0.5 text-[10.5px] font-medium text-zinc-600">
@@ -2043,14 +2140,24 @@ export default function App() {
                                 }}
                               />
                             )}
-                          {groupedMessages.map((item) =>
-                            item.kind === 'trace_group' ? (
+                          {groupedMessages.map((item, idx) => {
+                            const isLastGroup = idx === groupedMessages.length - 1;
+                            const attachedInFlight =
+                              isLastGroup &&
+                              item.kind === 'trace_group' &&
+                              activeToolCall &&
+                              activeToolCall.actorId === item.actorId
+                                ? activeToolCall
+                                : null;
+
+                            return item.kind === 'trace_group' ? (
                               <AgentTraceCard
                                 key={item.id}
                                 messages={item.messages}
                                 actor={actorsById.get(item.actorId)}
                                 workspaceId={activeWorkspaceId}
                                 requirementId={activeReq?.id}
+                                inFlightStep={attachedInFlight}
                                 onQuoteFileRef={insertDiffReference}
                               />
                             ) : (
@@ -2063,12 +2170,14 @@ export default function App() {
                                       ? hubStatus.actor.id
                                       : 'actor_human_local'
                                   }
+                                  isChatMode={activeReq.kind === 'chat'}
                                   candidateActors={agentActors}
                                   presenceById={presenceById}
                                   onOpenSpec={() => {
                                     setRightPanelOpen(true);
                                     setRequestedRightTab('spec');
                                   }}
+                                  onOpenFile={handleOpenFileFromChat}
                                   onSubmitClarification={handleSubmitClarification}
                                   onResolveGate={handleResolveGate}
                                   onResolveToolApproval={async (msgId, decision) => {
@@ -2096,8 +2205,21 @@ export default function App() {
                                   }
                                 />
                               </div>
-                            )
-                          )}
+                            );
+                          })}
+
+                          {/* Standalone live tool row when the first tool call of a turn is in-flight before any trace_group exists */}
+                          {activeToolCall &&
+                            !(
+                              groupedMessages.length > 0 &&
+                              groupedMessages[groupedMessages.length - 1]?.kind === 'trace_group' &&
+                              (
+                                groupedMessages[groupedMessages.length - 1] as {
+                                  kind: 'trace_group';
+                                  actorId: string;
+                                }
+                              ).actorId === activeToolCall.actorId
+                            ) && <InFlightToolRow step={activeToolCall} />}
 
                           {streamingText ? (
                             <div className="my-4 flex animate-msg-in items-start gap-3">
@@ -2105,31 +2227,23 @@ export default function App() {
                                 avatar={actorsById.get(streamingText.actorId)?.avatar}
                                 roleKey={actorsById.get(streamingText.actorId)?.roleKey}
                                 size="md"
-                                halo
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="mb-1 flex items-center gap-2">
                                   <span className="text-[13px] font-semibold text-ink">
                                     {actorsById.get(streamingText.actorId)?.name}
                                   </span>
-                                  <span className="shimmer-text text-[11px] font-medium">
-                                    正在输出
-                                  </span>
-                                  <span className="inline-flex items-center gap-0.5">
-                                    {[0, 1, 2].map((i) => (
-                                      <span
-                                        key={i}
-                                        className="h-1 w-1 animate-typing-dot rounded-full bg-zinc-400"
-                                        style={{ animationDelay: `${i * 0.18}s` }}
-                                      />
-                                    ))}
-                                  </span>
+                                  <Loader2 className="h-3 w-3 animate-spin text-zinc-400" />
                                 </div>
-                                <MarkdownView content={streamingText.text} />
+                                <MarkdownView
+                                  content={streamingText.text}
+                                  onOpenFile={handleOpenFileFromChat}
+                                />
                               </div>
                             </div>
                           ) : (
                             activeReq.status === 'running' &&
+                            !activeToolCall &&
                             (() => {
                               const runningRun = runs.find((r) => r.status === 'running');
                               const activeActor =
@@ -2137,31 +2251,16 @@ export default function App() {
                                 batonActor;
                               if (!activeActor) return null;
                               return (
-                                <div className="my-4 flex animate-msg-in items-center gap-3">
-                                  <RoleAvatarBadge
-                                    avatar={activeActor.avatar}
-                                    roleKey={activeActor.roleKey}
-                                    size="md"
-                                    halo
-                                  />
-                                  <div className="inline-flex items-center gap-2 rounded-full bg-inset px-3 py-1.5 text-[12px] text-zinc-600 ring-1 ring-inset ring-black/[0.05]">
-                                    <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-500" />
-                                    <span className="font-medium text-ink">{activeActor.name}</span>
-                                    <span className="text-zinc-500">
-                                      {activeActor.runtimeType === 'native'
-                                        ? '正在思考与调用工具'
-                                        : `正在通过 ${activeActor.runtimeType} 审查执行`}
-                                    </span>
-                                    <span className="inline-flex items-center gap-0.5">
-                                      {[0, 1, 2].map((i) => (
-                                        <span
-                                          key={i}
-                                          className="h-1 w-1 animate-typing-dot rounded-full bg-zinc-400"
-                                          style={{ animationDelay: `${i * 0.18}s` }}
-                                        />
-                                      ))}
-                                    </span>
-                                  </div>
+                                <div className="my-3 flex items-center gap-2 pl-11 text-[12.5px] text-zinc-500">
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+                                  <span className="font-medium text-zinc-600">
+                                    {activeActor.name}
+                                  </span>
+                                  <span className="text-zinc-400">
+                                    {activeActor.runtimeType === 'native'
+                                      ? '思考中…'
+                                      : `正在通过 ${activeActor.runtimeType} 执行…`}
+                                  </span>
                                 </div>
                               );
                             })()
@@ -2270,13 +2369,69 @@ export default function App() {
                                     )}
                                   </div>
                                 </div>
-                                {deliveryActionMsg && (
-                                  <div className="mt-2.5 rounded-xl bg-inset px-3 py-2 text-[11.5px] text-zinc-600 ring-1 ring-inset ring-black/[0.04]">
-                                    {deliveryActionMsg}
-                                  </div>
-                                )}
+                                {deliveryActionMsg &&
+                                  (() => {
+                                    const embeddedUrl =
+                                      deliveryActionMsg.match(/https?:\/\/[^\s)]+/)?.[0] ?? null;
+                                    const cleanedSummary = deliveryActionMsg
+                                      .replace(
+                                        /Command failed:\s*gh\s+pr\s+create[\s\S]*$/i,
+                                        '调用 gh pr create 失败（请检查分支是否已有关联 PR 或 gh 登录状态）'
+                                      )
+                                      .split(/\r?\n/)[0]!
+                                      .slice(0, 160);
+                                    const hasLongDetail =
+                                      deliveryActionMsg.length > 160 ||
+                                      deliveryActionMsg.includes('\n');
+                                    return (
+                                      <div className="mt-2.5 rounded-xl bg-inset px-3 py-2 text-[11.5px] text-zinc-600 ring-1 ring-inset ring-black/[0.04]">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <span className="min-w-0 break-words">
+                                            {cleanedSummary}
+                                          </span>
+                                          <div className="flex shrink-0 items-center gap-2">
+                                            {embeddedUrl && (
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  void window.relayApi.openExternalUrl(embeddedUrl)
+                                                }
+                                                className="font-medium text-accent underline underline-offset-2"
+                                              >
+                                                打开链接
+                                              </button>
+                                            )}
+                                            {hasLongDetail && (
+                                              <button
+                                                type="button"
+                                                onClick={() => setDeliveryDetailOpen((v) => !v)}
+                                                className="font-medium text-zinc-500 hover:text-ink"
+                                              >
+                                                {deliveryDetailOpen ? '收起详情' : '查看详情'}
+                                              </button>
+                                            )}
+                                          </div>
+                                        </div>
+                                        {hasLongDetail && deliveryDetailOpen && (
+                                          <pre className="mt-2 max-h-36 overflow-auto rounded-lg bg-white/80 p-2 font-mono text-[10.5px] whitespace-pre-wrap break-words text-zinc-500 ring-1 ring-black/[0.05]">
+                                            {deliveryActionMsg}
+                                          </pre>
+                                        )}
+                                      </div>
+                                    );
+                                  })()}
                               </div>
                             )}
+
+                          {chatInspectedFile && (
+                            <TraceFileInspectorModal
+                              target={chatInspectedFile}
+                              workspaceId={activeWorkspaceId}
+                              requirementId={activeReq?.id}
+                              onQuoteFileRef={insertDiffReference}
+                              onClose={() => setChatInspectedFile(null)}
+                            />
+                          )}
 
                           <div ref={chatBottomRef} />
                         </div>
@@ -2851,6 +3006,7 @@ export default function App() {
                   evidences={evidences}
                   checkpoints={checkpoints}
                   branchReport={branchReport}
+                  onOpenFile={handleOpenFileFromChat}
                   mergePreflight={mergePreflight}
                   bgSessions={bgSessions}
                   defaultDevCommand={defaultDevCommand}
