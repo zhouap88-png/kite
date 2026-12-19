@@ -6,6 +6,7 @@ import type {
   HandoffCardPayload,
   Message,
   ModelTier,
+  Project,
   Requirement,
   RequirementSpec,
   Workspace,
@@ -36,6 +37,7 @@ import { buildRepoMap } from './repo-map.js';
 export function compileRunContext(params: {
   requirement: Requirement;
   workspace: Workspace;
+  project?: Project | null;
   actor: Actor;
   latestSpec: RequirementSpec | null;
   allMessages: Message[];
@@ -48,6 +50,7 @@ export function compileRunContext(params: {
   const {
     requirement,
     workspace,
+    project = null,
     actor,
     latestSpec,
     allMessages,
@@ -162,6 +165,7 @@ export function compileRunContext(params: {
   const compiled: CompiledRunContext = {
     requirement,
     workspace,
+    project,
     actor,
     latestSpec,
     lastHandoff,
@@ -215,6 +219,21 @@ export function extractInvokedSkillNames(
  */
 function collectStaticPinnedSections(ctx: CompiledRunContext): string[] {
   const sections: string[] = [];
+
+  if (ctx.project && (ctx.project.goalMd?.trim() || ctx.project.description?.trim())) {
+    const keyTag = ctx.project.keyPrefix ? `[${ctx.project.keyPrefix}] ` : '';
+    const goalLines = [`## 所属项目北极星目标 (Project Goal: ${keyTag}${ctx.project.name})`];
+    if (ctx.project.description?.trim()) {
+      goalLines.push(`- **项目概述**：${ctx.project.description.trim()}`);
+    }
+    if (ctx.project.targetDate) {
+      goalLines.push(`- **目标交付日期**：${ctx.project.targetDate}`);
+    }
+    if (ctx.project.goalMd?.trim()) {
+      goalLines.push(ctx.project.goalMd.trim());
+    }
+    sections.push(goalLines.join('\n'));
+  }
 
   // Inject Role-Equipped Workspace Skills index (`M4` Agent Loadout: filtered by `actor.roleKey`)
   const skills = loadWorkspaceSkills(ctx.workspace.repoPath, 3000, {

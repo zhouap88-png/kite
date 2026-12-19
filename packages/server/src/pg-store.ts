@@ -5,6 +5,7 @@ import { RelayDatabase } from '@relay-space/core';
 const PG_TABLES = [
   'workspaces',
   'projects',
+  'cycles',
   'milestones',
   'evidences',
   'git_checkpoints',
@@ -25,6 +26,7 @@ const PG_TABLES = [
 const TABLE_PK: Record<string, string> = {
   workspaces: 'id',
   projects: 'id',
+  cycles: 'id',
   milestones: 'id',
   evidences: 'id',
   git_checkpoints: 'id',
@@ -73,10 +75,34 @@ ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS remote_url TEXT;
 CREATE TABLE IF NOT EXISTS projects (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL,
+  key_prefix TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL,
   description TEXT NOT NULL DEFAULT '',
+  goal_md TEXT NOT NULL DEFAULT '',
+  lead_actor_id TEXT,
+  health TEXT NOT NULL DEFAULT 'on_track',
+  start_date TEXT,
   target_date TEXT,
+  budget_usd DOUBLE PRECISION,
   status TEXT NOT NULL DEFAULT 'active',
+  created_at BIGINT NOT NULL
+);
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS key_prefix TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS goal_md TEXT NOT NULL DEFAULT '';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS lead_actor_id TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS health TEXT NOT NULL DEFAULT 'on_track';
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS start_date TEXT;
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS budget_usd DOUBLE PRECISION;
+
+CREATE TABLE IF NOT EXISTS cycles (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  project_id TEXT,
+  name TEXT NOT NULL,
+  goal TEXT NOT NULL DEFAULT '',
+  start_date TEXT,
+  end_date TEXT,
+  status TEXT NOT NULL DEFAULT 'upcoming',
   created_at BIGINT NOT NULL
 );
 
@@ -115,6 +141,7 @@ CREATE TABLE IF NOT EXISTS requirements (
   workspace_id TEXT NOT NULL,
   project_id TEXT,
   milestone_id TEXT,
+  cycle_id TEXT,
   kind TEXT NOT NULL DEFAULT 'feature',
   parent_requirement_id TEXT,
   forked_from_id TEXT,
@@ -124,6 +151,9 @@ CREATE TABLE IF NOT EXISTS requirements (
   title TEXT NOT NULL,
   priority TEXT NOT NULL DEFAULT 'p2',
   workflow_tier TEXT NOT NULL DEFAULT 'full',
+  estimate_points INTEGER,
+  triage_status TEXT NOT NULL DEFAULT 'accepted',
+  blocked_by_ids TEXT NOT NULL DEFAULT '[]',
   due_date TEXT,
   stage TEXT NOT NULL,
   baton_actor_id TEXT,
@@ -135,6 +165,10 @@ CREATE TABLE IF NOT EXISTS requirements (
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
 );
+ALTER TABLE requirements ADD COLUMN IF NOT EXISTS cycle_id TEXT;
+ALTER TABLE requirements ADD COLUMN IF NOT EXISTS estimate_points INTEGER;
+ALTER TABLE requirements ADD COLUMN IF NOT EXISTS triage_status TEXT NOT NULL DEFAULT 'accepted';
+ALTER TABLE requirements ADD COLUMN IF NOT EXISTS blocked_by_ids TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE requirements ADD COLUMN IF NOT EXISTS forked_from_id TEXT;
 ALTER TABLE requirements ADD COLUMN IF NOT EXISTS forked_from_message_id TEXT;
 

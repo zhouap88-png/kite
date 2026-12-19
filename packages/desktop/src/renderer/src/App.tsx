@@ -43,6 +43,8 @@ import {
   type AppSettings,
   type BackgroundSessionInfo,
   type BranchReport,
+  type Cycle,
+  type CycleStatus,
   type ExternalAppOption,
   type ForkMode,
   type GitCheckpoint,
@@ -53,6 +55,7 @@ import {
   type Message,
   type Milestone,
   type Project,
+  type ProjectHealth,
   type Requirement,
   type RequirementPriority,
   type RequirementSpec,
@@ -61,6 +64,7 @@ import {
   type RuntimeEvent,
   type Subtask,
   type TaskDispatchEnvelope,
+  type TriageStatus,
   type VerificationEvidence,
   type WorkflowLogEntry,
   type WorkItemKind,
@@ -103,8 +107,14 @@ export default function App() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
   const [projects, setProjects] = useState<Project[]>([]);
+  const [cycles, setCycles] = useState<Cycle[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null); // null = All
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [newReqDefaults, setNewReqDefaults] = useState<{
+    cycleId?: string | null;
+    triageStatus?: TriageStatus;
+  }>({});
   const [mainMode, setMainMode] = useState<'inbox' | 'board' | 'room'>('board');
   const [inboxItems, setInboxItems] = useState<InboxItem[]>([]);
   const [pendingScrollMessageId, setPendingScrollMessageId] = useState<string | null>(null);
@@ -367,6 +377,13 @@ export default function App() {
           setActors(actorList);
           setPresenceList(presence);
           setWorkspaces(wsList);
+          setActiveWorkspaceId((prev) => {
+            if (wsList.some((w) => w.id === prev)) return prev;
+            const preferred = nextStatus.companyName
+              ? (wsList.find((w) => w.name === nextStatus.companyName) ?? wsList[0])
+              : wsList[0];
+            return preferred?.id ?? '';
+          });
         });
       }
     });
@@ -403,15 +420,17 @@ export default function App() {
       .catch(() => {});
   };
 
-  // Load workspace projects, milestones & requirements
+  // Load workspace projects, cycles, milestones & requirements
   useEffect(() => {
     if (!activeWorkspaceId) return;
     void Promise.all([
       window.relayApi.listProjects(activeWorkspaceId),
+      window.relayApi.listCycles({ workspaceId: activeWorkspaceId }),
       window.relayApi.listMilestones(),
       window.relayApi.listRequirements(activeWorkspaceId),
-    ]).then(([projList, msList, reqList]) => {
+    ]).then(([projList, cycList, msList, reqList]) => {
       setProjects(projList);
+      setCycles(cycList);
       setMilestones(msList);
       setRequirements(reqList);
     });
@@ -499,6 +518,29 @@ export default function App() {
             ? prev.map((r) => (r.id === event.requirement.id ? event.requirement : r))
             : [event.requirement, ...prev];
         });
+      } else if (event.type === 'project_updated') {
+        setProjects((prev) =>
+          prev.some((p) => p.id === event.project.id)
+            ? prev.map((p) => (p.id === event.project.id ? event.project : p))
+            : [event.project, ...prev]
+        );
+      } else if (event.type === 'project_deleted') {
+        setProjects((prev) => prev.filter((p) => p.id !== event.projectId));
+        setSelectedProjectId((prev) => (prev === event.projectId ? null : prev));
+      } else if (event.type === 'cycle_updated') {
+        setCycles((prev) =>
+          prev.some((c) => c.id === event.cycle.id)
+            ? prev.map((c) => (c.id === event.cycle.id ? event.cycle : c))
+            : [event.cycle, ...prev]
+        );
+      } else if (event.type === 'cycle_deleted') {
+        setCycles((prev) => prev.filter((c) => c.id !== event.cycleId));
+      } else if (event.type === 'milestone_updated') {
+        setMilestones((prev) =>
+          prev.some((m) => m.id === event.milestone.id)
+            ? prev.map((m) => (m.id === event.milestone.id ? event.milestone : m))
+            : [event.milestone, ...prev]
+        );
       } else if (event.type === 'text_delta' && event.requirementId === activeReqId) {
         setStreamingText((prev) =>
           prev && prev.actorId === event.actorId
@@ -518,10 +560,19 @@ export default function App() {
         setRuns((prev) => [event.run, ...prev]);
         // The budget is compiled at run start, so this is when the pinned size can change.
         void reloadContextBudget(activeReqId);
-      } else if (event.type === 'run_finished' && event.run.requirementId === activeReqId) {
-        setStreamingText(null);
-        setRuns((prev) => prev.map((r) => (r.id === event.run.id ? event.run : r)));
-        if (activeReqId) void reloadDetail(activeReqId);
+      } else if (event.type === 'run_finished') {
+        if (activeWorkspaceId) {
+          void window.relayApi.listProjects(activeWorkspaceId).then(setProjects).catch(() => {});
+          void window.relayApi
+            .listCycles({ workspaceId: activeWorkspaceId })
+            .then(setCycles)
+            .catch(() => {});
+        }
+        if (event.run.requirementId === activeReqId) {
+          setStreamingText(null);
+          setRuns((prev) => prev.map((r) => (r.id === event.run.id ? event.run : r)));
+          if (activeReqId) void reloadDetail(activeReqId);
+        }
       } else if (event.type === 'branch_report_updated' && event.requirementId === activeReqId) {
         setBranchReport(event.report);
       } else if (event.type === 'actor_joined') {
@@ -604,18 +655,118 @@ export default function App() {
   };
 
   const handleCreateProject = async (input: {
+    keyPrefix?: string;
     name: string;
     description: string;
+    goalMd?: string;
+    leadActorId?: string | null;
+    health?: ProjectHealth;
+    startDate?: string | null;
     targetDate: string | null;
+    budgetUsd?: number | null;
   }) => {
-    if (!activeWorkspaceId) return;
     const proj = await window.relayApi.createProject({
       workspaceId: activeWorkspaceId,
       ...input,
     });
-    setProjects((prev) => [proj, ...prev]);
+    if (proj.workspaceId && proj.workspaceId !== activeWorkspaceId) {
+      const wsList = await window.relayApi.listWorkspaces();
+      setWorkspaces(wsList);
+      setActiveWorkspaceId(proj.workspaceId);
+    }
+    setProjects((prev) => [proj, ...prev.filter((p) => p.id !== proj.id)]);
     setSelectedProjectId(proj.id);
     setMainMode('board');
+  };
+
+  const handleUpdateProject = async (
+    projectId: string,
+    patch: Partial<{
+      keyPrefix: string;
+      name: string;
+      description: string;
+      goalMd: string;
+      leadActorId: string | null;
+      health: ProjectHealth;
+      startDate: string | null;
+      targetDate: string | null;
+      budgetUsd: number | null;
+      status: Project['status'];
+    }>
+  ) => {
+    const updated = await window.relayApi.updateProject(projectId, patch);
+    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+  };
+
+  const handleDeleteProject = async (projectId: string) => {
+    await window.relayApi.deleteProject(projectId);
+    setProjects((prev) => prev.filter((p) => p.id !== projectId));
+    setRequirements((prev) =>
+      prev.map((r) => (r.projectId === projectId ? { ...r, projectId: null } : r))
+    );
+    if (selectedProjectId === projectId) {
+      setSelectedProjectId(null);
+    }
+  };
+
+  const handleCreateCycle = async (input: {
+    projectId: string | null;
+    name: string;
+    goal: string;
+    startDate: string | null;
+    endDate: string | null;
+    status: CycleStatus;
+  }) => {
+    const cyc = await window.relayApi.createCycle({
+      workspaceId: activeWorkspaceId,
+      ...input,
+    });
+    setCycles((prev) => [cyc, ...prev.filter((c) => c.id !== cyc.id)]);
+  };
+
+  const handleUpdateCycle = async (
+    cycleId: string,
+    patch: Partial<{
+      name: string;
+      goal: string;
+      startDate: string | null;
+      endDate: string | null;
+      status: CycleStatus;
+    }>
+  ) => {
+    const updated = await window.relayApi.updateCycle(cycleId, patch);
+    setCycles((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+  };
+
+  const handleDeleteCycle = async (cycleId: string) => {
+    await window.relayApi.deleteCycle(cycleId);
+    setCycles((prev) => prev.filter((c) => c.id !== cycleId));
+    setRequirements((prev) =>
+      prev.map((r) => (r.cycleId === cycleId ? { ...r, cycleId: null } : r))
+    );
+  };
+
+  const handleQuickCaptureTriage = async (input: {
+    title: string;
+    kind: WorkItemKind;
+    projectId: string | null;
+  }) => {
+    const req = await window.relayApi.createRequirement({
+      workspaceId: activeWorkspaceId,
+      projectId: input.projectId,
+      kind: input.kind,
+      title: input.title,
+      priority: input.kind === 'bug' ? 'p1' : 'p2',
+      workflowTier: 'lite',
+      triageStatus: 'triage',
+      initialPrompt: input.title,
+    });
+    if (req.workspaceId && req.workspaceId !== activeWorkspaceId) {
+      const wsList = await window.relayApi.listWorkspaces();
+      setWorkspaces(wsList);
+      setActiveWorkspaceId(req.workspaceId);
+    }
+    setRequirements((prev) => [req, ...prev.filter((r) => r.id !== req.id)]);
   };
 
   const handleStartQuickChat = async () => {
@@ -656,26 +807,42 @@ export default function App() {
     initialPrompt: string;
     projectId: string | null;
     milestoneId: string | null;
+    cycleId?: string | null;
     priority: RequirementPriority;
     workflowTier: 'auto' | 'lite' | 'full';
+    estimatePoints?: number | null;
+    triageStatus?: TriageStatus;
     dueDate: string | null;
   }) => {
-    if (!activeWorkspaceId) return;
     const req = await window.relayApi.createRequirement({
       workspaceId: activeWorkspaceId,
       ...input,
     });
+    if (req.workspaceId && req.workspaceId !== activeWorkspaceId) {
+      const wsList = await window.relayApi.listWorkspaces();
+      setWorkspaces(wsList);
+      setActiveWorkspaceId(req.workspaceId);
+    }
     setRequirements((prev) => [req, ...prev.filter((r) => r.id !== req.id)]);
-    setActiveReqId(req.id);
-    setMainMode('room');
+    if (input.triageStatus !== 'triage') {
+      setActiveReqId(req.id);
+      setMainMode('room');
+    }
   };
 
   const handleUpdateRequirementMeta = async (
     reqId: string,
     patch: Partial<{
       projectId: string | null;
+      milestoneId: string | null;
+      cycleId: string | null;
       priority: RequirementPriority;
+      estimatePoints: number | null;
+      triageStatus: TriageStatus;
+      blockedByIds: string[];
+      dueDate: string | null;
       stage: RequirementStage;
+      batonActorId: string | null;
     }>
   ) => {
     const updated = await window.relayApi.updateRequirementMeta(reqId, patch);
@@ -1084,7 +1251,10 @@ export default function App() {
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setNewProjectOpen(true)}
+                        onClick={() => {
+                          setEditingProject(null);
+                          setNewProjectOpen(true);
+                        }}
                         title="新建项目"
                         className="rounded-md p-0.5 text-zinc-400 transition hover:bg-white/70 hover:text-ink"
                       >
@@ -1127,11 +1297,14 @@ export default function App() {
                               }`}
                             >
                               <span className="inline-flex min-w-0 items-center gap-2">
-                                <LayoutGrid
-                                  className={`h-4 w-4 shrink-0 ${
-                                    active ? 'text-ink' : 'text-zinc-500'
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                                    proj.health === 'off_track'
+                                      ? 'bg-rose-500'
+                                      : proj.health === 'at_risk'
+                                        ? 'bg-amber-500'
+                                        : 'bg-emerald-500'
                                   }`}
-                                  strokeWidth={1.5}
                                 />
                                 <span className="truncate">{proj.name}</span>
                               </span>
@@ -1148,7 +1321,10 @@ export default function App() {
                         {projects.length === 0 && (
                           <button
                             type="button"
-                            onClick={() => setNewProjectOpen(true)}
+                            onClick={() => {
+                              setEditingProject(null);
+                              setNewProjectOpen(true);
+                            }}
                             className="w-full rounded-xl px-2.5 py-1.5 text-left text-[12px] text-zinc-400 transition hover:bg-white/40 hover:text-zinc-700"
                           >
                             + 创建第一个项目
@@ -1188,7 +1364,10 @@ export default function App() {
               {/* Quick Create Requirement (matches "+ Create") */}
               <button
                 type="button"
-                onClick={() => setNewReqOpen(true)}
+                onClick={() => {
+                  setNewReqDefaults({});
+                  setNewReqOpen(true);
+                }}
                 title="新建需求"
                 className={`liquid-glass-hover flex w-full items-center rounded-[14px] py-2 text-[13px] font-medium text-zinc-700 transition-all duration-150 active:scale-[0.98] ${
                   sidebarCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'
@@ -1473,28 +1652,49 @@ export default function App() {
         ) : mainMode === 'board' ? (
           <div key="board" className="flex min-h-0 flex-1 animate-fade-in flex-col">
             <ProjectBoardView
-            workspaceId={activeWorkspaceId}
-            project={activeProject}
-            projects={projects}
-            milestones={milestones}
-            requirements={requirements.filter((r) => r.kind !== 'chat')}
-            actors={actors}
-            actorsById={actorsById}
-            onOpenRequirement={(reqId) => {
-              setActiveReqId(reqId);
-              setMainMode('room');
-            }}
-            onNewRequirement={() => setNewReqOpen(true)}
-            onCreateMilestone={async (input) => {
-              const ms = await window.relayApi.createMilestone(input);
-              setMilestones((prev) => [ms, ...prev]);
-            }}
-            onExportReleaseNotes={async (milestoneId) => {
-              await window.relayApi.generateReleaseNotes(milestoneId);
-            }}
-            onGenerateStandup={() => window.relayApi.generateStandupSummary(activeWorkspaceId)}
-            onUpdateRequirement={handleUpdateRequirementMeta}
-          />
+              workspaceId={activeWorkspaceId}
+              project={activeProject}
+              projects={projects}
+              cycles={cycles}
+              milestones={milestones}
+              requirements={requirements.filter((r) => r.kind !== 'chat')}
+              actors={actors}
+              actorsById={actorsById}
+              onSelectProject={(projId) => {
+                setSelectedProjectId(projId);
+                setMainMode('board');
+              }}
+              onNewProject={() => {
+                setEditingProject(null);
+                setNewProjectOpen(true);
+              }}
+              onEditProject={(proj) => {
+                setEditingProject(proj);
+                setNewProjectOpen(true);
+              }}
+              onUpdateProject={handleUpdateProject}
+              onOpenRequirement={(reqId) => {
+                setActiveReqId(reqId);
+                setMainMode('room');
+              }}
+              onNewRequirement={(defaults) => {
+                setNewReqDefaults(defaults ?? {});
+                setNewReqOpen(true);
+              }}
+              onQuickCaptureTriage={handleQuickCaptureTriage}
+              onCreateCycle={handleCreateCycle}
+              onUpdateCycle={handleUpdateCycle}
+              onDeleteCycle={handleDeleteCycle}
+              onCreateMilestone={async (input) => {
+                const ms = await window.relayApi.createMilestone(input);
+                setMilestones((prev) => [ms, ...prev.filter((m) => m.id !== ms.id)]);
+              }}
+              onExportReleaseNotes={async (milestoneId) => {
+                await window.relayApi.generateReleaseNotes(milestoneId);
+              }}
+              onGenerateStandup={() => window.relayApi.generateStandupSummary(activeWorkspaceId)}
+              onUpdateRequirement={handleUpdateRequirementMeta}
+            />
           </div>
         ) : (
           <div key="room" className="flex min-h-0 flex-1 animate-fade-in flex-col">
@@ -1849,6 +2049,9 @@ export default function App() {
                                 key={item.id}
                                 messages={item.messages}
                                 actor={actorsById.get(item.actorId)}
+                                workspaceId={activeWorkspaceId}
+                                requirementId={activeReq?.id}
+                                onQuoteFileRef={insertDiffReference}
                               />
                             ) : (
                               <div key={item.message.id} id={`msg-${item.message.id}`}>
@@ -2749,15 +2952,28 @@ export default function App() {
       {/* Modals */}
       <NewProjectModal
         open={newProjectOpen}
-        onClose={() => setNewProjectOpen(false)}
+        actors={actors}
+        editingProject={editingProject}
+        onClose={() => {
+          setNewProjectOpen(false);
+          setEditingProject(null);
+        }}
         onCreate={handleCreateProject}
+        onUpdate={handleUpdateProject}
+        onDelete={handleDeleteProject}
       />
       <NewRequirementModal
         open={newReqOpen}
         projects={projects}
+        cycles={cycles}
         milestones={milestones}
         defaultProjectId={selectedProjectId}
-        onClose={() => setNewReqOpen(false)}
+        defaultCycleId={newReqDefaults.cycleId ?? null}
+        defaultTriageStatus={newReqDefaults.triageStatus ?? 'accepted'}
+        onClose={() => {
+          setNewReqOpen(false);
+          setNewReqDefaults({});
+        }}
         onCreate={handleCreateRequirement}
       />
       {activeReq && (
@@ -3054,7 +3270,10 @@ export default function App() {
         onQuickCreateRequirement={(title) => {
           void handleQuickCreateLiteRequirement(title);
         }}
-        onNewProject={() => setNewProjectOpen(true)}
+        onNewProject={() => {
+          setEditingProject(null);
+          setNewProjectOpen(true);
+        }}
         onExportReport={() => {
           if (activeReqId) void window.relayApi.exportDeliveryReport(activeReqId);
         }}

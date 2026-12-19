@@ -11,6 +11,9 @@ NOTES="${1:-Kite ${TAG} 桌面端更新：支持企业轻中台协同、员工 A
 echo "==> Building Kite ${TAG}..."
 pnpm build
 
+mkdir -p packages/desktop/dist-release
+touch packages/desktop/dist-release/.metadata_never_index
+
 ELECTRON_DIST="$(ls -d node_modules/.pnpm/electron@*/node_modules/electron/dist | head -n 1 || true)"
 if [ -n "$ELECTRON_DIST" ]; then
   echo "==> Packaging macOS arm64 using local Electron cache: ${ELECTRON_DIST}"
@@ -35,6 +38,12 @@ else
   gh release create "$TAG" "$DMG" "$ZIP" \
     --title "Kite ${TAG}" \
     --notes "$NOTES"
+fi
+
+LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+if [ -d "packages/desktop/dist-release/mac-arm64/Kite.app" ]; then
+  [ -x "$LSREG" ] && "$LSREG" -u "packages/desktop/dist-release/mac-arm64/Kite.app" >/dev/null 2>&1 || true
+  rm -rf "packages/desktop/dist-release/mac-arm64"
 fi
 
 echo "==> Done! Release published: https://github.com/zhouap88-png/kite/releases/tag/${TAG}"

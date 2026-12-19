@@ -1,7 +1,7 @@
 # Kite 现有能力全景与统一缺口审查清单 (Capabilities & Gap Audit · v0.2.7)
 
-> **基线版本**：`v0.2.7`（`main` @ `38fca86`）
-> **验证基线**：全仓 **343 项自动化测试**（`@relay-space/core` 62 文件 / 272 项 + `@relay-space/server` 11 文件 / 24 项 + `@relay-space/eval` 3 组套件含 8/8 离线基准 + `@relay-space/desktop` 20 文件 / 44 项）全绿，`packages/*/src` 内 `TODO / FIXME` 为 `0`。
+> **基线版本**：`v0.2.9`（`main` @ `7c2d4ff`）
+> **验证基线**：全仓 **350+ 项自动化测试**（`@relay-space/core` 64 文件 + `@relay-space/server` 12 文件 + `@relay-space/eval` 3 组套件含 8/8 离线基准 + `@relay-space/desktop` 22 文件）全绿，`packages/*/src` 内 `TODO / FIXME` 为 `0`。
 > **配套文档**：子系统代码契约见 [FEATURE_MAP.md](./FEATURE_MAP.md) · 演进规划见 [ROADMAP.md](./ROADMAP.md) · 跨机协作规范见 [AI_NATIVE_COLLAB_MODEL_SPEC.md](./AI_NATIVE_COLLAB_MODEL_SPEC.md)。
 
 ---
@@ -29,6 +29,7 @@
 | **Living Spec 活文档与 AC 验收清单** | 右侧「需求文档」面板（渲染 / 源文件 / 全屏分屏对照） | 版本化管理需求规格与 AC 条目，每次修订自动双向同步落盘至仓库 `.kite/specs/<REQ>.md`；支持下载单篇 Spec 或含流转日志与 Diff 的完整交付报告。 |
 | **澄清卡片与一句话沉淀** | 群内 `ClarificationCard` / 消息下方「+ 转为 AC」「+ 存经验」 | 结构化单选/补充回答澄清问题，选「暂定」自动挂入 Spec 待决风险项；群聊关键结论一键提升为 AC 验收项或写入 `.kite/memory.md` 长期经验账本。 |
 | **任意轮次双模式分叉 (`Fork`)** | 任意历史消息下方分叉图标 / 需求顶栏分叉按钮 | 支持两种原子分叉模式：① **仅在当前目录分叉上下文**（裁剪后续走偏对话，重新提问）；② **分叉到新建隔离 Worktree**（创建独立分支并完整复制当前已修改、未跟踪新增及已删除文件状态，源目录零污染，方便双模型并行赛马）。 |
+| **极简高密度执行轨迹与点击看修改** | 聊天流 `<AgentTraceCard />` | 剥离冗余瀑布条动画，按 `Edited / Created / Read / Ran / Searched / Listed` 高密度呈现每步操作与精确 `+新增 / -删除` 行数；**直接点击轨迹内文件名**即可弹窗查看本次修改双色 Diff、工作区 Diff 或带行号高亮的完整源码。 |
 | **结构化 Diff 审阅与单文件回滚** | 右侧「代码变更」面板 `<StructuredDiffViewer />` | 按文件折叠展示 `+x / -y` 统计与双色行号高亮；支持**单文件无损回滚**（含清理未跟踪新文件）以及点击任意代码行一键把 `@file#L` 插入输入框让 AI 返修。 |
 | **Git 时间旅行快照 (`Checkpoint`)** | 右侧「代码变更」快照列表 | 每次编码运行前自动记录 Git Checkpoint SHA，支持一键整仓回退至任意历史运行前状态。 |
 | **无损冲突预检、本地 IDE 联跳与一键 PR/MR** | 右侧「代码变更」/ 群内交付卡 | 基于 `git merge-tree --write-tree` 内存三方合并实时预检与主分支的冲突文件列表；一键在 `Cursor / Qoder / Trae / VS Code / Warp / iTerm / 终端 / 访达` 打开隔离目录；一键创建 GitHub PR（`gh`）、免装 `glab` 的 GitLab MR（`git push -o merge_request.create`）或本地合并主分支。 |
@@ -81,7 +82,7 @@
 
 | 能力项 | 使用入口 / 触发方式 | 已实现的核心机制 |
 | :--- | :--- | :--- |
-| **四视图项目管理、修复前滚与每日站会** | 侧边栏「首页看板 / 项目」 | 提供**「球在谁手里」聚焦视图**、**拖拽阶段看板**、**版本里程碑（一键导出 Release Notes）**与**概览及每日站会摘要生成**；已交付需求支持一键发起带 `D1 / D2` 编号的线上 Bug 修复前滚单（Fix-Forward）。 |
+| **多维项目管理、分诊池、冲刺周期与站会** | 侧边栏「首页看板 / 项目」 | 提供**「球在谁手里」聚焦视图**、**Triage 分诊收件池**、**Cycles 迭代冲刺周期**、**拖拽阶段看板**、**版本里程碑时间线（一键导出 Release Notes）**与**每日站会摘要生成**；已交付需求支持一键发起带 `D1 / D2` 编号的线上 Bug 修复前滚单（Fix-Forward）。 |
 | **长驻后台预览会话 (`BackgroundSessionManager`)** | 右侧「代码变更」后台预览卡片 / `start_bg_session` 工具 | 在 Seatbelt 沙箱与独立进程组内启停 `pnpm dev` 等开发服务，自动剥离 ANSI 控制码提取 `http://localhost:<port>` 一键预览链接，中断或退出应用时干净回收整棵进程树。 |
 | **GitHub Releases 一键在线自更新** | 侧边栏左下角「检查更新」 | 自动拉取最新 Release 元数据与版本说明，流式展示下载进度，一键解压替换 `/Applications/Kite.app` 并重启生效。 |
 | **双层可复现评测套件 (`@relay-space/eval`)** | `pnpm eval -- --all` / `pnpm eval -- --live` | 内置 **8 项离线确定性防线基准**（沙箱防逃逸、宿主门禁拦截放行、多块原子编辑回滚、`@file#L` 切片越界防御、JSONL 断点续跑、Repo Map 相关性排序、写时语法诊断、`git merge-tree` 冲突预检）与 **`--live` 真模型微仓库修复跑分器**，输出 Markdown / JSON 量化记分卡。 |
