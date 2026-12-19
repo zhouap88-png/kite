@@ -39,6 +39,7 @@ describe('v0.3.0 core polish: Quick Chat auto-title & IDE file:line jump', () =>
 
     const updated = db.getRequirement(chat.id)!;
     expect(updated.title).toBe('排查一下为什么设置弹窗按 ESC 没反应');
+    await orch.interruptAllRunsAndWait();
     db.close();
   });
 
