@@ -2189,12 +2189,23 @@ export class RelayOrchestrator {
       this.emit({ type: 'spec_updated', requirementId, spec: savedSpec });
     }
 
+    const isSelfModeRun =
+      input.twinPayload.isTwin === false ||
+      input.twinPayload.intentReason === '自由对话在发起人本机直接执行' ||
+      /只在开发负责人本机执行$/.test(input.twinPayload.intentReason || '');
+
     const msg = this.db.createMessage({
       requirementId,
       actorId: authorId,
       msgType: 'text',
       content: input.content,
-      payload: input.executedBy ? { ...input.twinPayload, executedBy: input.executedBy } : input.twinPayload,
+      payload: isSelfModeRun
+        ? input.executedBy
+          ? { executedBy: input.executedBy }
+          : null
+        : input.executedBy
+          ? { ...input.twinPayload, isTwin: true, executedBy: input.executedBy }
+          : { ...input.twinPayload, isTwin: true },
       syncToIm: true,
     });
     this.emit({ type: 'message_created', requirementId, message: msg });
@@ -2223,7 +2234,7 @@ export class RelayOrchestrator {
     }
     this.db.appendWorkflowLog(
       requirementId,
-      '[本机分身回传]',
+      isSelfModeRun ? '[本机执行回传]' : '[本机分身回传]',
       `${input.twinPayload.twinOwnerName} 本机执行完成并已回传结果${input.twinPayload.executedOnHost ? ` (${input.twinPayload.executedOnHost})` : ''}`
     );
     if (flags.autoWake && !flags.waitingHuman) void this.triggerBatonRun(requirementId);
@@ -3917,12 +3928,17 @@ export class RelayOrchestrator {
       );
       return;
     }
-    await this.startRemoteDispatch(dispatch.id, opts);
+    await this.startRemoteDispatch(dispatch.id, { ...opts, isTwinDelegation: true });
   }
 
   private async startRemoteDispatch(
     dispatchId: string,
-    opts: { fromActorName?: string; triggerText?: string; autoStart?: boolean } = {}
+    opts: {
+      fromActorName?: string;
+      triggerText?: string;
+      autoStart?: boolean;
+      isTwinDelegation?: boolean;
+    } = {}
   ): Promise<void> {
     const d = this.db.getRemoteDispatch(dispatchId);
     if (!d || d.status !== 'queued') return;
@@ -3957,6 +3973,7 @@ export class RelayOrchestrator {
       requirementId: req.id,
       requirementTitle: req.title,
       requirementKind: req.kind,
+      isTwinDelegation: Boolean(opts.isTwinDelegation),
       stage: req.stage,
       fromActorName: opts.fromActorName ?? owner.name,
       targetActorId: owner.id,

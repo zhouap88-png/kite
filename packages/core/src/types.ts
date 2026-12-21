@@ -560,7 +560,7 @@ export type TwinMode = 'off' | 'copilot' | 'autopilot';
 export type TwinIntent = 'quick_reply' | 'task_delegate' | 'human_decision';
 
 export interface TwinMessagePayload {
-  isTwin: true;
+  isTwin: boolean;
   twinOwnerName: string;
   twinMode: TwinMode;
   twinIntent: TwinIntent;
@@ -589,6 +589,7 @@ export interface TaskDispatchEnvelope {
   requirementId: string;
   requirementTitle: string;
   requirementKind?: WorkItemKind;
+  isTwinDelegation?: boolean;
   stage: RequirementStage;
   fromActorName: string;
   targetActorId: string;

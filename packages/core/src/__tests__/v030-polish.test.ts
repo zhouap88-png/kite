@@ -74,4 +74,59 @@ describe('v0.3.0 core polish: Quick Chat auto-title & IDE file:line jump', () =>
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
   });
+
+  it('keeps self-initiated Hub local Free Chat / Dev results as clean assistant messages instead of purple Twin cards', async () => {
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    const ws = db.createWorkspace({
+      name: 'demo',
+      repoPath: os.tmpdir(),
+      defaultBranch: 'main',
+    });
+    const chat = await orch.createRequirement({
+      workspaceId: ws.id,
+      kind: 'chat',
+      title: '连通性检查',
+      initialPrompt: '',
+      autoStartClarify: false,
+    });
+
+    const selfMsg = orch.recordRemoteRunnerResult(chat.id, {
+      actorId: 'actor_dev',
+      content: '可以，现在一切正常 ✅',
+      executedBy: {
+        ownerActorId: 'actor_emp_1',
+        ownerName: 'AI架构师',
+        mode: 'dev',
+        location: 'host:macbook',
+      },
+      twinPayload: {
+        isTwin: false,
+        twinOwnerName: 'AI架构师',
+        twinMode: 'autopilot',
+        twinIntent: 'quick_reply',
+        suggestedWorkflow: 'chat_reply',
+        intentReason: '自由对话在发起人本机直接执行',
+        executedOnHost: 'macbook',
+      },
+    });
+    expect((selfMsg.payload as Record<string, unknown> | null)?.isTwin).toBeUndefined();
+    expect((selfMsg.payload as { executedBy?: { ownerName: string } } | null)?.executedBy?.ownerName).toBe('AI架构师');
+
+    const realTwinMsg = orch.recordRemoteRunnerResult(chat.id, {
+      actorId: 'actor_emp_2',
+      content: '收到委派，已在小六子本机处理。',
+      twinPayload: {
+        isTwin: true,
+        twinOwnerName: '小六子',
+        twinMode: 'autopilot',
+        twinIntent: 'task_delegate',
+        suggestedWorkflow: 'code_build',
+        intentReason: '同事 @小六子 委派开发任务',
+        executedOnHost: 'xiaoliuzi-mac',
+      },
+    });
+    expect((realTwinMsg.payload as Record<string, unknown> | null)?.isTwin).toBe(true);
+    db.close();
+  });
 });

@@ -1,5 +1,6 @@
 appId: com.kite.workspace
 productName: Kite
+afterAllArtifactBuild: scripts/unregister-temp-app.cjs
 directories:
   buildResources: resources
   output: dist-release

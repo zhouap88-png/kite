@@ -136,7 +136,47 @@ describe('v0.3.0 UI Detail Polish', () => {
 
     expect(container.textContent).toContain('复制');
     expect(container.textContent).not.toContain('+ 转为 AC');
+    expect(container.textContent).toContain('AI 助手');
     expect(container.textContent).toContain('Running');
     expect(container.textContent).toContain('pnpm test');
+  });
+
+  it('does not render legacy self-dispatched Free Chat messages (REQ-112 style) as purple Digital Twin cards', async () => {
+    const legacySelfChatMsg: Message = {
+      id: 'msg_req112',
+      requirementId: 'REQ-112',
+      actorId: 'actor_dev',
+      msgType: 'text',
+      content: '现在一切正常 ✅',
+      payload: {
+        isTwin: true,
+        twinOwnerName: 'AI架构师',
+        twinMode: 'autopilot',
+        twinIntent: 'quick_reply',
+        suggestedWorkflow: 'chat_reply',
+        intentReason: '自由对话在发起人本机直接执行',
+      },
+      sourceChannel: 'desktop',
+      externalMsgId: null,
+      syncToIm: true,
+      createdAt: Date.now(),
+    };
+
+    await act(async () => {
+      root.render(
+        <MessageItem
+          message={legacySelfChatMsg}
+          actor={devActor}
+          isChatMode={true}
+          onSubmitClarification={async () => {}}
+          onResolveGate={async () => {}}
+        />
+      );
+    });
+
+    expect(container.textContent).not.toContain('AI架构师 · AI分身');
+    expect(container.textContent).not.toContain('意图：轻咨询代答');
+    expect(container.textContent).toContain('AI 助手');
+    expect(container.textContent).toContain('现在一切正常');
   });
 });
