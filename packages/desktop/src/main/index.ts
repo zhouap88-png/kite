@@ -236,8 +236,12 @@ async function executeDispatchedTaskLocally(
     mode: envelope.mode ?? (isCodeWorkflow ? 'dev' : null),
     location: `host:${hostname}`,
   };
+  const isTwinRun = Boolean(
+    envelope.isTwinDelegation ??
+      (!isFreeChat && envelope.fromActorName !== envelope.targetActorName)
+  );
   const twinPayload: TwinMessagePayload = {
-    isTwin: true,
+    isTwin: isTwinRun,
     twinOwnerName: envelope.targetActorName,
     twinMode: envelope.twinMode,
     twinIntent: envelope.intent,

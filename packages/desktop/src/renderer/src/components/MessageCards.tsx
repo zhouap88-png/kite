@@ -418,11 +418,17 @@ export const MessageItem: React.FC<MessageCardProps> = ({
     );
   }
 
-  const twinPayload =
+  const rawTwinPayload =
     message.payload &&
     typeof message.payload === 'object' &&
     (message.payload as { isTwin?: unknown }).isTwin === true
       ? (message.payload as TwinMessagePayload)
+      : null;
+  const twinPayload =
+    rawTwinPayload &&
+    rawTwinPayload.intentReason !== '自由对话在发起人本机直接执行' &&
+    !/只在开发负责人本机执行$/.test(rawTwinPayload.intentReason || '')
+      ? rawTwinPayload
       : null;
 
   if (twinPayload && message.msgType === 'text') {
@@ -604,7 +610,9 @@ export const MessageItem: React.FC<MessageCardProps> = ({
       <div className="min-w-0 flex-1">
         <div className="mb-1 flex items-center gap-2">
           <span className="text-[13px] font-semibold text-ink">
-            {actor?.name ?? message.actorId}
+            {isChatMode && actor?.roleKey === 'dev' && actor.id === 'actor_dev'
+              ? 'AI 助手'
+              : (actor?.name ?? message.actorId)}
           </span>
           {message.sourceChannel === 'feishu' && (
             <span className="rounded-full bg-info-soft px-2 py-0.5 text-[10px] font-medium text-info">
