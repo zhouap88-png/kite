@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { isImeComposingEvent } from '../utils/ime';
 import {
   ArrowLeft,
   Bell,
@@ -249,7 +250,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || isImeComposingEvent(e) || e.defaultPrevented) return;
       // Do not exit SettingsView if an upper modal (e.g. RolesManagerModal) is currently mounted
       if (document.querySelector('[data-modal-backdrop="true"]')) return;
       if (escStateRef.current.hasEditingProfile) {

@@ -14,6 +14,7 @@ import type {
   WorkItemKind,
 } from '@relay-space/core/shared';
 import { ROLE_ICON_PRESETS, resolveRoleIconKey, RoleAvatarBadge } from './SFIcons';
+import { isImeComposingEvent, shouldBlockImplicitFormSubmitFromIme } from '../utils/ime';
 
 const ALL_TOOL_OPTIONS = [
   { key: 'list_dir', label: '浏览目录' },
@@ -44,7 +45,7 @@ const ModalShell: React.FC<{
   useEffect(() => {
     if (!onCloseRef.current) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || isImeComposingEvent(e) || e.defaultPrevented) return;
       onCloseRef.current?.();
     };
     window.addEventListener('keydown', onKeyDown);
@@ -66,7 +67,16 @@ const ModalShell: React.FC<{
       className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-black/20 backdrop-blur-xs"
     >
       {onSubmit ? (
-        <form onSubmit={onSubmit} className="contents">
+        <form
+          onSubmit={(e) => {
+            if (shouldBlockImplicitFormSubmitFromIme()) {
+              e.preventDefault();
+              return;
+            }
+            onSubmit(e);
+          }}
+          className="contents"
+        >
           {inner}
         </form>
       ) : (

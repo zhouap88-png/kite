@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { isImeComposingEvent } from '../utils/ime';
 import { Building2, CheckCircle2, LogOut, ShieldCheck, Sparkles, Wifi, WifiOff, X } from 'lucide-react';
 import type { HubAuthInfo, HubConnectionStatus, TwinMode } from '@relay-space/core/shared';
 
@@ -46,7 +47,7 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
       setTwinPrompt(status.user.twinPrompt ?? '');
     }
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
+      if (e.key === 'Escape' && !isImeComposingEvent(e) && !e.defaultPrevented) {
         onClose();
       }
     };

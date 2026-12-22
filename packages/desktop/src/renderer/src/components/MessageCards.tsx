@@ -23,6 +23,7 @@ import {
 } from '@relay-space/core/shared';
 import { RoleAvatarBadge, SFDocIcon, SFShieldCheckIcon, SFSparkleIcon } from './SFIcons';
 import { MarkdownView, type OpenFileCallback } from './MarkdownView';
+import { isImeComposingEvent } from '../utils/ime';
 import { parseFileReferenceToken } from './AgentTraceCard';
 
 interface MessageCardProps {
@@ -136,7 +137,7 @@ export const ForkModeMenu: React.FC<{
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
+      if (e.key === 'Escape' && !isImeComposingEvent(e)) {
         e.stopPropagation();
         setMenuOpen(false);
       }

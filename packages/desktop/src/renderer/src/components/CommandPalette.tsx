@@ -15,6 +15,7 @@ import {
   type Requirement,
 } from '@relay-space/core/shared';
 import { Kbd, StagePill } from './ui';
+import { isImeComposingEvent } from '../utils/ime';
 
 interface CommandPaletteProps {
   open: boolean;
@@ -78,7 +79,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     // Capture-phase ESC interception ensures CommandPalette closes cleanly even if focus moved
     // via Tab onto a result button, without leaking ESC to underlying modals/settings.
     const onCaptureKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing) return;
+      if (e.key !== 'Escape' || isImeComposingEvent(e)) return;
       e.preventDefault();
       e.stopPropagation();
       onCloseRef.current();
@@ -197,6 +198,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (isImeComposingEvent(e)) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActiveIdx((i) => (flat.length ? (i + 1) % flat.length : 0));

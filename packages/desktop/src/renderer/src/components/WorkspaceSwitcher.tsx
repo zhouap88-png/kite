@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { isImeComposingEvent } from '../utils/ime';
 import {
   Check,
   ChevronsUpDown,
@@ -53,7 +54,7 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
+      if (e.key === 'Escape' && !isImeComposingEvent(e)) {
         e.preventDefault();
         e.stopPropagation();
         setOpen(false);

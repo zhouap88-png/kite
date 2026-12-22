@@ -93,6 +93,7 @@ import { SettingsView } from './components/SettingsView';
 import { SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
 import { InboxView } from './components/InboxView';
+import { isImeComposingEvent, useImeComposition } from './utils/ime';
 import { CommandPalette } from './components/CommandPalette';
 import { HubAuthModal } from './components/HubAuthModal';
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher';
@@ -208,6 +209,11 @@ export default function App() {
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [hoveredTurnId, setHoveredTurnId] = useState<string | null>(null);
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false);
+  const {
+    isComposing: isComposerComposing,
+    compositionProps: composerImeProps,
+    isImeKeyEvent: isComposerImeKey,
+  } = useImeComposition<HTMLTextAreaElement>();
 
   useEffect(() => {
     if (!contextPopoverOpen) return;
@@ -217,7 +223,7 @@ export default function App() {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
+      if (e.key === 'Escape' && !isImeComposingEvent(e)) {
         e.preventDefault();
         e.stopPropagation();
         setContextPopoverOpen(false);
@@ -234,7 +240,7 @@ export default function App() {
   useEffect(() => {
     if (!updateModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) {
+      if (e.key === 'Escape' && !isImeComposingEvent(e) && !e.defaultPrevented) {
         setUpdateModalOpen(false);
       }
     };
@@ -674,20 +680,20 @@ export default function App() {
     if (!pendingScrollMessageId || mainMode !== 'room') return;
     const el = document.getElementById(`msg-${pendingScrollMessageId}`);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
       setPendingScrollMessageId(null);
     }
   }, [pendingScrollMessageId, mainMode, messages]);
 
   useEffect(() => {
     if (settingsOpen || mainMode !== 'room') return;
-    chatBottomRef.current?.scrollIntoView({ behavior: 'auto' });
+    chatBottomRef.current?.scrollIntoView?.({ behavior: 'auto' });
     setShowScrollBottom(false);
   }, [settingsOpen, mainMode, activeReqId]);
 
   useEffect(() => {
     if (settingsOpen || mainMode !== 'room' || showScrollBottom) return;
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    chatBottomRef.current?.scrollIntoView?.({ behavior: 'smooth' });
   }, [messages.length, streamingText?.text]);
 
   const handlePickWorkspace = async () => {
@@ -1776,7 +1782,8 @@ export default function App() {
                         }
                       }}
                       onKeyDown={async (e) => {
-                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        if (isImeComposingEvent(e)) return;
+                        if (e.key === 'Enter') {
                           e.preventDefault();
                           if (titleCommitLockRef.current) return;
                           titleCommitLockRef.current = true;
@@ -2683,7 +2690,7 @@ export default function App() {
                             </div>
                           )}
                           <div className="relative px-4 pb-2 pt-3.5">
-                            {!composerText && pendingImages.length === 0 && (
+                            {!composerText && !isComposerComposing && pendingImages.length === 0 && (
                               <span
                                 key={placeholderIdx}
                                 aria-hidden="true"
@@ -2694,8 +2701,10 @@ export default function App() {
                             )}
                             <textarea
                               ref={textareaRef}
+                              data-testid="chat-composer-textarea"
                               rows={2}
                               value={composerText}
+                              {...composerImeProps}
                               onPaste={handleComposerPaste}
                               onFocus={(e) => {
                                 setComposerFocused(true);
@@ -2716,7 +2725,10 @@ export default function App() {
                                 setAcDismissedKey(null);
                               }}
                               onKeyDown={(e) => {
-                                if (composerSuggestions.length > 0 && !e.nativeEvent.isComposing) {
+                                if (isComposerImeKey(e)) {
+                                  return;
+                                }
+                                if (composerSuggestions.length > 0) {
                                   if (e.key === 'ArrowDown') {
                                     e.preventDefault();
                                     setAcActiveIdx((i) => (i + 1) % composerSuggestions.length);
