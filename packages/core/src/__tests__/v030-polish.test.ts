@@ -129,4 +129,68 @@ describe('v0.3.0 core polish: Quick Chat auto-title & IDE file:line jump', () =>
     expect((realTwinMsg.payload as Record<string, unknown> | null)?.isTwin).toBe(true);
     db.close();
   });
+
+  it('routes non-@mention messages in Free Chat (kind=chat) back to AI dev even after an earlier @colleague handoff', async () => {
+    const db = await RelayDatabase.open(null);
+    const orch = new RelayOrchestrator(db);
+    const ws = db.createWorkspace({
+      name: 'demo',
+      repoPath: os.tmpdir(),
+      defaultBranch: 'main',
+    });
+    const colleague = db.upsertActor({
+      id: 'actor_emp_colleague',
+      kind: 'human_feishu',
+      name: '小六子',
+      roleKey: null,
+      avatar: 'user',
+      runtimeType: 'native',
+      modelConfig: null,
+      systemPrompt: '',
+      allowedTools: [],
+      skillsPaths: [],
+      externalId: null,
+    });
+    const sender = db.upsertActor({
+      id: 'actor_emp_sender',
+      kind: 'human_feishu',
+      name: 'AI架构师',
+      roleKey: null,
+      avatar: 'user',
+      runtimeType: 'native',
+      modelConfig: null,
+      systemPrompt: '',
+      allowedTools: [],
+      skillsPaths: [],
+      externalId: null,
+    });
+
+    const chat = await orch.createRequirement({
+      workspaceId: ws.id,
+      kind: 'chat',
+      title: '你能安装skill',
+      initialPrompt: '',
+      autoStartClarify: false,
+    });
+
+    // Step 1: @小六子 moves baton to colleague
+    await orch.sendHumanMessage({
+      requirementId: chat.id,
+      actorId: sender.id,
+      content: `@${colleague.name} hi`,
+    });
+    expect(db.getRequirement(chat.id)?.batonActorId).toBe(colleague.id);
+
+    // Step 2: Plain follow-up without @mention in Free Chat must automatically route back to actor_dev!
+    await orch.sendHumanMessage({
+      requirementId: chat.id,
+      actorId: sender.id,
+      content: '对话框里面能够直接安装skill吗',
+    });
+    expect(db.getRequirement(chat.id)?.batonActorId).toBe('actor_dev');
+    expect(db.getRequirement(chat.id)?.status).not.toBe('waiting_human');
+
+    await orch.interruptAllRunsAndWait();
+    db.close();
+  });
 });

@@ -2128,7 +2128,9 @@ export class RelayOrchestrator {
       if (
         !currentBaton ||
         (currentBaton.kind !== 'agent' &&
-          (currentBaton.id === 'actor_human_local' || currentBaton.id === senderId))
+          (req.kind === 'chat' ||
+            currentBaton.id === 'actor_human_local' ||
+            currentBaton.id === senderId))
       ) {
         const fallbackRole = STAGE_DEFAULT_ROLE[req.stage] ?? 'dev';
         const fallbackActor = this.db.getActorByRole(fallbackRole);
