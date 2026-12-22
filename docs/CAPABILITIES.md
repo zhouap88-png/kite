@@ -1,8 +1,8 @@
 # Kite 现有能力全景与统一缺口审查清单 (Capabilities & Gap Audit · v0.2.7)
 
-> **基线版本**：`v0.2.9`（`main` @ `7c2d4ff`）
-> **验证基线**：全仓 **350+ 项自动化测试**（`@relay-space/core` 64 文件 + `@relay-space/server` 12 文件 + `@relay-space/eval` 3 组套件含 8/8 离线基准 + `@relay-space/desktop` 22 文件）全绿，`packages/*/src` 内 `TODO / FIXME` 为 `0`。
-> **配套文档**：子系统代码契约见 [FEATURE_MAP.md](./FEATURE_MAP.md) · 演进规划见 [ROADMAP.md](./ROADMAP.md) · 跨机协作规范见 [AI_NATIVE_COLLAB_MODEL_SPEC.md](./AI_NATIVE_COLLAB_MODEL_SPEC.md)。
+> **基线版本**：`v0.3.3`
+> **验证基线**：全仓 **360+ 项自动化测试**（`@relay-space/core` 66 文件 + `@relay-space/server` 12 文件 + `@relay-space/eval` 3 组套件含 8/8 离线基准 + `@relay-space/desktop` 25 文件）全绿，`packages/*/src` 内 `TODO / FIXME` 为 `0`。
+> **配套文档**：子系统代码契约见 [FEATURE_MAP.md](./FEATURE_MAP.md) · 演进规划见 [ROADMAP.md](./ROADMAP.md) · 跨机协作规范见 [AI_NATIVE_COLLAB_MODEL_SPEC.md](./AI_NATIVE_COLLAB_MODEL_SPEC.md) · 对标调研见 [RESEARCH_QWEN_CODE_HARNESS.md](./RESEARCH_QWEN_CODE_HARNESS.md)。
 
 ---
 
@@ -42,7 +42,9 @@
 | :--- | :--- | :--- |
 | **内置原生多模型运行时 (`NativeRuntime`)** | 设置 → 模型管理 / 输入框底部模型切换器 | 基于 Vercel AI SDK 支持 Anthropic、OpenAI、DeepSeek、OpenRouter、Ollama 及任意 OpenAI 兼容接口；内置多套 `ModelProfile` 秒切、429/5xx 指数退避重试与 `fallbackModel` 自动降级，以及零 API Key 开箱体验的 Demo 引擎。 |
 | **标准双向 `ACP v1` 协议运行时 (`AcpRuntime`)** | 自定义角色 / 引擎探测绑定 `WorkBuddy`、`CodeBuddy`、`ACP` | 自动探测 macOS `/Applications/WorkBuddy.app`（含内置 `codebuddy-lite-wb.mjs` 与 `~/.workbuddy/models.json` 自定义模型自动回退）及 `codebuddy` CLI；通过双向 JSON-RPC 2.0 实时将外部 Agent 内部工具调用渲染为 Kite 瀑布流轨迹卡，并拦截 `session/request_permission` 弹出原生审批卡。 |
-| **本机无头编程 CLI 适配器 (`ExternalCliRuntime`)** | 自动探测绑定 `Claude Code`、`Codex`、`Qoder CN` | GUI 启动自动补全 Homebrew / `~/.local/bin` / `~/.npm-global/bin` 路径，按角色读写权限自动映射 `--permission-mode` 与 `--sandbox`，复用本机已有 CLI 订阅登录态。 |
+| **本机无头编程 CLI 适配器 (`ExternalCliRuntime`)** | 自动探测绑定 `Claude Code`、`Codex`、`Qoder CN`、`Qwen Code` | GUI 启动自动补全 Homebrew / `~/.local/bin` / `~/.npm-global/bin` 路径，按角色读写权限自动映射 `--permission-mode`、`--approval-mode` 与 `--sandbox`，复用本机已有 CLI 订阅登录态。 |
+| **零插件无头浏览器与联网检索工具链 (`browser_inspect` / `web_fetch` / `web_search` / `glob_files`)** | 内置 Agent 工具自动调用 | ① `browser_inspect` 零 Playwright 依赖直连本机 Chrome/Edge/Brave 无头 CDP，支持点击/填表交互并同步抓回真实 PNG 截图、Console/未捕获异常与无障碍元素快照；② `web_fetch` 内置私网/云元数据 SSRF 防护、HTML 转干净 Markdown 与 15 分钟缓存；③ `web_search` 零厂商锁定（支持 Tavily / Brave 及免 Key 搜索兜底）；④ `glob_files` 全角色高速文件名模式检索。 |
+| **结构化记忆增删改查 (`manage_memory` / `search_memory`)** | 内置 Agent 工具 / `.kite/memory.md`、`~/.kite/memory.md` | 支持跨仓库级与用户全局级经验账本的 `remember`（同名自动就地更新防重复堆积）、`forget`（删除过期规范）与 `search_memory` 主动检索。 |
 | **对话内原生受控安装 (`upsert_skill` / `upsert_mcp_server`)** | 在自由对话或需求群直接发安装指令 | 内置受控工具直接写入 `~/.kite/skills`、`.kite/skills`、`~/.kite/mcp.json`、`.kite/mcp.json`（自动展开单行压缩 YAML frontmatter、保留多行原样、校验路径防穿越、热驱逐 MCP 连接池），4 秒 2 步完成安装，无需调 Shell 撞沙箱。 |
 | **Skill 四种导入、来源同步更新与 `/` 当轮全文激活** | 设置 → Skill 技能库「导入 Skill」「同步更新」/ 输入框 `/skill名` | 兼容 `.kite / .claude / .agents/skills`（仓库级 + `~/.kite` 全局级）；支持**本地文件夹、`.zip` 压缩包（防 Zip-Slip）、GitHub/GitLab 仓库或 `/tree/` 子目录浅克隆、直链 `SKILL.md`** 四种一键导入，保留 `references/scripts` 附属目录并写入 `.kite-source.json` 支持一键拉取更新；日常仅注索引省 Token，显式输入 `/skill名` 时在第 0 轮 `<turn_context>` 自动挂载全文；支持 `roles:` frontmatter 按角色精准装配。 |
 | **全局 + 仓库双作用域真 MCP 热连接池与 `tool_search` 延迟加载** | 设置 → MCP 服务（用户级全局 / 当前仓库） | 支持 JSON-RPC 2.0 `stdio` 与 `HTTP/SSE`（含 `mcp-session-id`），内置 5 分钟空闲 TTL 与崩溃自愈热连接池及一键连通测试；执行期仅信任 `~/.kite/mcp.json` 与 `.kite/mcp.json`（仓库级同名覆盖全局级，陌生仓库 `.mcp.json` 仅展示不静默执行）；当远程 MCP 工具 `> 8` 个（或设 `deferTools: true`）时自动启用 **`tool_search` + `mcp_call_tool` 渐进式按需解锁**，首轮工具 Schema Token 缩减 70%+。 |
@@ -55,7 +57,8 @@
 | 能力项 | 使用入口 / 触发方式 | 已实现的核心机制 |
 | :--- | :--- | :--- |
 | **macOS Seatbelt 内核级写沙箱** | macOS 默认自动开启（`seatbelt-sandbox.ts`） | 基于 `/usr/bin/sandbox-exec` 同时包裹前台 `run_command` 与后台长驻进程 `BackgroundSessionManager`，仅放行当前需求 `worktreePath` 与隔离临时目录写入，连 `node -e` 写外部目录或篡改 `.git/` 均由内核直接拦截。 |
-| **宿主强制验收门禁 (`.kite/verify.json`) 与防伪印章** | 交棒自动触发 / 右侧「运行宿主门禁」按钮 | 研发交棒前由 Kite 宿主亲自跑完 `.kite/verify.json` 全部校验命令 + 已启动本地预览端口的 HTTP 探活；任一失败当场打回自愈，全部 `exit 0` 才盖上不可伪造的 `宿主实测通过 (harnessAttestation)` 印章并挂载实测证据。 |
+| **宿主强制验收门禁 (`.kite/verify.json`)、无头浏览器自动截图实证与防伪印章** | 交棒自动触发 / 右侧「运行宿主门禁」按钮 | 研发交棒前由 Kite 宿主亲自跑完 `.kite/verify.json` 全部校验命令 + 对已启动本地预览端口驱动本机无头 Chrome 真实渲染并自动抓存可视化 PNG 截图与 Console 报错审计写入 `VerificationEvidence (kind: 'screenshot')`，在右侧面板直接展示可视化截图预览；全部通过才盖上不可伪造的 `宿主实测通过 (harnessAttestation)` 印章。 |
+| **`Prior-Read` 读写防盲改与陈旧快照守卫 (`FileReadTracker`)** | `read_file` / `edit_file` / `write_file` 自动生效 | 强制要求修改或覆写已存在非空文件前已在当前会话读取（或通过 `@file#L` 注入），并校验 `(mtimeMs, size)` 快照未被外部进程篡改，彻底杜绝盲目覆写冲掉已有代码。 |
 | **确定性生命周期钩子 (`.kite/hooks.json`)** | 工作区配置 `.kite/hooks.json` | 支持 `preToolUse`（可阻断工具调用）、`postToolUse`（如写文件后自动格式化/Lint）、`preHandoff` 三阶段 Shell 钩子。 |
 | **Plan-First 只读规划锁与三档权限 + 组织级 `strict` 锁** | 输入框规划锁开关 / 权限切换器 / 企业中台策略 | 开启规划锁后锁死写工具，直至 Agent 调用 `submit_plan` 获人类批准；提供「每次询问 / 自动审批安全操作 / 完全访问」三档权限与高危命令多段 AST 级策略拦截；企业中台设为 `orgSecurityPosture: 'strict'` 时强制封禁客户端切往「完全访问」。 |
 | **出站中国本土 PII 与密钥脱敏 + 本机落盘保险箱无损回填** | 默认开启（可在设置关闭内网私有模型脱敏） | 发往云端大模型与写入 `tool_trace` 前自动掩码 `sk-* / ghp_* / glpat-* / AKIA* / Bearer JWT / URL 账密`、中国大陆 11 位手机号、以及经 **GB 11643-1999 校验位 + 日历合法性核验**的 18 位二代身份证号（18 位雪花订单号 0 误伤）；同时宿主机内存 `PiiRedactionVault` 在本机执行 `upsert_mcp_server / write_file` 时自动将占位符还原为真实密钥落盘，做到「密钥不送云端、本机配置不断裂」。 |
@@ -114,10 +117,7 @@
 
 ### P2 · 验收纵深、跨平台分发与企业合规缺口（对应 Roadmap Phase C / D）
 
-4. **前端改动缺少无头浏览器自动截图实证（Roadmap `C1`）**
-   - `VerificationEvidence.kind` 已预留 `'screenshot'` 且宿主门禁已支持本地预览端口 HTTP 200 探活，但尚未在 `verify` 阶段自动驱动无头浏览器抓取页面截图挂入交接单与 Web 工作台。
-
-5. **`@relay-space/eval --live` 真模型评测题库规模尚小（Roadmap `C2`）**
+4. **`@relay-space/eval --live` 真模型评测题库规模尚小（Roadmap `C2`）**
    - 离线确定性防线已有 8 题，但 `packages/eval/src/live-bench.ts` 的真实大模型修复基准目前仅 2 道单文件 JS 题（`live-01` 分页越界、`live-02` 配置污染），尚缺跨文件 TS 重构、异步竞态修复、SQL 演进与 React 组件交互修复等中大型仓库题目（目标 12 题）。
 
 6. **macOS Apple Developer ID 签名公证与更新包哈希强校验尚未接入（Roadmap `D1`）**

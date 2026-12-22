@@ -79,7 +79,7 @@ const SAFE_CLI_BASH_PATTERNS = [
 
 // Headless CLIs deny anything that would need a prompt, so the role's intent must be passed explicitly.
 export function buildExternalCliArgs(
-  type: 'claude_code' | 'codex' | 'qoder',
+  type: 'claude_code' | 'codex' | 'qoder' | 'qwen_code',
   prompt: string,
   options: { canWrite: boolean; isGitRepo: boolean; canRunShell?: boolean; workingDir?: string }
 ): string[] {
@@ -89,6 +89,14 @@ export function buildExternalCliArgs(
       base.push('--allowedTools', ...SAFE_CLI_BASH_PATTERNS);
     }
     return base;
+  }
+  if (type === 'qwen_code') {
+    return [
+      '-p',
+      prompt,
+      '--approval-mode',
+      options.canWrite || options.canRunShell ? 'auto-edit' : 'plan',
+    ];
   }
   if (type === 'qoder') {
     const configDir = resolveQoderConfigDir();
@@ -120,11 +128,12 @@ async function isGitRepo(dir: string): Promise<boolean> {
 }
 
 export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> {
-  const [claudePath, codexPath, qoderPath, workbuddySpec, codebuddySpec, acpSpec] =
+  const [claudePath, codexPath, qoderPath, qwenPath, workbuddySpec, codebuddySpec, acpSpec] =
     await Promise.all([
       whichBinary('claude'),
       whichBinary('codex'),
       resolveQoderBinary(),
+      whichBinary('qwen'),
       resolveAcpBinary('workbuddy'),
       resolveAcpBinary('codebuddy'),
       resolveAcpBinary('acp'),
@@ -167,6 +176,12 @@ export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> 
       binaryPath: qoderPath ?? undefined,
     },
     {
+      type: 'qwen_code',
+      label: 'Qwen Code CLI',
+      available: Boolean(qwenPath),
+      binaryPath: qwenPath ?? undefined,
+    },
+    {
       type: 'acp',
       label: '通用 ACP 引擎 (FreeHand / OpenCode)',
       available: Boolean(acpSpec),
@@ -181,9 +196,9 @@ export async function detectInstalledRuntimes(): Promise<DetectedRuntimeInfo[]> 
  * and respects AbortSignal interruption.
  */
 export class ExternalCliRuntime implements AgentRuntime {
-  readonly type: 'claude_code' | 'codex' | 'qoder';
+  readonly type: 'claude_code' | 'codex' | 'qoder' | 'qwen_code';
 
-  constructor(type: 'claude_code' | 'codex' | 'qoder') {
+  constructor(type: 'claude_code' | 'codex' | 'qoder' | 'qwen_code') {
     this.type = type;
   }
 
@@ -198,7 +213,9 @@ export class ExternalCliRuntime implements AgentRuntime {
         ? 'claude'
         : this.type === 'qoder'
           ? 'qodercli'
-          : 'codex';
+          : this.type === 'qwen_code'
+            ? 'qwen'
+            : 'codex';
     const resolved =
       this.type === 'qoder' ? await resolveQoderBinary() : await whichBinary(bin);
     if (!resolved) {

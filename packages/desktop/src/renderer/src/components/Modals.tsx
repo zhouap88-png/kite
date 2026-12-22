@@ -18,13 +18,19 @@ import { isImeComposingEvent, shouldBlockImplicitFormSubmitFromIme } from '../ut
 
 const ALL_TOOL_OPTIONS = [
   { key: 'list_dir', label: '浏览目录' },
+  { key: 'glob_files', label: 'Glob 找文件' },
   { key: 'read_file', label: '读取代码' },
   { key: 'grep_search', label: '搜索代码' },
+  { key: 'web_fetch', label: '抓取网页文档' },
+  { key: 'web_search', label: '联网搜索' },
+  { key: 'browser_inspect', label: '无头浏览器实测' },
   { key: 'update_spec', label: '编辑需求文档' },
   { key: 'ask_clarification', label: '发起澄清卡片' },
   { key: 'handoff_baton', label: '交接棒' },
   { key: 'check_ac_item', label: '勾选验收项' },
   { key: 'save_memory', label: '沉淀经验账本' },
+  { key: 'manage_memory', label: '增删改经验账本' },
+  { key: 'search_memory', label: '检索经验账本' },
   { key: 'spawn_subagent', label: '派生隔离 Subagent' },
   { key: 'mcp', label: '外部 MCP 工具' },
   { key: 'edit_file', label: '修改代码' },
@@ -865,6 +871,7 @@ export const RolesManagerModal: React.FC<{
     { type: 'claude_code', label: 'Claude Code CLI', available: false },
     { type: 'codex', label: 'Codex CLI', available: false },
     { type: 'qoder', label: 'Qoder CN CLI', available: false },
+    { type: 'qwen_code', label: 'Qwen Code CLI', available: false },
     { type: 'acp', label: '通用 ACP 引擎', available: false },
   ]);
 

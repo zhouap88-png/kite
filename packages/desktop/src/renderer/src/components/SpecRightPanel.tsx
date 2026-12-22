@@ -254,6 +254,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   const [newAcText, setNewAcText] = useState('');
   const [saving, setSaving] = useState(false);
   const [gitActionBusy, setGitActionBusy] = useState<string | null>(null);
+  const [zoomedScreenshotUrl, setZoomedScreenshotUrl] = useState<string | null>(null);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -325,7 +326,93 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
     }
   };
 
-  const renderSpecBody = (isFullscreen: boolean) => (
+  const renderEvidenceItem = (ev: VerificationEvidence) => {
+    let parsedShot: {
+      dataUrl?: string;
+      url?: string;
+      title?: string;
+      consoleErrors?: string[];
+      pageErrors?: string[];
+    } | null = null;
+    if (ev.content.startsWith('data:image/')) {
+      parsedShot = { dataUrl: ev.content };
+    } else if (ev.kind === 'screenshot' && ev.content.trim().startsWith('{')) {
+      try {
+        parsedShot = JSON.parse(ev.content) as {
+          dataUrl?: string;
+          url?: string;
+          title?: string;
+          consoleErrors?: string[];
+          pageErrors?: string[];
+        };
+      } catch {
+        parsedShot = null;
+      }
+    }
+    const errorCount =
+      (parsedShot?.consoleErrors?.length ?? 0) + (parsedShot?.pageErrors?.length ?? 0);
+
+    return (
+      <details
+        key={ev.id}
+        open={Boolean(parsedShot?.dataUrl)}
+        className="mt-1.5 rounded-xl bg-inset px-2.5 py-1.5 text-[11px] ring-1 ring-inset ring-black/[0.04]"
+      >
+        <summary className="flex cursor-pointer items-center justify-between font-medium text-zinc-700">
+          <span className="inline-flex min-w-0 items-center gap-1 truncate">
+            <Paperclip className="h-3 w-3 shrink-0 text-success" />
+            <span className="truncate">{ev.title}</span>
+          </span>
+          <span className="ml-2 shrink-0 text-[10px] text-zinc-400">{ev.createdBy}</span>
+        </summary>
+        {parsedShot?.dataUrl ? (
+          <div className="mt-2 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-1 text-[10px]">
+              {parsedShot.url && (
+                <span className="truncate font-mono text-zinc-500">{parsedShot.url}</span>
+              )}
+              <span
+                className={`rounded-full px-2 py-0.5 font-medium ${
+                  errorCount === 0
+                    ? 'bg-emerald-50 text-emerald-700'
+                    : 'bg-amber-50 text-amber-700'
+                }`}
+              >
+                {errorCount === 0 ? '0 Console 异常' : `${errorCount} 条前端报错`}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setZoomedScreenshotUrl(parsedShot!.dataUrl!)}
+              title="点击放大查看实测截图"
+              className="group relative block w-full overflow-hidden rounded-lg bg-white ring-1 ring-black/[0.08]"
+            >
+              <img
+                data-testid="evidence-screenshot-img"
+                src={parsedShot.dataUrl}
+                alt={ev.title}
+                className="max-h-48 w-full object-cover object-top transition-transform duration-200 group-hover:scale-[1.01]"
+              />
+            </button>
+            {errorCount > 0 && (
+              <pre className="max-h-24 overflow-auto rounded-lg bg-amber-50/70 p-2 font-mono text-[10px] text-amber-900">
+                {[...(parsedShot.pageErrors ?? []), ...(parsedShot.consoleErrors ?? [])].join('\n')}
+              </pre>
+            )}
+          </div>
+        ) : (
+          <pre className="mt-1.5 max-h-32 overflow-auto rounded-lg bg-white p-2 font-mono text-[10px] text-zinc-600">
+            {ev.content}
+          </pre>
+        )}
+      </details>
+    );
+  };
+
+  const renderSpecBody = (isFullscreen: boolean) => {
+    const acIds = new Set(draftAc.map((a) => a.id));
+    const generalEvidences = evidences.filter((ev) => !acIds.has(ev.acId));
+    return (
     <div className={isFullscreen ? 'mx-auto max-w-5xl space-y-5' : 'space-y-4'}>
       {/* Qoder-style Toolbar: Rendered Markdown | Raw Source | Split (fullscreen) */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[12px] text-zinc-500">
@@ -460,25 +547,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 )}
 
                 {/* First-Class Structured Verification Evidences */}
-                {evidences
-                  .filter((ev) => ev.acId === ac.id)
-                  .map((ev) => (
-                    <details
-                      key={ev.id}
-                      className="mt-1.5 rounded-xl bg-inset px-2.5 py-1.5 text-[11px] ring-1 ring-inset ring-black/[0.04]"
-                    >
-                      <summary className="flex cursor-pointer items-center justify-between font-medium text-zinc-700">
-                        <span className="inline-flex items-center gap-1">
-                          <Paperclip className="h-3 w-3 text-success" />
-                          {ev.title}
-                        </span>
-                        <span className="text-[10px] text-zinc-400">{ev.createdBy}</span>
-                      </summary>
-                      <pre className="mt-1.5 max-h-32 overflow-auto rounded-lg bg-white p-2 font-mono text-[10px] text-zinc-600">
-                        {ev.content}
-                      </pre>
-                    </details>
-                  ))}
+                {evidences.filter((ev) => ev.acId === ac.id).map(renderEvidenceItem)}
 
                 {addingEvAcId === ac.id ? (
                   <div className="mt-2 animate-pop-in space-y-1.5 rounded-xl bg-inset p-2">
@@ -547,6 +616,13 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
             </li>
           ))}
         </ul>
+
+        {generalEvidences.length > 0 && (
+          <div className="mt-2.5 space-y-1.5 border-t border-black/[0.05] pt-2">
+            <div className="text-[11px] font-medium text-zinc-500">宿主门禁与预览实证</div>
+            {generalEvidences.map(renderEvidenceItem)}
+          </div>
+        )}
 
         {isSourceActive && (
           <div className="mt-3 flex items-center gap-1.5">
@@ -623,7 +699,8 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   return (
     <>
@@ -977,6 +1054,14 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                     </button>
                   )}
                 </div>
+                )}
+                {evidences.some((ev) => ev.kind === 'screenshot') && (
+                  <div className="mt-2.5 border-t border-black/[0.05] pt-2">
+                    {evidences
+                      .filter((ev) => ev.kind === 'screenshot')
+                      .slice(0, 3)
+                      .map(renderEvidenceItem)}
+                  </div>
                 )}
               </div>
 
@@ -1341,6 +1426,32 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
             </button>
           </div>
           <div className="flex-1 overflow-y-auto px-8 py-8">{renderSpecBody(true)}</div>
+        </div>
+      )}
+
+      {zoomedScreenshotUrl && (
+        <div
+          data-modal-backdrop="true"
+          onClick={() => setZoomedScreenshotUrl(null)}
+          className="fixed inset-0 z-[60] flex animate-fade-in items-center justify-center bg-black/70 p-8 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative max-h-[88vh] max-w-[88vw] overflow-hidden rounded-2xl bg-white p-2 shadow-2xl"
+          >
+            <button
+              type="button"
+              onClick={() => setZoomedScreenshotUrl(null)}
+              className="absolute right-4 top-4 z-10 rounded-full bg-black/60 p-1.5 text-white hover:bg-black/80"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <img
+              src={zoomedScreenshotUrl}
+              alt="浏览器实测截图预览"
+              className="max-h-[84vh] max-w-[84vw] rounded-xl object-contain"
+            />
+          </div>
         </div>
       )}
     </>

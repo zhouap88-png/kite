@@ -4,6 +4,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { execInSeatbeltSandbox } from './seatbelt-sandbox.js';
 import { runLifecycleHooks } from './hooks-runner.js';
+import { inspectBrowserPage, resolveLocalBrowserBinary } from './web-browser-harness.js';
 import type { HarnessAttestation, HarnessCommandRun, PreviewProbeResult } from '../types.js';
 
 const execFileAsync = promisify(execFile);
@@ -180,7 +181,8 @@ export async function runHarnessVerificationGate(
  */
 export async function probeLocalPreviewUrl(
   rawUrl: string,
-  timeoutMs = 4000
+  timeoutMs = 4000,
+  options?: { captureVisualScreenshot?: boolean; screenshotDir?: string }
 ): Promise<PreviewProbeResult> {
   let parsed: URL;
   try {
@@ -209,7 +211,31 @@ export async function probeLocalPreviewUrl(
     });
     const body = (await res.text().catch(() => '')).slice(0, 16_000);
     const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(body);
-    const title = titleMatch?.[1] ? titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+    let title = titleMatch?.[1] ? titleMatch[1].replace(/\s+/g, ' ').trim().slice(0, 120) : '';
+
+    if (res.ok && options?.captureVisualScreenshot && resolveLocalBrowserBinary()) {
+      const visual = await inspectBrowserPage({
+        url: parsed.toString(),
+        allowLocalhost: true,
+        captureScreenshot: true,
+        screenshotDir: options.screenshotDir,
+        timeoutMs: 10_000,
+      });
+      if (visual.ok) {
+        if (visual.title) title = visual.title;
+        return {
+          url: rawUrl,
+          ok: true,
+          status: res.status,
+          title,
+          screenshotPath: visual.screenshotPath,
+          screenshotDataUrl: visual.screenshotDataUrl,
+          consoleErrors: visual.consoleErrors,
+          pageErrors: visual.pageErrors,
+        };
+      }
+    }
+
     return {
       url: rawUrl,
       ok: res.ok,

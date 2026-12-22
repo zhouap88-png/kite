@@ -12,9 +12,13 @@ const CODE_WRITING_TOOLS = new Set(['write_file', 'edit_file']);
 /** Everything the Hub may run: reads code from its read-only mirror and writes only Hub records (spec, AC, cards). */
 export const HUB_READ_ONLY_TOOLS: readonly string[] = [
   'list_dir',
+  'glob_files',
   'read_file',
   'grep_search',
   'git_diff',
+  'web_fetch',
+  'web_search',
+  'search_memory',
   'update_spec',
   'ask_clarification',
   'check_ac_item',

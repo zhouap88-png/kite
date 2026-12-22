@@ -81,6 +81,9 @@ export interface NormalizedTraceStep {
     | 'Ran'
     | 'Searched'
     | 'Listed'
+    | 'Globbed'
+    | 'Fetched'
+    | 'Inspected'
     | 'Called';
   toolName: string;
   hasError: boolean;
@@ -222,6 +225,24 @@ export function describeInFlightCall(step: {
   if (lower === 'run_command' || lower === 'start_bg_session') {
     const cmd = stripCommandBoilerplate(String(a.command ?? a.cmd ?? ''));
     return { verb: 'Running', target: cmd.length > 56 ? `${cmd.slice(0, 56)}…` : cmd || step.toolName };
+  }
+  if (lower === 'glob_files') {
+    return { verb: 'Globbing', target: String(a.pattern ?? '*') };
+  }
+  if (lower === 'web_fetch') {
+    return { verb: 'Fetching', target: String(a.url ?? step.toolName).slice(0, 52) };
+  }
+  if (lower === 'web_search') {
+    return { verb: 'Searching Web', target: `"${String(a.query ?? '').slice(0, 40)}"` };
+  }
+  if (lower === 'browser_inspect') {
+    return { verb: 'Inspecting Page', target: String(a.url ?? step.toolName).slice(0, 48) };
+  }
+  if (lower === 'manage_memory' || lower === 'save_memory') {
+    return { verb: 'Updating Memory', target: String(a.title ?? a.query ?? 'memory').slice(0, 36) };
+  }
+  if (lower === 'search_memory') {
+    return { verb: 'Searching Memory', target: String(a.query || 'all').slice(0, 36) };
   }
   if (lower === 'grep_search' || lower === 'tool_search') {
     const q = String(a.query ?? a.pattern ?? '');
@@ -586,6 +607,47 @@ export function normalizeTraceStep(msg: Message): NormalizedTraceStep {
       subjectText: dir,
       metaText: entries ? `${entries.length} items` : undefined,
       dirEntries: entries,
+    };
+  }
+
+  // 5b) Glob / Web Fetch / Browser Inspect / Structured Memory
+  if (lower === 'glob_files') {
+    const pattern = String(args.pattern ?? '*');
+    const files = Array.isArray(result.files) ? (result.files as unknown[]).map(String) : [];
+    return {
+      id: msg.id,
+      kind: 'directory',
+      actionVerb: 'Globbed',
+      toolName,
+      hasError,
+      subjectText: pattern,
+      metaText: `${files.length} files`,
+      dirEntries: files.slice(0, 60),
+    };
+  }
+
+  if (lower === 'web_fetch' || lower === 'browser_inspect') {
+    const urlStr = String(result.finalUrl ?? args.url ?? toolName);
+    const consoleErrCount = Array.isArray(result.consoleErrors) ? result.consoleErrors.length : 0;
+    const pageErrCount = Array.isArray(result.pageErrors) ? result.pageErrors.length : 0;
+    const verb = lower === 'browser_inspect' ? 'Inspected' : 'Fetched';
+    const meta =
+      lower === 'browser_inspect'
+        ? consoleErrCount + pageErrCount > 0
+          ? `${consoleErrCount + pageErrCount} errors`
+          : '0 errors · screenshot'
+        : typeof result.status === 'number'
+          ? `HTTP ${result.status}`
+          : undefined;
+    return {
+      id: msg.id,
+      kind: 'other',
+      actionVerb: verb,
+      toolName,
+      hasError,
+      subjectText: urlStr.length > 56 ? `${urlStr.slice(0, 56)}…` : urlStr,
+      metaText: meta,
+      fallbackText: formatCleanObjectText(result),
     };
   }
 
