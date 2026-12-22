@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { isImeComposingEvent } from '../utils/ime';
 import {
   Check,
   ChevronDown,
@@ -123,7 +124,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
+      if (e.key === 'Escape' && !isImeComposingEvent(e)) {
         e.preventDefault();
         e.stopPropagation();
         setOpenMenu(null);

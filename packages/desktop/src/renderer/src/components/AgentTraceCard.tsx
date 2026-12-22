@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { isImeComposingEvent } from '../utils/ime';
 import { createPortal } from 'react-dom';
 import {
   Check,
@@ -738,7 +739,7 @@ export const TraceFileInspectorModal: React.FC<{
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
+      if (e.key === 'Escape' && !isImeComposingEvent(e)) {
         e.preventDefault();
         e.stopPropagation();
         onClose();

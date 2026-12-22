@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import '../utils/ime';
 import {
   AlertTriangle,
   ArrowRight,

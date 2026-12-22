@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { isImeComposingEvent } from '../utils/ime';
 import {
   Check,
   CheckCircle2,
@@ -257,7 +258,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   useEffect(() => {
     if (!fullscreen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented) return;
+      if (e.key !== 'Escape' || isImeComposingEvent(e) || e.defaultPrevented) return;
       setFullscreen(false);
     };
     window.addEventListener('keydown', onKeyDown);
@@ -553,7 +554,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
               value={newAcText}
               onChange={(e) => setNewAcText(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (e.key === 'Enter' && !isImeComposingEvent(e)) {
                   e.preventDefault();
                   addAcItem();
                 }
@@ -1000,7 +1001,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       value={devCommandInput}
                       onChange={(e) => setDevCommandInput(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        if (e.key === 'Enter' && !isImeComposingEvent(e)) {
                           e.preventDefault();
                           void (async () => {
                             try {
