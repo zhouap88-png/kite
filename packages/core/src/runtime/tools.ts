@@ -15,10 +15,18 @@ import {
   appendProjectMemory,
   findWorkspaceSkill,
   isTransientRuntimeErrorNoise,
+  manageMemoryEntry,
   readSkillFile,
+  searchMemoryEntries,
   upsertMcpServerConfig,
   upsertSkillFile,
 } from './skills-memory.js';
+import { globWorkspaceFiles } from './workspace-files.js';
+import {
+  executeWebSearch,
+  fetchSafeWebPage,
+  inspectBrowserPage,
+} from './web-browser-harness.js';
 import { sharedMcpConnectionPool } from './mcp-client.js';
 import { redactPiiValue, type PiiRedactionVault } from './pii-redactor.js';
 import type { AppSettings, CompiledRunContext, PermissionMode, RuntimeToolCallbacks } from '../types.js';
@@ -128,16 +136,113 @@ export function tolerateInvalidToolArgs(
   return wrapped;
 }
 
+export interface CreateRuntimeToolsOptions {
+  /** Enforces read_file before edit_file on pre-existing files (enabled in NativeRuntime LLM runs). */
+  enforcePriorReadOnEdit?: boolean;
+}
+
+interface FileReadSnapshot {
+  mtimeMs: number;
+  size: number;
+}
+
+class FileReadTracker {
+  private snapshots = new Map<string, FileReadSnapshot>();
+
+  record(absPath: string): void {
+    try {
+      if (!fs.existsSync(absPath)) return;
+      const st = fs.statSync(absPath);
+      if (st.isFile()) {
+        this.snapshots.set(path.resolve(absPath), {
+          mtimeMs: Math.trunc(st.mtimeMs),
+          size: st.size,
+        });
+      }
+    } catch {
+      // ignore stat failure
+    }
+  }
+
+  checkBeforeMutate(
+    absPath: string,
+    displayPath: string,
+    verb: 'write' | 'edit',
+    enforcePriorReadOnEdit: boolean
+  ): { ok: true } | { ok: false; result: Record<string, unknown> } {
+    const resolved = path.resolve(absPath);
+    if (!fs.existsSync(resolved)) {
+      return { ok: true };
+    }
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(resolved);
+    } catch {
+      return { ok: true };
+    }
+    if (!st.isFile() || st.size === 0) {
+      return { ok: true };
+    }
+
+    const recorded = this.snapshots.get(resolved);
+    if (!recorded) {
+      if (verb === 'write' || enforcePriorReadOnEdit) {
+        return {
+          ok: false,
+          result: {
+            ok: false,
+            blockedByPriorRead: true,
+            error:
+              verb === 'write'
+                ? `已拦截盲目覆写已存在文件 ${displayPath}：当前会话尚未读取该文件。请先调用 read_file 阅读最新内容，并优先使用 edit_file 局部修改，避免误删已有逻辑。`
+                : `已拦截盲改文件 ${displayPath}：请先调用 read_file 阅读目标文件最新内容后再执行 edit_file。`,
+          },
+        };
+      }
+      return { ok: true };
+    }
+
+    if (Math.abs(Math.trunc(st.mtimeMs) - recorded.mtimeMs) > 2 || st.size !== recorded.size) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          staleFileSnapshot: true,
+          error: `文件 ${displayPath} 在上次读取后已被外部修改（大小或时间戳变化）。请重新调用 read_file 读取最新内容后再修改。`,
+        },
+      };
+    }
+
+    return { ok: true };
+  }
+}
+
 export function createRuntimeTools(
   ctx: CompiledRunContext,
   callbacks: RuntimeToolCallbacks,
-  worktreeManager: WorktreeManager
+  worktreeManager: WorktreeManager,
+  options?: CreateRuntimeToolsOptions
 ): Record<string, CoreTool> {
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
   const effectiveList = ctx.effectiveAllowedTools ?? ctx.actor.allowedTools;
   const hasExplicitCeiling = Array.isArray(ctx.effectiveAllowedTools);
   const allowed = new Set(effectiveList);
   const permissionMode = resolveEffectivePermissionMode(ctx.settings);
+  const enforcePriorReadOnEdit = Boolean(options?.enforcePriorReadOnEdit);
+  const readTracker = new FileReadTracker();
+
+  // Pre-seed readTracker with any @file#L slices already injected in turn context
+  if (ctx.dynamicTurnContext) {
+    const pinnedRe = /### @([^\s#]+)#L\d+-\d+/g;
+    let m: RegExpExecArray | null;
+    while ((m = pinnedRe.exec(ctx.dynamicTurnContext)) !== null) {
+      try {
+        readTracker.record(resolveSafePath(workingDir, m[1]));
+      } catch {
+        // ignore invalid ref
+      }
+    }
+  }
 
   const askModeBlocked = (actionDesc: string) => ({
     ok: false,
@@ -307,6 +412,37 @@ export function createRuntimeTools(
       },
     }),
 
+    glob_files: tool({
+      description:
+        '按文件名 Glob 模式高速检索工作区文件路径（如 **/*.test.ts、src/**/auth*.tsx、*.json，自动忽略 node_modules 与 .git，只读）。',
+      parameters: z.object({
+        pattern: z.string().min(1).describe('Glob 匹配模式，如 **/*.tsx 或 *config*'),
+        subdir: z.string().optional().default('.').describe('可选限定的相对子目录，默认整个工作区'),
+        maxResults: z.number().int().min(1).max(300).optional().default(120),
+      }),
+      execute: async ({ pattern, subdir, maxResults }) => {
+        try {
+          resolveSafePath(workingDir, subdir || '.');
+          const { matches, truncated } = globWorkspaceFiles(workingDir, pattern, {
+            subdir,
+            maxResults,
+          });
+          return {
+            ok: true,
+            pattern,
+            count: matches.length,
+            truncated,
+            files: matches,
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: `Glob 检索失败: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+      },
+    }),
+
     read_file: tool({
       description: '读取工作区内指定文本文件内容（只读）。',
       parameters: z.object({
@@ -318,6 +454,7 @@ export function createRuntimeTools(
         try {
           const target = resolveSafePath(workingDir, filePath);
           const raw = fs.readFileSync(target, 'utf-8');
+          readTracker.record(target);
           const lines = raw.split('\n');
           const start = (startLine ?? 1) - 1;
           // `endLine` keeps its historical exclusive-slice meaning; only the *reach* is bounded here.
@@ -565,6 +702,13 @@ export function createRuntimeTools(
         try {
           const target = resolveSafePath(workingDir, filePath);
           if (isProtectedWritePath(workingDir, target)) return protectedPathBlocked(filePath);
+          const priorCheck = readTracker.checkBeforeMutate(
+            target,
+            filePath,
+            'write',
+            enforcePriorReadOnEdit
+          );
+          if (!priorCheck.ok) return priorCheck.result;
           if (permissionMode === 'ask_every_time') {
             const check = await requireHumanApproval(
               'write_file',
@@ -603,6 +747,7 @@ export function createRuntimeTools(
             requirementId: ctx.requirement.id,
             actorRole: ctx.actor.roleKey ?? undefined,
           });
+          readTracker.record(target);
           const diagnostics = checkWrittenFileDiagnostics(filePath, content, { workingDir });
           return {
             ok: true,
@@ -664,6 +809,13 @@ export function createRuntimeTools(
         try {
           const full = resolveSafePath(workingDir, filePath);
           if (isProtectedWritePath(workingDir, full)) return protectedPathBlocked(filePath);
+          const priorCheck = readTracker.checkBeforeMutate(
+            full,
+            filePath,
+            'edit',
+            enforcePriorReadOnEdit
+          );
+          if (!priorCheck.ok) return priorCheck.result;
           if (permissionMode === 'ask_every_time') {
             const check = await requireHumanApproval(
               'edit_file',
@@ -720,6 +872,7 @@ export function createRuntimeTools(
             requirementId: ctx.requirement.id,
             actorRole: ctx.actor.roleKey ?? undefined,
           });
+          readTracker.record(full);
           const diagnostics = checkWrittenFileDiagnostics(filePath, updated, { workingDir });
           return {
             ok: true,
@@ -1149,6 +1302,153 @@ export function createRuntimeTools(
           roleTag: roleScoped ? ctx.actor.roleKey : null,
         });
         return { ok: true, savedTo: memPath };
+      },
+    }),
+
+    manage_memory: tool({
+      description:
+        '结构化管理长期经验账本：remember 新增或按同名标题就地更新经验规则（自动去重）；forget 删除已过时或错误的记忆条目。',
+      parameters: z.object({
+        action: z.enum(['remember', 'forget']).describe('remember 创建/更新，forget 删除'),
+        scope: z
+          .enum(['workspace', 'global'])
+          .optional()
+          .default('workspace')
+          .describe('workspace 存入仓库 .kite/memory.md；global 存入 ~/.kite/memory.md'),
+        title: z.string().optional().describe('经验标题（remember 必填；forget 可作为匹配词）'),
+        detail: z.string().optional().describe('具体规则细节（remember 必填）'),
+        query: z.string().optional().describe('forget 要移除的关键词或标题子串'),
+        roleScoped: z.boolean().optional().default(false).describe('是否仅针对当前角色生效'),
+      }),
+      execute: async ({ action, scope, title, detail, query, roleScoped }) => {
+        return manageMemoryEntry(ctx.workspace.repoPath, {
+          action,
+          scope,
+          title,
+          detail,
+          query,
+          author: ctx.actor.name,
+          roleTag: roleScoped ? ctx.actor.roleKey : null,
+        });
+      },
+    }),
+
+    search_memory: tool({
+      description: '跨当前仓库（.kite/memory.md）与用户全局（~/.kite/memory.md）主动检索历史经验约定（只读）。',
+      parameters: z.object({
+        query: z.string().optional().default('').describe('检索关键词（留空则列出最近记忆）'),
+        scope: z.enum(['workspace', 'global', 'all']).optional().default('all'),
+        limit: z.number().int().min(1).max(30).optional().default(10),
+      }),
+      execute: async ({ query, scope, limit }) => {
+        const entries = searchMemoryEntries(ctx.workspace.repoPath, {
+          query,
+          scope,
+          limit,
+        });
+        return {
+          ok: true,
+          count: entries.length,
+          entries,
+        };
+      },
+    }),
+
+    web_fetch: tool({
+      description:
+        '安全抓取公开 HTTP/HTTPS 网页、文档或 JSON 接口并自动提纯为可读 Markdown（内置 SSRF 私网防护与 15 分钟缓存，只读）。',
+      parameters: z.object({
+        url: z.string().url().describe('要读取的完整 http:// 或 https:// 地址'),
+        maxChars: z.number().int().min(500).max(80000).optional().default(40000),
+      }),
+      execute: async ({ url, maxChars }) => {
+        return fetchSafeWebPage(url, {
+          allowLocalhost: false,
+          maxChars,
+        });
+      },
+    }),
+
+    web_search: tool({
+      description:
+        '联网检索公开技术文档、报错信息、开源仓库或最新 API 规范（零厂商锁定，支持 Tavily / Brave / 免 Key 搜索引擎，只读）。',
+      parameters: z.object({
+        query: z.string().min(1).describe('搜索关键词'),
+        limit: z.number().int().min(1).max(10).optional().default(6),
+      }),
+      execute: async ({ query, limit }) => {
+        return executeWebSearch(query, { limit });
+      },
+    }),
+
+    browser_inspect: tool({
+      description:
+        '启动本机无头 Chrome/Edge/Brave 真实渲染页面（支持 localhost 本地预览与公开网页）：可执行点击/填表交互，自动捕获真实页面截图、Console 报错/未捕获异常以及精简交互元素快照。',
+      parameters: z.object({
+        url: z.string().describe('要打开的页面 URL（如 http://localhost:5173 或 https://...）'),
+        actions: z
+          .array(
+            z.object({
+              type: z.enum(['click', 'fill', 'wait', 'evaluate']),
+              target: z
+                .string()
+                .optional()
+                .describe('CSS 选择器，或按钮/链接文字（click），或 placeholder/aria-label（fill）'),
+              value: z.string().optional().describe('fill 填入的文本，或 evaluate 执行的表达式'),
+              waitMs: z.number().int().min(50).max(8000).optional(),
+            })
+          )
+          .optional()
+          .describe('可选交互步骤序列'),
+        attachToAcId: z
+          .string()
+          .optional()
+          .describe('可选：若传入 AC 编号（如 AC-1），自动将本次真实渲染截图挂载为该验收项的视觉实证'),
+      }),
+      execute: async ({ url, actions, attachToAcId }) => {
+        if (permissionMode === 'ask_every_time' && actions && actions.length > 0) {
+          const check = await requireHumanApproval(
+            'browser_inspect',
+            `无头浏览器交互检查 ${url}`,
+            `URL: ${url}\n动作数: ${actions.length}`
+          );
+          if (!check.ok) return check.result;
+        }
+        const screenshotDir = path.join(workingDir, '.kite', 'screenshots');
+        const res = await inspectBrowserPage({
+          url,
+          allowLocalhost: !callbacks.readCodeDiff,
+          actions,
+          captureScreenshot: true,
+          screenshotDir,
+        });
+        let attachedEvidenceId: string | undefined;
+        if (
+          res.ok &&
+          attachToAcId &&
+          res.screenshotDataUrl &&
+          ctx.requirement.kind !== 'chat'
+        ) {
+          const ev = await callbacks.attachEvidence({
+            acId: attachToAcId,
+            kind: 'screenshot',
+            title: `[浏览器实测截图] ${res.title || res.url}`,
+            content: JSON.stringify({
+              url: res.finalUrl ?? res.url,
+              title: res.title ?? '',
+              consoleErrors: res.consoleErrors,
+              pageErrors: res.pageErrors,
+              screenshotPath: res.screenshotPath,
+              dataUrl: res.screenshotDataUrl,
+            }),
+          });
+          attachedEvidenceId = ev.id;
+        }
+        const { screenshotDataUrl: _omitBase64, ...modelFacing } = res;
+        return {
+          ...modelFacing,
+          ...(attachedEvidenceId ? { attachedEvidenceId } : {}),
+        };
       },
     }),
 

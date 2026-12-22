@@ -474,13 +474,13 @@ export class RelayDatabase {
    * (`mcp`, `upsert_skill`, `upsert_mcp_server`) without clobbering custom prompts or models.
    */
   upgradeBuiltinActorCapabilities(): void {
-    const requiredCapabilities = ['mcp', 'upsert_skill', 'upsert_mcp_server'];
-    const builtinIds = new Set(DEFAULT_AGENT_ACTORS.map((a) => a.id));
+    const defaultById = new Map(DEFAULT_AGENT_ACTORS.map((a) => [a.id, a]));
     for (const actor of this.listActors()) {
-      if (!builtinIds.has(actor.id) || actor.kind !== 'agent') continue;
+      const preset = defaultById.get(actor.id);
+      if (!preset || actor.kind !== 'agent') continue;
       // Skip intentionally empty or corrupted-fallback tool lists (`[]`)
       if (actor.allowedTools.length === 0) continue;
-      const missing = requiredCapabilities.filter((t) => !actor.allowedTools.includes(t));
+      const missing = preset.allowedTools.filter((t) => !actor.allowedTools.includes(t));
       if (missing.length > 0) {
         this.upsertActor({
           ...actor,

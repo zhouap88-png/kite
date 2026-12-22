@@ -353,6 +353,252 @@ export function appendProjectMemory(
   return memPath;
 }
 
+export interface ParsedMemoryRecord {
+  scope: 'workspace' | 'global';
+  filePath: string;
+  date: string;
+  roleTag: string | null;
+  title: string;
+  author: string;
+  detail: string;
+  rawBlock: string;
+}
+
+function resolveMemoryFilePath(
+  repoRoot: string,
+  scope: 'workspace' | 'global',
+  homeDir: string = os.homedir()
+): string {
+  return scope === 'global'
+    ? path.join(homeDir, '.kite', 'memory.md')
+    : path.join(repoRoot, MEMORY_REL_PATH);
+}
+
+function parseMemoryFile(filePath: string, scope: 'workspace' | 'global'): ParsedMemoryRecord[] {
+  if (!fs.existsSync(filePath)) return [];
+  let raw = '';
+  try {
+    raw = fs.readFileSync(filePath, 'utf-8').trim();
+  } catch {
+    return [];
+  }
+  if (!raw) return [];
+  const chunks = raw
+    .split(/\n(?=## )/)
+    .map((c) => c.trim())
+    .filter((c) => c.startsWith('## '));
+
+  return chunks.map((chunk) => {
+    const lines = chunk.split('\n');
+    const header = lines[0] ?? '';
+    const detail = lines.slice(1).join('\n').trim();
+    const m = /^##\s*(?:\[([^\]]+)\])?\s*(?:\[role:([^\]]+)\])?\s*(.*?)(?:\s*\(by\s+([^)]+)\))?\s*$/i.exec(
+      header
+    );
+    return {
+      scope,
+      filePath,
+      date: m?.[1]?.trim() ?? '',
+      roleTag: m?.[2] ? normalizeSkillRoleTag(m[2]) : null,
+      title: (m?.[3] ?? header.replace(/^##\s*/, '')).trim(),
+      author: m?.[4]?.trim() ?? 'Kite',
+      detail,
+      rawBlock: chunk,
+    };
+  });
+}
+
+function writeMemoryRecords(
+  filePath: string,
+  scope: 'workspace' | 'global',
+  records: Array<{ date: string; roleTag: string | null; title: string; author: string; detail: string }>
+): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  const heading =
+    scope === 'global' ? '# Kite Global Memory (用户级长期记忆)' : '# Kite Project Memory (经验账本)';
+  const body = records
+    .map((r) => {
+      const roleBadge = r.roleTag ? ` [role:${normalizeSkillRoleTag(r.roleTag)}]` : '';
+      return `## [${r.date}]${roleBadge} ${r.title} (by ${r.author})\n${r.detail.trim()}`;
+    })
+    .join('\n\n');
+  fs.writeFileSync(filePath, body ? `${heading}\n\n${body}\n` : `${heading}\n`, 'utf-8');
+}
+
+/**
+ * Structured memory CRUD (`remember` creates or updates matching title in-place;
+ * `forget` deletes matching entries) across workspace `.kite/memory.md` or `~/.kite/memory.md`.
+ */
+export function manageMemoryEntry(
+  repoRoot: string,
+  input: {
+    action: 'remember' | 'forget';
+    scope?: 'workspace' | 'global';
+    title?: string;
+    detail?: string;
+    query?: string;
+    author?: string;
+    roleTag?: string | null;
+    homeDir?: string;
+  }
+): {
+  ok: boolean;
+  action: 'remember' | 'forget';
+  scope: 'workspace' | 'global';
+  filePath: string;
+  updatedExisting?: boolean;
+  removedCount?: number;
+  removedTitles?: string[];
+  error?: string;
+} {
+  const scope = input.scope ?? 'workspace';
+  const filePath = resolveMemoryFilePath(repoRoot, scope, input.homeDir);
+  const existing = parseMemoryFile(filePath, scope);
+
+  if (input.action === 'remember') {
+    const title = (input.title ?? '').trim();
+    const detail = (input.detail ?? '').trim();
+    if (!title || !detail) {
+      return {
+        ok: false,
+        action: 'remember',
+        scope,
+        filePath,
+        error: 'remember 操作必须同时提供非空的 title 与 detail',
+      };
+    }
+    if (isTransientRuntimeErrorNoise(title, detail)) {
+      return {
+        ok: false,
+        action: 'remember',
+        scope,
+        filePath,
+        error: '已拦截瞬态网络/限流原始报错写入长期记忆，请提炼为明确的工程约定后重试。',
+      };
+    }
+    const date = new Date().toISOString().slice(0, 10);
+    const normTitle = title.toLowerCase();
+    const matchIdx = existing.findIndex((r) => r.title.toLowerCase() === normTitle);
+    const nextRecord = {
+      date,
+      roleTag: input.roleTag ?? null,
+      title,
+      author: input.author ?? 'Kite',
+      detail,
+    };
+    let updatedExisting = false;
+    if (matchIdx >= 0) {
+      existing[matchIdx] = { ...existing[matchIdx], ...nextRecord };
+      updatedExisting = true;
+    } else {
+      existing.push({ ...nextRecord, scope, filePath, rawBlock: '' });
+    }
+    writeMemoryRecords(filePath, scope, existing);
+    return {
+      ok: true,
+      action: 'remember',
+      scope,
+      filePath,
+      updatedExisting,
+    };
+  }
+
+  const targetQuery = (input.query ?? input.title ?? '').trim().toLowerCase();
+  if (!targetQuery) {
+    return {
+      ok: false,
+      action: 'forget',
+      scope,
+      filePath,
+      error: 'forget 操作必须提供要删除的记忆标题或关键词 (query / title)',
+    };
+  }
+  const kept: ParsedMemoryRecord[] = [];
+  const removedTitles: string[] = [];
+  for (const rec of existing) {
+    if (
+      rec.title.toLowerCase().includes(targetQuery) ||
+      rec.detail.toLowerCase().includes(targetQuery)
+    ) {
+      removedTitles.push(rec.title);
+    } else {
+      kept.push(rec);
+    }
+  }
+  if (removedTitles.length > 0) {
+    writeMemoryRecords(filePath, scope, kept);
+  }
+  return {
+    ok: true,
+    action: 'forget',
+    scope,
+    filePath,
+    removedCount: removedTitles.length,
+    removedTitles,
+  };
+}
+
+export function searchMemoryEntries(
+  repoRoot: string,
+  options?: {
+    query?: string;
+    scope?: 'workspace' | 'global' | 'all';
+    limit?: number;
+    includeGlobal?: boolean;
+    homeDir?: string;
+  }
+): Array<{
+  scope: 'workspace' | 'global';
+  date: string;
+  title: string;
+  roleTag: string | null;
+  detail: string;
+}> {
+  const scope = options?.scope ?? 'all';
+  const limit = Math.min(Math.max(options?.limit ?? 12, 1), 50);
+  const homeDir = options?.homeDir ?? os.homedir();
+  const allowGlobal = options?.includeGlobal ?? !process.env.VITEST;
+
+  const records: ParsedMemoryRecord[] = [];
+  if (scope === 'workspace' || scope === 'all') {
+    records.push(...parseMemoryFile(resolveMemoryFilePath(repoRoot, 'workspace', homeDir), 'workspace'));
+  }
+  if ((scope === 'global' || (scope === 'all' && allowGlobal)) && homeDir) {
+    const globalPath = resolveMemoryFilePath(repoRoot, 'global', homeDir);
+    if (path.resolve(globalPath) !== path.resolve(repoRoot, MEMORY_REL_PATH)) {
+      records.push(...parseMemoryFile(globalPath, 'global'));
+    }
+  }
+
+  const q = (options?.query ?? '').trim().toLowerCase();
+  const tokens = q
+    .split(/[\s,.;:!?()[\]{}"'`/\\|<>+-]+/)
+    .filter((t) => t.length >= 1);
+
+  const scored = records
+    .map((rec, idx) => {
+      if (tokens.length === 0) return { rec, idx, score: 1 };
+      const hay = `${rec.title}\n${rec.detail}`.toLowerCase();
+      let score = 0;
+      if (hay.includes(q)) score += 5;
+      for (const tok of tokens) {
+        if (rec.title.toLowerCase().includes(tok)) score += 3;
+        else if (hay.includes(tok)) score += 1;
+      }
+      return { rec, idx, score };
+    })
+    .filter((item) => item.score > 0);
+
+  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.idx - a.idx));
+  return scored.slice(0, limit).map(({ rec }) => ({
+    scope: rec.scope,
+    date: rec.date,
+    title: rec.title,
+    roleTag: rec.roleTag,
+    detail: rec.detail,
+  }));
+}
+
 /**
  * Recalls relevant full entries from `.kite/memory.md` filtered by optional `roleKey` and ranked
  * by query keyword overlap + recency, bounded by `maxChars` for user-tail `<recalled_memory>` injection.

@@ -103,6 +103,7 @@ describe('Kite Agent Runtime — Policy, Skills, Memory & Compaction', () => {
       'claude_code',
       'codex',
       'qoder',
+      'qwen_code',
       'acp',
     ]);
   });

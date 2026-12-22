@@ -8,11 +8,15 @@ export type CommandRiskLevel = 'safe' | 'caution' | 'dangerous';
  */
 export const READ_ONLY_GROUP_TOOL_CEILING = [
   'list_dir',
+  'glob_files',
   'read_file',
   'grep_search',
   'git_diff',
   'read_skill',
   'tool_search',
+  'web_fetch',
+  'web_search',
+  'search_memory',
 ] as const;
 
 export interface GroupSenderSecurityMeta {

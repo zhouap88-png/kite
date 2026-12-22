@@ -26,8 +26,24 @@ import type {
   RuntimeToolCallbacks,
 } from '../types.js';
 
-const SUBAGENT_READ_TOOLS = ['list_dir', 'read_file', 'grep_search', 'git_diff'];
-const SUBAGENT_WRITE_TOOLS = ['edit_file', 'write_file', 'run_command'];
+const SUBAGENT_READ_TOOLS = [
+  'list_dir',
+  'glob_files',
+  'read_file',
+  'grep_search',
+  'git_diff',
+  'web_fetch',
+  'web_search',
+  'search_memory',
+];
+const SUBAGENT_WRITE_TOOLS = [
+  'edit_file',
+  'write_file',
+  'run_command',
+  'browser_inspect',
+  'save_memory',
+  'manage_memory',
+];
 
 function normalizeStreamError(error: unknown): Error {
   if (error instanceof Error) return error;
@@ -144,7 +160,9 @@ export class NativeRuntime implements AgentRuntime {
     const piiVault = redactOutput ? createPiiRedactionVault() : undefined;
     const fallbackModelName = ctx.actor.modelConfig?.fallbackModel;
     const system = buildSystemPrompt(ctx, { prefixCacheSafe: true, modelTier });
-    const localTools = createRuntimeTools(ctx, callbacks, this.worktreeManager);
+    const localTools = createRuntimeTools(ctx, callbacks, this.worktreeManager, {
+      enforcePriorReadOnEdit: true,
+    });
     const mcp = await buildMcpRuntimeTools(ctx, { pool: sharedMcpConnectionPool });
     for (const error of mcp.errors) {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);
@@ -441,7 +459,9 @@ export class NativeRuntime implements AgentRuntime {
 
     const subCtx = buildSubagentActorContext(parentCtx, input);
     const model = this.resolveModel(subCtx);
-    const localTools = createRuntimeTools(subCtx, callbacks, this.worktreeManager);
+    const localTools = createRuntimeTools(subCtx, callbacks, this.worktreeManager, {
+      enforcePriorReadOnEdit: true,
+    });
     const mcp = await buildMcpRuntimeTools(subCtx, { pool: sharedMcpConnectionPool });
     for (const error of mcp.errors) {
       await callbacks.reportNotice?.(`MCP server「${error.server}」未启用：${error.message}`);

@@ -69,3 +69,61 @@ export function listWorkspaceFiles(
   walk(resolvedRoot, '', 0);
   return results;
 }
+
+function expandBracePatterns(pattern: string): string[] {
+  const braceMatch = /\{([^{}]+)\}/.exec(pattern);
+  if (!braceMatch) return [pattern];
+  const prefix = pattern.slice(0, braceMatch.index);
+  const suffix = pattern.slice(braceMatch.index + braceMatch[0].length);
+  return braceMatch[1]
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .flatMap((part) => expandBracePatterns(`${prefix}${part}${suffix}`));
+}
+
+function compileGlobRegex(rawPattern: string): RegExp {
+  const normalized = rawPattern.replace(/\\/g, '/').replace(/^\.\//, '');
+  const hasSlash = normalized.includes('/');
+  const escaped = normalized
+    .replace(/[.+^$()|[\]\\]/g, '\\$&')
+    .replace(/\*\*\//g, '::GLOBSTAR_SLASH::')
+    .replace(/\*\*/g, '::GLOBSTAR::')
+    .replace(/\*/g, '[^/]*')
+    .replace(/\?/g, '[^/]')
+    .replace(/::GLOBSTAR_SLASH::/g, '(?:.+/)?')
+    .replace(/::GLOBSTAR::/g, '.*');
+  return hasSlash ? new RegExp(`^${escaped}$`) : new RegExp(`(^|/)${escaped}$`);
+}
+
+export function globWorkspaceFiles(
+  rootDir: string,
+  pattern: string,
+  options?: { subdir?: string; maxResults?: number }
+): { matches: string[]; truncated: boolean } {
+  const maxResults = Math.min(Math.max(options?.maxResults ?? 120, 1), 500);
+  const subdir = (options?.subdir ?? '.').replace(/\\/g, '/').replace(/^\.\/+|\/+$/g, '');
+  const scanRoot =
+    subdir && subdir !== '.' ? path.resolve(rootDir, subdir) : path.resolve(rootDir);
+  if (!scanRoot.startsWith(path.resolve(rootDir)) || !fs.existsSync(scanRoot)) {
+    return { matches: [], truncated: false };
+  }
+
+  const allFiles = listWorkspaceFiles(scanRoot, { maxFiles: 8000, maxDepth: 12 });
+  const regexes = expandBracePatterns(pattern.trim() || '**/*').map(compileGlobRegex);
+  const matches: string[] = [];
+  let truncated = false;
+
+  for (const rel of allFiles) {
+    const fullRel = subdir && subdir !== '.' ? `${subdir}/${rel}` : rel;
+    if (regexes.some((re) => re.test(rel) || re.test(fullRel))) {
+      if (matches.length >= maxResults) {
+        truncated = true;
+        break;
+      }
+      matches.push(fullRel);
+    }
+  }
+
+  return { matches, truncated };
+}

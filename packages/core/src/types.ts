@@ -141,6 +141,7 @@ export type RuntimeType =
   | 'claude_code'
   | 'codex'
   | 'qoder'
+  | 'qwen_code'
   | 'workbuddy'
   | 'codebuddy'
   | 'acp';
@@ -283,6 +284,10 @@ export interface PreviewProbeResult {
   ok: boolean;
   status: number;
   title: string;
+  screenshotPath?: string;
+  screenshotDataUrl?: string;
+  consoleErrors?: string[];
+  pageErrors?: string[];
   error?: string;
 }
 

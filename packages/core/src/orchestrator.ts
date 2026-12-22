@@ -196,6 +196,7 @@ export class RelayOrchestrator {
     this.runtimes.set('claude_code', new ExternalCliRuntime('claude_code'));
     this.runtimes.set('codex', new ExternalCliRuntime('codex'));
     this.runtimes.set('qoder', new ExternalCliRuntime('qoder'));
+    this.runtimes.set('qwen_code', new ExternalCliRuntime('qwen_code'));
     this.runtimes.set('workbuddy', new AcpRuntime('workbuddy'));
     this.runtimes.set('codebuddy', new AcpRuntime('codebuddy'));
     this.runtimes.set('acp', new AcpRuntime('acp'));
@@ -922,7 +923,12 @@ export class RelayOrchestrator {
       );
 
     const previewChecks = await Promise.all(
-      candidateUrls.map((u) => probeLocalPreviewUrl(u))
+      candidateUrls.map((u) =>
+        probeLocalPreviewUrl(u, 4000, {
+          captureVisualScreenshot: this.executionLocation !== 'hub',
+          screenshotDir: path.join(workingDir, '.kite', 'screenshots'),
+        })
+      )
     );
 
     const firstAcId =
@@ -943,14 +949,33 @@ export class RelayOrchestrator {
 
     for (const check of previewChecks) {
       if (check.ok) {
-        this.db.createEvidence({
-          requirementId,
-          acId: firstAcId,
-          kind: 'test_log',
-          title: `[预览端口实测 ${check.status}] ${check.url}`,
-          content: `URL: ${check.url}\nHTTP Status: ${check.status}\nPage Title: ${check.title || '（无标题）'}`,
-          createdBy: 'Kite Harness',
-        });
+        if (check.screenshotDataUrl) {
+          this.db.createEvidence({
+            requirementId,
+            acId: firstAcId,
+            kind: 'screenshot',
+            title: `[预览端口实测 ${check.status} · 浏览器截图] ${check.title || check.url}`,
+            content: JSON.stringify({
+              url: check.url,
+              status: check.status,
+              title: check.title || '',
+              consoleErrors: check.consoleErrors ?? [],
+              pageErrors: check.pageErrors ?? [],
+              screenshotPath: check.screenshotPath,
+              dataUrl: check.screenshotDataUrl,
+            }),
+            createdBy: 'Kite Browser Harness',
+          });
+        } else {
+          this.db.createEvidence({
+            requirementId,
+            acId: firstAcId,
+            kind: 'test_log',
+            title: `[预览端口实测 ${check.status}] ${check.url}`,
+            content: `URL: ${check.url}\nHTTP Status: ${check.status}\nPage Title: ${check.title || '（无标题）'}`,
+            createdBy: 'Kite Harness',
+          });
+        }
       }
     }
 
