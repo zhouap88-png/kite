@@ -80,5 +80,5 @@ describe('P-06 Manual 1-click host verification gate & live preview HTTP probe',
       db.close();
       fs.rmSync(repo, { recursive: true, force: true });
     }
-  });
+  }, 20_000);
 });

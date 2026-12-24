@@ -186,6 +186,11 @@ export class RelayOrchestrator {
   // Outcome of tools forwarded from an owner's machine, applied when that dispatch reports its result.
   private remoteRunFlags = new Map<string, { waitingHuman: boolean; autoWake: boolean }>();
   private remoteToolArgs = new Map<string, unknown>();
+  private remoteTextBuffers = new Map<string, ReturnType<typeof createBoundedRunText>>();
+  private remoteFlushedSegments = new Map<
+    string,
+    { rawPrefix: string; lastMessage: Message }
+  >();
   private feishuBridge = new FeishuChannelBridge();
 
   constructor(db: RelayDatabase, worktreeManager = new WorktreeManager()) {
@@ -2221,21 +2226,38 @@ export class RelayOrchestrator {
       input.twinPayload.intentReason === '自由对话在发起人本机直接执行' ||
       /只在开发负责人本机执行$/.test(input.twinPayload.intentReason || '');
 
-    const msg = this.db.createMessage({
-      requirementId,
-      actorId: authorId,
-      msgType: 'text',
-      content: input.content,
-      payload: isSelfModeRun
-        ? input.executedBy
-          ? { executedBy: input.executedBy }
-          : null
-        : input.executedBy
-          ? { ...input.twinPayload, isTwin: true, executedBy: input.executedBy }
-          : { ...input.twinPayload, isTwin: true },
-      syncToIm: true,
-    });
-    this.emit({ type: 'message_created', requirementId, message: msg });
+    const flushed = dispatch ? this.remoteFlushedSegments.get(dispatch.id) : undefined;
+    if (dispatch) {
+      this.remoteTextBuffers.delete(dispatch.id);
+      this.remoteFlushedSegments.delete(dispatch.id);
+    }
+
+    let finalContent = input.content;
+    if (flushed && flushed.rawPrefix && finalContent.startsWith(flushed.rawPrefix)) {
+      finalContent = finalContent.slice(flushed.rawPrefix.length);
+    }
+    const trimmedContent = finalContent.trim();
+
+    let msg: Message;
+    if (!trimmedContent && flushed && !input.failed) {
+      msg = flushed.lastMessage;
+    } else {
+      msg = this.db.createMessage({
+        requirementId,
+        actorId: authorId,
+        msgType: 'text',
+        content: trimmedContent || input.content || '已完成执行。',
+        payload: isSelfModeRun
+          ? input.executedBy
+            ? { executedBy: input.executedBy }
+            : null
+          : input.executedBy
+            ? { ...input.twinPayload, isTwin: true, executedBy: input.executedBy }
+            : { ...input.twinPayload, isTwin: true },
+        syncToIm: true,
+      });
+      this.emit({ type: 'message_created', requirementId, message: msg });
+    }
 
     let flags = { waitingHuman: false, autoWake: false };
     if (dispatch) {
@@ -2285,10 +2307,51 @@ export class RelayOrchestrator {
     const runId = d.runId!;
     const requirementId = d.requirementId;
     const actorId = d.modeActorId;
+    const owner = this.db.getActor(d.ownerActorId);
+    const modeActor = this.db.getActor(actorId);
+
+    const flushPreToolSegment = () => {
+      const buf = this.remoteTextBuffers.get(dispatchId);
+      const rawSeg = buf ? buf.toString() : '';
+      const trimmedSeg = rawSeg.trim();
+      this.remoteTextBuffers.delete(dispatchId);
+      if (!trimmedSeg) return;
+      const segMsg = this.db.createMessage({
+        requirementId,
+        actorId,
+        msgType: 'text',
+        content: trimmedSeg,
+        payload: owner
+          ? {
+              executedBy: {
+                ownerActorId: owner.id,
+                ownerName: owner.name,
+                mode: modeActor?.roleKey ?? null,
+                location: 'hub',
+              },
+            }
+          : null,
+        syncToIm: false,
+      });
+      const prev = this.remoteFlushedSegments.get(dispatchId);
+      this.remoteFlushedSegments.set(dispatchId, {
+        rawPrefix: `${prev?.rawPrefix ?? ''}${rawSeg}`,
+        lastMessage: segMsg,
+      });
+      this.emit({ type: 'message_created', requirementId, message: segMsg });
+    };
+
     for (const event of events) {
       if (event.type === 'text_delta') {
+        let buf = this.remoteTextBuffers.get(dispatchId);
+        if (!buf) {
+          buf = createBoundedRunText();
+          this.remoteTextBuffers.set(dispatchId, buf);
+        }
+        buf.append(event.text);
         this.emit({ type: 'text_delta', requirementId, runId, actorId, text: event.text });
       } else if (event.type === 'tool_call') {
+        flushPreToolSegment();
         this.remoteToolArgs.set(`${dispatchId}:${event.callId}`, event.args);
         this.emit({ type: 'tool_call', requirementId, runId, actorId, callId: event.callId, toolName: event.toolName, args: event.args });
       } else if (event.type === 'tool_result') {
@@ -3605,11 +3668,28 @@ export class RelayOrchestrator {
       },
     };
 
-    const runText = createBoundedRunText();
+    let runText = createBoundedRunText();
+    const emittedTextSegments: string[] = [];
     let inputTokens = 0;
     let outputTokens = 0;
     let toolResultCount = 0;
     const pendingToolArgs = new Map<string, Record<string, unknown>>();
+
+    const flushCurrentTextSegment = () => {
+      const seg = runText.toString().trim();
+      if (!seg) return;
+      emittedTextSegments.push(seg);
+      runText = createBoundedRunText();
+      const segMsg = this.db.createMessage({
+        requirementId,
+        actorId: actor.id,
+        msgType: 'text',
+        content: seg,
+        payload: executedByPayload,
+        syncToIm: false,
+      });
+      this.emit({ type: 'message_created', requirementId, message: segMsg });
+    };
 
     try {
       for await (const chunk of runtime.run(ctx, callbacks, controller.signal)) {
@@ -3623,6 +3703,7 @@ export class RelayOrchestrator {
             text: chunk.text,
           });
         } else if (chunk.type === 'tool_call') {
+          flushCurrentTextSegment();
           appendRunTraceEvent(workspace.repoPath, run.id, {
             type: 'tool_call',
             callId: chunk.callId,
@@ -3695,18 +3776,22 @@ export class RelayOrchestrator {
         }
       }
 
-      const finalText = runText.toString().trim();
-      if (finalText) {
+      const trailingText = runText.toString().trim();
+      if (trailingText) {
+        emittedTextSegments.push(trailingText);
         const textMsg = this.db.createMessage({
           requirementId,
           actorId: actor.id,
           msgType: 'text',
-          content: finalText,
+          content: trailingText,
           payload: executedByPayload,
           syncToIm: true,
         });
         this.emit({ type: 'message_created', requirementId, message: textMsg });
+      }
 
+      const finalText = emittedTextSegments.join('\n\n').trim();
+      if (finalText) {
         // External CLIs (codex / claude_code) don't invoke native Kite tool callbacks;
         // detect explicit structured review directives so verify -> build / done relays automatically.
         if (

@@ -26,6 +26,7 @@ import {
   type ToolTracePayload,
 } from '@relay-space/core/shared';
 import { StructuredDiffViewer } from './StructuredDiffViewer';
+import { RoleAvatarBadge } from './SFIcons';
 
 export function formatRunTelemetrySummary(runs: AgentRun[]): string | null {
   if (!runs || runs.length === 0) return null;
@@ -64,6 +65,8 @@ export interface AgentTraceCardProps {
   workspaceId?: string | null;
   requirementId?: string | null;
   inFlightStep?: InFlightToolCall | null;
+  showActorHeader?: boolean;
+  isChatMode?: boolean;
   onQuoteFileRef?: (ref: string) => void;
 }
 
@@ -1141,6 +1144,8 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
   workspaceId,
   requirementId,
   inFlightStep,
+  showActorHeader = false,
+  isChatMode = false,
   onQuoteFileRef,
 }) => {
   const steps = useMemo(() => messages.map(normalizeTraceStep), [messages]);
@@ -1231,8 +1236,31 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
     });
   };
 
+  const firstTimestamp = messages[0]?.createdAt;
+
   return (
-    <div className="my-2 pl-11">
+    <div className={showActorHeader && actor ? 'mt-4 mb-2 animate-msg-in' : 'my-2 pl-11'}>
+      {showActorHeader && actor && (
+        <div className="mb-1.5 flex items-center gap-3">
+          <RoleAvatarBadge avatar={actor.avatar} roleKey={actor.roleKey} size="md" />
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="text-[13px] font-semibold text-ink">
+              {isChatMode && actor.roleKey === 'dev' && actor.id === 'actor_dev'
+                ? 'AI 助手'
+                : actor.name}
+            </span>
+            {firstTimestamp && (
+              <span className="text-[11px] tabular-nums text-zinc-400">
+                {new Date(firstTimestamp).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      <div className={showActorHeader && actor ? 'pl-11' : ''}>
       {/* Calm, Borderless Antigravity-Style Header */}
       <button
         type="button"
@@ -1493,6 +1521,7 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
           onClose={() => setInspectedFile(null)}
         />
       )}
+      </div>
     </div>
   );
 };

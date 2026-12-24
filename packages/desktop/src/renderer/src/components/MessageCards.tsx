@@ -31,6 +31,7 @@ interface MessageCardProps {
   actor?: Actor;
   currentActorId?: string;
   isChatMode?: boolean;
+  isContinuation?: boolean;
   candidateActors?: Actor[];
   presenceById?: Map<string, ActorPresenceInfo>;
   onOpenSpec?: () => void;
@@ -365,6 +366,7 @@ export const MessageItem: React.FC<MessageCardProps> = ({
   actor,
   currentActorId = 'actor_human_local',
   isChatMode = false,
+  isContinuation = false,
   candidateActors = [],
   presenceById,
   onOpenSpec,
@@ -600,6 +602,28 @@ export const MessageItem: React.FC<MessageCardProps> = ({
             onPromoted={setPromotedLabel}
           />
         </div>
+      </div>
+    );
+  }
+
+  if (isContinuation && message.msgType === 'text') {
+    return (
+      <div className="group my-2 pl-11 animate-msg-in" data-testid="turn-continuation-text">
+        <MarkdownView content={message.content} onOpenFile={onOpenFile} />
+        <QuickActions
+          copyText={message.content}
+          promotedLabel={promotedLabel}
+          onPromoteToAc={
+            !isChatMode && onPromoteToAc ? () => onPromoteToAc(message.id) : undefined
+          }
+          onPromoteToMemory={
+            onPromoteToMemory ? () => onPromoteToMemory(message.id) : undefined
+          }
+          onFork={
+            onForkFromMessage ? (mode) => onForkFromMessage(message.id, mode) : undefined
+          }
+          onPromoted={setPromotedLabel}
+        />
       </div>
     );
   }
