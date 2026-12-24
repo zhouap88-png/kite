@@ -322,6 +322,7 @@ async function executeDispatchedTaskLocally(
   let updatedAcChecklist: AcItem[] | undefined;
   let changeSummary: string | undefined;
   let finalText = '';
+  let hadPreToolText = false;
   let failed = false;
   const controller = new AbortController();
   const promptLocalDispatchToolApproval: NonNullable<
@@ -444,7 +445,8 @@ async function executeDispatchedTaskLocally(
         ? new AcpRuntime(dispatchRuntimeType)
         : dispatchRuntimeType === 'claude_code' ||
             dispatchRuntimeType === 'codex' ||
-            dispatchRuntimeType === 'qoder'
+            dispatchRuntimeType === 'qoder' ||
+            dispatchRuntimeType === 'qwen_code'
           ? new ExternalCliRuntime(dispatchRuntimeType)
           : new NativeRuntime(new WorktreeManager());
     const chunks: string[] = [];
@@ -488,6 +490,11 @@ async function executeDispatchedTaskLocally(
         bridge?.forward(chunk);
         if (chunk.type === 'text_delta') {
           chunks.push(chunk.text);
+        } else if (chunk.type === 'tool_call' && bridge) {
+          if (chunks.join('').trim().length > 0) {
+            hadPreToolText = true;
+            chunks.length = 0;
+          }
         }
       }
       finalText = chunks.join('').trim();
@@ -504,10 +511,10 @@ async function executeDispatchedTaskLocally(
     await bridge.uploadBranchReport();
   }
 
-  if (!finalText && activeProvider !== 'demo' && activeApiKey) {
+  if (!finalText && !hadPreToolText && activeProvider !== 'demo' && activeApiKey) {
     finalText = `本机（${hostname}）执行完成。`;
   }
-  if (!finalText) {
+  if (!finalText && !hadPreToolText) {
     failed = tracked;
     const workflowLabel = isCodeWorkflow ? '研发编码' : '需求方案起草';
     finalText = [

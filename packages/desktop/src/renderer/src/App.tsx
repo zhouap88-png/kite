@@ -2147,73 +2147,104 @@ export default function App() {
                                 }}
                               />
                             )}
-                          {groupedMessages.map((item, idx) => {
-                            const isLastGroup = idx === groupedMessages.length - 1;
-                            const attachedInFlight =
-                              isLastGroup &&
-                              item.kind === 'trace_group' &&
-                              activeToolCall &&
-                              activeToolCall.actorId === item.actorId
-                                ? activeToolCall
-                                : null;
+                          {(() => {
+                            const isAgentTurnGroup = (
+                              g: (typeof groupedMessages)[number]
+                            ): boolean => {
+                              const gid = g.kind === 'trace_group' ? g.actorId : g.message.actorId;
+                              const gActor = actorsById.get(gid);
+                              if (gActor?.kind !== 'agent') return false;
+                              if (g.kind === 'trace_group') return true;
+                              if (g.message.msgType !== 'text') return false;
+                              const p = g.message.payload as { isTwin?: boolean } | null;
+                              return !p?.isTwin;
+                            };
 
-                            return item.kind === 'trace_group' ? (
-                              <AgentTraceCard
-                                key={item.id}
-                                messages={item.messages}
-                                actor={actorsById.get(item.actorId)}
-                                workspaceId={activeWorkspaceId}
-                                requirementId={activeReq?.id}
-                                inFlightStep={attachedInFlight}
-                                onQuoteFileRef={insertDiffReference}
-                              />
-                            ) : (
-                              <div key={item.message.id} id={`msg-${item.message.id}`}>
-                                <MessageItem
-                                  message={item.message}
-                                  actor={actorsById.get(item.message.actorId)}
-                                  currentActorId={
-                                    hubStatus?.mode === 'hub' && hubStatus.actor
-                                      ? hubStatus.actor.id
-                                      : 'actor_human_local'
-                                  }
+                            return groupedMessages.map((item, idx) => {
+                              const isLastGroup = idx === groupedMessages.length - 1;
+                              const itemActorId =
+                                item.kind === 'trace_group' ? item.actorId : item.message.actorId;
+                              const prevGroup = idx > 0 ? groupedMessages[idx - 1]! : null;
+                              const prevActorId = prevGroup
+                                ? prevGroup.kind === 'trace_group'
+                                  ? prevGroup.actorId
+                                  : prevGroup.message.actorId
+                                : null;
+                              const continuesPrevTurn =
+                                prevGroup !== null &&
+                                prevActorId === itemActorId &&
+                                isAgentTurnGroup(prevGroup) &&
+                                isAgentTurnGroup(item);
+
+                              const attachedInFlight =
+                                isLastGroup &&
+                                item.kind === 'trace_group' &&
+                                activeToolCall &&
+                                activeToolCall.actorId === item.actorId
+                                  ? activeToolCall
+                                  : null;
+
+                              return item.kind === 'trace_group' ? (
+                                <AgentTraceCard
+                                  key={item.id}
+                                  messages={item.messages}
+                                  actor={actorsById.get(item.actorId)}
+                                  workspaceId={activeWorkspaceId}
+                                  requirementId={activeReq?.id}
+                                  inFlightStep={attachedInFlight}
+                                  showActorHeader={!continuesPrevTurn}
                                   isChatMode={activeReq.kind === 'chat'}
-                                  candidateActors={agentActors}
-                                  presenceById={presenceById}
-                                  onOpenSpec={() => {
-                                    setRightPanelOpen(true);
-                                    setRequestedRightTab('spec');
-                                  }}
-                                  onOpenFile={handleOpenFileFromChat}
-                                  onSubmitClarification={handleSubmitClarification}
-                                  onResolveGate={handleResolveGate}
-                                  onResolveToolApproval={async (msgId, decision) => {
-                                    await window.relayApi.resolveToolApproval({
-                                      requirementId: activeReq.id,
-                                      messageId: msgId,
-                                      decision,
-                                    });
-                                    await reloadDetail(activeReq.id);
-                                    refreshInbox();
-                                  }}
-                                  onPromoteToAc={async (msgId) => {
-                                    await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
-                                    await reloadDetail(activeReq.id);
-                                  }}
-                                  onPromoteToMemory={async (msgId) => {
-                                    await window.relayApi.promoteMessageToMemory(
-                                      activeReq.id,
-                                      msgId
-                                    );
-                                    await reloadDetail(activeReq.id);
-                                  }}
-                                  onForkFromMessage={(msgId, mode) =>
-                                    handleForkRequirement(mode, msgId)
-                                  }
+                                  onQuoteFileRef={insertDiffReference}
                                 />
-                              </div>
-                            );
-                          })}
+                              ) : (
+                                <div key={item.message.id} id={`msg-${item.message.id}`}>
+                                  <MessageItem
+                                    message={item.message}
+                                    actor={actorsById.get(item.message.actorId)}
+                                    currentActorId={
+                                      hubStatus?.mode === 'hub' && hubStatus.actor
+                                        ? hubStatus.actor.id
+                                        : 'actor_human_local'
+                                    }
+                                    isChatMode={activeReq.kind === 'chat'}
+                                    isContinuation={continuesPrevTurn}
+                                    candidateActors={agentActors}
+                                    presenceById={presenceById}
+                                    onOpenSpec={() => {
+                                      setRightPanelOpen(true);
+                                      setRequestedRightTab('spec');
+                                    }}
+                                    onOpenFile={handleOpenFileFromChat}
+                                    onSubmitClarification={handleSubmitClarification}
+                                    onResolveGate={handleResolveGate}
+                                    onResolveToolApproval={async (msgId, decision) => {
+                                      await window.relayApi.resolveToolApproval({
+                                        requirementId: activeReq.id,
+                                        messageId: msgId,
+                                        decision,
+                                      });
+                                      await reloadDetail(activeReq.id);
+                                      refreshInbox();
+                                    }}
+                                    onPromoteToAc={async (msgId) => {
+                                      await window.relayApi.promoteMessageToAc(activeReq.id, msgId);
+                                      await reloadDetail(activeReq.id);
+                                    }}
+                                    onPromoteToMemory={async (msgId) => {
+                                      await window.relayApi.promoteMessageToMemory(
+                                        activeReq.id,
+                                        msgId
+                                      );
+                                      await reloadDetail(activeReq.id);
+                                    }}
+                                    onForkFromMessage={(msgId, mode) =>
+                                      handleForkRequirement(mode, msgId)
+                                    }
+                                  />
+                                </div>
+                              );
+                            });
+                          })()}
 
                           {/* Standalone live tool row when the first tool call of a turn is in-flight before any trace_group exists */}
                           {activeToolCall &&
@@ -2229,25 +2260,65 @@ export default function App() {
                             ) && <InFlightToolRow step={activeToolCall} />}
 
                           {streamingText ? (
-                            <div className="my-4 flex animate-msg-in items-start gap-3">
-                              <RoleAvatarBadge
-                                avatar={actorsById.get(streamingText.actorId)?.avatar}
-                                roleKey={actorsById.get(streamingText.actorId)?.roleKey}
-                                size="md"
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="mb-1 flex items-center gap-2">
-                                  <span className="text-[13px] font-semibold text-ink">
-                                    {actorsById.get(streamingText.actorId)?.name}
-                                  </span>
-                                  <Loader2 className="h-3 w-3 animate-spin text-zinc-400" />
+                            (() => {
+                              const lastGroup =
+                                groupedMessages.length > 0
+                                  ? groupedMessages[groupedMessages.length - 1]!
+                                  : null;
+                              const lastActorId = lastGroup
+                                ? lastGroup.kind === 'trace_group'
+                                  ? lastGroup.actorId
+                                  : lastGroup.message.actorId
+                                : null;
+                              const streamingActor = actorsById.get(streamingText.actorId);
+                              const streamingContinuesTurn =
+                                Boolean(lastGroup) &&
+                                lastActorId === streamingText.actorId &&
+                                streamingActor?.kind === 'agent';
+
+                              if (streamingContinuesTurn) {
+                                return (
+                                  <div
+                                    className="my-2 pl-11 animate-msg-in"
+                                    data-testid="streaming-continuation"
+                                  >
+                                    <MarkdownView
+                                      content={streamingText.text}
+                                      onOpenFile={handleOpenFileFromChat}
+                                    />
+                                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-zinc-400">
+                                      <Loader2 className="h-3 w-3 animate-spin" />
+                                    </div>
+                                  </div>
+                                );
+                              }
+
+                              return (
+                                <div className="my-4 flex animate-msg-in items-start gap-3">
+                                  <RoleAvatarBadge
+                                    avatar={streamingActor?.avatar}
+                                    roleKey={streamingActor?.roleKey}
+                                    size="md"
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <div className="mb-1 flex items-center gap-2">
+                                      <span className="text-[13px] font-semibold text-ink">
+                                        {activeReq.kind === 'chat' &&
+                                        streamingActor?.roleKey === 'dev' &&
+                                        streamingActor.id === 'actor_dev'
+                                          ? 'AI 助手'
+                                          : streamingActor?.name}
+                                      </span>
+                                      <Loader2 className="h-3 w-3 animate-spin text-zinc-400" />
+                                    </div>
+                                    <MarkdownView
+                                      content={streamingText.text}
+                                      onOpenFile={handleOpenFileFromChat}
+                                    />
+                                  </div>
                                 </div>
-                                <MarkdownView
-                                  content={streamingText.text}
-                                  onOpenFile={handleOpenFileFromChat}
-                                />
-                              </div>
-                            </div>
+                              );
+                            })()
                           ) : (
                             activeReq.status === 'running' &&
                             !activeToolCall &&

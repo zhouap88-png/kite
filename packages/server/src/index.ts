@@ -1440,7 +1440,13 @@ export async function createKiteSyncServer(options?: {
           branchName?: unknown;
           dispatchId?: unknown;
           failed?: unknown;
-        }>(req, ['content', 'twinPayload']);
+        }>(req, ['twinPayload']);
+        if (
+          typeof body.content !== 'string' ||
+          (!body.content.trim() && !(typeof body.dispatchId === 'string' && body.dispatchId))
+        ) {
+          throw new HttpError(400, 'Missing required field(s): content');
+        }
         const actorId = auth.actor?.id;
         if (!actorId) throw new HttpError(401, '需要企业员工登录态才可回传本机执行结果');
         const { executedBy: reportedBy, branchName: reportedBranch, dispatchId: rawDispatchId, failed, ...rest } = body;
