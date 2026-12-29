@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { desktop } from '../utils/platform';
 import { isImeComposingEvent } from '../utils/ime';
 import {
   Check,
@@ -55,6 +56,14 @@ import { RoleAvatarBadge, SFBranchIcon, SFDocIcon } from './SFIcons';
 import { SegmentedControl } from './ui';
 import { MarkdownView, type OpenFileCallback } from './MarkdownView';
 import { StructuredDiffViewer } from './StructuredDiffViewer';
+
+interface ManualCheckReceipt {
+  requirementId: string;
+  worktreePath: Requirement['worktreePath'];
+  finishedAt: string;
+  message: string;
+  runs: Pick<ManualVerificationResult['runs'][number], 'command' | 'exitCode' | 'durationMs'>[];
+}
 
 interface SpecRightPanelProps {
   requirement: Requirement;
@@ -254,6 +263,8 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   const [newAcText, setNewAcText] = useState('');
   const [saving, setSaving] = useState(false);
   const [gitActionBusy, setGitActionBusy] = useState<string | null>(null);
+  const [lastCheck, setLastCheck] = useState<ManualCheckReceipt | null>(null);
+  const verifyAction = 'verify:' + requirement.id;
   const [zoomedScreenshotUrl, setZoomedScreenshotUrl] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1037,24 +1048,61 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       disabled={gitActionBusy !== null}
                       data-testid="run-verify-gate-btn"
                       onClick={async () => {
-                        setGitActionBusy('verify');
+                        setGitActionBusy(verifyAction);
+                        setLastCheck(null);
+                        const scope = { requirementId: requirement.id, worktreePath: requirement.worktreePath };
                         try {
-                          showToast('正在运行宿主门禁与预览探活…');
-                          const res = await onRunVerificationGate();
-                          showToast(res.message);
+                          const { message, runs } = await onRunVerificationGate();
+                          // A preview probe can succeed without a single project check.
+                          // Keep the host's verdict, without retaining raw process output.
+                          setLastCheck({
+                            ...scope,
+                            finishedAt: new Date().toLocaleString(),
+                            message,
+                            runs: runs.map(({ command, exitCode, durationMs }) => ({ command, exitCode, durationMs })),
+                          });
+                        } catch {
+                          setLastCheck({
+                            ...scope,
+                            finishedAt: new Date().toLocaleString(),
+                            message: '未取得检查结果。请检查工作区连接后重试。',
+                            runs: [],
+                          });
                         } finally {
                           setGitActionBusy(null);
                         }
                       }}
-                      title="由宿主在 Seatbelt 沙箱内立即运行 .kite/verify.json 并探活本地预览端口"
+                      title={`运行 .kite/verify.json 并检查本地预览服务。${desktop.projectCommandNotice}`}
                       className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200/80 hover:bg-emerald-50 disabled:opacity-60"
                     >
                       <ShieldCheck className="h-3 w-3 text-emerald-600" />
-                      <span>{gitActionBusy === 'verify' ? '实测中...' : '运行宿主门禁'}</span>
+                      <span>{gitActionBusy === verifyAction ? '实测中...' : '运行宿主门禁'}</span>
                     </button>
                   )}
                 </div>
                 )}
+                {!codeIsRemote && onRunVerificationGate && desktop.windows && (
+                  <p className="mt-2 text-[11px] leading-relaxed text-amber-800">
+                    {desktop.projectCommandNotice}
+                  </p>
+                )}
+                {!codeIsRemote && onRunVerificationGate && lastCheck?.requirementId === requirement.id &&
+                  lastCheck.worktreePath === requirement.worktreePath && (
+                    <div role="status" data-testid="manual-check-result"
+                      className="mt-2 rounded-xl bg-zinc-50 p-2.5 text-[11px] text-zinc-700 ring-1 ring-inset ring-black/5">
+                      <div className="mb-1 text-zinc-500">上次手动检查 · {lastCheck.finishedAt}</div>
+                      <div className="break-words font-medium text-ink">{lastCheck.message}</div>
+                      {lastCheck.runs.map(({ command, exitCode, durationMs }, index) => (
+                        <div key={index} className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 font-mono">
+                          <code className="min-w-0 break-all">{command}</code>
+                          <span className={exitCode === 0 ? 'text-emerald-800' : 'text-red-700'}>
+                            {exitCode == null ? '无退出码' : `exit ${exitCode}`} · {durationMs} ms
+                          </span>
+                        </div>
+                      ))}
+                      <div className="mt-1.5 text-zinc-500">代码或配置变化后，请重新检查。</div>
+                    </div>
+                  )}
                 {evidences.some((ev) => ev.kind === 'screenshot') && (
                   <div className="mt-2.5 border-t border-black/[0.05] pt-2">
                     {evidences

@@ -53,6 +53,10 @@ describe('P-05 Composer Work Mode selector & slash mode suggestions', () => {
     ) as HTMLButtonElement | null;
     expect(trigger).not.toBeNull();
     expect(trigger!.textContent).toContain('编码直出');
+    // Both side panels can leave just 246px for all four controls.
+    expect(trigger!.parentElement!.classList).toContain('flex-wrap');
+    expect(trigger!.parentElement!.classList).toContain('max-w-full');
+    expect(trigger!.classList).toContain('whitespace-nowrap');
 
     await act(async () => {
       trigger!.click();
