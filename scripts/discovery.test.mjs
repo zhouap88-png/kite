@@ -160,3 +160,16 @@ test('the desktop download section identifies both architectures in each languag
     find('#language').click();
   }
 });
+
+test('search titles name the coding tools and language links keep a stable URL', (t) => {
+  const { find, window } = page(t, '?lang=zh&source=test');
+  const base = 'https://zhouap88-png.github.io/kite/';
+  for (const [lang, url] of [['zh-CN', base + '?lang=zh'], ['en', base]]) {
+    assert.equal(window.document.documentElement.lang, lang);
+    assert.match(window.document.title, /Claude Code.*Codex/);
+    assert.match(window.document.title, lang === 'en' ? /test/i : /测试/);
+    assert.equal(find('link[rel="canonical"]').href, url);
+    assert.equal(find('link[hreflang="' + lang + '"]').href, url);
+    find('#language').click();
+  }
+});
