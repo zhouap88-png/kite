@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, screen, shell } from 'electron';
+import { desktopWindowOptions, playgroundPath } from './desktop-platform';
 import {
   AcpRuntime,
   applyStarterTemplate,
@@ -671,11 +672,7 @@ const hubClient = new DesktopHubClient({
 });
 
 function resolveDefaultPlaygroundDir(): string {
-  const cwd = process.cwd();
-  if (cwd && cwd !== '/' && !cwd.includes('.app/Contents')) {
-    return cwd;
-  }
-  const playground = path.join(os.homedir(), '.relay-space', 'playground');
+  const playground = playgroundPath(os.homedir(), process.cwd(), app.isPackaged);
   fs.mkdirSync(playground, { recursive: true });
   return playground;
 }
@@ -712,16 +709,8 @@ function createWindow(): void {
   }
 
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1080,
-    minHeight: 700,
+    ...desktopWindowOptions(process.platform, screen.getPrimaryDisplay().workAreaSize),
     ...(iconImage ? { icon: iconImage } : {}),
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 17 },
-    vibrancy: 'sidebar',
-    visualEffectState: 'active',
-    backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -2229,6 +2218,7 @@ function registerIpcHandlers(): void {
 }
 
 app.setName('Kite');
+if (process.platform === 'win32') app.setAppUserModelId('com.kite.workspace');
 
 app.whenReady().then(async () => {
   await initOrchestrator();

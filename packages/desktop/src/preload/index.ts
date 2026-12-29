@@ -60,6 +60,7 @@ export interface UpdateState {
 }
 
 export interface RelayDesktopApi {
+  readonly platform: NodeJS.Platform;
   getSettings: () => Promise<AppSettings>;
   saveSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   listWorkspaces: () => Promise<Workspace[]>;
@@ -554,6 +555,7 @@ export interface RelayDesktopApi {
 }
 
 const api: RelayDesktopApi = {
+  platform: process.platform,
   getSettings: () => ipcRenderer.invoke('relay:getSettings'),
   saveSettings: (patch) => ipcRenderer.invoke('relay:saveSettings', patch),
   listWorkspaces: () => ipcRenderer.invoke('relay:listWorkspaces'),

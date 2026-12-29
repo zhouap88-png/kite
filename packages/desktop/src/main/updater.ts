@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -33,6 +34,27 @@ interface GitHubReleaseAsset {
   name: string;
   browser_download_url: string;
   size: number;
+  digest?: string;
+}
+
+const RELEASES = 'https://github.com/' + GITHUB_REPO + '/releases';
+
+export function chooseReleaseAsset(
+  assets: GitHubReleaseAsset[], version: string, platform: NodeJS.Platform, arch: string
+): GitHubReleaseAsset | null {
+  if (!/^\d+\.\d+\.\d+$/.test(version) || !['arm64', 'x64'].includes(arch)) return null;
+  const prefix = 'Kite-' + version + '-';
+  const names = platform === 'win32'
+    ? [prefix + 'win-' + arch + '-setup.exe']
+    : platform === 'darwin'
+      ? [prefix + arch + '-mac.zip', prefix + arch + '.dmg']
+      : [];
+  for (const name of names) {
+    const expected = RELEASES + '/download/v' + version + '/' + name;
+    const match = assets.find((item) => item.name === name && item.browser_download_url === expected);
+    if (match) return match;
+  }
+  return null;
 }
 
 interface GitHubReleaseResponse {
@@ -68,7 +90,13 @@ export class KiteUpdater {
   private state: UpdateState;
   private onStateChange: (state: UpdateState) => void;
 
-  constructor(onStateChange: (state: UpdateState) => void) {
+  private digest: string | undefined;
+
+  constructor(
+    onStateChange: (state: UpdateState) => void,
+    private readonly platform: NodeJS.Platform = process.platform,
+    private readonly arch: string = process.arch
+  ) {
     this.onStateChange = onStateChange;
     this.state = {
       status: 'idle',
@@ -119,22 +147,17 @@ export class KiteUpdater {
       const data = (await res.json()) as GitHubReleaseResponse;
       const latest = (data.tag_name || '').replace(/^v/i, '').trim();
       const assets = data.assets ?? [];
-      const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
-      const zipAsset =
-        assets.find((a) => a.name.includes(arch) && a.name.endsWith('.zip')) ??
-        assets.find((a) => a.name.endsWith('-mac.zip')) ??
-        assets.find((a) => a.name.endsWith('.zip')) ??
-        assets.find((a) => a.name.endsWith('.dmg')) ??
-        null;
+      const asset = chooseReleaseAsset(assets, latest, this.platform, this.arch);
+      this.digest = asset?.digest;
 
       const hasNewer = latest ? compareSemver(latest, app.getVersion()) > 0 : false;
       return this.update({
         status: hasNewer ? 'available' : 'up_to_date',
         latestVersion: latest || app.getVersion(),
         releaseNotes: data.body?.trim() || data.name || '',
-        releaseUrl: data.html_url || `https://github.com/${GITHUB_REPO}/releases`,
-        downloadUrl: zipAsset?.browser_download_url ?? null,
-        assetName: zipAsset?.name ?? null,
+        releaseUrl: /^\d+\.\d+\.\d+$/.test(latest) ? RELEASES + '/tag/v' + latest : RELEASES,
+        downloadUrl: asset?.browser_download_url ?? null,
+        assetName: asset?.name ?? null,
         progress: 0,
         error: null,
         checkedAt: Date.now(),
@@ -157,8 +180,8 @@ export class KiteUpdater {
     }
 
     // If not running as a packaged macOS .app (e.g. dev mode) or asset is .dmg, open download directly
-    const currentAppPath = resolveCurrentMacAppBundle();
-    if (!currentAppPath || !this.state.assetName.endsWith('.zip')) {
+    const currentAppPath = this.platform === 'darwin' ? resolveCurrentMacAppBundle() : null;
+    if (!currentAppPath || !this.state.assetName.endsWith('.zip') || !this.digest?.startsWith('sha256:')) {
       await shell.openExternal(this.state.downloadUrl);
       return this.getState();
     }
@@ -179,6 +202,7 @@ export class KiteUpdater {
       const totalBytes = Number(res.headers.get('content-length') || 0);
       let receivedBytes = 0;
       const out = fs.createWriteStream(zipPath);
+      const hash = createHash('sha256');
       const reader = res.body.getReader();
 
       while (true) {
@@ -186,6 +210,7 @@ export class KiteUpdater {
         if (done) break;
         if (value) {
           out.write(Buffer.from(value));
+          hash.update(value);
           receivedBytes += value.byteLength;
           if (totalBytes > 0) {
             const pct = Math.min(99, Math.max(1, Math.round((receivedBytes / totalBytes) * 100)));
@@ -200,6 +225,7 @@ export class KiteUpdater {
         out.on('error', reject);
       });
 
+      if ('sha256:' + hash.digest('hex') !== this.digest) throw new Error('更新包 SHA-256 校验失败');
       this.update({ status: 'installing', progress: 100 });
 
       // Extract with ditto (preserves macOS .framework symlinks accurately)
@@ -215,9 +241,6 @@ export class KiteUpdater {
       }
       const newAppPath = path.join(extractDir, extractedApp);
 
-      // Clear quarantine attribute so macOS launches the updated app cleanly
-      await execFileAsync('/usr/bin/xattr', ['-cr', newAppPath]).catch(() => {});
-
       // Spawn detached swap script: wait for current PID to exit -> swap bundle -> relaunch
       const scriptPath = path.join(tmpDir, 'apply-update.sh');
       const pid = process.pid;
@@ -229,7 +252,6 @@ export class KiteUpdater {
         `mv "${currentAppPath}" "${backupPath}" && mv "${newAppPath}" "${currentAppPath}"`,
         'if [ $? -eq 0 ]; then',
         `  rm -rf "${backupPath}"`,
-        `  xattr -cr "${currentAppPath}" 2>/dev/null || true`,
         `  open "${currentAppPath}"`,
         'else',
         `  mv "${backupPath}" "${currentAppPath}" 2>/dev/null || true`,
