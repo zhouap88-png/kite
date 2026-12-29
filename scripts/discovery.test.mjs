@@ -122,6 +122,15 @@ test('repository and social previews are real, lightweight PNGs with legible sou
   assert.match(read('site/index.html'), /og:image[^>]*\/docs\/assets\/social-preview\.png/);
 });
 
+test('shared replay links describe both desktop platforms and the pictured check', (t) => {
+  const { find } = page(t, '', false);
+  const meta = (name) => find('meta[property="' + name + '"]').content;
+  assert.equal(meta('og:image:width'), '1280');
+  assert.equal(meta('og:image:height'), '640');
+  for (const word of ['Windows', 'Mac', 'exit 0']) assert.ok(meta('og:image:alt').includes(word));
+  assert.match(meta('og:description'), /Claude Code.*Codex/);
+});
+
 test('the kite at the top right stays in the replay frame when the aspect ratio changes', (t) => {
   const { find } = page(t);
   assert.equal(find('.wind').getAttribute('preserveAspectRatio'), 'xMaxYMin slice');
