@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { readProjectConfig } from './project-config.js';
 import { execInSeatbeltSandbox } from './seatbelt-sandbox.js';
 import { runLifecycleHooks } from './hooks-runner.js';
 import { inspectBrowserPage, resolveLocalBrowserBinary } from './web-browser-harness.js';
@@ -55,7 +56,7 @@ function resolveVerifyConfig(
       if (!fs.lstatSync(cfgPath, { throwIfNoEntry: false })) continue;
       found = true;
       if (!fs.statSync(cfgPath).isFile()) continue;
-      const config = parseVerifyConfig(fs.readFileSync(cfgPath, 'utf-8'));
+      const config = parseVerifyConfig(readProjectConfig(cfgPath));
       if (config) return config;
     } catch {
       // An unreadable or malformed worktree file can still fall back to a valid root config.
@@ -80,16 +81,18 @@ export async function collectTouchedFiles(workingDir: string): Promise<{
 }> {
   try {
     const [{ stdout: statusOut }, { stdout: statOut }] = await Promise.all([
-      execFileAsync('git', ['status', '--porcelain'], { cwd: workingDir }),
-      execFileAsync('git', ['diff', '--stat'], { cwd: workingDir }),
+      execFileAsync('git', ['status', '--porcelain=v1', '-z'], { cwd: workingDir, windowsHide: true }),
+      execFileAsync('git', ['-c', 'core.quotepath=false', 'diff', '--stat'], { cwd: workingDir, windowsHide: true }),
     ]);
     const files = new Set<string>();
-    for (const line of statusOut.split('\n')) {
-      if (line.length > 3) {
-        const raw = line.slice(3).trim();
-        const arrowIdx = raw.indexOf(' -> ');
-        files.add(arrowIdx >= 0 ? raw.slice(arrowIdx + 4).trim() : raw);
-      }
+    // -z keeps raw UTF-8 filenames. For a rename/copy the destination
+    // comes first, followed by a second NUL-terminated source path.
+    const records = statusOut.split('\0');
+    for (let i = 0; i < records.length; i++) {
+      const item = records[i];
+      if (item.length < 4) continue;
+      files.add(item.slice(3));
+      if (/[RC]/.test(item.slice(0, 2))) i++;
     }
     return {
       touchedFiles: Array.from(files),
@@ -102,7 +105,7 @@ export async function collectTouchedFiles(workingDir: string): Promise<{
 
 /**
  * Runs deterministic host-enforced verification commands (`.kite/verify.json`) + `preHandoff` hooks
- * inside the macOS Seatbelt sandbox, and builds a host-attested execution record.
+ * with the platform shell (Seatbelt on macOS) and records the actual exit codes.
  */
 export async function runHarnessVerificationGate(
   repoRoot: string,
