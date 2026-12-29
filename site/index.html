@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kite · Check the code before the handoff</title>
+  <meta name="description" content="See a local test block an AI coding handoff, then inspect the passing result. Reproduce it on your Mac without an API key.">
+  <meta name="theme-color" content="#fbfcfe">
+  <meta property="og:title" content="Kite · Did the tests actually run?">
+  <meta property="og:description" content="Replay a failed check and a verified handoff. Run the same demo locally with no API key.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://zhouap88-png.github.io/kite/">
+  <meta property="og:image" content="https://raw.githubusercontent.com/zhouap88-png/kite/main/docs/assets/social-preview.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./assets/kite.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script defer src="./demo.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" width="0" height="0" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"/></symbol>
+    <symbol id="star" viewBox="0 0 24 24"><path d="m12 2 3.13 6.6 7.12.88-5.2 5.04 1.32 7.04L12 18.1l-6.37 3.46 1.32-7.04-5.2-5.04 7.12-.88z"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 13h8m-8 4h5"/></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9-1h7"/></symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5L20 6"/></symbol>
+    <symbol id="restart" viewBox="0 0 24 24"><path d="M3 4v6h6M3.6 10a8.5 8.5 0 1 1 .5 5.4"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+  </svg>
+  <header class="shell">
+    <a class="brand" href="./" aria-label="Kite"><img src="./assets/kite.svg" alt="" width="32" height="40">Kite</a>
+    <nav aria-label="Kite">
+      <a class="nav-local" href="#try" data-zh="本机复现">Run locally</a>
+      <button type="button" id="language" class="interactive" data-zh="English" lang="zh-CN">中文</button>
+      <a class="button star" href="https://github.com/zhouap88-png/kite"><svg><use href="#star"/></svg><span data-zh="在 GitHub 上加星">Star on GitHub</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero shell" aria-labelledby="headline">
+      <div class="intro">
+        <p class="eyebrow"><span class="pulse"></span><span data-zh="Mac 上的 AI 编程工作台">AI coding workspace for Mac</span></p>
+        <h1 id="headline"><span data-zh="AI 说改好了，">Did the tests</span><br><em data-zh="测试">actually</em><span data-zh="跑过吗？"> run?</span></h1>
+        <p class="lede" data-zh="Kite 在交接前，用你的 Mac 运行项目指定的检查。测试失败就暂停交接。通过后，评审人能看到实际命令、退出码和改动文件。">Before an AI agent hands off code, Kite runs the checks you choose on your Mac. A failure stops the handoff. Your reviewer sees the command, exit code and changed files.</p>
+        <div class="actions">
+          <a class="button primary" href="#try"><svg><use href="#terminal"/></svg><span data-zh="本机复现">Try it locally</span></a>
+          <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/latest"><svg><use href="#download"/></svg><span data-zh="下载 Mac 版">Get the Mac app</span></a>
+        </div>
+        <p class="tools" data-zh="支持 Claude Code、Codex 和自配模型。">Works with Claude Code, Codex, and your own models.</p>
+      </div>
+
+      <div id="replay" class="stage" data-state="before" role="region" aria-labelledby="replay-title">
+        <svg class="wind" viewBox="0 0 640 506" fill="none" aria-hidden="true" preserveAspectRatio="xMidYMid slice">
+          <path class="flight" d="M-10 436C26 457 87 427 71 408S20 462 94 479C139 492 159 442 166 411S569 342 598 250C619 188 538 122 567 66"/>
+          <g transform="translate(569 48) rotate(21)" stroke="none">
+            <path d="m0-28-25 25L0 29 25-3Z" fill="#fff"/><path d="M0-28V29L25-3Z" fill="#E5F1FF"/>
+            <path d="M0 29-25-3H0Z" fill="#B0D5FF"/><path d="M0 29 25-3H0Z" fill="#85BAFE"/>
+          </g>
+        </svg>
+        <div class="stage-head"><span class="replay-dot"></span><span id="replay-title" data-zh="本机实测回放">Recorded replay</span></div>
+        <article class="inspector">
+          <div class="attempts">
+            <div class="crumb"><svg><use href="#code"/></svg> <span data-zh="交接检查">Handoff check</span></div>
+            <div class="switch interactive" role="group" aria-label="Handoff attempts">
+              <button type="button" data-attempt="before" aria-pressed="true" data-zh="修复前">Before</button>
+              <button type="button" data-attempt="after" aria-pressed="false" data-zh="修复后">After</button>
+            </div>
+          </div>
+          <div class="log">
+            <div class="filename"><svg><use href="#file"/></svg>val.txt <span class="tag" data-zh="期望值 42">Expected 42</span></div>
+            <div class="line"><span class="number">1</span><span class="sign" aria-hidden="true">−</span><samp id="value">0</samp></div>
+            <div class="prompt"><span class="dollar" aria-hidden="true">$</span><code>node check.mjs</code><samp id="exit">exit 1</samp></div>
+          </div>
+          <div class="verdict" aria-live="polite" aria-atomic="true">
+            <span class="seal"><svg><use id="seal-icon" href="#cross"/></svg></span>
+            <div><strong id="outcome">Handoff blocked</strong><p id="result">The value must be 42.</p></div>
+            <button class="button advance interactive" id="advance" type="button"><span>Apply fix</span><svg><use id="advance-icon" href="#arrow"/></svg></button>
+          </div>
+          <noscript><p class="fallback">After the script changes 0 to 42, the same check returns exit 0. Kite allows the handoff and saves one record.</p></noscript>
+        </article>
+        <p class="stage-note" data-zh="脚本修改示例文件 · 本地实测 · 不调用模型">Scripted fix · Local check · No model calls</p>
+      </div>
+    </section>
+
+    <section class="local shell" id="try" aria-labelledby="local-title">
+      <div>
+        <p class="section-label" data-zh="无需 API 密钥">No API key required</p>
+        <h2 id="local-title" data-zh="亲自跑一遍">Run the same check.</h2>
+        <p class="sub" data-zh="示例会新建一个临时 Git 仓库。脚本把 0 改成 42，然后再次请求交接。你能看到两次真实的检查结果。">The demo creates a temporary Git repo. A script changes 0 to 42 and tries the handoff again. You see both results on your machine.</p>
+        <p class="prereqs" data-zh="在 Mac 上准备 Git、Node.js 22.12+ 和 pnpm 10。">On a Mac with Git, Node.js 22.12+ and pnpm 10.</p>
+      </div>
+      <div class="snippet">
+        <div class="snippet-top"><span><svg><use href="#terminal"/></svg>Terminal</span>
+          <button id="copy" type="button" class="interactive" aria-live="polite"><svg><use id="copy-icon-use" href="#copy-icon"/></svg><span data-zh="复制命令">Copy commands</span></button>
+        </div>
+        <pre><code id="commands">git clone https://github.com/zhouap88-png/kite.git
+cd kite
+pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm run demo</code></pre>
+        <a class="source" href="https://github.com/zhouap88-png/kite/blob/main/packages/eval/src/tasks.ts"><span data-zh="核对演示源码">Inspect the demo source</span><svg><use href="#up-right"/></svg></a>
+      </div>
+    </section>
+
+    <section class="guide shell" aria-labelledby="project-title">
+      <div>
+        <h2 id="project-title" data-zh="换成你自己的检查">Use your own checks.</h2>
+        <p class="sub" data-zh="把测试命令写进可信项目的 .kite/verify.json。从开发转交评审或标记完成时，Kite 会运行这些命令。">In a trusted project, add test commands to .kite/verify.json. Kite runs them when a task moves from development to review or completion.</p>
+        <p class="sub" data-zh="如果缺少有效配置，仍可交接。Kite 会显示“未验证”或“配置错误”。">With no usable configuration, handoffs can continue. Kite labels the work unverified or flags the configuration error.</p>
+      </div>
+      <div class="config">
+        <div class="filename"><svg><use href="#file"/></svg>.kite/verify.json</div>
+        <pre><code>{
+  <span>"commands"</span>: [
+    <b>"pnpm typecheck"</b>,
+    <b>"pnpm test"</b>
+  ]
+}</code></pre>
+      </div>
+    </section>
+  </main>
+  <footer class="shell">
+    <span data-zh="个人在自己的 Mac 上使用免费。团队私有部署需商业授权。">Free for personal use on your Mac. Private team deployments require a commercial license.</span>
+    <nav aria-label="Project">
+      <a href="https://github.com/zhouap88-png/kite/blob/main/LICENSE" data-zh="许可">License</a>
+      <a href="https://github.com/zhouap88-png/kite/issues" data-zh="反馈">Feedback</a>
+      <a href="https://github.com/zhouap88-png/kite">GitHub <svg><use href="#up-right"/></svg></a>
+    </nav>
+  </footer>
+</body>
+</html>
