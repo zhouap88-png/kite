@@ -3,12 +3,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+// Git for Windows handles /dev/null itself. Node's Windows device path
+// (\\.\nul) is rejected as an invalid configuration path by Git.
+const GIT_NULL_DEVICE = '/dev/null';
+
 /** Only apply to the dedicated CLI process or to a copy for a Git child. */
 export function isolateFixtureGit(env: NodeJS.ProcessEnv) {
   for (const name of Object.keys(env)) {
     if (name.toUpperCase().startsWith('GIT_')) delete env[name];
   }
-  env.GIT_CONFIG_GLOBAL = os.devNull;
+  env.GIT_CONFIG_GLOBAL = GIT_NULL_DEVICE;
   env.GIT_CONFIG_NOSYSTEM = '1';
 }
 
@@ -45,7 +49,7 @@ export function initFixtureRepo(prefix: string, kind: 'eval' | 'bench' = 'eval')
     fixtureGit(dir, 'init', '--template=', '-b', 'main');
     fixtureGit(dir, 'config', '--local', 'user.email', `${kind}@kite.local`);
     fixtureGit(dir, 'config', '--local', 'user.name', kind === 'eval' ? 'Kite Eval' : 'Kite Live Bench');
-    fixtureGit(dir, 'config', '--local', 'core.hooksPath', os.devNull);
+    fixtureGit(dir, 'config', '--local', 'core.hooksPath', GIT_NULL_DEVICE);
     fixtureGit(dir, 'config', '--local', 'commit.gpgSign', 'false');
     if (kind === 'eval') {
       fs.writeFileSync(path.join(dir, 'README.md'), '# Eval Micro Repo\n');
