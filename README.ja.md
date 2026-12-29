@@ -14,7 +14,7 @@ Kite は Claude Code や Codex と一緒に使う macOS・Windows 向けデス�
 
 ## API キーなしで試す
 
-**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
+**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
 
 **引き継ぎ全体を試す**と、レビューへの移行とテスト記録の保存も確認できます。
 

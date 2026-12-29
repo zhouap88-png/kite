@@ -14,7 +14,7 @@ Kite 是给 Claude Code、Codex 等编程助手用的桌面工作台，支持 ma
 
 ## 免密钥跑一次
 
-**只试检查命令**，有 Git 和 Node.js 22.12+ 就能跑。[下载 kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/kite-check.mjs)，查看[源码](scripts/quick-check.mjs)并核对 [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt) 后，在下载目录运行 `node kite-check.mjs`。它会在临时 Git 仓库里依次演示失败、通过、未验证和配置错误，结束后删除临时仓库。无需安装依赖。
+**只试检查命令**，有 Git 和 Node.js 22.12+ 就能跑。[下载 kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs)，查看[源码](scripts/quick-check.mjs)并核对 [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt) 后，在下载目录运行 `node kite-check.mjs`。它会在临时 Git 仓库里依次演示失败、通过、未验证和配置错误，结束后删除临时仓库。无需安装依赖。
 
 **体验完整交接**，可以看到任务进入评审阶段并留下测试记录。
 
