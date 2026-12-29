@@ -131,6 +131,37 @@ describe('U-10 non-destructive git merge-tree conflict preflight & parallel badg
     expect(git('status', '--porcelain')).toBe(before);
   });
 
+  it('recognizes a worktree by both its original path and the native path Git may use on Windows', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-312', 'checkout-alias');
+    fs.writeFileSync(path.join(wt.worktreePath, '新 文档.txt'), 'pending\n');
+    // On Windows the temp root can contain a DOS short name (e.g. ADMINI~1).
+    for (const cwd of [wt.worktreePath, fs.realpathSync.native(wt.worktreePath)]) {
+      const status = await wm.checkMergeClean(repo, wt.branchName, 'main', cwd);
+      expect(status).toMatchObject({ ok: true, alreadyMerged: false, uncommittedFiles: 1 });
+    }
+  });
+
+  it('rejects a different repository that replaced a linked checkout at the same path and branch', async () => {
+    const repo = createGitRepo();
+    const other = createGitRepo();
+    const wm = new WorktreeManager();
+    const { branchName, worktreePath } = await wm.ensureWorktree(repo, 'REQ-313', 'replaced');
+    fs.renameSync(worktreePath, worktreePath + '-moved');
+    fs.renameSync(other, worktreePath);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktreePath }).toString().trim();
+    git('checkout', '--quiet', '-b', branchName);
+    fs.writeFileSync(path.join(worktreePath, 'only-here.txt'), 'draft\n');
+    const before = git('status', '--porcelain');
+    expect((await wm.checkMergeClean(repo, branchName, 'main', worktreePath)).ok).toBe(false);
+    expect((await wm.mergeBranchToDefault(repo, branchName, 'main', worktreePath)).ok).toBe(false);
+    const pr = await wm.createPullRequest(worktreePath, 'Task', 'Body', { repoPath: repo, branchName });
+    expect(pr.ok).toBe(false);
+    expect(pr.message).toContain('独立工作区');
+    expect(git('status', '--porcelain')).toBe(before);
+  });
+
   it('does not auto-commit task edits if the main checkout is dirty or the target is missing', async () => {
     const repo = createGitRepo();
     const wm = new WorktreeManager();

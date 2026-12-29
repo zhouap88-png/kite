@@ -730,8 +730,18 @@ export class WorktreeManager {
         item.split('\0').includes('branch refs/heads/' + branchName)
       );
       const registered = entry?.split('\0', 1)[0]?.slice('worktree '.length);
-      if (!registered || path.relative(fs.realpathSync(registered), fs.realpathSync(worktreePath))) {
+      // Git expands Windows short paths (ADMINI~1). Node's non-native realpath can keep them.
+      const worktreeRoot = fs.realpathSync.native(worktreePath);
+      if (!registered || path.relative(fs.realpathSync.native(registered), worktreeRoot)) {
         return { ok: false, message: '独立工作区或当前分支与任务不符，请先核对目录和分支。' };
+      }
+
+      // A moved checkout can leave a stale registration even if another repo has taken its place.
+      if (repoPath !== worktreePath) {
+        const [repoGit, checkoutGit] = await Promise.all([repoPath, worktreePath].map(commonGitDirectory));
+        if (path.relative(repoGit, checkoutGit)) {
+          return { ok: false, message: '独立工作区已指向其他仓库，请先核对目录和分支。' };
+        }
       }
 
       const { stdout } = await execFileAsync(
@@ -1111,6 +1121,11 @@ export class WorktreeManager {
       };
     }
   }
+}
+
+async function commonGitDirectory(cwd: string): Promise<string> {
+  const { stdout } = await execFileAsync('git', ['rev-parse', '--git-common-dir'], { cwd });
+  return fs.realpathSync.native(path.resolve(cwd, stdout.replace(/\r?\n$/, '')));
 }
 
 function gitErrorText(err: unknown): string {
