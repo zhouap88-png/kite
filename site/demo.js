@@ -45,6 +45,7 @@
     toggle.lang = zh ? 'en' : 'zh-CN';
     toggle.href = local('./zh.html', './');
     resetCommands();
+    resetPractice();
     preview();
     display(replay.dataset.state);
   }
@@ -96,6 +97,7 @@
 
   const resetShare = wireCopy(byId('share'), shareUrl);
   const resetCommands = wireCopy(byId('copy'), byId('commands'));
+  const resetPractice = wireCopy(byId('practice-copy'), byId('practice-clone'));
   const editor = byId('check-input');
   const stack = byId('check-stack');
   const timeout = byId('check-limit');

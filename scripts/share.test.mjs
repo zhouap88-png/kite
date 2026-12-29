@@ -138,3 +138,57 @@ test('desktop practice uses the same five-file branch across languages and witho
     assert.match(link.textContent, lang);
   }
 });
+
+const clone = 'git clone --depth 1 --single-branch --branch examples/first-handoff https://github.com/zhouap88-png/kite.git kite-practice';
+
+test('the desktop walkthrough is readable in both languages before any script runs', t => {
+  for (const file of ['', 'zh.html']) {
+    const { find } = open(t, file + '#practice', false);
+    assert.ok(find('#try a[href="#practice"]'));
+    assert.equal(find('#practice-clone').textContent, clone);
+    const section = find('#practice');
+    assert.match(section.querySelector('h2').textContent, file ? /交接/ : /handoff/i);
+    assert.ok(section.querySelector('a[href="#downloads"]'));
+    assert.ok(section.querySelector('a[href$="/tree/examples/first-handoff"]'));
+    for (const text of ['check.mjs', '.kite/verify.json', '极速直出', 'exit 1', 'val.txt', '42', '@研发 交接', 'exit 0']) {
+      assert.ok(section.textContent.includes(text), text);
+    }
+    const steps = section.querySelectorAll('details');
+    assert.equal(steps.length, 3);
+    for (const step of steps) {
+      assert.ok(step.querySelector('summary').textContent.trim().length > 5);
+      const image = step.querySelector('img');
+      assert.equal(image.getAttribute('loading'), 'lazy');
+      assert.match(image.getAttribute('src'), /^\.\/assets\/practice-[a-z-]+\.png$/);
+      const file = readFileSync(new URL('../site/' + image.getAttribute('src'), import.meta.url));
+      assert.equal(file.readUInt32BE(16), image.width);
+      assert.equal(file.readUInt32BE(20), image.height);
+    }
+  }
+  for (const file of ['README.md', 'README.zh-CN.md', 'README.ja.md', 'llms.txt']) {
+    assert.ok(read(file).includes(base + (file === 'README.zh-CN.md' ? 'zh.html' : '') + '#practice'), file);
+  }
+});
+
+test('practice copies only the fixed branch command, including after switching language or denying access', async t => {
+  const { window, find } = open(t, 'zh.html?cmd=unsafe#practice');
+  const copied = [];
+  const write = async text => { copied.push(text); };
+  Object.defineProperty(window.navigator, 'clipboard', { value: { writeText: write } });
+  find('#check-input').value = 'private project command';
+  const copy = find('#practice-copy');
+  assert.ok(copy);
+  copy.click();
+  await new Promise(setImmediate);
+  assert.deepEqual(copied, [clone]);
+  assert.match(copy.textContent, /已复制/);
+  find('#language').click();
+  assert.equal(window.location.hash, '#practice');
+  assert.match(copy.textContent, /Copy/);
+  window.navigator.clipboard.writeText = async () => { throw Error('denied'); };
+  copy.click();
+  await new Promise(setImmediate);
+  assert.equal(window.getSelection().toString(), clone);
+  assert.match(copy.textContent, /Selected/);
+  assert.equal(find('#check-input').value, 'private project command');
+});

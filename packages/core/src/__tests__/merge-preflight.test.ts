@@ -29,6 +29,165 @@ afterEach(() => {
 });
 
 describe('U-10 non-destructive git merge-tree conflict preflight & parallel badges', () => {
+  it('does not claim a merge when a linked checkout is missing or no longer readable as Git', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-304', 'removed-checkout');
+    const empty = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-empty-worktree-'));
+    tempDirs.push(empty);
+    for (const dir of [path.join(empty, 'missing'), empty]) {
+      const result = await wm.checkMergeClean(repo, wt.branchName, 'main', dir);
+      expect(result.ok).toBe(false);
+      expect(result.clean).toBe(false);
+      expect(result.alreadyMerged).not.toBe(true);
+      expect(result.message).toContain('独立工作区');
+    }
+  });
+
+  it('does not use a different branch in the same checkout as evidence that the task is merged', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-305', 'moved-checkout');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: wt.worktreePath });
+    git('checkout', '--quiet', '-b', 'different-branch');
+    const result = await wm.checkMergeClean(repo, wt.branchName, 'main', wt.worktreePath);
+    expect(result.ok).toBe(false);
+    expect(result.clean).toBe(false);
+    expect(result.alreadyMerged).not.toBe(true);
+    expect(result.message).toContain('分支');
+    expect(git('branch', '--show-current').toString().trim()).toBe('different-branch');
+  });
+
+  it('distinguishes committed changes from pending edits before and after committing', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-306', 'pending-edits');
+    const check = () => wm.checkMergeClean(repo, wt.branchName, 'main', wt.worktreePath);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: wt.worktreePath });
+    expect(await check()).toMatchObject({ ok: true, clean: true, alreadyMerged: true });
+    fs.writeFileSync(path.join(wt.worktreePath, 'extra.ts'), 'export const n = 1;\n');
+    const pending = await check();
+    expect(pending).toMatchObject({ ok: true, alreadyMerged: false, uncommittedFiles: 1 });
+    expect(pending.message).toContain('1 个未提交文件');
+    git('add', 'extra.ts');
+    git('commit', '-q', '-m', 'add extra file');
+    git('mv', 'extra.ts', 'renamed.ts');
+    fs.writeFileSync(path.join(wt.worktreePath, 'notes.md'), 'local draft\n');
+    const mixed = await check();
+    expect(mixed).toMatchObject({ ok: true, clean: true, uncommittedFiles: 2 });
+    expect(mixed.message).toContain('已提交');
+    expect(mixed.message).toContain('2 个未提交文件');
+    expect(mixed.message).not.toContain('可无冲突合入');
+    expect(git('status', '--porcelain').toString()).toContain('renamed.ts');
+    expect(fs.existsSync(path.join(repo, 'extra.ts'))).toBe(false);
+  });
+
+  it('reports a missing base as an unavailable check rather than a merge conflict', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-307', 'unknown-base');
+    const result = await wm.checkMergeClean(repo, wt.branchName, 'missing-base', wt.worktreePath);
+    expect(result).toMatchObject({ ok: false, clean: false, conflictingFiles: [] });
+    expect(result.message).not.toContain('冲突');
+  });
+
+  it('keeps a manually switched branch untouched when merge or PR is requested', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const { branchName, worktreePath } = await wm.ensureWorktree(repo, 'REQ-308', 'switch-before-action');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktreePath }).toString().trim();
+    git('checkout', '--quiet', '-b', 'req/someone-else');
+    fs.writeFileSync(path.join(worktreePath, 'local.txt'), 'other branch\n');
+    const head = git('rev-parse', 'HEAD');
+    const before = git('status', '--porcelain');
+    const merged = await wm.mergeBranchToDefault(repo, branchName, 'main', worktreePath);
+    expect(merged.ok).toBe(false);
+    expect(merged.message).toContain('与任务');
+    // This fixture has no remote. Check the target before even selecting a hosting provider.
+    const pr = await wm.createPullRequest(worktreePath, 'Task', 'Report', { repoPath: repo, branchName });
+    expect(pr.ok).toBe(false);
+    expect(pr.message).toContain('与任务');
+    expect(git('rev-parse', 'HEAD')).toBe(head);
+    expect(git('status', '--porcelain')).toBe(before);
+    expect(git('branch', '--show-current')).toBe('req/someone-else');
+    expect(fs.existsSync(path.join(repo, 'local.txt'))).toBe(false);
+  });
+
+  it('refuses to act on an unrelated checkout with the same branch name', async () => {
+    const repo = createGitRepo();
+    const other = createGitRepo();
+    const wm = new WorktreeManager();
+    const { branchName } = await wm.ensureWorktree(repo, 'REQ-309', 'same-name');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: other }).toString().trim();
+    git('checkout', '--quiet', '-b', branchName);
+    fs.writeFileSync(path.join(other, 'unrelated.txt'), 'local draft\n');
+    const before = git('status', '--porcelain');
+    const status = await wm.checkMergeClean(repo, branchName, 'main', other);
+    expect(status.ok).toBe(false);
+    expect((await wm.mergeBranchToDefault(repo, branchName, 'main', other)).ok).toBe(false);
+    const pr = await wm.createPullRequest(other, 'Task', 'Report', { repoPath: repo, branchName });
+    expect(pr.ok).toBe(false);
+    expect(pr.message).toContain('工作区');
+    expect(git('status', '--porcelain')).toBe(before);
+  });
+
+  it('recognizes a worktree by both its original path and the native path Git may use on Windows', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-312', 'checkout-alias');
+    fs.writeFileSync(path.join(wt.worktreePath, '新 文档.txt'), 'pending\n');
+    // On Windows the temp root can contain a DOS short name (e.g. ADMINI~1).
+    for (const cwd of [wt.worktreePath, fs.realpathSync.native(wt.worktreePath)]) {
+      const status = await wm.checkMergeClean(repo, wt.branchName, 'main', cwd);
+      expect(status).toMatchObject({ ok: true, alreadyMerged: false, uncommittedFiles: 1 });
+    }
+  });
+
+  it('rejects a different repository that replaced a linked checkout at the same path and branch', async () => {
+    const repo = createGitRepo();
+    const other = createGitRepo();
+    const wm = new WorktreeManager();
+    const { branchName, worktreePath } = await wm.ensureWorktree(repo, 'REQ-313', 'replaced');
+    fs.renameSync(worktreePath, worktreePath + '-moved');
+    fs.renameSync(other, worktreePath);
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktreePath }).toString().trim();
+    git('checkout', '--quiet', '-b', branchName);
+    fs.writeFileSync(path.join(worktreePath, 'only-here.txt'), 'draft\n');
+    const before = git('status', '--porcelain');
+    expect((await wm.checkMergeClean(repo, branchName, 'main', worktreePath)).ok).toBe(false);
+    expect((await wm.mergeBranchToDefault(repo, branchName, 'main', worktreePath)).ok).toBe(false);
+    const pr = await wm.createPullRequest(worktreePath, 'Task', 'Body', { repoPath: repo, branchName });
+    expect(pr.ok).toBe(false);
+    expect(pr.message).toContain('独立工作区');
+    expect(git('status', '--porcelain')).toBe(before);
+  });
+
+  it('does not auto-commit task edits if the main checkout is dirty or the target is missing', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-310', 'main-not-ready');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: wt.worktreePath }).toString().trim();
+    fs.writeFileSync(path.join(wt.worktreePath, 'pending.txt'), 'draft\n');
+    const before = git('status', '--porcelain');
+    const missing = await wm.mergeBranchToDefault(repo, wt.branchName, 'missing-base', wt.worktreePath);
+    expect(missing.ok).toBe(false);
+    expect(git('status', '--porcelain')).toBe(before);
+    fs.writeFileSync(path.join(repo, 'mine.txt'), 'unrelated\n');
+    const blocked = await wm.mergeBranchToDefault(repo, wt.branchName, 'main', wt.worktreePath);
+    expect(blocked.ok).toBe(false);
+    expect(git('status', '--porcelain')).toBe(before);
+    expect(fs.readFileSync(path.join(repo, 'mine.txt'), 'utf8')).toBe('unrelated\n');
+  });
+
+  it('refuses to merge a stale branch if its expected checkout went away', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-311', 'missing-on-merge');
+    const result = await wm.mergeBranchToDefault(repo, wt.branchName, 'main', path.join(repo, 'missing'));
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('独立工作区');
+  });
+
   it('detects clean vs conflicting branches without touching the main working tree or index', async () => {
     const repo = createGitRepo();
     const wm = new WorktreeManager();

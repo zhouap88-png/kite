@@ -30,6 +30,12 @@ Kite can limit writes by some built-in commands with macOS Seatbelt. Worktree, t
 
 Configure MCP servers in `~/.kite/mcp.json` or `.kite/mcp.json` in the repository. Repository settings take precedence for duplicate names. Settings also supports importing skills from a directory, ZIP or repository URL. Invoke a skill with `/skill-name`. See the [architecture map](FEATURE_MAP.md) for the CLI, ACP and native runtime paths.
 
+### What does the PR / MR button send?
+
+Review the task title, files and remote before clicking. Kite can commit pending edits and push the task branch. It uses the task ID and title as the review title. Starting with 0.4.2, the generated description summarizes the last development handoff. A passing result includes the number of successful commands. Recheck the latest commit before relying on that result.
+
+The description omits raw commands, their output, the spec, logs and the diff. The pushed branch still includes the files you commit. To inspect the full report locally, choose **下载完整交付报告 (.md)**. Review it before sharing. Older versions can include the full report in a PR description.
+
 ### How do I start on Windows?
 
 The [Windows x64 guide](WINDOWS.md) covers the installer, ZIP, checksum and source build. Use **Ctrl+K** for search. Review project checks and hooks first. They run with your Windows account permissions through cmd.exe.
@@ -69,6 +75,12 @@ macOS Seatbelt 可限制部分内置命令的写入范围，工作树、临时�
 ### 怎样接入 MCP 和技能？
 
 全局 MCP 配置位于 `~/.kite/mcp.json`，项目配置位于仓库的 `.kite/mcp.json`，同名配置优先使用仓库版本。可在设置中从文件夹、ZIP 或仓库地址导入技能，在对话中输入 `/技能名` 调用。
+
+### 一键提 PR / MR 会发送哪些内容？
+
+点击前先核对任务标题、文件和远程地址。Kite 可能自动提交待处理改动并推送任务分支。新建的 PR 或 MR 使用任务编号和标题。从 0.4.2 起，正文只概述上次开发交接的检查结果，实测通过时会写明成功的命令数量。请对最新提交重新检查。
+
+正文不附原始命令、输出、需求文档、日志和代码差异。已提交的文件仍会随分支推送。需要完整记录时，可在本地选择「下载完整交付报告 (.md)」，分享前请自行核对。较早版本可能将完整报告写入 PR 正文。
 
 ### Windows 上怎么开始？
 

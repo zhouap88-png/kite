@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { desktop } from '../utils/platform';
+import { useWorktreeChanges } from './useWorktreeChanges';
 import { isImeComposingEvent } from '../utils/ime';
 import {
   Check,
@@ -46,6 +47,7 @@ import {
   type GitCheckpoint,
   type ManualVerificationResult,
   type MergePreflightResult,
+  type Message,
   type Requirement,
   type RequirementSpec,
   type Subtask,
@@ -56,17 +58,11 @@ import { RoleAvatarBadge, SFBranchIcon, SFDocIcon } from './SFIcons';
 import { SegmentedControl } from './ui';
 import { MarkdownView, type OpenFileCallback } from './MarkdownView';
 import { StructuredDiffViewer } from './StructuredDiffViewer';
-
-interface ManualCheckReceipt {
-  requirementId: string;
-  worktreePath: Requirement['worktreePath'];
-  finishedAt: string;
-  message: string;
-  runs: Pick<ManualVerificationResult['runs'][number], 'command' | 'exitCode' | 'durationMs'>[];
-}
+import { CheckHistory, type ManualCheckReceipt } from './CheckHistory';
 
 interface SpecRightPanelProps {
   requirement: Requirement;
+  messages?: Message[];
   specs: RequirementSpec[];
   runs: AgentRun[];
   subtasks: Subtask[];
@@ -102,7 +98,7 @@ interface SpecRightPanelProps {
   onFetchDiff: () => Promise<string>;
   availableApps?: ExternalAppOption[];
   onOpenInApp?: (appId: ExternalAppId) => Promise<{ ok: boolean; message: string }>;
-  mergePreflight?: MergePreflightResult | null;
+  onCheckMerge?: () => Promise<MergePreflightResult>;
   bgSessions?: BackgroundSessionInfo[];
   defaultDevCommand?: string;
   onStartBgSession?: (command?: string) => Promise<void>;
@@ -188,8 +184,12 @@ export const BranchStatusBoard: React.FC<{
   );
 };
 
+export const PR_ACTION_HINT =
+  '请先核对文件和任务标题。此操作可能自动提交改动并推送任务分支。PR / MR 使用任务标题，正文只含交接检查摘要。完整交付报告可在本地下载。';
+
 export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   requirement,
+  messages = [],
   specs,
   runs,
   subtasks,
@@ -215,7 +215,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onFetchDiff,
   availableApps = [],
   onOpenInApp,
-  mergePreflight = null,
+  onCheckMerge,
   bgSessions = [],
   defaultDevCommand = 'npm run dev',
   onStartBgSession,
@@ -235,8 +235,6 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
       onExternalTabHandled?.();
     }
   }, [externalTab, onExternalTabHandled]);
-  const [diffText, setDiffText] = useState<string>('');
-  const [loadingDiff, setLoadingDiff] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [addingEvAcId, setAddingEvAcId] = useState<string | null>(null);
   const [evTitle, setEvTitle] = useState('');
@@ -288,21 +286,10 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
     setDocMode('preview');
   }, [requirement.id, latestSpec?.id]);
 
-  const refreshDiff = async () => {
-    setLoadingDiff(true);
-    try {
-      const text = await onFetchDiff();
-      setDiffText(text);
-    } finally {
-      setLoadingDiff(false);
-    }
-  };
-
-  useEffect(() => {
-    if (tab === 'diff' && !codeIsRemote) {
-      void refreshDiff();
-    }
-  }, [tab, requirement.id, requirement.updatedAt, codeIsRemote]);
+  const { diffText, loadingDiff, mergePreflight, refreshDiff } = useWorktreeChanges(
+    requirement, tab === 'diff' && !codeIsRemote,
+    { onFetchDiff, onCheckMerge: requirement.branchName ? onCheckMerge : undefined }
+  );
 
   const cycleAcStatus = (idx: number) => {
     setDraftAc((prev) =>
@@ -959,19 +946,20 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   </div>
                 )}
 
-                {!codeIsRemote && mergePreflight?.ok && (
+                {!codeIsRemote && mergePreflight && (
                   <div
                     className={`mt-2.5 rounded-xl px-2.5 py-2 text-[11px] ring-1 ring-inset ${
-                      mergePreflight.clean
+                      mergePreflight.ok && mergePreflight.clean && !mergePreflight.uncommittedFiles
                         ? 'bg-emerald-50/80 text-emerald-800 ring-emerald-600/20'
                         : 'bg-amber-50/90 text-amber-900 ring-amber-600/25'
                     }`}
                   >
-                    <div className="font-medium">
-                      {mergePreflight.clean
-                        ? mergePreflight.message || '合并预检通过 · 与主分支无冲突'
-                        : mergePreflight.message ||
-                          `检测到 ${mergePreflight.conflictingFiles.length} 个合并冲突文件`}
+                    <div className="font-medium" data-testid="merge-preflight">
+                      {mergePreflight.message || (!mergePreflight.ok
+                        ? '无法完成合并预检，请刷新重试。'
+                        : mergePreflight.clean
+                          ? '合并预检通过 · 与主分支无冲突'
+                          : `检测到 ${mergePreflight.conflictingFiles.length} 个合并冲突文件`)}
                     </div>
                     {!mergePreflight.clean && mergePreflight.conflictingFiles.length > 0 && (
                       <div className="mt-1 font-mono text-[10.5px] text-amber-800/90">
@@ -995,11 +983,12 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       try {
                         const res = await onCreatePr();
                         showToast(res.message);
+                        void refreshDiff();
                       } finally {
                         setGitActionBusy(null);
                       }
                     }}
-                    title="GitHub 自动走 gh；GitLab 无需 glab，自动通过 git push -o merge_request.create 创建 MR"
+                    title={PR_ACTION_HINT}
                     className="btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-60"
                   >
                     <GitPullRequest className="h-3 w-3" />
@@ -1014,6 +1003,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                         try {
                           const res = await onMergeToMain();
                           showToast(res.message);
+                          void refreshDiff();
                         } finally {
                           setGitActionBusy(null);
                         }
@@ -1033,6 +1023,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       try {
                         const res = await onSyncPrComments();
                         showToast(res.message);
+                        void refreshDiff();
                       } finally {
                         setGitActionBusy(null);
                       }
@@ -1050,26 +1041,31 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       onClick={async () => {
                         setGitActionBusy(verifyAction);
                         setLastCheck(null);
-                        const scope = { requirementId: requirement.id, worktreePath: requirement.worktreePath };
+                        const scope = {
+                          requirementId: requirement.id,
+                          worktreePath: requirement.worktreePath,
+                          branchName: requirement.branchName,
+                        };
                         try {
                           const { message, runs } = await onRunVerificationGate();
                           // A preview probe can succeed without a single project check.
                           // Keep the host's verdict, without retaining raw process output.
                           setLastCheck({
                             ...scope,
-                            finishedAt: new Date().toLocaleString(),
+                            finishedAt: Date.now(),
                             message,
                             runs: runs.map(({ command, exitCode, durationMs }) => ({ command, exitCode, durationMs })),
                           });
                         } catch {
                           setLastCheck({
                             ...scope,
-                            finishedAt: new Date().toLocaleString(),
+                            finishedAt: Date.now(),
                             message: '未取得检查结果。请检查工作区连接后重试。',
                             runs: [],
                           });
                         } finally {
                           setGitActionBusy(null);
+                          void refreshDiff();
                         }
                       }}
                       title={`运行 .kite/verify.json 并检查本地预览服务。${desktop.projectCommandNotice}`}
@@ -1086,23 +1082,9 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                     {desktop.projectCommandNotice}
                   </p>
                 )}
-                {!codeIsRemote && onRunVerificationGate && lastCheck?.requirementId === requirement.id &&
-                  lastCheck.worktreePath === requirement.worktreePath && (
-                    <div role="status" data-testid="manual-check-result"
-                      className="mt-2 rounded-xl bg-zinc-50 p-2.5 text-[11px] text-zinc-700 ring-1 ring-inset ring-black/5">
-                      <div className="mb-1 text-zinc-500">上次手动检查 · {lastCheck.finishedAt}</div>
-                      <div className="break-words font-medium text-ink">{lastCheck.message}</div>
-                      {lastCheck.runs.map(({ command, exitCode, durationMs }, index) => (
-                        <div key={index} className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 font-mono">
-                          <code className="min-w-0 break-all">{command}</code>
-                          <span className={exitCode === 0 ? 'text-emerald-800' : 'text-red-700'}>
-                            {exitCode == null ? '无退出码' : `exit ${exitCode}`} · {durationMs} ms
-                          </span>
-                        </div>
-                      ))}
-                      <div className="mt-1.5 text-zinc-500">代码或配置变化后，请重新检查。</div>
-                    </div>
-                  )}
+                {!codeIsRemote && onRunVerificationGate && gitActionBusy !== verifyAction && (
+                  <CheckHistory requirement={requirement} messages={messages} lastCheck={lastCheck} />
+                )}
                 {evidences.some((ev) => ev.kind === 'screenshot') && (
                   <div className="mt-2.5 border-t border-black/[0.05] pt-2">
                     {evidences
@@ -1296,6 +1278,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   </button>
                   <button
                     onClick={refreshDiff}
+                    title="刷新变更和合并预检"
                     className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] text-zinc-600 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04] transition-all duration-150 hover:text-zinc-900 hover:shadow-[0_2px_6px_rgba(0,0,0,0.1)] active:scale-95"
                   >
                     <RefreshCw className={`h-3 w-3 ${loadingDiff ? 'animate-spin' : ''}`} />
@@ -1306,7 +1289,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
               <StructuredDiffViewer
                 rawDiff={diffText}
-                emptyFallback="暂无未提交变更"
+                emptyFallback={loadingDiff ? '正在读取变更…' : '暂无未提交变更'}
                 onQuoteRef={onQuoteDiffRef}
                 onDiscardFile={
                   onDiscardFile

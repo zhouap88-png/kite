@@ -105,11 +105,12 @@
         <h2 id="local-title" data-zh="亲自跑一遍">Run the same check.</h2>
         <p class="sub" data-zh="只需 Git 和 Node.js 22.12+。单文件示例在临时仓库里测试失败、通过、未验证、配置错误四种结果，最后清理临时文件。">With Git and Node.js 22.12+, try four outcomes in a temporary repo. This single file runs Kite’s checks and cleans up when it finishes.</p>
         <div class="quick-options">
-          <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/kite-check.mjs"><svg><use href="#download"/></svg><span>kite-check.mjs</span></a>
-          <a href="https://github.com/zhouap88-png/kite/blob/v0.4.1/scripts/quick-check.mjs" data-zh="核对源码">Source</a>
-          <a href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt">SHA-256</a>
+          <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs"><svg><use href="#download"/></svg><span>kite-check.mjs</span></a>
+          <a href="https://github.com/zhouap88-png/kite/blob/v0.4.2/scripts/quick-check.mjs" data-zh="核对源码">Source</a>
+          <a href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt">SHA-256</a>
         </div>
         <p class="prereqs"><span data-zh="核对文件后，在下载目录运行">Review the file, then run</span> <code>node kite-check.mjs</code></p>
+        <p class="download-info"><a href="#practice" data-zh="桌面端图解 · 三步完成交接">Follow a desktop handoff in three steps</a></p>
       </div>
       <div class="snippet">
         <div class="snippet-top"><span><svg><use href="#terminal"/></svg><span data-zh="完整交接 · pnpm 10">Full handoff · pnpm 10</span></span>
@@ -181,12 +182,12 @@ pnpm run demo</code></pre>
     </section>
     <section id="downloads" class="local shell" aria-labelledby="downloads-title">
       <div>
-        <p class="section-label">Kite 0.4.1</p>
+        <p class="section-label">Kite 0.4.2</p>
         <h2 id="downloads-title" data-zh="下载桌面端">Get Kite desktop.</h2>
         <p class="sub" data-zh="Windows x64 预览版未签名。Mac 版未通过 Apple 公证。请核对来源和校验值，保留系统安全保护。">The Windows x64 preview is unsigned. The Mac app is unnotarized. Check the source and file hash before installing. Keep system protections enabled.</p>
         <p class="download-info">
           <a href="https://github.com/zhouap88-png/kite/releases/latest" data-zh="发布说明">Release notes</a>
-          <a href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt" data-zh="文件校验值">SHA-256 checksums</a>
+          <a href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt" data-zh="文件校验值">SHA-256 checksums</a>
           <a href="https://github.com/zhouap88-png/kite/tree/examples/first-handoff" data-zh="用练习仓库试一次交接">Try a practice repository</a>
         </p>
       </div>
@@ -197,8 +198,8 @@ pnpm run demo</code></pre>
             <a href="https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md" data-zh="技术预览 · 安装指南">Preview · Install guide</a>
           </div>
           <div class="download-options">
-            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/Kite-0.4.1-win-amd64.zip" aria-label="Windows x64 ZIP">ZIP</a>
-            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/Kite-0.4.1-win-x64-setup.exe" aria-label="Windows x64 EXE"><svg><use href="#download"/></svg>EXE</a>
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-win-amd64.zip" aria-label="Windows x64 ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-win-x64-setup.exe" aria-label="Windows x64 EXE"><svg><use href="#download"/></svg>EXE</a>
           </div>
         </div>
         <div class="download-row">
@@ -207,10 +208,47 @@ pnpm run demo</code></pre>
             <a href="https://github.com/zhouap88-png/kite/blob/main/docs/BUILD_AND_PACKAGE.md" data-zh="安装与本机构建">Install &amp; build guide</a>
           </div>
           <div class="download-options">
-            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/Kite-0.4.1-arm64-mac.zip" aria-label="Mac Apple Silicon ZIP">ZIP</a>
-            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/Kite-0.4.1-arm64.dmg" aria-label="Mac Apple Silicon DMG"><svg><use href="#download"/></svg>DMG</a>
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-arm64-mac.zip" aria-label="Mac Apple Silicon ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-arm64.dmg" aria-label="Mac Apple Silicon DMG"><svg><use href="#download"/></svg>DMG</a>
           </div>
         </div>
+      </div>
+    </section>
+
+    <section class="local shell practice" id="practice" aria-labelledby="practice-title">
+      <div>
+        <p class="section-label" data-zh="桌面端练习 · 5 个文件">Desktop practice · 5 files</p>
+        <h2 id="practice-title" data-zh="亲手完成一次交接">Make your first handoff.</h2>
+        <p class="sub" data-zh="用 Kite、Git 和 Node.js 22.12+ 试一次。只克隆练习分支，无需安装项目依赖或登录模型。">Use Kite, Git and Node.js 22.12+. Clone just the practice branch. No package install or model login is needed.</p>
+        <div class="snippet">
+          <div class="snippet-top">
+            <span><svg><use href="#terminal"/></svg>Git</span>
+            <button class="interactive" type="button" id="practice-copy" aria-live="polite"><svg><use href="#copy-icon"/></svg><span data-zh="复制命令">Copy command</span></button>
+          </div>
+          <pre><code id="practice-clone">git clone <span>--depth</span> 1 <span>--single-branch</span> <span>--branch</span> <span>examples/first-handoff</span> https://github.com/zhouap88-png/kite.git <span>kite-practice</span></code></pre>
+        </div>
+        <p class="quick-options">
+          <a href="https://github.com/zhouap88-png/kite/tree/examples/first-handoff" data-zh="查看练习源码">View all five files</a>
+          <a href="#downloads" data-zh="下载与安装说明">Desktop downloads</a>
+        </p>
+        <p class="practice-note" data-zh="截图来自 Mac 版 Kite 0.4.2。Demo 模拟对话，检查由本机执行。">Screenshots from Kite 0.4.2 on Mac. Demo simulates the conversation. Kite runs the checks locally.</p>
+      </div>
+      <div class="practice-steps">
+        <details name="walkthrough" open>
+          <summary><span class="step-no">01</span><span data-zh="先让交接失败">Start with a failing check</span></summary>
+          <p data-zh="先审阅 check.mjs 和 .kite/verify.json。在 Demo 模式打开 kite-practice，按 ⌘K 或 Ctrl+K，输入「让校验值等于 42」，选「极速直出」。此时文件里是 0，交接暂停。">Review check.mjs and .kite/verify.json. Open kite-practice in Demo mode. Press ⌘K or Ctrl+K, type “Set the value to 42” and choose 极速直出 (quick start). The value is 0, so the handoff stops.</p>
+          <img src="./assets/practice-start.png" alt="" width="1080" height="658" loading="lazy">
+        </details>
+        <details name="walkthrough">
+          <summary><span class="step-no">02</span><span data-zh="只改任务工作树里的 val.txt">Edit val.txt in the task worktree</span></summary>
+          <p data-zh="在「变更」点「运行宿主门禁」，确认 node check.mjs 返回 exit 1。点「访达」或「文件资源管理器」，把任务目录里 val.txt 的 0 改成 42 并保存。原仓库仍应为 0。">In 变更 (Changes), choose 运行宿主门禁 (run checks) to see node check.mjs return exit 1. Open the task folder with 访达 (Finder) or 文件资源管理器 (Explorer). Save 42 in val.txt. Leave the original checkout at 0.</p>
+          <img src="./assets/practice-fail.png" alt="" width="626" height="204" loading="lazy">
+        </details>
+        <details name="walkthrough">
+          <summary><span class="step-no">03</span><span data-zh="重试并核对交接记录">Retry and inspect the handoff</span></summary>
+          <p data-zh="切回 Kite，确认「变更」里出现 val.txt。发送「@研发 交接」。同一条命令应返回 exit 0。交接卡列出改动文件，之前的手动失败记录仍可展开查看。">Return to Kite and confirm val.txt appears in Changes. Send “@研发 交接” in the task. The same command should return exit 0. The handoff card shows the changed file. You can still expand the earlier manual failure.</p>
+          <img src="./assets/practice-pass.png" alt="" width="664" height="438" loading="lazy">
+        </details>
       </div>
     </section>
   </main>

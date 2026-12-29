@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
-import { getVerificationStatus } from './verification-status.js';
+import { getLatestHandoffCheck, getVerificationStatus, HANDOFF_VERIFICATION_LABELS } from './verification-status.js';
 import {
   FeishuChannelBridge,
   parseFeishuInboundEvent,
@@ -848,11 +848,18 @@ export class RelayOrchestrator {
     if (!req) throw new Error(`Requirement not found: ${requirementId}`);
     const ws = this.db.getWorkspace(req.workspaceId);
     if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
-    const body = await this.buildDeliveryReportMarkdown(requirementId);
+    if (!req.branchName) return { ok: false, message: '当前需求尚未创建独立分支' };
+    // Keep the full report local. Only fixed labels and a count may enter the remote body.
+    const check = getLatestHandoffCheck(req, this.db.listMessages(requirementId));
+    const result = HANDOFF_VERIFICATION_LABELS[check?.status ?? 'unverified'];
+    const count = check?.status === 'passed' ? check.attestation?.verificationRuns.length : 0;
+    const detail = count ? `（${count} 条命令均返回 0）` : '';
+    const body = `上次开发交接检查 · ${result}${detail}。请对最新提交重新检查。`;
     const res = await this.worktreeManager.createPullRequest(
       req.worktreePath ?? ws.repoPath,
       `${req.id}: ${req.title}`,
-      body
+      body,
+      { repoPath: ws.repoPath, branchName: req.branchName }
     );
     if (res.ok && res.prUrl) {
       const updated = this.db.updateRequirement(requirementId, { prUrl: res.prUrl });

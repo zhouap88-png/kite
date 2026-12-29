@@ -1,4 +1,4 @@
-import type { HandoffCardPayload, HarnessAttestation, VerificationStatus } from './types.js';
+import type { HandoffCardPayload, HarnessAttestation, Message, Requirement, VerificationStatus } from './types.js';
 
 /** Older clients could mark empty runs as verified. Require actual successful command records too. */
 export function getVerificationStatus(attestation?: HarnessAttestation | null): VerificationStatus {
@@ -33,6 +33,23 @@ export function getHandoffVerificationStatus(
 ): VerificationStatus | null {
   if (handoff.fromStage !== 'build' || (handoff.toStage !== 'verify' && handoff.toStage !== 'done')) return null;
   return getVerificationStatus(handoff.harnessAttestation);
+}
+
+/** The changes panel and remote review summary must refer to the same development handoff. */
+export function getLatestHandoffCheck(
+  requirement: Pick<Requirement, 'id' | 'stage'>,
+  messages: readonly Message[]
+) {
+  if (!['verify', 'done', 'archived'].includes(requirement.stage)) return null;
+  let latest: { createdAt: number; status: VerificationStatus; attestation?: HarnessAttestation } | null = null;
+  for (const message of messages) {
+    if (message.msgType !== 'handoff_card' || message.requirementId !== requirement.id ||
+        !message.payload || (latest && message.createdAt < latest.createdAt)) continue;
+    const card = message.payload as HandoffCardPayload;
+    const status = getHandoffVerificationStatus(card);
+    if (status) latest = { createdAt: message.createdAt, status, attestation: card.harnessAttestation };
+  }
+  return latest;
 }
 
 export const HANDOFF_VERIFICATION_LABELS: Record<VerificationStatus, string> = {

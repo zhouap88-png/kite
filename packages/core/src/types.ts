@@ -382,6 +382,8 @@ export interface MergePreflightResult {
   ok: boolean;
   clean: boolean;
   alreadyMerged?: boolean;
+  /** Local edits excluded from the committed branch comparison. */
+  uncommittedFiles?: number;
   conflictingFiles: string[];
   message?: string;
 }

@@ -14,7 +14,7 @@ The [license](LICENSE) covers personal use on a Mac. The Windows build is an uns
 
 ## Try it without an API key
 
-**Run just the checks** with Git and Node.js 22.12+. [Download kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/kite-check.mjs), [review the source](scripts/quick-check.mjs) and [compare the SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt). In the download folder run `node kite-check.mjs`. The script tests four outcomes in a temporary Git repo and removes it on exit. It needs no package install.
+**Run just the checks** with Git and Node.js 22.12+. [Download kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs), [review the source](scripts/quick-check.mjs) and [compare the SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt). In the download folder run `node kite-check.mjs`. The script tests four outcomes in a temporary Git repo and removes it on exit. It needs no package install.
 
 **Run the full handoff** to see the task change stage and save a test record.
 
@@ -38,7 +38,7 @@ The [browser replay](https://zhouap88-png.github.io/kite/) shows a recording of 
 
 The desktop **Demo** simulates agent messages and handoffs. The script itself does not edit your source code or generate test results. At handoff, Kite still runs the commands in a valid `.kite/verify.json`. A failure blocks the handoff. Try Demo only in a repository you trust.
 
-**Try the desktop app** with the [practice repository](https://github.com/zhouap88-png/kite/tree/examples/first-handoff). Clone just this example branch, open it in Demo mode and change one value in a task worktree. The first handoff fails. Retry after the edit to see the real check pass. No package install is needed for the sample.
+**[Try the desktop app in three steps](https://zhouap88-png.github.io/kite/#practice)** with the [practice repository](https://github.com/zhouap88-png/kite/tree/examples/first-handoff). Clone just this example branch, open it in Demo mode and change one value in a task worktree. The first handoff fails. Retry after the edit to see the real check pass. No package install is needed for the sample.
 
 ## Use your own checks
 

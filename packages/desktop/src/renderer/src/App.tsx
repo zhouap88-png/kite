@@ -52,7 +52,6 @@ import {
   type HubConnectionStatus,
   type ImageAttachment,
   type InboxItem,
-  type MergePreflightResult,
   type Message,
   type Milestone,
   type Project,
@@ -91,7 +90,7 @@ import {
 import { ComposerControls } from './components/ComposerControls';
 import { MarkdownView } from './components/MarkdownView';
 import { SettingsView } from './components/SettingsView';
-import { SpecRightPanel } from './components/SpecRightPanel';
+import { PR_ACTION_HINT, SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
 import { InboxView } from './components/InboxView';
 import { isImeComposingEvent, useImeComposition } from './utils/ime';
@@ -142,7 +141,6 @@ export default function App() {
   const [evidences, setEvidences] = useState<VerificationEvidence[]>([]);
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [branchReport, setBranchReport] = useState<BranchReport | null>(null);
-  const [mergePreflight, setMergePreflight] = useState<MergePreflightResult | null>(null);
   const [bgSessions, setBgSessions] = useState<BackgroundSessionInfo[]>([]);
   const [defaultDevCommand, setDefaultDevCommand] = useState('npm run dev');
   const [planModeActive, setPlanModeActive] = useState(false);
@@ -483,12 +481,36 @@ export default function App() {
   }, [activeWorkspaceId]);
 
   const selectedRequirement = useRef(activeReqId);
+  const detailRequest = useRef(0);
+  const budgetRequest = useRef(0);
   React.useLayoutEffect(() => {
     selectedRequirement.current = activeReqId;
+    // Keep drafts independent, but never paint the previous task's records under a new title.
+    setSpecs([]);
+    setMessages([]);
+    setRuns([]);
+    setSubtasks([]);
+    setLogs([]);
+    setEvidences([]);
+    setCheckpoints([]);
+    setBranchReport(null);
+    setBgSessions([]);
+    setDefaultDevCommand('npm run dev');
+    setPlanModeActive(false);
+    setPinnedChars(0);
+    setPinnedKnown(false);
+    setStreamingText(null);
+    return () => {
+      selectedRequirement.current = null;
+      detailRequest.current++;
+      budgetRequest.current++;
+    };
   }, [activeReqId]);
 
-  const reloadDetail = async (reqId: string, isCurrent = () => true) => {
-    if (!isCurrent()) return;
+  const reloadDetail = async (reqId: string) => {
+    if (selectedRequirement.current !== reqId) return;
+    const request = ++detailRequest.current;
+    const isCurrent = () => detailRequest.current === request && selectedRequirement.current === reqId;
     const detail = await window.relayApi.getRequirementDetail(reqId);
     if (!isCurrent()) return;
     if (detail.requirement.workspaceId && detail.requirement.workspaceId !== activeWorkspaceId) {
@@ -511,10 +533,6 @@ export default function App() {
     setPlanModeActive(Boolean(detail.planModeActive));
     if (detail.requirement.branchName && detail.requirement.kind !== 'chat') {
       void window.relayApi
-        .checkMergeClean(reqId)
-        .then((result) => { if (isCurrent()) setMergePreflight(result); })
-        .catch(() => { if (isCurrent()) setMergePreflight(null); });
-      void window.relayApi
         .getBgSessionState(reqId)
         .then((res) => {
           if (!isCurrent()) return;
@@ -523,35 +541,21 @@ export default function App() {
         })
         .catch(() => {});
     } else {
-      setMergePreflight(null);
       setBgSessions([]);
     }
   };
 
   const reloadContextBudget = async (reqId: string) => {
+    if (selectedRequirement.current !== reqId) return;
+    const request = ++budgetRequest.current;
     const budget = await window.relayApi.getContextBudget(reqId);
+    if (request !== budgetRequest.current || selectedRequirement.current !== reqId) return;
     setPinnedChars(budget?.pinnedChars ?? 0);
     setPinnedKnown(budget !== null);
   };
 
   useEffect(() => {
-    if (!activeReqId) {
-      setSpecs([]);
-      setMessages([]);
-      setRuns([]);
-      setSubtasks([]);
-      setLogs([]);
-      setEvidences([]);
-      setCheckpoints([]);
-      setBranchReport(null);
-      setMergePreflight(null);
-      setBgSessions([]);
-      setPlanModeActive(false);
-      setPinnedChars(0);
-      setPinnedKnown(false);
-      return;
-    }
-    setStreamingText(null);
+    if (!activeReqId) return;
     setUnreadReqIds((prev) => {
       if (!prev.has(activeReqId)) return prev;
       const next = new Set(prev);
@@ -1011,7 +1015,6 @@ export default function App() {
     setRequirements((prev) => [forked, ...prev.filter((r) => r.id !== forked.id)]);
     setActiveReqId(forked.id);
     setMainMode('room');
-    await reloadDetail(forked.id);
   };
 
   const handleResolveGate = async (
@@ -2411,6 +2414,7 @@ export default function App() {
                                     ) : (
                                       <button
                                         type="button"
+                                        title={PR_ACTION_HINT}
                                         disabled={deliveryBusy}
                                         onClick={async () => {
                                           setDeliveryBusy(true);
@@ -3105,6 +3109,7 @@ export default function App() {
               {activeReq && activeReq.kind !== 'chat' && rightPanelOpen && (
                 <SpecRightPanel
                   requirement={activeReq}
+                  messages={messages}
                   specs={specs}
                   runs={runs}
                   subtasks={subtasks}
@@ -3113,7 +3118,7 @@ export default function App() {
                   checkpoints={checkpoints}
                   branchReport={branchReport}
                   onOpenFile={handleOpenFileFromChat}
-                  mergePreflight={mergePreflight}
+                  onCheckMerge={() => window.relayApi.checkMergeClean(activeReq.id)}
                   bgSessions={bgSessions}
                   defaultDevCommand={defaultDevCommand}
                   onStartBgSession={async (cmd) => {
@@ -3122,17 +3127,17 @@ export default function App() {
                       command: cmd,
                     });
                     const next = await window.relayApi.getBgSessionState(activeReq.id);
-                    setBgSessions(next.sessions);
+                    if (selectedRequirement.current === activeReq.id) setBgSessions(next.sessions);
                   }}
                   onStopBgSession={async (sessionId) => {
                     await window.relayApi.stopBgSession(sessionId);
                     const next = await window.relayApi.getBgSessionState(activeReq.id);
-                    setBgSessions(next.sessions);
+                    if (selectedRequirement.current === activeReq.id) setBgSessions(next.sessions);
                   }}
                   onReadBgSession={async (sessionId) => {
                     const res = await window.relayApi.readBgSession(sessionId);
                     const next = await window.relayApi.getBgSessionState(activeReq.id);
-                    setBgSessions(next.sessions);
+                    if (selectedRequirement.current === activeReq.id) setBgSessions(next.sessions);
                     return { output: res.output };
                   }}
                   onOpenPreviewUrl={(url) => window.relayApi.openExternalUrl(url).then(() => {})}
@@ -3197,7 +3202,7 @@ export default function App() {
                     const res = await window.relayApi.runVerificationGate(activeReq.id);
                     // A slow check can finish after the user switches tasks. Keep its
                     // verdict independent of the best-effort evidence refresh.
-                    void reloadDetail(activeReq.id, () => selectedRequirement.current === activeReq.id)
+                    void reloadDetail(activeReq.id)
                       .catch(() => console.warn('无法刷新检查证据，请重新打开任务。'));
                     return res;
                   }}

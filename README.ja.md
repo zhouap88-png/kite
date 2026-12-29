@@ -14,7 +14,7 @@ Kite は Claude Code や Codex と一緒に使う macOS・Windows 向けデス�
 
 ## API キーなしで試す
 
-**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
+**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
 
 **引き継ぎ全体を試す**と、レビューへの移行とテスト記録の保存も確認できます。
 
@@ -38,7 +38,7 @@ pnpm run demo
 
 デスクトップ版の **Demo モード** はエージェントのメッセージと引き継ぎを模擬します。デモ用スクリプト自体はプロジェクトのソースコードを変更せず、テスト結果も生成しません。有効な `.kite/verify.json` があれば、Kite は引き継ぎ時に指定されたコマンドを実際に実行します。失敗すると引き継ぎが止まります。信頼できるプロジェクトでのみお試しください。
 
-**デスクトップ版を試す**には、[練習用ブランチ](https://github.com/zhouap88-png/kite/tree/examples/first-handoff) をクローンして Demo モードで開きます。最初の引き継ぎは失敗します。タスクの作業ツリーで `0` を `42` に変更して再試行すると、チェックの成功を確認できます。サンプル用のパッケージは不要です。
+**[デスクトップ版の操作手順（英語）](https://zhouap88-png.github.io/kite/#practice)**。まず、[練習用ブランチ](https://github.com/zhouap88-png/kite/tree/examples/first-handoff) をクローンして Demo モードで開きます。最初の引き継ぎは失敗します。タスクの作業ツリーで `0` を `42` に変更して再試行すると、チェックの成功を確認できます。サンプル用のパッケージは不要です。
 
 ## 自分のプロジェクトで使う
 

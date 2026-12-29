@@ -42,6 +42,13 @@ const SAMPLE_DIFF = [
 ].join('\n');
 
 describe('P-02b StructuredDiffViewer interactive code review', () => {
+  it('respects a pending or remote fallback before any diff has arrived', async () => {
+    await act(async () => {
+      root.render(<StructuredDiffViewer rawDiff="" emptyFallback="正在读取变更…" />);
+    });
+    expect(container.textContent).toBe('正在读取变更…');
+  });
+
   it('renders file summary, supports click-to-quote @file#L, collapse toggle, and single-file revert', async () => {
     const onQuoteRef = vi.fn();
     const onDiscardFile = vi.fn().mockResolvedValue({ ok: true, message: '已回滚' });
