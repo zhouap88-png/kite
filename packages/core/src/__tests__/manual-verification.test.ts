@@ -205,6 +205,16 @@ describe('verification evidence through local and Hub handoffs', () => {
     expect(db.listEvidences(id)).toHaveLength(0);
   });
 
+  it('keeps only recorded values when a legacy report omits its optional display details', async () => {
+    pushedBranch();
+    const remoteAttestation = {
+      ...legacy, verificationRuns: [{ command: 'pnpm test', exitCode: 0 }, run],
+    } as HarnessAttestation;
+    expect(await orch.attemptVerifiedHandoff(id, 'actor_dev', handoff, { remoteAttestation }))
+      .toMatchObject({ ok: true });
+    expect(db.listEvidences(id)[0]?.content).toBe('$ pnpm test (exit=0)\n\n$ pnpm test (exit=0, 7ms)\nok');
+  });
+
   it('accepts a legacy remote report with successful command evidence', async () => {
     pushedBranch();
     expect(await orch.attemptVerifiedHandoff(id, 'actor_dev', handoff, { remoteAttestation: legacy }))

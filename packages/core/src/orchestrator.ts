@@ -915,7 +915,11 @@ export class RelayOrchestrator {
       kind: 'test_log',
       title: `[${label}] ${runs.map((r) => r.command).join(' && ')}`,
       content: runs
-        .map((r) => `$ ${r.command} (exit=${r.exitCode}, ${r.durationMs}ms)\n${r.outputSnippet}`)
+        .map((r) => {
+          const duration = Number.isFinite(r.durationMs) && r.durationMs >= 0 ? `, ${r.durationMs}ms` : '';
+          const output = typeof r.outputSnippet === 'string' && r.outputSnippet ? `\n${r.outputSnippet}` : '';
+          return `$ ${r.command} (exit=${r.exitCode}${duration})${output}`;
+        })
         .join('\n\n'),
       createdBy: remote ? `Kite Harness · ${remote.host}` : 'Kite Harness',
     });
