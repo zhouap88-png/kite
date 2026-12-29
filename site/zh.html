@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<!-- Generated from index.html by node scripts/render-chinese.mjs -->
+<html lang="zh-CN"><head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-zh="Kite · 在 Windows 和 Mac 上测试 Claude Code 与 Codex 的改动" data-en="Kite · Test Claude Code and Codex changes on Windows and Mac">Kite · 在 Windows 和 Mac 上测试 Claude Code 与 Codex 的改动</title>
+  <link rel="canonical" href="https://zhouap88-png.github.io/kite/zh.html">
+  <link rel="alternate" hreflang="en" href="https://zhouap88-png.github.io/kite/">
+  <link rel="alternate" hreflang="zh-CN" href="https://zhouap88-png.github.io/kite/zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://zhouap88-png.github.io/kite/">
+  <meta name="description" data-zh-content="在 Windows 和 Mac 上检查 Claude Code、Codex 的改动。回放一次本地测试如何暂停交接，并在修复后交给评审。无需 API 密钥。" content="在 Windows 和 Mac 上检查 Claude Code、Codex 的改动。回放一次本地测试如何暂停交接，并在修复后交给评审。无需 API 密钥。" data-en-content="See a local test block an AI coding handoff, then inspect the passing result. Try Kite for Windows or Mac without an API key.">
+  <meta name="theme-color" content="#fbfcfe">
+  <meta property="og:locale" content="zh_CN" data-zh-content="zh_CN" data-en-content="en_US">
+  <meta property="og:title" data-zh-content="Kite · AI 说改好了，测试跑过吗？" content="Kite · AI 说改好了，测试跑过吗？" data-en-content="Kite · Did the tests actually run?">
+  <meta property="og:description" data-zh-content="评审 Claude Code 和 Codex 的改动前，先看同一条检查命令为什么从失败变成通过。可在本机复现，无需 API 密钥。" content="评审 Claude Code 和 Codex 的改动前，先看同一条检查命令为什么从失败变成通过。可在本机复现，无需 API 密钥。" data-en-content="Check edits from Claude Code and Codex before review. Replay a failed test and a fix, then run both locally without an API key.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" data-zh-content="https://zhouap88-png.github.io/kite/zh.html" content="https://zhouap88-png.github.io/kite/zh.html" data-en-content="https://zhouap88-png.github.io/kite/">
+  <meta property="og:image" data-zh-content="https://zhouap88-png.github.io/kite/assets/social-preview-zh.png" content="https://zhouap88-png.github.io/kite/assets/social-preview-zh.png" data-en-content="https://raw.githubusercontent.com/zhouap88-png/kite/main/docs/assets/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" data-zh-content="Kite 本机实测回放。把文件值改为 42 后，检查命令 node check.mjs 返回 exit 0。" content="Kite 本机实测回放。把文件值改为 42 后，检查命令 node check.mjs 返回 exit 0。" data-en-content="Kite for Windows and Mac. The replay shows node check.mjs returning exit 0 after the file's value changes to 42.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./assets/kite.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <script defer="" src="./demo.js"></script>
+</head>
+<body>
+  <svg aria-hidden="true" width="0" height="0" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"></path></symbol>
+    <symbol id="up-right" viewBox="0 0 24 24"><path d="M6 18 18 6M7 6h11v11"></path></symbol>
+    <symbol id="star" viewBox="0 0 24 24"><path d="m12 2 3.13 6.6 7.12.88-5.2 5.04 1.32 7.04L12 18.1l-6.37 3.46 1.32-7.04-5.2-5.04 7.12-.88z"></path></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 13h8m-8 4h5"></path></symbol>
+    <symbol id="terminal" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9-1h7"></path></symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"></rect><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"></path></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4.5 12.5 5 5L20 6"></path></symbol>
+    <symbol id="restart" viewBox="0 0 24 24"><path d="M3 4v6h6M3.6 10a8.5 8.5 0 1 1 .5 5.4"></path></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"></path></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"></path></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"></path></symbol>
+  </svg>
+  <header class="shell">
+    <a class="brand" href="./zh.html" aria-label="Kite"><img src="./assets/kite.svg" alt="" width="32" height="40">Kite</a>
+    <nav aria-label="Kite">
+      <a class="nav-local" href="#try" data-zh="本机复现" data-en="Run locally">本机复现</a>
+      <a class="nav-local" href="#checks" data-zh="生成配置" data-en="Set up checks">生成配置</a>
+      <a id="language" href="./" data-zh="English" lang="en" data-en="中文">English</a>
+      <a class="button star" href="https://github.com/zhouap88-png/kite"><svg><use href="#star"></use></svg><span data-zh="在 GitHub 上加星" data-en="Star on GitHub">在 GitHub 上加星</span></a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero shell" aria-labelledby="headline">
+      <div class="intro">
+        <p class="eyebrow"><span class="pulse"></span><span data-zh="AI 编程工作台 · Windows 与 Mac" data-en="AI coding workspace for Windows &amp; Mac">AI 编程工作台 · Windows 与 Mac</span></p>
+        <h1 id="headline"><span data-zh="AI 说改好了，" data-en="Did the tests">AI 说改好了，</span><br><em data-zh="测试" data-en="actually">测试</em><span data-zh="跑过吗？" data-en=" run?">跑过吗？</span></h1>
+        <p class="lede" data-zh="Kite 在交接前，会在本机运行项目指定的检查。测试失败就暂停交接。通过后，评审人能看到实际命令、退出码和改动文件。" data-en="Before an AI agent hands off code, Kite runs the checks you choose on your computer. A failure stops the handoff. Your reviewer sees the command, exit code and changed files.">Kite 在交接前，会在本机运行项目指定的检查。测试失败就暂停交接。通过后，评审人能看到实际命令、退出码和改动文件。</p>
+        <div class="actions">
+          <a class="button primary" href="#try"><svg><use href="#terminal"></use></svg><span data-zh="本机复现" data-en="Try it locally">本机复现</span></a>
+          <a class="button secondary" href="#downloads"><svg><use href="#download"></use></svg><span data-zh="下载客户端" data-en="Get Kite">下载客户端</span></a>
+        </div>
+        <p class="tools" data-zh="支持 Claude Code、Codex 和自配模型。" data-en="Works with Claude Code, Codex, and your own models.">支持 Claude Code、Codex 和自配模型。</p>
+      </div>
+
+      <div id="replay" class="stage" data-state="before" role="region" aria-labelledby="replay-title">
+        <svg class="wind" viewBox="0 0 640 506" fill="none" aria-hidden="true" preserveAspectRatio="xMaxYMin slice">
+          <path class="flight" d="M-10 436C26 457 87 427 71 408S20 462 94 479C139 492 159 442 166 411S569 342 598 250C619 188 538 122 567 66"></path>
+          <g transform="translate(569 48) rotate(21)" stroke="none">
+            <path d="m0-28-25 25L0 29 25-3Z" fill="#fff"></path><path d="M0-28V29L25-3Z" fill="#E5F1FF"></path>
+            <path d="M0 29-25-3H0Z" fill="#B0D5FF"></path><path d="M0 29 25-3H0Z" fill="#85BAFE"></path>
+          </g>
+        </svg>
+        <div class="stage-head"><span class="replay-dot"></span><span id="replay-title" data-zh="本机实测回放" data-en="Recorded replay">本机实测回放</span></div>
+        <article class="inspector">
+          <div class="attempts">
+            <div class="crumb"><svg><use href="#code"></use></svg> <span data-zh="交接检查" data-en="Handoff check">交接检查</span></div>
+            <div class="switch interactive" role="group" aria-label="切换交接记录">
+              <button type="button" data-attempt="before" aria-pressed="true" data-zh="修复前" data-en="Before">修复前</button>
+              <button type="button" data-attempt="after" aria-pressed="false" data-zh="修复后" data-en="After">修复后</button>
+            </div>
+          </div>
+          <div class="log">
+            <div class="filename"><svg><use href="#file"></use></svg>val.txt <span class="tag" data-zh="期望值 42" data-en="Expected 42">期望值 42</span></div>
+            <div class="line"><span class="number">1</span><span class="sign" aria-hidden="true">−</span><samp id="value">0</samp></div>
+            <div class="prompt"><span class="dollar" aria-hidden="true">$</span><code>node check.mjs</code><samp id="exit">exit 1</samp></div>
+          </div>
+          <div class="verdict" aria-live="polite" aria-atomic="true">
+            <span class="seal"><svg><use id="seal-icon" href="#cross"></use></svg></span>
+            <div><strong id="outcome" data-zh="交接已暂停" data-en="Handoff blocked">交接已暂停</strong><p id="result" data-zh="文件中的值应为 42。" data-en="The value must be 42.">文件中的值应为 42。</p></div>
+            <button class="button advance interactive" id="advance" type="button"><span data-zh="查看修复" data-en="Apply fix">查看修复</span><svg><use id="advance-icon" href="#arrow"></use></svg></button>
+          </div>
+          <noscript><p class="fallback" data-zh="脚本把 0 改为 42 后，同一条命令返回 exit 0。任务进入评审，留下一条实测记录。" data-en="After the script changes 0 to 42, the same check returns exit 0. Kite allows the handoff and saves one record.">脚本把 0 改为 42 后，同一条命令返回 exit 0。任务进入评审，留下一条实测记录。</p></noscript>
+        </article>
+        <div class="replay-footer">
+          <p class="stage-note" data-zh="脚本修改示例文件 · 本地实测 · 不调用模型" data-en="Scripted fix · Local check · No model calls">脚本修改示例文件 · 本地实测 · 不调用模型</p>
+          <button class="interactive" id="share" type="button" aria-live="polite"><svg><use href="#copy-icon"></use></svg><span data-zh="复制回放链接" data-en="Copy replay link">复制回放链接</span></button>
+        </div>
+        <code id="share-url" hidden=""></code>
+      </div>
+    </section>
+
+    <section class="local shell" id="try" aria-labelledby="local-title">
+      <div>
+        <p class="section-label" data-zh="无需 API 密钥" data-en="No API key required">无需 API 密钥</p>
+        <h2 id="local-title" data-zh="亲自跑一遍" data-en="Run the same check.">亲自跑一遍</h2>
+        <p class="sub" data-zh="只需 Git 和 Node.js 22.12+。单文件示例在临时仓库里测试失败、通过、未验证、配置错误四种结果，最后清理临时文件。" data-en="With Git and Node.js 22.12+, try four outcomes in a temporary repo. This single file runs Kite’s checks and cleans up when it finishes.">只需 Git 和 Node.js 22.12+。单文件示例在临时仓库里测试失败、通过、未验证、配置错误四种结果，最后清理临时文件。</p>
+        <div class="quick-options">
+          <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/kite-check.mjs"><svg><use href="#download"></use></svg><span>kite-check.mjs</span></a>
+          <a href="https://github.com/zhouap88-png/kite/blob/v0.4.1/scripts/quick-check.mjs" data-zh="核对源码" data-en="Source">核对源码</a>
+          <a href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt">SHA-256</a>
+        </div>
+        <p class="prereqs"><span data-zh="核对文件后，在下载目录运行" data-en="Review the file, then run">核对文件后，在下载目录运行</span> <code>node kite-check.mjs</code></p>
+      </div>
+      <div class="snippet">
+        <div class="snippet-top"><span><svg><use href="#terminal"></use></svg><span data-zh="完整交接 · pnpm 10" data-en="Full handoff · pnpm 10">完整交接 · pnpm 10</span></span>
+          <button id="copy" type="button" class="interactive" aria-live="polite"><svg><use id="copy-icon-use" href="#copy-icon"></use></svg><span data-zh="复制命令" data-en="Copy commands">复制命令</span></button>
+        </div>
+        <pre><code id="commands">git clone https://github.com/zhouap88-png/kite.git
+cd kite
+pnpm --filter "@relay-space/eval..." install --frozen-lockfile
+pnpm run demo</code></pre>
+        <a class="source" href="https://github.com/zhouap88-png/kite/blob/main/packages/eval/src/tasks.ts"><span data-zh="核对演示源码" data-en="Inspect the demo source">核对演示源码</span><svg><use href="#up-right"></use></svg></a>
+        <a class="source" href="https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md#source-demo"><span data-zh="Windows 建议用 Node.js 22.24.0 跑完整示例" data-en="Windows demo · Try Node.js 22.24.0">Windows 建议用 Node.js 22.24.0 跑完整示例</span><svg><use href="#up-right"></use></svg></a>
+      </div>
+    </section>
+
+    <section id="checks" class="guide shell" aria-labelledby="project-title">
+      <div>
+        <h2 id="project-title" data-zh="配置你的项目检查" data-en="Set up your checks.">配置你的项目检查</h2>
+        <p class="sub" data-zh="把配置保存到可信仓库的 .kite/verify.json。从开发转交评审时，Kite 会按顺序运行命令，遇到失败就停止。" data-en="Save this file as .kite/verify.json in a trusted repository. When work moves from development to review, Kite runs the commands in order and stops at the first failure.">把配置保存到可信仓库的 .kite/verify.json。从开发转交评审时，Kite 会按顺序运行命令，遇到失败就停止。</p>
+        <div class="check-editor" hidden="">
+          <label><span data-zh="选择示例" data-en="Example">选择示例</span>
+            <select id="check-stack" autocomplete="off">
+              <option value="pnpm">pnpm</option>
+              <option value="npm">npm</option>
+              <option value="python">pytest</option>
+              <option value="go">Go</option>
+              <option value="rust">Rust · Cargo</option>
+              <option value="dotnet">.NET</option>
+              <option value="custom" data-zh="自定义" data-en="Custom">自定义</option>
+            </select>
+          </label>
+          <label><span data-zh="单条命令超时" data-en="Timeout per command">单条命令超时</span>
+            <select id="check-limit" autocomplete="off">
+              <option value="30000" data-zh="30 秒" data-en="30 seconds">30 秒</option>
+              <option value="120000" selected="" data-zh="2 分钟" data-en="2 minutes">2 分钟</option>
+              <option value="300000" data-zh="5 分钟" data-en="5 minutes">5 分钟</option>
+              <option value="600000" data-zh="10 分钟" data-en="10 minutes">10 分钟</option>
+            </select>
+          </label>
+          <label class="command-lines"><span data-zh="检查命令，每行一条" data-en="Commands, one per line">检查命令，每行一条</span>
+            <textarea id="check-input" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="check-help check-note"></textarea>
+          </label>
+          <p id="check-help" data-zh="内容只在本页处理。请勿填写密钥。" data-en="Edits stay in this tab. Leave out passwords and keys.">内容只在本页处理。请勿填写密钥。</p>
+        </div>
+      </div>
+      <div class="check-result">
+        <div class="config">
+          <div class="filename"><svg><use href="#file"></use></svg>.kite/verify.json</div>
+          <pre><code id="check-output">{
+  <span>"commands"</span>: [
+    <b>"pnpm typecheck"</b>,
+    <b>"pnpm test"</b>
+  ],
+  <span>"timeoutMs"</span>: 120000
+}</code></pre>
+          <div class="check-actions" hidden="">
+            <p id="check-note" role="status"></p>
+            <div class="check-buttons">
+              <button id="check-copy" class="button secondary" type="button" aria-live="polite"><svg><use href="#copy-icon"></use></svg><span data-zh="复制 JSON" data-en="Copy JSON">复制 JSON</span></button>
+              <button id="check-save" class="button primary" type="button"><svg><use href="#download"></use></svg><span data-zh="下载文件" data-en="Download file">下载文件</span></button>
+            </div>
+          </div>
+        </div>
+        <details>
+          <summary data-zh="如何在 Kite 里运行？" data-en="How do I run these in Kite?">如何在 Kite 里运行？</summary>
+          <p data-zh="先核对命令和已有配置，再把文件放进 .kite 文件夹。在任务工作树里装好依赖。Windows 使用 cmd.exe，以你的账户权限执行。" data-en="Review the commands and any existing file before placing verify.json in the .kite folder. Install dependencies in the task worktree. On Windows, cmd.exe runs with your account permissions.">先核对命令和已有配置，再把文件放进 .kite 文件夹。在任务工作树里装好依赖。Windows 使用 cmd.exe，以你的账户权限执行。</p>
+          <p data-zh="如果没有有效配置，仍可交接，Kite 会显示“未验证”或“配置错误”。改动代码后，在右侧「变更」面板点击「运行宿主门禁」重新检查。" data-en="Missing or invalid configuration still allows handoff, marked unverified or with a configuration error. After edits, rerun the checks in the right panel under 变更 → 运行宿主门禁.">如果没有有效配置，仍可交接，Kite 会显示“未验证”或“配置错误”。改动代码后，在右侧「变更」面板点击「运行宿主门禁」重新检查。</p>
+        </details>
+      </div>
+    </section>
+    <section id="downloads" class="local shell" aria-labelledby="downloads-title">
+      <div>
+        <p class="section-label">Kite 0.4.1</p>
+        <h2 id="downloads-title" data-zh="下载桌面端" data-en="Get Kite desktop.">下载桌面端</h2>
+        <p class="sub" data-zh="Windows x64 预览版未签名。Mac 版未通过 Apple 公证。请核对来源和校验值，保留系统安全保护。" data-en="The Windows x64 preview is unsigned. The Mac app is unnotarized. Check the source and file hash before installing. Keep system protections enabled.">Windows x64 预览版未签名。Mac 版未通过 Apple 公证。请核对来源和校验值，保留系统安全保护。</p>
+        <p class="download-info">
+          <a href="https://github.com/zhouap88-png/kite/releases/latest" data-zh="发布说明" data-en="Release notes">发布说明</a>
+          <a href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt" data-zh="文件校验值" data-en="SHA-256 checksums">文件校验值</a>
+          <a href="https://github.com/zhouap88-png/kite/tree/examples/first-handoff" data-zh="用练习仓库试一次交接" data-en="Try a practice repository">用练习仓库试一次交接</a>
+        </p>
+      </div>
+      <div class="download-list">
+        <div class="download-row">
+          <div>
+            <h3>Windows x64</h3>
+            <a href="https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md" data-zh="技术预览 · 安装指南" data-en="Preview · Install guide">技术预览 · 安装指南</a>
+          </div>
+          <div class="download-options">
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/Kite-0.4.1-win-amd64.zip" aria-label="Windows x64 ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/Kite-0.4.1-win-x64-setup.exe" aria-label="Windows x64 EXE"><svg><use href="#download"></use></svg>EXE</a>
+          </div>
+        </div>
+        <div class="download-row">
+          <div>
+            <h3>Mac · Apple Silicon</h3>
+            <a href="https://github.com/zhouap88-png/kite/blob/main/docs/BUILD_AND_PACKAGE.md" data-zh="安装与本机构建" data-en="Install &amp; build guide">安装与本机构建</a>
+          </div>
+          <div class="download-options">
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/Kite-0.4.1-arm64-mac.zip" aria-label="Mac Apple Silicon ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/Kite-0.4.1-arm64.dmg" aria-label="Mac Apple Silicon DMG"><svg><use href="#download"></use></svg>DMG</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer class="shell">
+    <span data-zh="个人在自己的 Mac 上使用免费。团队私有部署需商业授权。" data-en="Free for personal use on your Mac. Private team deployments require a commercial license.">个人在自己的 Mac 上使用免费。团队私有部署需商业授权。</span>
+    <nav aria-label="项目">
+      <a href="https://github.com/zhouap88-png/kite/blob/main/LICENSE" data-zh="许可" data-en="License">许可</a>
+      <a href="https://github.com/zhouap88-png/kite/issues" data-zh="反馈" data-en="Feedback">反馈</a>
+      <a href="https://github.com/zhouap88-png/kite">GitHub <svg><use href="#up-right"></use></svg></a>
+    </nav>
+  </footer>
+
+
+</body></html>

@@ -34,7 +34,7 @@ header { height: 91px; }
 .brand { font-size: 28px; font-weight: 730; gap: 8px; letter-spacing: -.065em; }
 .brand img { width: 29px; height: 37px; transform: rotate(5deg); }
 nav { gap: 30px; font-size: 14px; font-weight: 540; }
-#language { font-size: 14px; min-height: 40px; align-items: center; }
+#language, .nav-local { display: inline-flex; font-size: 14px; min-height: 40px; align-items: center; }
 .button {
   display: inline-flex; justify-content: center; gap: 9px; min-height: 50px; padding: 0 20px;
   font-size: 15px; line-height: 1.25; font-weight: 575; letter-spacing: -.015em;
@@ -116,7 +116,12 @@ code, pre, samp { font-family: var(--mono); }
 #outcome { display: block; font-size: 16px; font-weight: 640; line-height: 1.35; color: var(--ink); letter-spacing: -.022em; }
 #result { color: var(--muted); font-size: 13.5px; margin-top: 2px; }
 .advance { margin-left: auto; flex-shrink: 0; min-height: 39px; padding: 0 14px; background: var(--ink); color: white; font-size: 13.5px; border-radius: 10px; }
-.stage-note { font: 500 12px/1.4 var(--mono); color: #fff; text-align: center; margin-top: 27px; text-shadow: 0 1px 3px #0b408eb0; }
+.replay-footer { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 9px 18px; margin-top: 20px; }
+.stage-note { font: 500 12px/1.4 var(--mono); color: #fff; text-align: center; text-shadow: 0 1px 3px #0b408eb0; }
+#share { gap: 6px; padding: 0 12px; border-radius: 10px; min-height: 34px; align-items: center; font-size: 12px; font-weight: 550; color: white; background: #06378e80; }
+#share:hover { background: #06378ebf; }
+#share:focus-visible { outline-color: white; }
+#share-url:not([hidden]) { display: block; text-align: center; overflow-wrap: anywhere; padding: 9px; color: white; font-size: 12px; }
 .fallback { padding: 0 24px 22px; }
 .local, .guide { display: grid; grid-template-columns: 46% 54%; align-items: start; border-top: 1px solid var(--hairline); padding: 70px 0; scroll-margin-top: 10px; }
 .local > :first-child, .guide > :first-child { padding-right: 14%; }
@@ -199,7 +204,7 @@ footer a { gap: 3px; }
   .hero { padding: 42px 0 70px; }
   .stage { padding: 7%; }
   .stage-head { margin-bottom: 20px; }
-  .stage-note { margin-top: 21px; }
+  .replay-footer { margin-top: 17px; }
   .button { padding-inline: 15px; }
   .verdict { padding: 21px 18px; gap: 10px; }
   .advance { padding-inline: 12px; }
@@ -221,7 +226,7 @@ footer a { gap: 3px; }
   .actions { gap: 12px; margin-block: 26px 14px; }
   .stage { padding: 8% 9% 7.5%; }
   .stage-head { margin-bottom: 28px; }
-  .stage-note { margin-top: 27px; }
+  .replay-footer { margin-top: 20px; }
   .verdict { padding: 24px; }
   .local, .guide { gap: 28px; padding: 44px 0; }
   .local > :first-child, .guide > :first-child { padding: 0; }
@@ -256,7 +261,8 @@ footer a { gap: 3px; }
   .stage { border-radius: 20px; padding: 22px 14px 20px; }
   .wind { width: 100%; height: auto; top: 0; }
   .stage-head { font-size: 10px; margin: 0 0 18px 6px; }
-  .stage-note { margin-top: 17px; font-size: clamp(9px, 2.55vw, 11px); }
+  .replay-footer { margin-top: 16px; }
+  .stage-note { font-size: clamp(9px, 2.55vw, 11px); }
   .inspector { border-radius: 14px; }
   .attempts { padding: 12px; }
   .crumb { font-size: 13px; gap: 5px; }
@@ -281,6 +287,9 @@ footer a { gap: 3px; }
 }
 @media (max-width: 374px) {
   .shell { width: calc(100% - 28px); }
+  .eyebrow { text-wrap: balance; }
+  .star { padding-inline: 9px; }
+  header nav { gap: 13px; }
   .check-editor:not([hidden]) { grid-template-columns: 1fr; }
   .check-actions .button { padding-inline: 6px; font-size: 13px; gap: 6px; }
   .crumb svg, .actions .button svg { display: none; }

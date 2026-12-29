@@ -2,9 +2,13 @@
   const byId = (id) => document.getElementById(id);
   const replay = byId('replay');
   const controls = [...document.querySelectorAll('[data-attempt]')];
-  const labels = [...document.querySelectorAll('[data-zh]')].map((el) => [el, el.textContent]);
-  const title = document.title;
-  let zh = new URL(location.href).searchParams.get('lang') === 'zh';
+  const labels = [...document.querySelectorAll('[data-zh]')].map(el => [el, el.dataset.en ?? el.textContent]);
+  const metadata = [...document.querySelectorAll('meta[data-zh-content]')].map(el => [el, el.dataset.enContent ?? el.content]);
+  const canonical = document.querySelector('link[rel="canonical"]');
+  const shareUrl = byId('share-url');
+  const toggle = byId('language');
+  const requested = new URL(location.href).searchParams.get('lang');
+  let zh = requested === 'zh' || (requested !== 'en' && document.documentElement.lang === 'zh-CN');
 
   function local(en, cn) {
     return zh ? cn : en;
@@ -14,6 +18,10 @@
   function display(step) {
     const fixed = step === 'after';
     replay.dataset.state = step;
+    resetShare();
+    // Only the public language and one fixed replay state are shareable.
+    shareUrl.hidden = true;
+    shareUrl.textContent = canonical.href + (fixed ? '#after' : '');
     for (const el of controls) el.setAttribute('aria-pressed', String(el.dataset.attempt === step));
     byId('value').textContent = fixed ? '42' : '0';
     replay.querySelector('.sign').textContent = fixed ? '+' : '−';
@@ -27,25 +35,29 @@
 
   function language() {
     document.documentElement.lang = zh ? 'zh-CN' : 'en';
-    document.title = local(title, 'Kite · 在 Windows 和 Mac 上测试 Claude Code 与 Codex 的改动');
     const alternate = document.querySelector('link[hreflang="' + document.documentElement.lang + '"]');
-    const canonical = document.querySelector('link[rel="canonical"]');
-    if (canonical && alternate) canonical.href = alternate.href;
+    canonical.href = alternate.href;
+    for (const [el, en] of metadata) el.content = local(en, el.dataset.zhContent);
     for (const [el, en] of labels) el.textContent = local(en, el.dataset.zh);
     replay.querySelector('.switch').setAttribute('aria-label', local('Handoff attempts', '切换交接记录'));
-    byId('language').lang = zh ? 'en' : 'zh-CN';
+    document.querySelector('footer nav').setAttribute('aria-label', local('Project', '项目'));
+    document.querySelector('.brand').href = local('./', './zh.html');
+    toggle.lang = zh ? 'en' : 'zh-CN';
+    toggle.href = local('./zh.html', './');
     resetCommands();
     preview();
     display(replay.dataset.state);
   }
 
-  byId('language').addEventListener('click', () => {
+  toggle.addEventListener('click', event => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+    event.preventDefault();
+    const url = new URL(location.href);
+    url.pathname = toggle.pathname;
+    url.searchParams.delete('lang');
+    if (url.protocol.startsWith('http')) history.replaceState(null, '', url);
     zh = !zh;
     language();
-    const url = new URL(location.href);
-    if (zh) url.searchParams.set('lang', 'zh');
-    else url.searchParams.delete('lang');
-    if (url.protocol.startsWith('http')) history.replaceState(null, '', url);
   });
   for (const el of controls) el.addEventListener('click', () => display(el.dataset.attempt));
   byId('advance').addEventListener('click', () => display(replay.dataset.state === 'before' ? 'after' : 'before'));
@@ -54,7 +66,7 @@
   function wireCopy(button, source) {
     const icon = button.querySelector('use');
     const label = button.querySelector('span');
-    const english = label.textContent;
+    const english = label.dataset.en ?? label.textContent;
     let timer;
     function reset() {
       clearTimeout(timer);
@@ -71,6 +83,7 @@
         label.textContent = local('Copied', '已复制');
       } catch {
         if (text !== source.textContent) return;
+        source.hidden = false;
         const selection = window.getSelection();
         selection.removeAllRanges();
         selection.selectAllChildren(source);
@@ -81,6 +94,7 @@
     return reset;
   }
 
+  const resetShare = wireCopy(byId('share'), shareUrl);
   const resetCommands = wireCopy(byId('copy'), byId('commands'));
   const editor = byId('check-input');
   const stack = byId('check-stack');
@@ -146,6 +160,7 @@
   document.querySelector('.check-editor').hidden = false;
   document.querySelector('.check-actions').hidden = false;
 
+  if (location.hash === '#after') replay.dataset.state = 'after';
   language();
   document.documentElement.classList.add('js');
 })();

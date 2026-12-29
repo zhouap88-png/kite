@@ -6,7 +6,9 @@
 
 - [Repository](https://github.com/zhouap88-png/kite)
 - [Single-file example](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/kite-check.mjs) for Git and Node.js 22.12+. [Review the source](https://github.com/zhouap88-png/kite/blob/v0.4.1/scripts/quick-check.mjs) and [check SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt) before running `node kite-check.mjs` to test four outcomes in a temporary repo. This example does not create a task.
+- [Practice repository](https://github.com/zhouap88-png/kite/tree/examples/first-handoff) for the desktop Demo, with a failing check, a one-file fix and steps in English and Chinese. The branch contains the sample only.
 - [Create .kite/verify.json](https://zhouap88-png.github.io/kite/#checks) in the browser. This page only generates JSON. Kite runs the checks locally.
+- [中文回放与本机示例](https://zhouap88-png.github.io/kite/zh.html) · [中文配置生成器](https://zhouap88-png.github.io/kite/zh.html#checks)
 - [Browser replay](https://zhouap88-png.github.io/kite/), a recording of a scripted local example
 - [Windows x64 technical preview](https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md), unsigned per-user EXE and ZIP. Project commands use cmd.exe with the current user’s permissions.
 - [Apple Silicon downloads](https://github.com/zhouap88-png/kite/releases/latest), DMG and ZIP

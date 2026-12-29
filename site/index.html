@@ -4,20 +4,22 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kite · Test Claude Code and Codex changes on Windows and Mac</title>
+  <title data-zh="Kite · 在 Windows 和 Mac 上测试 Claude Code 与 Codex 的改动">Kite · Test Claude Code and Codex changes on Windows and Mac</title>
   <link rel="canonical" href="https://zhouap88-png.github.io/kite/">
   <link rel="alternate" hreflang="en" href="https://zhouap88-png.github.io/kite/">
-  <link rel="alternate" hreflang="zh-CN" href="https://zhouap88-png.github.io/kite/?lang=zh">
-  <meta name="description" content="See a local test block an AI coding handoff, then inspect the passing result. Try Kite for Windows or Mac without an API key.">
+  <link rel="alternate" hreflang="zh-CN" href="https://zhouap88-png.github.io/kite/zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://zhouap88-png.github.io/kite/">
+  <meta name="description" data-zh-content="在 Windows 和 Mac 上检查 Claude Code、Codex 的改动。回放一次本地测试如何暂停交接，并在修复后交给评审。无需 API 密钥。" content="See a local test block an AI coding handoff, then inspect the passing result. Try Kite for Windows or Mac without an API key.">
   <meta name="theme-color" content="#fbfcfe">
-  <meta property="og:title" content="Kite · Did the tests actually run?">
-  <meta property="og:description" content="Check edits from Claude Code and Codex before review. Replay a failed test and a fix, then run both locally without an API key.">
+  <meta property="og:locale" content="en_US" data-zh-content="zh_CN">
+  <meta property="og:title" data-zh-content="Kite · AI 说改好了，测试跑过吗？" content="Kite · Did the tests actually run?">
+  <meta property="og:description" data-zh-content="评审 Claude Code 和 Codex 的改动前，先看同一条检查命令为什么从失败变成通过。可在本机复现，无需 API 密钥。" content="Check edits from Claude Code and Codex before review. Replay a failed test and a fix, then run both locally without an API key.">
   <meta property="og:type" content="website">
-  <meta property="og:url" content="https://zhouap88-png.github.io/kite/">
-  <meta property="og:image" content="https://raw.githubusercontent.com/zhouap88-png/kite/main/docs/assets/social-preview.png">
+  <meta property="og:url" data-zh-content="https://zhouap88-png.github.io/kite/zh.html" content="https://zhouap88-png.github.io/kite/">
+  <meta property="og:image" data-zh-content="https://zhouap88-png.github.io/kite/assets/social-preview-zh.png" content="https://raw.githubusercontent.com/zhouap88-png/kite/main/docs/assets/social-preview.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="Kite for Windows and Mac. The replay shows node check.mjs returning exit 0 after the file's value changes to 42.">
+  <meta property="og:image:alt" data-zh-content="Kite 本机实测回放。把文件值改为 42 后，检查命令 node check.mjs 返回 exit 0。" content="Kite for Windows and Mac. The replay shows node check.mjs returning exit 0 after the file's value changes to 42.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="./assets/kite.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
@@ -42,7 +44,7 @@
     <nav aria-label="Kite">
       <a class="nav-local" href="#try" data-zh="本机复现">Run locally</a>
       <a class="nav-local" href="#checks" data-zh="生成配置">Set up checks</a>
-      <button type="button" id="language" class="interactive" data-zh="English" lang="zh-CN">中文</button>
+      <a id="language" href="./zh.html" data-zh="English" lang="zh-CN">中文</a>
       <a class="button star" href="https://github.com/zhouap88-png/kite"><svg><use href="#star"/></svg><span data-zh="在 GitHub 上加星">Star on GitHub</span></a>
     </nav>
   </header>
@@ -84,12 +86,16 @@
           </div>
           <div class="verdict" aria-live="polite" aria-atomic="true">
             <span class="seal"><svg><use id="seal-icon" href="#cross"/></svg></span>
-            <div><strong id="outcome">Handoff blocked</strong><p id="result">The value must be 42.</p></div>
-            <button class="button advance interactive" id="advance" type="button"><span>Apply fix</span><svg><use id="advance-icon" href="#arrow"/></svg></button>
+            <div><strong id="outcome" data-zh="交接已暂停">Handoff blocked</strong><p id="result" data-zh="文件中的值应为 42。">The value must be 42.</p></div>
+            <button class="button advance interactive" id="advance" type="button"><span data-zh="查看修复">Apply fix</span><svg><use id="advance-icon" href="#arrow"/></svg></button>
           </div>
-          <noscript><p class="fallback">After the script changes 0 to 42, the same check returns exit 0. Kite allows the handoff and saves one record.</p></noscript>
+          <noscript><p class="fallback" data-zh="脚本把 0 改为 42 后，同一条命令返回 exit 0。任务进入评审，留下一条实测记录。">After the script changes 0 to 42, the same check returns exit 0. Kite allows the handoff and saves one record.</p></noscript>
         </article>
-        <p class="stage-note" data-zh="脚本修改示例文件 · 本地实测 · 不调用模型">Scripted fix · Local check · No model calls</p>
+        <div class="replay-footer">
+          <p class="stage-note" data-zh="脚本修改示例文件 · 本地实测 · 不调用模型">Scripted fix · Local check · No model calls</p>
+          <button class="interactive" id="share" type="button" aria-live="polite"><svg><use href="#copy-icon"/></svg><span data-zh="复制回放链接">Copy replay link</span></button>
+        </div>
+        <code id="share-url" hidden></code>
       </div>
     </section>
 
@@ -181,6 +187,7 @@ pnpm run demo</code></pre>
         <p class="download-info">
           <a href="https://github.com/zhouap88-png/kite/releases/latest" data-zh="发布说明">Release notes</a>
           <a href="https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt" data-zh="文件校验值">SHA-256 checksums</a>
+          <a href="https://github.com/zhouap88-png/kite/tree/examples/first-handoff" data-zh="用练习仓库试一次交接">Try a practice repository</a>
         </p>
       </div>
       <div class="download-list">
