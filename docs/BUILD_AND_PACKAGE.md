@@ -46,10 +46,10 @@ node --test scripts/*.test.mjs
 构建配置见 [electron-builder.yml](../packages/desktop/electron-builder.yml)。执行前核对 [桌面版本号](../packages/desktop/package.json) 与待打包提交。
 
 ```bash
-pnpm dist:mac
+pnpm dist:mac:local
 ```
 
-仅做本机测试且不需要自动寻找签名证书时，可用 `CSC_IDENTITY_AUTO_DISCOVERY=false pnpm dist:mac`。本地打包不等同于完成 Developer ID 签名或 Apple 公证。
+本机命令只打包 Apple Silicon 版本。它关闭签名证书自动查找，使用本地临时签名并检查完整性，不会上传文件。公开下载的 0.4.0 Mac 版也只用了临时签名，没有 Developer ID 签名或 Apple 公证，实测 Gatekeeper 评估拒绝了这个版本。请保留系统保护，审阅代码后可在本机从源码构建。已有签名环境的维护者仍可使用 `pnpm dist:mac`。
 
 | 输出（相对 `packages/desktop/dist-release/`） | 用途 |
 | --- | --- |
@@ -70,4 +70,4 @@ shasum -a 256 "Kite-$version-arm64.dmg" "Kite-$version-arm64-mac.zip"
 
 在目标 Mac 上核验应用启动和主要操作，记录签名、公证与校验结果。发布说明应标明测试过的架构、已知限制、对应提交和校验摘要。用户可通过[问题反馈](https://github.com/zhouap88-png/kite/issues)提供现象和复现步骤，请勿附上私有仓库内容或登录凭据。
 
-[现有发布脚本](../scripts/release-mac.sh)会向 GitHub 上传文件，且可能覆盖同一标签的已有附件。只想构建本地应用时请使用 `pnpm dist:mac`。
+[现有发布脚本](../scripts/release-mac.sh)会向 GitHub 上传文件，且可能覆盖同一标签的已有附件。只想构建本地应用时请使用 `pnpm dist:mac:local`。
