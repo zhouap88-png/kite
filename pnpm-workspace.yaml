@@ -5,3 +5,7 @@ allowBuilds:
   electron: true
   electron-winstaller: false
   esbuild: true
+
+# On Node 26, Electron postinstall can finish before the ZIP is fully extracted.
+overrides:
+  "extract-zip@2.0.1>yauzl": "3.4.0"
