@@ -249,7 +249,7 @@ describe('v0.3.3 Qwen-Code Harness Parity & Browser Harness Suite', () => {
         screenshotDir: path.join(dir, 'shots'),
       });
 
-      expect(inspected.ok).toBe(true);
+      expect(inspected.ok, inspected.error).toBe(true);
       expect(inspected.title).toBe('Kite Live SPA Preview');
       expect(inspected.visibleText).toContain('已成功加载 42 条订单');
       expect(inspected.consoleErrors.some((e) => e.includes('DEPRECATED_ORDER_API_V1'))).toBe(true);
@@ -284,7 +284,7 @@ describe('v0.3.3 Qwen-Code Harness Parity & Browser Harness Suite', () => {
       db.close();
       srv.close();
     }
-  }, 25_000);
+  }, 45_000);
 
   it('H-04: enforces Prior-Read before mutating existing files and detects external stale modifications', async () => {
     const dir = makeTmpDir('kite-prior-read-');

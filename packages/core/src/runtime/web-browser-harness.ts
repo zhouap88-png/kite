@@ -1021,7 +1021,7 @@ export async function inspectBrowserPage(input: {
       let stderrBuf = '';
       const timer = setTimeout(() => {
         reject(new Error('启动无头浏览器超时（未收到 DevTools WebSocket 端口）'));
-      }, 8000);
+      }, Math.min(timeoutMs, 20_000));
       child.stderr.on('data', (chunk: Buffer) => {
         stderrBuf += chunk.toString('utf-8');
         const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/[^\s\r\n]+)/.exec(stderrBuf);
