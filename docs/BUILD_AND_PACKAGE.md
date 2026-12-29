@@ -1,90 +1,66 @@
-# Kite macOS 桌面端构建与打包指南
+# 在 macOS 上构建 Kite
 
-本文档说明如何从源码构建、验证并打包 Kite 的 macOS 桌面端应用（`Kite.app`、`.dmg` 安装镜像与 `.zip` 归档包）。
+[English quick start](../README.md#build-and-contribute) · [贡献指南](../CONTRIBUTING.md) · [发布记录](https://github.com/zhouap88-png/kite/releases)
 
----
+预编译的 DMG 和 ZIP 面向 Apple Silicon（`arm64`）。请到 [GitHub Releases](https://github.com/zhouap88-png/kite/releases/latest) 核对版本、架构、校验信息和签名说明。使用 DMG 时打开镜像，将 `Kite.app` 拖入「应用程序」。如果 macOS 无法验证应用来源，请先停止安装，参照 [Apple 的说明](https://support.apple.com/en-us/102445) 核对来源，也可按下文从源码构建。Intel Mac 需要单独验证源码构建和运行兼容性。
 
-## 1. 环境要求
+## 只想试试交接验证
 
-- **操作系统**：macOS（Apple Silicon `arm64` 或 Intel `x64`）
-- **Node.js**：`>= 20.0.0`（推荐 22 LTS）
-- **包管理器**：`pnpm >= 9.0.0`
-
----
-
-## 2. 安装依赖与构建验证
-
-在仓库根目录执行：
+在仓库根目录使用 Git、Node.js 22.12 或更高版本和 pnpm 10。这个示例仅需 core 和 eval 两个工作区包及其依赖。
 
 ```bash
-# 1. 安装依赖（国内网络建议附带 ELECTRON_MIRROR 加速 Electron 二进制下载）
-ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/" pnpm install
+pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm run demo
+```
 
-# 2. 全量构建（core -> server -> desktop）
+脚本在临时仓库中把 `val.txt` 从 `0` 改成 `42`，宿主先阻止交接，再运行同一条检查并放行。无需下载 Electron 或配置模型。详见[运行说明](../README.zh-CN.md#免密钥跑一次)。
+
+## 开发与检查
+
+完整构建会安装 Electron。即使已经运行过上面的轻量示例，也需要重新执行以下完整安装命令。
+
+```bash
+pnpm install --frozen-lockfile
 pnpm build
-
-# 3. 严格类型检查与自动化测试
 pnpm typecheck
 pnpm test
+pnpm run eval -- --all
+node --test scripts/*.test.mjs
 ```
 
-仅启动本地热更新开发模式：
+在仓库根目录运行 `pnpm dev` 启动桌面端。直接操作子包时，先执行 `pnpm --filter @relay-space/core build`，确保 `@relay-space/core` 和 `@relay-space/core/shared` 的构建产物可用。
 
-```bash
-pnpm dev
-```
+- **Electron 下载超时**。检查网络或使用受信的缓存。需要镜像时，可为安装过程指定 `ELECTRON_MIRROR`，为打包工具指定 `ELECTRON_BUILDER_BINARIES_MIRROR`。保持校验开启。
+- **原生依赖缺失**。检查 pnpm 版本与 [工作区构建策略](../pnpm-workspace.yaml)，确认 electron 和 esbuild 的安装脚本已正常执行。开发桌面端时不要设置 `ELECTRON_SKIP_BINARY_DOWNLOAD`。
+- **浏览器预览测试**。在 Mac 上安装支持的 Chromium 系浏览器即可测试本机网页预览。可用 `KITE_CHROME_PATH` 指定可执行文件。Kite 会为临时无头浏览器使用独立用户目录和模拟钥匙串，不修改日常浏览器配置。
 
----
+## 在 Apple Silicon 上打包
 
-## 3. 打包 macOS 桌面应用（`Kite.app` / `.dmg` / `.zip`）
-
-### 方式 A：标准打包（默认）
+构建配置见 [electron-builder.yml](../packages/desktop/electron-builder.yml)。执行前核对 [桌面版本号](../packages/desktop/package.json) 与待打包提交。
 
 ```bash
 pnpm dist:mac
 ```
 
-该命令会依次执行：
-1. `pnpm build` 编译 `@relay-space/core`、`@relay-space/server` 与 `electron-vite build`（Main / Preload / Renderer）；
-2. 调用 `electron-builder --mac`，按 [packages/desktop/electron-builder.yml](../packages/desktop/electron-builder.yml) 生成 `.app`、`.dmg` 与 `.zip`。
+仅做本机测试且不需要自动寻找签名证书时，可用 `CSC_IDENTITY_AUTO_DISCOVERY=false pnpm dist:mac`。本地打包不等同于完成 Developer ID 签名或 Apple 公证。
 
-### 方式 B：国内网络加速 + 本地免 Apple 开发者签名打包（推荐本机打包）
+| 输出（相对 `packages/desktop/dist-release/`） | 用途 |
+| --- | --- |
+| `mac-arm64/Kite.app` | 检查应用包及主程序 |
+| `Kite-<version>-arm64.dmg` | 拖拽安装镜像 |
+| `Kite-<version>-arm64-mac.zip` | 应用归档 |
 
-如果本机未配置 Apple Developer 签名证书，或下载 Electron / `dmgbuild` 二进制较慢，使用以下命令可一把稳定完成：
-
-```bash
-ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/" \
-ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/" \
-CSC_IDENTITY_AUTO_DISCOVERY=false \
-pnpm dist:mac
-```
-
-> **说明**：`CSC_IDENTITY_AUTO_DISCOVERY=false` 会跳过自动搜索本机 Apple 代码签名证书，避免本地未配置签名时卡住或报错；需要正式对外分发公证时，移除该变量并配置 `CSC_LINK`、`CSC_KEY_PASSWORD` 与 `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID`。
-
----
-
-## 4. 打包产物位置与安装
-
-打包成功后，所有产物输出在 `packages/desktop/dist-release/`（已被 `.gitignore` 忽略，不会污染 Git 仓库）：
-
-| 产物路径 | 说明 |
-| :--- | :--- |
-| `packages/desktop/dist-release/mac-arm64/Kite.app` | 可直接双击运行或拖入 `/Applications` 的 macOS 应用包（Intel 机型目录为 `mac/`） |
-| `packages/desktop/dist-release/Kite-<version>-arm64.dmg` | 带 `/Applications` 拖拽快捷方式的 macOS 安装镜像 |
-| `packages/desktop/dist-release/Kite-<version>-arm64-mac.zip` | 便携压缩包，适合自动更新或分发 |
-
-快速命令行打开刚打好的应用：
+以下命令核对架构并计算此次构建两个附件的 SHA-256。下载用户也可在附件所在目录使用 `shasum -a 256 文件名`，与发布页对应文件的摘要逐一比对。摘要不证明开发者身份。
 
 ```bash
-open packages/desktop/dist-release/mac-arm64/Kite.app
+version=$(node -p "require('./packages/desktop/package.json').version")
+cd packages/desktop/dist-release
+lipo -archs mac-arm64/Kite.app/Contents/MacOS/Kite
+shasum -a 256 "Kite-$version-arm64.dmg" "Kite-$version-arm64-mac.zip"
 ```
 
----
+## 发布前
 
-## 5. 打包配置与常见排障
+在目标 Mac 上核验应用启动和主要操作，记录签名、公证与校验结果。发布说明应标明测试过的架构、已知限制、对应提交和校验摘要。用户可通过[问题反馈](https://github.com/zhouap88-png/kite/issues)提供现象和复现步骤，请勿附上私有仓库内容或登录凭据。
 
-- **打包配置文件**：[packages/desktop/electron-builder.yml](../packages/desktop/electron-builder.yml)（定义 `appId`、`productName`、图标路径 `resources/icon.png`、输出目录 `dist-release` 与 DMG 布局）。
-- **应用图标资源**：[packages/desktop/resources/icon.png](../packages/desktop/resources/icon.png)（1024×1024 RGBA 透明圆角 PNG，由 `electron-builder` 自动转换为 macOS `.icns`）。
-- **下载 Electron 二进制超时/卡住**：务必设置 `ELECTRON_MIRROR` 与 `ELECTRON_BUILDER_BINARIES_MIRROR` 环境变量。
-- **pnpm 提示 `ERR_PNPM_IGNORED_BUILDS`**：仓库根目录 [pnpm-workspace.yaml](../pnpm-workspace.yaml) 已配置 `allowBuilds`（放行 `electron` / `esbuild`，禁用仅 Windows 用的 `electron-winstaller`），一般无需手动处理。
-- **首次打开未签名 `Kite.app` 被 macOS Gatekeeper 拦截**：在 Finder 中右键点击 `Kite.app` → 选择「打开」→ 确认「仍要打开」，或在终端执行 `xattr -cr packages/desktop/dist-release/mac-arm64/Kite.app`。
+[现有发布脚本](../scripts/release-mac.sh)会向 GitHub 上传文件，且可能覆盖同一标签的已有附件。只想构建本地应用时请使用 `pnpm dist:mac`。

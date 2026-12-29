@@ -1,31 +1,37 @@
 # Contributing to Kite
 
-Thank you for your interest in co-creating **Kite**! We strictly manage all code through **GitHub Pull Requests** and protect the `main` branch.
+A useful first contribution is a small example that shows a handoff behaving differently from what you expected. Open an [issue](https://github.com/zhouap88-png/kite/issues) with the OS, Kite version, runtime, expected result and actual output. Remove credentials, proprietary code and private paths.
 
-## Development Workflow
+## Reproduce a handoff
 
-1. **Fork & Branch**: Never push directly to `main`. Create a feature/fix branch from `main`:
-   ```bash
-   git checkout -b feat/your-feature-name
-   ```
-2. **Install & Verify Locally**:
-   ```bash
-   pnpm install
-   pnpm test
-   pnpm typecheck
-   pnpm build
-   ```
-3. **Run macOS Desktop Dev**:
-   ```bash
-   pnpm dev
-   ```
-4. **Keep Feature Map in Sync (Multi-Agent & Contributor Contract)**:
-   - Whenever a PR **adds/removes a module**, **changes module boundaries**, or **modifies public interfaces** (exports, IPC channels, HTTP routes, CLI flags), you **MUST update [docs/FEATURE_MAP.md](./docs/FEATURE_MAP.md) in the same commit/PR** (keeping module-level granularity and refreshing the 3-category gap table). Purely internal implementation changes do not require updating the map.
-5. **Open a Pull Request**:
-   - Fill out the PR template (motivation, linked Issue, Acceptance Criteria & test evidence).
-   - Ensure GitHub Actions CI (`build`, `typecheck`, `test`) passes.
-   - Wait for maintainer review & approval before merging into `main`.
+From a fresh clone, with Git, Node.js 22.12+ and pnpm 10, try the scripted example. It runs a real check in a temporary Git repository and needs no API key.
 
-## Code of Conduct
-- Keep discussions constructive, requirement-first, and focused on craft.
-- Respect the Open-Core boundary defined in [LICENSE](./LICENSE) and [COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md).
+```bash
+pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm run demo
+```
+
+The first attempt should be blocked. The second should reach review after the script fixes the input. For the setup behind the example, see [the evaluation tasks](packages/eval/src/tasks.ts).
+
+## Change the code
+
+1. Start a branch from up-to-date `main` on your fork. The upstream `main` branch is protected.
+2. Install all workspaces with `pnpm install --frozen-lockfile`. Run `pnpm --filter @relay-space/core build` before working directly in another package.
+3. Add a focused regression test, confirm it fails, then make the change. On macOS use `pnpm dev` to inspect the desktop app. See the [build guide](docs/BUILD_AND_PACKAGE.md) if Electron is missing.
+4. When adding or removing modules, changing their boundaries or changing exports, IPC, routes or CLI options, update [the feature map](docs/FEATURE_MAP.md) in the same PR. Keep its three categories of gaps in sync.
+5. Run the checks below. If your change affects a macOS feature, include results from a Mac. The Linux CI job cannot verify macOS-specific behavior.
+
+```bash
+pnpm build
+pnpm typecheck
+pnpm test
+pnpm run eval -- --all
+pnpm run demo
+node --test scripts/*.test.mjs
+```
+
+## Open a pull request
+
+Explain the problem, link any related issue and include commands with results. For changes to the interface, attach a screenshot or recording with sample data. Wait for [CI](https://github.com/zhouap88-png/kite/actions/workflows/ci.yml) and maintainer review.
+
+Keep feedback specific to the work and respectful of other contributors. Read the [license](LICENSE) and [commercial deployment terms](COMMERCIAL_LICENSE.md) before contributing or deploying.
