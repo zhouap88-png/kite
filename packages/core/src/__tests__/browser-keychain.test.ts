@@ -19,7 +19,7 @@ afterEach(() => {
 async function launchPreview(timeoutMs?: number) {
   vi.useFakeTimers();
   vi.stubEnv('KITE_CHROME_PATH', process.execPath);
-  // Stop at target discovery so these tests never make a network connection.
+  // By default, stop at target discovery without a network connection.
   vi.stubGlobal('fetch', vi.fn(async () => Response.json([])));
   const result = inspectBrowserPage({ url: 'http://127.0.0.1/', allowLocalhost: true, timeoutMs });
   await vi.advanceTimersByTimeAsync(0);
@@ -74,4 +74,40 @@ it.each([
   expect(fetch).not.toHaveBeenCalled();
   expectCleanedUp();
   expect(await elapsed).toBe(expectedMs);
+});
+
+it.each([
+  { navigation: 'load', timeoutMs: 20_000, waitMs: 0 },
+  { navigation: 'error', timeoutMs: 20_000, waitMs: 0 },
+  { navigation: 'no event', timeoutMs: 20_000, waitMs: 10_000 },
+  { navigation: 'no event', timeoutMs: 1_000, waitMs: 1_000 },
+])('releases the load timer after $navigation (timeout $timeoutMs ms)', async ({ navigation, timeoutMs, waitMs }) => {
+  const { child, result, expectCleanedUp } = await launchPreview(timeoutMs);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/page' }]));
+  vi.stubGlobal('WebSocket', class extends EventEmitter {
+    addEventListener = this.on;
+    constructor() {
+      super();
+      queueMicrotask(() => this.emit('open'));
+    }
+    send(frame: string) {
+      const { id, method } = JSON.parse(frame);
+      const navigating = method === 'Page.navigate';
+      if (navigating && navigation === 'load') {
+        this.emit('message', { data: JSON.stringify({ method: 'Page.loadEventFired' }) });
+      }
+      const error = navigating && navigation === 'error' ? { message: 'navigation failed' } : undefined;
+      this.emit('message', { data: JSON.stringify({ id, error }) });
+    }
+    close() { this.emit('close'); }
+  });
+  const startedAt = Date.now();
+  const elapsed = result.then(() => Date.now() - startedAt);
+  child.stderr.emit('data', Buffer.from('DevTools listening on ws://127.0.0.1:9222/devtools/browser/test\n'));
+  const expectedMs = navigation === 'error' ? 0 : waitMs + 350; // SPA hydration
+  await vi.advanceTimersByTimeAsync(expectedMs);
+  expectCleanedUp();
+  expect(await elapsed).toBe(expectedMs);
+  if (navigation === 'error') expect((await result).error).toContain('navigation failed');
+  else expect((await result).ok).toBe(true);
 });

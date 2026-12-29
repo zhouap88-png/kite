@@ -1106,13 +1106,18 @@ export async function inspectBrowserPage(input: {
       }
     });
 
+    let loadTimer: ReturnType<typeof setTimeout> | undefined;
     const loadDone = new Promise<void>((resolve) => {
       session!.on('Page.loadEventFired', () => resolve());
-      setTimeout(resolve, Math.min(timeoutMs, 10_000));
+      loadTimer = setTimeout(resolve, Math.min(timeoutMs, 10_000));
     });
 
-    await session.send('Page.navigate', { url: urlCheck.url.href }, timeoutMs);
-    await loadDone;
+    try {
+      await session.send('Page.navigate', { url: urlCheck.url.href }, timeoutMs);
+      await loadDone;
+    } finally {
+      clearTimeout(loadTimer);
+    }
     // Allow client-side SPA frameworks (React/Vue) one brief hydration frame
     await new Promise((r) => setTimeout(r, 350));
 
