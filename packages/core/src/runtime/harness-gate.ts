@@ -79,28 +79,28 @@ export async function collectTouchedFiles(workingDir: string): Promise<{
   touchedFiles: string[];
   diffStat: string;
 }> {
-  try {
-    const [{ stdout: statusOut }, { stdout: statOut }] = await Promise.all([
-      execFileAsync('git', ['status', '--porcelain=v1', '-z'], { cwd: workingDir, windowsHide: true }),
-      execFileAsync('git', ['-c', 'core.quotepath=false', 'diff', '--stat'], { cwd: workingDir, windowsHide: true }),
-    ]);
-    const files = new Set<string>();
-    // -z keeps raw UTF-8 filenames. For a rename/copy the destination
-    // comes first, followed by a second NUL-terminated source path.
-    const records = statusOut.split('\0');
-    for (let i = 0; i < records.length; i++) {
-      const item = records[i];
-      if (item.length < 4) continue;
-      files.add(item.slice(3));
-      if (/[RC]/.test(item.slice(0, 2))) i++;
-    }
-    return {
-      touchedFiles: Array.from(files),
-      diffStat: statOut.trim().slice(0, 2000),
-    };
-  } catch {
-    return { touchedFiles: [], diffStat: '' };
+  // Git for Windows keeps its cwd open until the child exits. A failed probe
+  // must not let callers remove a worktree while the other probe still uses it.
+  const [status, stat] = await Promise.allSettled([
+    execFileAsync('git', ['status', '--porcelain=v1', '-z'], { cwd: workingDir, windowsHide: true }),
+    execFileAsync('git', ['-c', 'core.quotepath=false', 'diff', '--stat'], { cwd: workingDir, windowsHide: true }),
+  ]);
+  const statusOut = status.status === 'fulfilled' ? status.value.stdout : '';
+  const statOut = stat.status === 'fulfilled' ? stat.value.stdout : '';
+  const files = new Set<string>();
+  // -z keeps raw UTF-8 filenames. For a rename/copy the destination
+  // comes first, followed by a second NUL-terminated source path.
+  const records = statusOut.split('\0');
+  for (let i = 0; i < records.length; i++) {
+    const item = records[i];
+    if (item.length < 4) continue;
+    files.add(item.slice(3));
+    if (/[RC]/.test(item.slice(0, 2))) i++;
   }
+  return {
+    touchedFiles: Array.from(files),
+    diffStat: statOut.trim().slice(0, 2000),
+  };
 }
 
 /**
