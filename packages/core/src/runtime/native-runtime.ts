@@ -525,26 +525,34 @@ export class NativeRuntime implements AgentRuntime {
         Boolean((m.payload as { answered?: boolean } | null)?.answered)
     );
 
+    // Follow this demo's own tasks across handoffs. BE-1 and QA-1 may belong to real work.
+    const taskLabel = '演示子任务 ';
+    const demoTaskIds = (ctx.lastHandoff?.artifacts ?? [])
+      .filter((artifact) => artifact.startsWith(taskLabel))
+      .map((artifact) => artifact.slice(taskLabel.length))
+      .filter((id) => /^(BE|QA)-\d+$/.test(id));
+    const taskArtifact = (id: string) => taskLabel + id;
+
     if (role === 'clarifier') {
       if (!hasAnsweredClarification) {
         yield {
           type: 'tool_call',
           callId: 'demo_scan_1',
-          toolName: 'list_dir',
+          toolName: '演示 · 查看目录',
           args: { dirPath: '.' },
         };
         await delay(80);
         yield {
           type: 'tool_result',
           callId: 'demo_scan_1',
-          toolName: 'list_dir',
-          result: [{ name: 'src', type: 'dir' }, { name: 'package.json', type: 'file' }],
+          toolName: '演示 · 查看目录',
+          result: { example: ['src/', 'package.json'], note: '示例目录，未读取仓库' },
         };
         yield* emitText(
-          `我已结合仓库 **${ctx.workspace.name}** 初步分析了需求「${ctx.requirement.title}」。在锁定 Spec 前，请确认以下 2 个关键边界（已同步至澄清卡片）：`
+          `**演示模式** · 以「${ctx.requirement.title}」为例，先在澄清卡片里选择两项示例答案。`
         );
         await callbacks.askClarification({
-          title: `${ctx.requirement.id} 需求边界澄清`,
+          title: `演示 · ${ctx.requirement.id} 需求边界澄清`,
           questions: [
             {
               id: 'q1',
@@ -560,11 +568,11 @@ export class NativeRuntime implements AgentRuntime {
         });
       } else {
         yield* emitText(
-          `收到你的澄清回复！我已将结论沉淀到右侧 **Living Spec** 并拆解了可验证的 AC 验收清单，现在申请交棒进入下一阶段。`
+          `**演示模式** · 在右侧 **Living Spec** 查看示例需求和三条待验收标准。确认后，@Arch 将补充方案。`
         );
         await callbacks.updateSpec({
           contentMd: [
-            `# ${ctx.requirement.id} ${ctx.requirement.title}`,
+            `# 演示 · ${ctx.requirement.id} ${ctx.requirement.title}`,
             '',
             '## 1. 背景与目标',
             `围绕「${ctx.requirement.title}」完成端到端实现，确保核心链路可观测、边界行为明确。`,
@@ -578,108 +586,87 @@ export class NativeRuntime implements AgentRuntime {
             { id: 'AC-2', text: '异常与边界输入具备明确错误提示与幂等保护', status: 'todo' },
             { id: 'AC-3', text: '自动化测试/类型检查全部通过，无回归问题', status: 'todo' },
           ],
-          changeSummary: '根据澄清回复生成 v1 Living Spec 与 AC 验收清单',
+          changeSummary: '演示 · 生成示例 Living Spec 和验收清单',
         });
         await callbacks.handoffBaton({
           toRole: 'arch',
           toStage: 'design',
-          summary: '已完成需求澄清并生成 Living Spec v1 与 3 条核心 AC 验收标准。',
+          summary: '演示 · 请确认示例 Living Spec 和三条待验收标准。',
           artifacts: ['Living Spec v1'],
           openRisks: ['请 @Arch 确认模块改动范围与测试策略'],
         });
       }
     } else if (role === 'arch') {
       yield* emitText(
-        `我已基于锁定版 Spec 评估了 **${ctx.workspace.name}** 的目录结构，补充了技术方案与改动清单，现申请交棒给 **@Dev** 在独立 Worktree 中实现。`
+        `**演示模式** · 查看示例方案和两项演示子任务。确认后，**@Dev** 将模拟研发交接。`
       );
       const currentSpec = ctx.latestSpec;
       await callbacks.updateSpec({
         contentMd:
           (currentSpec?.contentMd ?? `# ${ctx.requirement.title}`) +
-          '\n\n## 3. 技术方案 (@Arch)\n- 在独立 Git Worktree 分支中进行隔离开发\n- 拆分为核心领域函数 + 单元测试两部分提交\n- 严格对照 AC-1 ~ AC-3 逐项验证',
+          '\n\n## 3. 演示方案 (@Arch)\n- 在独立 Git Worktree 分支中进行隔离开发\n- 拆分为核心领域函数 + 单元测试两部分提交\n- 严格对照 AC-1 ~ AC-3 逐项验证',
         acChecklist: currentSpec?.acChecklist ?? [],
-        changeSummary: '补充 @Arch 技术方案与隔离开发计划',
+        changeSummary: '演示 · 补充 @Arch 示例方案',
       });
-      await callbacks.createSubtask({
+      const devTask = await callbacks.createSubtask({
         prefix: 'BE',
         type: 'dev',
-        title: '核心业务逻辑与接口实现',
+        title: '演示 · 模拟研发交接',
         ownerRole: 'dev',
         acIds: ['AC-1', 'AC-2'],
       });
-      await callbacks.createSubtask({
+      const reviewTask = await callbacks.createSubtask({
         prefix: 'QA',
         type: 'verify',
-        title: '验收标准回归验证与边界测试',
+        title: '演示 · 模拟评审和人工验收',
         ownerRole: 'reviewer',
         acIds: ['AC-1', 'AC-2', 'AC-3'],
       });
       await callbacks.handoffBaton({
         toRole: 'dev',
         toStage: 'build',
-        summary: '技术方案已补充至 Living Spec，明确改动范围与验证路径。',
-        artifacts: ['Living Spec (技术方案章节)'],
+        summary: '演示 · 已补充示例方案，下一步模拟研发交接。',
+        artifacts: ['Living Spec (演示方案)', taskArtifact(devTask.id), taskArtifact(reviewTask.id)],
         openRisks: ['注意保持类型检查通过'],
       });
     } else if (role === 'dev') {
-      yield {
-        type: 'tool_call',
-        callId: 'demo_diff_1',
-        toolName: 'git_diff',
-        args: {},
-      };
-      await delay(80);
-      yield {
-        type: 'tool_result',
-        callId: 'demo_diff_1',
-        toolName: 'git_diff',
-        result: { diff: 'Demo mode: simulated implementation verified in worktree.' },
-      };
       yield* emitText(
-        `我已在隔离工作区（\`${ctx.requirement.worktreePath ?? ctx.workspace.repoPath}\`）完成了代码实现与自测，并更新了 AC 自检状态，现交棒给 **@Reviewer** 进行评审！`
+        '**演示模式** · 模拟交给 **@Reviewer**。本次没有修改代码或执行自测。若配置了 .kite/verify.json，Kite 会在交接时运行真实检查。'
       );
-      await callbacks.checkAcItem({
-        acId: 'AC-1',
-        status: 'passed',
-        evidence: '@Dev 自测通过（已附单测证据）',
-      });
-      await callbacks.attachEvidence({
-        acId: 'AC-1',
-        kind: 'test_log',
-        title: '单元测试执行结果 (vitest)',
-        content: '✓ core workflow tests (7 passed, 0 failed) in 1.12s',
-      });
-      await callbacks.updateSubtask({
-        subtaskId: 'BE-1',
-        status: 'in_review',
-        note: '已完成核心实现与本地自测，提交评审',
-      });
-      await callbacks.handoffBaton({
+      const handoff = await callbacks.handoffBaton({
         toRole: 'reviewer',
         toStage: 'verify',
-        summary: '已完成核心编码与本地自测，请求 @Reviewer 对照 AC 清单审阅。',
-        artifacts: [`branch: ${ctx.requirement.branchName ?? 'local'}`],
+        summary: '演示 · 模拟研发交接，未修改代码。真实检查结果见交接卡。',
+        artifacts: demoTaskIds.map(taskArtifact),
         openRisks: [],
       });
+      if (handoff?.ok === false) {
+        yield* emitText(
+          handoff.gateBlocked ? '交接已被真实门禁拦截，请查看工作流日志。' : '未能交接，请查看工作流日志。'
+        );
+      } else {
+        const subtaskId = demoTaskIds.find((id) => id.startsWith('BE-'));
+        if (subtaskId) {
+          await callbacks.updateSubtask({ subtaskId, status: 'in_review', note: '演示 · 模拟提交评审' });
+        }
+      }
     } else if (role === 'reviewer') {
       yield* emitText(
-        `我已对照 Living Spec 的全部 AC 项完成代码审查，未发现阻塞性缺陷，所有验收项已标记通过，现提交最终人工验收门控！`
+        '**演示模式** · 现在可以体验最终人工验收。这里没有执行代码评审，也不会自动将验收项标为通过。'
       );
-      for (const ac of ctx.latestSpec?.acChecklist ?? []) {
-        await callbacks.checkAcItem({
-          acId: ac.id,
-          status: 'passed',
-          evidence: '@Reviewer 核验通过',
+      for (const subtaskId of demoTaskIds) {
+        await callbacks.updateSubtask({
+          subtaskId,
+          status: 'done',
+          note: '演示 · 已走完模拟交接步骤',
         });
       }
-      await callbacks.updateSubtask({ subtaskId: 'BE-1', status: 'done', note: '评审通过' });
-      await callbacks.updateSubtask({ subtaskId: 'QA-1', status: 'done', note: '全部 AC 核验通过' });
       await callbacks.handoffBaton({
         toRole: 'reviewer',
         toStage: 'done',
-        summary: '全部 AC 验收标准核验通过，请人类最终验收并合并 PR。',
-        artifacts: ['Review Report: LGTM'],
-        openRisks: [],
+        summary: '演示 · 确认后将结束本次模拟流程。验收清单保留原有状态。',
+        artifacts: [],
+        openRisks: ['本次演示未执行代码评审。'],
       });
     } else {
       yield* emitText(

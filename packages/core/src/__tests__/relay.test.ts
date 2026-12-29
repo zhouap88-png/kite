@@ -44,6 +44,7 @@ describe('RelaySpace Core Engine (v0.1)', () => {
 
     const toolTrace = detail1.messages.find((m) => m.msgType === 'tool_trace');
     expect(toolTrace).toBeDefined();
+    expect(toolTrace?.content).toContain('演示');
     expect(shouldProjectToExternalIm(toolTrace!)).toBe(false);
 
     // 2. Human answers clarification card -> @Clarifier updates Living Spec & emits Gate 1
@@ -92,7 +93,14 @@ describe('RelaySpace Core Engine (v0.1)', () => {
     expect(afterVerify.status).toBe('waiting_human');
 
     const detail4 = orch.getRequirementDetail(req.id);
-    expect(detail4.specs[0].acChecklist.every((ac) => ac.status === 'passed')).toBe(true);
+    expect(detail4.specs[0].acChecklist).toHaveLength(3);
+    expect(detail4.specs[0].acChecklist.every((ac) => ac.status === 'todo' && !ac.evidence)).toBe(true);
+    expect(detail4.evidences).toEqual([]);
+    expect(detail4.subtasks).toHaveLength(2);
+    expect(detail4.subtasks.every((task) => task.title.includes('演示') && task.status === 'done')).toBe(true);
+    const handoffs = detail4.messages.filter((m) => m.msgType === 'handoff_card');
+    expect(handoffs).toHaveLength(4);
+    expect(handoffs.every((m) => m.content.includes('演示'))).toBe(true);
 
     const gate3 = [...detail4.messages].reverse().find((m) => m.msgType === 'gate_card');
     expect(gate3).toBeDefined();
