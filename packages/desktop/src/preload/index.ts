@@ -16,6 +16,7 @@ import type {
   HubConnectionStatus,
   InboxItem,
   ManualVerificationResult,
+  MergePreflightResult,
   Message,
   Milestone,
   Project,
@@ -282,13 +283,7 @@ export interface RelayDesktopApi {
   ensureWorktree: (requirementId: string) => Promise<Requirement>;
   runVerificationGate: (requirementId: string) => Promise<ManualVerificationResult>;
   getWorktreeDiff: (requirementId: string) => Promise<string>;
-  checkMergeClean: (requirementId: string) => Promise<{
-    ok: boolean;
-    clean: boolean;
-    alreadyMerged?: boolean;
-    conflictingFiles: string[];
-    message?: string;
-  }>;
+  checkMergeClean: (requirementId: string) => Promise<MergePreflightResult>;
   getBgSessionState: (requirementId: string) => Promise<{
     defaultCommand: string;
     sessions: Array<{

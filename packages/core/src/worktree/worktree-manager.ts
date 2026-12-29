@@ -887,31 +887,59 @@ export class WorktreeManager {
       return { ok: false, clean: false, conflictingFiles: [], message: `分支 ${branchName} 不存在` };
     }
 
-    let wtDirtyCount = 0;
-    if (worktreePath && worktreePath !== repoPath && fs.existsSync(worktreePath)) {
+    const unavailable: MergePreflightResult = {
+      ok: false,
+      clean: false,
+      conflictingFiles: [],
+      message: '无法完成合并预检，请核对目标分支后刷新。',
+    };
+    let uncommittedFiles = 0;
+    if (worktreePath && worktreePath !== repoPath) {
       try {
-        const { stdout: wtStatus } = await execFileAsync('git', ['status', '--porcelain'], {
-          cwd: worktreePath,
-        });
-        wtDirtyCount = wtStatus
-          .split(/\r?\n/)
-          .filter((l) => l.trim().length > 0).length;
+        // An external editor can remove a checkout or switch its branch. Use one status
+        // snapshot for both the branch name and the list of files excluded from merge-tree.
+        const { stdout } = await execFileAsync(
+          'git',
+          ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
+          { cwd: worktreePath, maxBuffer: 5 * 1024 * 1024 }
+        );
+        const records = stdout.split('\0');
+        if (records.find((line) => line.startsWith('# branch.head ')) !== '# branch.head ' + branchName) {
+          return {
+            ok: false, clean: false, conflictingFiles: [],
+            message: '独立工作区的当前分支与任务不符，请先核对分支。',
+          };
+        }
+        for (let i = 0; i < records.length; i++) {
+          const entry = records[i];
+          if (!entry || entry.startsWith('# ')) continue;
+          uncommittedFiles++;
+          if (entry.startsWith('2 ')) i++; // The second path in a rename is a separate NUL record.
+        }
       } catch {
-        wtDirtyCount = 0;
+        return {
+          ok: false, clean: false, conflictingFiles: [],
+          message: '无法读取独立工作区状态，请检查目录和 Git 后刷新。',
+        };
       }
     }
+
+    const cleanMessage = uncommittedFiles
+      ? `已提交部分预检通过，另有 ${uncommittedFiles} 个未提交文件不在预检范围内`
+      : `合并预检通过 · 可无冲突合入 ${defaultBranch}`;
 
     try {
       await execFileAsync('git', ['merge-base', '--is-ancestor', branchName, defaultBranch], {
         cwd: repoPath,
       });
-      if (wtDirtyCount > 0) {
+      if (uncommittedFiles > 0) {
         return {
           ok: true,
           clean: true,
           alreadyMerged: false,
+          uncommittedFiles,
           conflictingFiles: [],
-          message: `独立工作区有 ${wtDirtyCount} 个未提交文件（点合并或提 PR 时将自动提交）`,
+          message: `独立工作区有 ${uncommittedFiles} 个未提交文件（点合并或提 PR 时将自动提交）`,
         };
       }
       return {
@@ -921,8 +949,9 @@ export class WorktreeManager {
         conflictingFiles: [],
         message: '已包含在主分支中（无未合入变更）',
       };
-    } catch {
-      // Not yet merged — proceed with 3-way merge-tree simulation
+    } catch (err) {
+      // Only status 1 means the branch is not yet merged. A missing ref is an error.
+      if ((err as { code?: number })?.code !== 1) return unavailable;
     }
 
     // Modern Git (>= 2.38): in-memory 3-way merge without touching index or working tree
@@ -936,12 +965,15 @@ export class WorktreeManager {
         ok: true,
         clean: true,
         conflictingFiles: [],
-        message: `合并预检通过 · 可无冲突合入 ${defaultBranch}`,
+        uncommittedFiles,
+        message: cleanMessage,
       };
     } catch (err) {
       const stdout = (err as { stdout?: string } | null)?.stdout ?? '';
       const stderr = (err as { stderr?: string } | null)?.stderr ?? '';
       if (!/unknown option.*write-tree/i.test(stderr)) {
+        // A conflict emits a tree ID. Git can also exit 1 for invalid refs without a tree.
+        if ((err as { code?: number })?.code !== 1 || !stdout.trim()) return unavailable;
         const files = new Set<string>();
         const lines = stdout.split(/\r?\n/);
         // In `--write-tree --name-only`, line 0 is tree OID; lines before the first blank line are conflicted paths
@@ -961,6 +993,7 @@ export class WorktreeManager {
           ok: true,
           clean: false,
           conflictingFiles,
+          uncommittedFiles,
           message:
             conflictingFiles.length > 0
               ? `存在 ${conflictingFiles.length} 个合并冲突文件`
@@ -986,7 +1019,8 @@ export class WorktreeManager {
         ok: true,
         clean: !hasConflict,
         conflictingFiles: [],
-        message: hasConflict ? '检测到合并冲突' : `合并预检通过 · 可无冲突合入 ${defaultBranch}`,
+        uncommittedFiles,
+        message: hasConflict ? '检测到合并冲突' : cleanMessage,
       };
     } catch (err) {
       return {
