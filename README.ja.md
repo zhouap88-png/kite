@@ -1,63 +1,83 @@
-<div align="center">
-  <img src="./docs/assets/kite-logo.png" width="96" height="96" alt="Kite Logo" />
-  <h1>Kite</h1>
-  <p><strong>要件ファースト・OS サンドボックス Harness・従業員 AI デジタルツインを備えた macOS 向け AI-Native 開発空間</strong></p>
+# <img src="./docs/assets/kite-logo.png" width="36" alt="" /> Kite
 
-  <p>
-    <a href="./README.md">English</a> ·
-    <a href="./README.zh-CN.md">简体中文</a> ·
-    <a href="./README.ja.md"><strong>日本語</strong></a> ·
-    <a href="./VISION.md">Vision</a> ·
-    <a href="https://github.com/zhouap88-png/kite/releases/latest"><strong>macOS アプリをダウンロード</strong></a>
-  </p>
+[English](README.md) · [简体中文](README.zh-CN.md) · **日本語**
 
-  <p>
-    <a href="https://github.com/zhouap88-png/kite/releases/latest"><img src="https://img.shields.io/github/v/release/zhouap88-png/kite?style=flat-square&color=0A70FA&label=macOS%20Release" alt="Latest Release" /></a>
-    <img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%26%20Intel-1D1D1F?style=flat-square&logo=apple" alt="macOS" />
-    <img src="https://img.shields.io/badge/Runtime-Native%20%2B%20Claude%20Code%20%2B%20Codex%20%2B%20Qoder%20%2B%20MCP-10B981?style=flat-square" alt="Runtime" />
-    <img src="https://img.shields.io/badge/Hub-PostgreSQL%2016%20%2B%20SSE-336791?style=flat-square&logo=postgresql&logoColor=white" alt="PostgreSQL Hub" />
-    <img src="https://img.shields.io/badge/License-Open--Core-black?style=flat-square" alt="Open-Core License" />
-  </p>
-</div>
+**レビューに回す前に、どのテストが実行されたか確認できますか？**
 
-<p align="center">
-  <img src="./docs/assets/hero-banner.svg" alt="Kite macOS Preview" width="100%" />
-</p>
+Kite は Claude Code や Codex と一緒に使う macOS アプリです。開発からレビューに進むとき、Kite がプロジェクトで指定したコマンドを Mac 上で実行します。失敗すると引き継ぎが止まり、成功するとレビュー担当者がコマンド、終了コード、変更ファイルを確認できます。
 
----
+**[失敗と修正の記録を見る](https://zhouap88-png.github.io/kite/)** · **[手元で試す](#api-キーなしで試す)** · **[Apple Silicon 版を入手](https://github.com/zhouap88-png/kite/releases/latest)**
 
-## 主な特徴
+[![val.txt の値が 0 のときに失敗し、スクリプトが 42 に書き換えた後に成功する例](./docs/assets/gate-preview.png)](https://zhouap88-png.github.io/kite/)
 
-- **Living Spec + AC チェックリスト & 会話/Worktree フォーク**：各要件にバージョン管理された Living Spec（`.kite/specs/<REQ>.md` 双方向同期）を常時表示。任意のメッセージから「会話コンテキストのみフォーク」または「未コミット変更を引き継いだ新規 Git Worktree フォーク」がワンクリックで行えます。
-- **Kite v2.0 決定的 Harness & コード知能**：macOS Seatbelt（`/usr/bin/sandbox-exec`）による書き込み隔離、`.kite/verify.json` ホスト強制検証ゲート、出站 PII マスキング、Prefix KV-Cache 最適化、`WorkBuddy / CodeBuddy (ACP v1)`・`Claude Code`・`Codex`・`Qoder` 対応、要対応 Inbox、Skill フォルダ/`.zip`/URL インポート、`@relay-space/eval`（8 タスク回帰 + `--live` 実モデル評価、全 **343 自動テスト**合格）を標準搭載。
-- **PostgreSQL 16 チームハブ & ゼロインストール Web ワークベンチ**：`docker compose up -d` で協調ハブを起動。コード変更は担当者のローカル Git Worktree で安全に実行され、PM・レビュアーはブラウザから `http://<hub>:7878/` を開くだけで仕様編集やゲート承認に参加できます。
-- **GitHub Releases ワンクリック自動アップデート**：アプリ内から最新リリースを検知し、ダウンロード・解凍・自動再起動まで完結。
+[個人の Mac でのローカル利用](LICENSE)は無料です。チーム向けのプライベート環境への導入には[商用ライセンス](COMMERCIAL_LICENSE.md)が必要です。
 
----
+## API キーなしで試す
 
-## クイックスタート
+Git、Node.js 22.12 以上、pnpm 10 を用意してください。以下のコマンドは core、eval とその依存関係だけをインストールします。デスクトップアプリやサーバーは不要です。
 
 ```bash
 git clone https://github.com/zhouap88-png/kite.git
 cd kite
-pnpm install
-pnpm test     # Core + Server + Eval + Desktop の全テストを実行
-pnpm eval     # Harness ベンチマーク評価スコアカードを実行
-pnpm dev      # Kite macOS デスクトップアプリを起動
+pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm run demo
 ```
 
-ビルド済み `.dmg` は [GitHub Releases](https://github.com/zhouap88-png/kite/releases/latest) から直接ダウンロードできます。
+[サンプル](packages/eval/src/tasks.ts)が一時的な Git リポジトリを作り、引き継ぎを 2 回試みます。毎回 **`node check.mjs`** が実際に動きます。ファイルの修正はスクリプトが行い、モデルは呼び出しません。
 
----
+| タイミング | `val.txt` の値 | 終了コード | 結果 |
+| --- | --- | --- | --- |
+| 初回 | `0` | 1 | 開発段階にとどまる |
+| 修正後 | `42` | 0 | テスト記録を添えてレビューへ進む |
 
-## ライセンスとエンタープライズ導入（Open-Core）
+[ブラウザーでの再生](https://zhouap88-png.github.io/kite/)では、記録済みの結果を閲覧できます。
 
-- **個人ローカル利用・オープンソース共創**：無料
-- **企業向けオンプレミス / プライベート構築（PostgreSQL チームハブ・AI デジタルツイン・飛書連携・SSO/RBAC）**：**商用ライセンス（有償）**
+デスクトップ版の **Demo モード** はエージェントのメッセージと引き継ぎを模擬します。デモ用スクリプト自体はプロジェクトのソースコードを変更せず、テスト結果も生成しません。有効な `.kite/verify.json` があれば、Kite は引き継ぎ時に指定されたコマンドを実際に実行します。失敗すると引き継ぎが止まります。信頼できるプロジェクトでのみお試しください。
 
-詳細は [LICENSE](./LICENSE)・[COMMERCIAL_LICENSE.md](./COMMERCIAL_LICENSE.md)・[docs/FEATURE_MAP.md](./docs/FEATURE_MAP.md) をご覧ください。
+## 自分のプロジェクトで使う
 
-## お問い合わせ
+1. 信頼できる Git リポジトリを選びます。コミットが 1 件以上必要です。ログイン済みの CLI を接続するか、**设置 → 模型管理** でモデルを設定します。アプリの表示言語は中国語です。
+2. リポジトリに `.kite/verify.json` を追加します。下の例は `typecheck` と `test` スクリプトがあるプロジェクト用です。コマンドの内容を確認してから実行してください。
+3. **⌘K** で小さな変更を入力し、**极速直出** を選びます。タスク用の Git ワークツリーに必要な依存関係をインストールします。
+4. **右侧面板 → 变更 → 运行宿主门禁**（右側のパネル → 変更 → 検証を実行）から手動でも検証できます。外部 CLI が引き継ぎを要求せずに終了した場合にも使えます。
 
-- **GitHub**: [@zhouap88-png](https://github.com/zhouap88-png)
-- **Email / 商用ライセンス**: [zhouap88@gmail.com](mailto:zhouap88@gmail.com)
+```json
+{
+  "commands": ["pnpm typecheck", "pnpm test"],
+  "timeoutMs": 120000
+}
+```
+
+Kite はタスクのワークツリー、リポジトリのルートの順に設定を探します。ローカルの `build` から `verify` へ引き継ぐときに[検証処理](packages/core/src/runtime/harness-gate.ts)が実行されます。
+
+| 状況 | 引き継ぎ |
+| --- | --- |
+| 設定されたすべてのコマンドの終了コードが 0 | 実行記録を添えて進める |
+| コマンドが失敗 | 中断。修正後に再試行 |
+| 設定がない | 未検証（未验证）と表示して進める |
+| 設定エラーで代替設定もない | 設定エラー（配置错误）と表示して進める |
+
+フックや承認の条件も適用されます。レビュー中にコードを変更した場合は、最終承認の前に手動で再検証してください。
+
+## 次に試すこと
+
+- 以前のメッセージから会話を分岐し、別の Git ワークツリーで 2 つの修正案を比較できます。
+- 仕様書と受け入れ条件を会話の横に表示し、差分や実行履歴を確認できます。
+- Qoder、Qwen Code、ACP クライアント、独自のモデル設定、MCP ツールやスキルも利用できます。
+- 別途ライセンスを取得した [Team Hub](docs/FAQ.md#team-hub) では仕様やブランチの状態を共有できます。個人で使う場合は不要です。
+
+## ソースから起動する
+
+リポジトリのルートで全パッケージをインストールします。
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm dev
+```
+
+[ビルド手順](docs/BUILD_AND_PACKAGE.md) · [貢献ガイド](CONTRIBUTING.md) · [CI 結果](https://github.com/zhouap88-png/kite/actions/workflows/ci.yml) · [不具合の報告](https://github.com/zhouap88-png/kite/issues)
+
+[FAQ](docs/FAQ.md) · [機能と制限](docs/CAPABILITIES.md) · [アーキテクチャ](docs/FEATURE_MAP.md) · [ロードマップ](docs/ROADMAP.md) · [Vision](VISION.md)
+
+次のレビューでも使いたいときは、GitHub の Star で保存しておけます。

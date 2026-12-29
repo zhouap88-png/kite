@@ -208,3 +208,51 @@ describe('Project Management System UI (NewProjectModal Error Guard + 6-View Wor
     expect(container.textContent).toContain('完成项目集与分诊池升级');
   });
 });
+
+describe('Empty personal playground', () => {
+  const board = {
+    workspaceId: 'playground', project: null, projects: [], milestones: [], requirements: [],
+    actors: [], actorsById: new Map(),
+    onOpenRequirement: vi.fn(), onNewRequirement: vi.fn(), onCreateMilestone: vi.fn(),
+    onExportReleaseNotes: vi.fn(), onGenerateStandup: vi.fn(), onUpdateRequirement: vi.fn(),
+  };
+
+  function click(text: string) {
+    const button = Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.trim() === text);
+    expect(button, text).toBeDefined();
+    act(() => button!.click());
+  }
+
+  it('replays a recorded handoff without opening a repository or launching a task', () => {
+    const open = vi.fn();
+    render(<ProjectBoardView {...board} onChooseRepository={open} />);
+    const replay = container.querySelector('[aria-label="交接示例回放"]');
+    expect(replay).toBeTruthy();
+    expect(replay?.textContent).toContain('不执行命令');
+    expect(replay?.textContent).toContain('node check.mjs');
+    expect(replay?.textContent).toContain('exit 1');
+    expect(replay?.textContent).toContain('暂停交接');
+    click('查看修复后');
+    expect(replay?.textContent).toContain('exit 0');
+    expect(replay?.textContent).toContain('交给评审');
+    click('再看一次');
+    expect(replay?.textContent).toContain('exit 1');
+    expect(open).not.toHaveBeenCalled();
+    expect(board.onNewRequirement).not.toHaveBeenCalled();
+    click('选择 Git 仓库');
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves the board for other workspaces, existing items and empty filters', () => {
+    const local = { ...board, onChooseRepository: vi.fn() };
+    for (const props of [board, { ...local, projects: [sampleProject] }, { ...local, requirements: [sampleAcceptedReq] }]) {
+      render(<ProjectBoardView {...props} />);
+      expect(container.textContent).not.toContain('选择 Git 仓库');
+    }
+    render(<ProjectBoardView {...local} />);
+    expect(container.textContent).toContain('选择 Git 仓库');
+    click('缺陷');
+    expect(container.textContent).not.toContain('选择 Git 仓库');
+    expect(container.textContent).toContain('当前筛选下暂无工作项');
+  });
+});

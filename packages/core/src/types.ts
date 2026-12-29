@@ -266,12 +266,17 @@ export interface ClarificationCardPayload {
 
 export interface HarnessCommandRun {
   command: string;
-  exitCode: number;
+  /** Null when the command failed without a numeric exit status. */
+  exitCode: number | null;
   durationMs: number;
   outputSnippet: string;
 }
 
+export type VerificationStatus = 'unverified' | 'invalid_config' | 'passed' | 'failed';
+
 export interface HarnessAttestation {
+  /** Optional for handoffs recorded before verification states were introduced. */
+  verificationStatus?: VerificationStatus;
   verifiedByHarness: boolean;
   touchedFiles: string[];
   diffStat: string;

@@ -25,7 +25,7 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Build all packages
         run: pnpm build
@@ -38,3 +38,9 @@ jobs:
 
       - name: Run Harness Eval Scorecard
         run: pnpm eval -- --all
+
+      - name: Run the no-key handoff demo
+        run: pnpm run demo
+
+      - name: Check startup, documentation, and replay
+        run: node --test scripts/*.test.mjs

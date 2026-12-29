@@ -185,3 +185,34 @@ describe('P-07 FeishuChannelBridge real HTTP projection & OpenAPI / Webhook deli
     }
   });
 });
+
+describe('Feishu handoff verification labels', () => {
+  it('uses command evidence for build handoffs and stays quiet on other transitions', async () => {
+    const db = await RelayDatabase.open(null);
+    try {
+      const ws = db.createWorkspace({ name: 'cards', repoPath: os.tmpdir(), defaultBranch: 'main' });
+      const req = db.createRequirement({ workspaceId: ws.id, title: 'Handoff', initialStage: 'build' });
+      const message = db.createMessage({
+        requirementId: req.id, actorId: 'actor_dev', msgType: 'handoff_card', content: 'Review',
+      });
+      const project = (harnessAttestation: unknown, fromStage = 'build', toStage = 'verify') => {
+        const payload = { fromStage, toStage, harnessAttestation, summary: 'Review' };
+        const card = buildFeishuInteractiveCard(req, { ...message, payload });
+        return JSON.stringify(card.elements);
+      };
+      const legacy = { verifiedByHarness: true, verificationRuns: [] };
+      const passed = { verifiedByHarness: true, verificationRuns: [{ command: 'pnpm test', exitCode: 0 }] };
+      expect(project(legacy)).not.toContain('宿主实测通过');
+      expect(project(legacy)).toContain('未验证');
+      expect(project(undefined)).toContain('未验证');
+      expect(project({ ...passed, verificationStatus: 'invalid_config' })).toContain('配置错误');
+      expect(project({ ...passed, verificationStatus: 'failed' })).toContain('校验失败');
+      expect(project(passed)).toContain('宿主实测通过');
+      expect(project(passed, 'build', 'done')).toContain('宿主实测通过');
+      expect(project(undefined, 'clarify', 'build')).not.toContain('未验证');
+      expect(project(passed, 'verify', 'done')).not.toContain('宿主实测通过');
+    } finally {
+      db.close();
+    }
+  });
+});

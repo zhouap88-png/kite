@@ -2,7 +2,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Message } from '@relay-space/core/shared';
-import { AgentTraceCard } from '../AgentTraceCard';
+import { AgentTraceCard, normalizeTraceStep } from '../AgentTraceCard';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -25,6 +25,24 @@ afterEach(() => {
 });
 
 describe('AgentTraceCard Antigravity-style clean trace & clickable file preview', () => {
+  it('distinguishes a terminated command from a numeric exit in command traces', () => {
+    const trace = (exitCode: number | null | undefined) => normalizeTraceStep({
+      id: 'command', requirementId: 'REQ-1', actorId: 'actor_dev', msgType: 'tool_trace',
+      content: '调用工具 run_command', sourceChannel: 'desktop', externalMsgId: null,
+      syncToIm: false, createdAt: 0,
+      payload: {
+        callId: 'shell', toolName: 'run_command', args: { command: 'verify' },
+        result: { ok: false, exitCode },
+      },
+    });
+    expect(trace(1)).toMatchObject({ hasError: true, metaText: 'Exited with code 1' });
+    for (const code of [null, undefined]) {
+      expect(trace(code)).toMatchObject({
+        hasError: true, metaText: '无退出码', commandDetail: { exitCode: null },
+      });
+    }
+  });
+
   it('renders Edited / Created / Ran rows without fake waterfall bars, opens clickable file diff/source modal, and formats terminal output cleanly', async () => {
     const inspectTraceFile = vi.fn().mockResolvedValue({
       ok: true,

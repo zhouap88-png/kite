@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+
+const { JSDOM } = createRequire(new URL('../packages/desktop/package.json', import.meta.url))('jsdom');
+const read = (path) => readFileSync(new URL('../' + path, import.meta.url), 'utf8');
+const repo = 'https://github.com/zhouap88-png/kite';
+
+function page(t, query = '', javascript = true) {
+  const dom = new JSDOM(read('site/index.html'), {
+    url: 'https://zhouap88-png.github.io/kite/' + query,
+    runScripts: 'outside-only',
+  });
+  t.after(() => dom.window.close());
+  const { window } = dom;
+  if (javascript) window.eval(read('site/demo.js'));
+  const find = (selector) => {
+    const element = window.document.querySelector(selector);
+    assert.ok(element, 'Missing element ' + selector);
+    return element;
+  };
+  return { window, find };
+}
+
+test('a visitor without JavaScript can read the outcome, get the source, and run a local check', (t) => {
+  const { find, window } = page(t, '', false);
+  assert.match(find('h1').textContent, /tests/i);
+  assert.match(find('#replay').textContent, /replay/i);
+  assert.match(find('#replay').textContent, /node check\.mjs/);
+  assert.match(find('#replay').textContent, /exit 1/i);
+  assert.match(find('#replay').textContent, /exit 0/i);
+  assert.equal(find('#commands').textContent.trim(), [
+    'git clone https://github.com/zhouap88-png/kite.git',
+    'cd kite',
+    'pnpm --filter @relay-space/eval... install --frozen-lockfile',
+    'pnpm run demo',
+  ].join('\n'));
+  const links = [...window.document.links].map((link) => link.href);
+  for (const url of [repo, repo + '/releases/latest', repo + '/blob/main/LICENSE']) assert.ok(links.includes(url));
+  for (const link of window.document.querySelectorAll('a[href^="#"]')) find(link.hash);
+  for (const el of window.document.querySelectorAll('script[src], link[rel="stylesheet"], img')) {
+    const src = el.getAttribute('src') ?? el.getAttribute('href');
+    assert.match(src, /^\.\//);
+    assert.ok(read('site/' + src).length);
+  }
+});
+
+test('a recorded failure can be inspected, fixed, and replayed without running code in the page', (t) => {
+  const { find } = page(t);
+  const check = (state, value, code, outcome) => {
+    assert.equal(find('[data-attempt="' + state + '"]').getAttribute('aria-pressed'), 'true');
+    assert.equal(find('#value').textContent, value);
+    assert.equal(find('#exit').textContent, 'exit ' + code);
+    assert.match(find('#outcome').textContent, outcome);
+  };
+  check('before', '0', '1', /blocked/i);
+  find('#advance').click();
+  check('after', '42', '0', /passed|verified|ready for review/i);
+  assert.match(find('#result').textContent, /1 .*record/i);
+  find('[data-attempt="before"]').click();
+  check('before', '0', '1', /blocked/i);
+  find('[data-attempt="after"]').click();
+  find('#advance').click();
+  check('before', '0', '1', /blocked/i);
+  assert.doesNotMatch(read('site/demo.js'), /\beval\(|new Function\(|fetch\(|sendBeacon|localStorage|XMLHttpRequest/);
+});
+
+test('Chinese links and language switching preserve the selected evidence', (t) => {
+  const { find, window } = page(t, '?lang=zh');
+  assert.equal(window.document.documentElement.lang, 'zh-CN');
+  assert.match(find('h1').textContent, /测试/);
+  assert.match(find('#outcome').textContent, /拦截|阻止|暂停/);
+  find('#advance').click();
+  assert.match(find('#outcome').textContent, /通过|评审/);
+  find('#language').click();
+  assert.equal(window.document.documentElement.lang, 'en');
+  assert.equal(find('#exit').textContent, 'exit 0');
+  assert.match(find('#outcome').textContent, /passed|verified|ready for review/i);
+  assert.match(find('#advance').textContent, /replay|start over/i);
+  assert.equal(find('#commands').textContent.split('\n').length, 4);
+});
+
+test('copy includes all commands and permission denial leaves them selectable', async (t) => {
+  const { find, window } = page(t);
+  let copied;
+  const clipboard = { writeText: async (text) => { copied = text; } };
+  Object.defineProperty(window.navigator, 'clipboard', { value: clipboard });
+  find('#copy').click();
+  // The stub and the page run in separate realms. Drain both microtask queues.
+  await new Promise(setImmediate);
+  assert.equal(copied, find('#commands').textContent);
+  assert.match(find('#copy').textContent, /copied/i);
+  clipboard.writeText = async () => { throw new Error('Clipboard unavailable'); };
+  find('#copy').click();
+  await new Promise(setImmediate);
+  assert.equal(window.getSelection().toString(), copied);
+  assert.match(find('#copy').textContent, /selected|⌘|ctrl/i);
+});
+
+test('the replay points to its fixture and communicates the active language and source', (t) => {
+  const { find, window } = page(t);
+  const ids = [...window.document.querySelectorAll('[id]')].map((node) => node.id);
+  assert.equal(ids.length, new Set(ids).size);
+  assert.equal(find('.source').href, repo + '/blob/main/packages/eval/src/tasks.ts');
+  assert.match(find('.switch').getAttribute('aria-label'), /attempt/i);
+  find('#language').click();
+  assert.match(find('.switch').getAttribute('aria-label'), /交接/);
+  assert.equal(window.location.search, '?lang=zh');
+});
+
+test('repository and social previews are real, lightweight PNGs with legible source dimensions', () => {
+  for (const name of ['gate-preview', 'social-preview']) {
+    const png = readFileSync(new URL('../docs/assets/' + name + '.png', import.meta.url));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    const width = png.readUInt32BE(16);
+    const height = png.readUInt32BE(20);
+    assert.ok(png.length < 1_000_000 && png.length > 10_000);
+    if (name === 'social-preview') assert.deepEqual([width, height], [1280, 640]);
+    else assert.ok(width >= 1440 && height >= 540 && width > height);
+  }
+  assert.match(read('site/index.html'), /og:image[^>]*\/docs\/assets\/social-preview\.png/);
+});
+
+test('the kite at the top right stays in the replay frame when the aspect ratio changes', (t) => {
+  const { find } = page(t);
+  assert.equal(find('.wind').getAttribute('preserveAspectRatio'), 'xMaxYMin slice');
+});
+
+test('project instructions match the allowed build-to-review transition in both languages', (t) => {
+  const { find } = page(t);
+  assert.match(find('.guide').textContent, /development to review/);
+  assert.doesNotMatch(find('.guide').textContent, /or completion/);
+  find('#language').click();
+  assert.match(find('.guide').textContent, /从开发转交评审/);
+  assert.doesNotMatch(find('.guide').textContent, /标记完成/);
+});

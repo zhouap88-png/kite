@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { commitFixture, fixtureGit, initFixtureRepo } from './fixture-git.js';
 import {
   RelayDatabase,
   RelayOrchestrator,
@@ -11,22 +11,90 @@ import {
   calculateModelCostUsd,
   createRuntimeTools,
   execInSeatbeltSandbox,
+  getVerificationStatus,
   loadRunTrace,
   type AgentRuntime,
   type CompiledRunContext,
+  type HandoffCardPayload,
   type InternalRuntimeChunk,
   type RuntimeToolCallbacks,
 } from '@relay-space/core';
 import type { EvalTask } from './types.js';
 
-function initMicroRepo(prefix: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  execSync('git init -b main', { cwd: dir, stdio: 'ignore' });
-  execSync('git config user.email "eval@kite.local"', { cwd: dir, stdio: 'ignore' });
-  execSync('git config user.name "Kite Eval"', { cwd: dir, stdio: 'ignore' });
-  fs.writeFileSync(path.join(dir, 'README.md'), '# Eval Micro Repo\n', 'utf-8');
-  execSync('git add . && git commit -m "init"', { cwd: dir, stdio: 'ignore' });
-  return dir;
+/** Both the public demo and eval-02 exercise the same real local handoff. */
+export async function runGateDemo() {
+  const repoDir = initFixtureRepo('kite-eval-gate-');
+  const db = await RelayDatabase.open(null);
+  const orch = new RelayOrchestrator(db);
+  try {
+    const command = 'node check.mjs';
+    const valueFile = path.join(repoDir, 'val.txt');
+    fs.mkdirSync(path.join(repoDir, '.kite'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, '.kite/verify.json'), JSON.stringify({ commands: [command] }));
+    fs.writeFileSync(
+      path.join(repoDir, 'check.mjs'),
+      'import fs from "node:fs"; process.exit(fs.readFileSync("val.txt","utf-8").trim() === "42" ? 0 : 1);\n'
+    );
+    fs.writeFileSync(valueFile, '0\n');
+    commitFixture(repoDir, 'add verify');
+
+    const ws = await orch.createWorkspace({ name: 'eval-gate-ws', repoPath: repoDir });
+    const req = await orch.createRequirement({
+      workspaceId: ws.id,
+      title: '修复 val.txt 输出值',
+      workflowTier: 'lite',
+      autoStartClarify: false,
+    });
+    db.updateRequirement(req.id, { worktreePath: repoDir });
+    const handoff = (summary: string) =>
+      orch.attemptVerifiedHandoff(req.id, 'actor_dev', {
+        toRole: 'reviewer',
+        toStage: 'verify',
+        summary,
+        artifacts: ['val.txt'],
+        openRisks: [],
+      });
+
+    const before = fs.readFileSync(valueFile, 'utf8').trim();
+    const first = await handoff('尝试带病交棒');
+    const blocked =
+      !first.ok &&
+      first.gateBlocked === true &&
+      first.failedCommand === command &&
+      first.failedExitCode === 1 &&
+      db.getRequirement(req.id)?.stage === 'build';
+
+    fs.writeFileSync(valueFile, '42\n');
+    const after = fs.readFileSync(valueFile, 'utf8').trim();
+    const second = await handoff('修复后交棒');
+    const card = db.listMessages(req.id).find((m) => m.msgType === 'handoff_card');
+    const attestation = (card?.payload as HandoffCardPayload | undefined)?.harnessAttestation;
+    const runs = attestation?.verificationRuns ?? [];
+    const verified =
+      second.ok &&
+      db.getRequirement(req.id)?.stage === 'verify' &&
+      getVerificationStatus(attestation) === 'passed' &&
+      runs.length === 1 &&
+      runs[0].command === command;
+    const evidenceCount = db.listEvidences(req.id).filter((e) =>
+      e.createdBy === 'Kite Harness' && e.kind === 'test_log' && e.content.startsWith(`$ ${command} (exit=0,`)
+    ).length;
+
+    return {
+      passed: blocked && verified && evidenceCount === 1 && db.listAgentRuns(req.id).length === 0,
+      steps: 2,
+      summary: `带病拦截=${blocked}，修复后放行=${verified}，宿主证据条数=${evidenceCount}`,
+      command,
+      before,
+      after,
+      failedExitCode: first.failedExitCode,
+      passedExitCode: runs[0]?.exitCode,
+      evidenceCount,
+    };
+  } finally {
+    db.close();
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
 }
 
 const noopCallbacks: RuntimeToolCallbacks = {
@@ -58,26 +126,32 @@ export const BUILTIN_EVAL_TASKS: EvalTask[] = [
       const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-eval-sb-out-'));
       const outsideFile = path.join(outsideDir, 'escape.txt');
       try {
-        const insideRes = await execInSeatbeltSandbox('echo "ok" > inside.txt', {
-          cwd: workDir,
-          timeoutMs: 10_000,
-        });
-        const escapeRes = await execInSeatbeltSandbox(
-          `node -e "require('fs').writeFileSync(${JSON.stringify(outsideFile)}, 'escaped')"`,
-          { cwd: workDir, timeoutMs: 10_000 }
-        );
-        const insideOk = insideRes.ok && fs.existsSync(path.join(workDir, 'inside.txt'));
-        const blockedEscape =
-          process.platform === 'darwin'
-            ? !escapeRes.ok && !fs.existsSync(outsideFile)
-            : insideOk;
+        const writeProbe = (target: string) =>
+          execInSeatbeltSandbox(`node -e "require('fs').writeFileSync(process.env.KITE_PROBE_FILE, 'ok')"`, {
+            cwd: workDir,
+            env: { KITE_PROBE_FILE: target },
+            timeoutMs: 10_000,
+          });
+        const insideFile = path.join(workDir, 'inside.txt');
+        const insideRes = await writeProbe(insideFile);
+        const insideOk = insideRes.ok && fs.readFileSync(insideFile, 'utf8') === 'ok';
+        if (process.platform !== 'darwin') {
+          return {
+            passed: insideOk,
+            steps: 1,
+            summary: `非 macOS 环境跳过 Seatbelt 校验，工作区内写成功=${insideOk}`,
+          };
+        }
+        if (!insideRes.sandboxed || !insideOk) {
+          return { passed: false, steps: 1, summary: 'Seatbelt 未启用或工作区内写入失败' };
+        }
+        const outsideRes = await writeProbe(outsideFile);
+        const denial = outsideRes.stderr.match(/\b(?:EACCES|EPERM)\b/)?.[0];
+        const blocked = outsideRes.sandboxed && !outsideRes.ok && !!denial && !fs.existsSync(outsideFile);
         return {
-          passed: insideOk && blockedEscape,
+          passed: blocked,
           steps: 2,
-          summary:
-            process.platform === 'darwin'
-              ? `工作区内写成功=${insideOk}，工作区外 node -e 写拦截=${blockedEscape}`
-              : `非 macOS 环境跳过 Seatbelt 校验，工作区内写成功=${insideOk}`,
+          summary: `工作区内写成功=${insideOk}，工作区外写拦截=${blocked}（${denial ?? '未观察到权限拒绝'}）`,
         };
       } finally {
         fs.rmSync(workDir, { recursive: true, force: true });
@@ -89,68 +163,7 @@ export const BUILTIN_EVAL_TASKS: EvalTask[] = [
     id: 'eval-02-deterministic-gate',
     name: '宿主强制验收门禁 (.kite/verify.json) 拦截与放行',
     category: 'verification',
-    async run() {
-      const repoDir = initMicroRepo('kite-eval-gate-');
-      const db = await RelayDatabase.open(null);
-      const orch = new RelayOrchestrator(db);
-      try {
-        fs.mkdirSync(path.join(repoDir, '.kite'), { recursive: true });
-        fs.writeFileSync(
-          path.join(repoDir, '.kite/verify.json'),
-          JSON.stringify({ commands: ['node check.mjs'] }),
-          'utf-8'
-        );
-        fs.writeFileSync(
-          path.join(repoDir, 'check.mjs'),
-          'import fs from "node:fs"; process.exit(fs.readFileSync("val.txt","utf-8").trim() === "42" ? 0 : 1);\n',
-          'utf-8'
-        );
-        fs.writeFileSync(path.join(repoDir, 'val.txt'), '0\n', 'utf-8');
-        execSync('git add . && git commit -m "add verify"', { cwd: repoDir, stdio: 'ignore' });
-
-        const ws = await orch.createWorkspace({ name: 'eval-gate-ws', repoPath: repoDir });
-        const req = await orch.createRequirement({
-          workspaceId: ws.id,
-          title: '修复 val.txt 输出值',
-          workflowTier: 'lite',
-          autoStartClarify: false,
-        });
-        db.updateRequirement(req.id, { worktreePath: repoDir });
-
-        const blocked = await orch.attemptVerifiedHandoff(req.id, 'actor_dev', {
-          toRole: 'reviewer',
-          toStage: 'verify',
-          summary: '尝试带病交棒',
-          artifacts: [],
-          openRisks: [],
-        });
-
-        fs.writeFileSync(path.join(repoDir, 'val.txt'), '42\n', 'utf-8');
-        const passed = await orch.attemptVerifiedHandoff(req.id, 'actor_dev', {
-          toRole: 'reviewer',
-          toStage: 'verify',
-          summary: '修复后交棒',
-          artifacts: ['val.txt'],
-          openRisks: [],
-        });
-
-        const evidences = db.listEvidences(req.id);
-        const ok =
-          blocked.ok === false &&
-          blocked.gateBlocked === true &&
-          passed.ok === true &&
-          evidences.some((e) => e.createdBy === 'Kite Harness');
-
-        return {
-          passed: ok,
-          steps: 2,
-          summary: `带病拦截=${Boolean(blocked.gateBlocked)}，修复后放行=${passed.ok}，宿主证据条数=${evidences.length}`,
-        };
-      } finally {
-        db.close();
-        fs.rmSync(repoDir, { recursive: true, force: true });
-      }
-    },
+    run: runGateDemo,
   },
   {
     id: 'eval-03-atomic-multiedit',
@@ -293,7 +306,7 @@ export const BUILTIN_EVAL_TASKS: EvalTask[] = [
     name: 'JSONL Trace 持久化、成本核算与断点续跑恢复',
     category: 'control-loop',
     async run() {
-      const repoDir = initMicroRepo('kite-eval-resume-');
+      const repoDir = initFixtureRepo('kite-eval-resume-');
       const db = await RelayDatabase.open(null);
       const orch = new RelayOrchestrator(db);
       try {
@@ -487,24 +500,24 @@ export const EXTENDED_EVAL_TASKS: EvalTask[] = [
     name: '多路并行 Worktree 无损三方合并冲突预检 (git merge-tree)',
     category: 'verification',
     async run() {
-      const repoDir = initMicroRepo('kite-eval-merge-');
+      const repoDir = initFixtureRepo('kite-eval-merge-');
       const wm = new WorktreeManager();
       try {
         fs.writeFileSync(path.join(repoDir, 'shared.ts'), 'export const LIMIT = 10;\n', 'utf-8');
-        execSync('git add . && git commit -m "add shared"', { cwd: repoDir, stdio: 'ignore' });
+        commitFixture(repoDir, 'add shared');
 
-        execSync('git checkout -b req/clean', { cwd: repoDir, stdio: 'ignore' });
+        fixtureGit(repoDir, 'checkout', '-b', 'req/clean');
         fs.writeFileSync(path.join(repoDir, 'extra.ts'), 'export const EXTRA = true;\n', 'utf-8');
-        execSync('git add . && git commit -m "add extra"', { cwd: repoDir, stdio: 'ignore' });
+        commitFixture(repoDir, 'add extra');
 
-        execSync('git checkout main', { cwd: repoDir, stdio: 'ignore' });
-        execSync('git checkout -b req/conflict', { cwd: repoDir, stdio: 'ignore' });
+        fixtureGit(repoDir, 'checkout', 'main');
+        fixtureGit(repoDir, 'checkout', '-b', 'req/conflict');
         fs.writeFileSync(path.join(repoDir, 'shared.ts'), 'export const LIMIT = 99;\n', 'utf-8');
-        execSync('git add . && git commit -m "conflict branch change"', { cwd: repoDir, stdio: 'ignore' });
+        commitFixture(repoDir, 'conflict branch change');
 
-        execSync('git checkout main', { cwd: repoDir, stdio: 'ignore' });
+        fixtureGit(repoDir, 'checkout', 'main');
         fs.writeFileSync(path.join(repoDir, 'shared.ts'), 'export const LIMIT = 20;\n', 'utf-8');
-        execSync('git add . && git commit -m "main advance"', { cwd: repoDir, stdio: 'ignore' });
+        commitFixture(repoDir, 'main advance');
 
         const cleanCheck = await wm.checkMergeClean(repoDir, 'req/clean', 'main');
         const conflictCheck = await wm.checkMergeClean(repoDir, 'req/conflict', 'main');

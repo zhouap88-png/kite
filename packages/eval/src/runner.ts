@@ -1,3 +1,4 @@
+import { assertNoGitRedirection } from './fixture-git.js';
 import { ALL_EVAL_TASKS, BUILTIN_EVAL_TASKS } from './tasks.js';
 import type { EvalScorecard, EvalTask, EvalTaskResult } from './types.js';
 
@@ -6,6 +7,7 @@ export async function runEvalSuite(options?: {
   filterIds?: string[];
   suite?: 'core' | 'all';
 }): Promise<EvalScorecard> {
+  if (!options?.tasks) assertNoGitRedirection();
   const defaultPool = options?.suite === 'all' ? ALL_EVAL_TASKS : BUILTIN_EVAL_TASKS;
   const allTasks = options?.tasks ?? defaultPool;
   const selected =

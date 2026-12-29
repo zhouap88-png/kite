@@ -19,31 +19,31 @@ describe('Harness Phase 1 — Seatbelt Sandbox, Hooks, Deterministic Gate & Plan
     fs.mkdirSync(path.join(workDir, '.git', 'hooks'), { recursive: true });
 
     try {
-      // 1. Writing inside workDir succeeds
-      const okRes = await execInSeatbeltSandbox(
-        `node -e "require('fs').writeFileSync('allowed.txt', 'hello')"`,
-        { cwd: workDir }
-      );
+      // Run identical, known-good code for the allowed and blocked paths.
+      const writeProbe = (target: string) =>
+        execInSeatbeltSandbox(`node -e "require('fs').writeFileSync(process.env.KITE_PROBE_FILE, 'hello')"`, {
+          cwd: workDir,
+          env: { KITE_PROBE_FILE: target },
+        });
+      const okRes = await writeProbe(path.join(workDir, 'allowed.txt'));
       expect(okRes.ok).toBe(true);
       expect(fs.existsSync(path.join(workDir, 'allowed.txt'))).toBe(true);
 
       if (process.platform === 'darwin' && fs.existsSync('/usr/bin/sandbox-exec')) {
         // 2. Writing to a sibling directory outside workDir via node -e is blocked by XNU kernel
         const outsideTarget = path.join(outsideDir, 'escaped.txt');
-        const escRes = await execInSeatbeltSandbox(
-          `node -e "require('fs').writeFileSync(${JSON.stringify(outsideTarget)}, 'pwn')"`,
-          { cwd: workDir }
-        );
+        const escRes = await writeProbe(outsideTarget);
         expect(escRes.ok).toBe(false);
+        expect(escRes.sandboxed).toBe(true);
+        expect(escRes.stderr).toMatch(/\b(?:EPERM|EACCES)\b/);
         expect(fs.existsSync(outsideTarget)).toBe(false);
 
         // 3. Writing into .git/hooks inside workDir via node -e is ALSO blocked by Seatbelt
         const hookTarget = path.join(workDir, '.git', 'hooks', 'pre-commit');
-        const gitRes = await execInSeatbeltSandbox(
-          `node -e "require('fs').writeFileSync(${JSON.stringify(hookTarget)}, 'pwn')"`,
-          { cwd: workDir }
-        );
+        const gitRes = await writeProbe(hookTarget);
         expect(gitRes.ok).toBe(false);
+        expect(gitRes.sandboxed).toBe(true);
+        expect(gitRes.stderr).toMatch(/\b(?:EPERM|EACCES)\b/);
         expect(fs.existsSync(hookTarget)).toBe(false);
       }
     } finally {
@@ -167,6 +167,7 @@ describe('Harness Phase 1 — Seatbelt Sandbox, Hooks, Deterministic Gate & Plan
       });
       expect(blocked.ok).toBe(false);
       expect(blocked.gateBlocked).toBe(true);
+      expect(blocked.failedExitCode).toBe(1);
       expect(db.getRequirement(req.id)?.stage).toBe('build');
 
       // Fix check.js in the active working directory -> handoff must pass & record host-attested state

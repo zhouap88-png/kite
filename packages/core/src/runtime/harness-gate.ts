@@ -15,6 +15,7 @@ export interface VerifyConfig {
 }
 
 export interface HarnessGateResult {
+  /** Whether the handoff is allowed. Only the attestation proves commands actually ran. */
   passed: boolean;
   configured: boolean;
   failedCommand?: string;
@@ -23,29 +24,50 @@ export interface HarnessGateResult {
   attestation: HarnessAttestation;
 }
 
-/**
- * Loads deterministic verification commands from `.kite/verify.json` in workingDir or repoRoot.
- */
-export function loadVerifyConfig(repoRoot: string, workingDir: string): VerifyConfig | null {
-  for (const base of [workingDir, repoRoot]) {
+function parseVerifyConfig(contents: string): VerifyConfig | null {
+  const parsed = JSON.parse(contents) as { commands?: unknown; timeoutMs?: unknown } | null;
+  const { commands, timeoutMs } = parsed ?? {};
+  if (
+    !Array.isArray(commands) ||
+    commands.length === 0 ||
+    commands.some((cmd) => typeof cmd !== 'string' || !cmd.trim() || cmd.includes('\0'))
+  ) {
+    return null;
+  }
+  if (
+    timeoutMs !== undefined &&
+    (typeof timeoutMs !== 'number' || !Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647)
+  ) {
+    return null;
+  }
+  return { commands: commands.map((cmd: string) => cmd.trim()), timeoutMs };
+}
+
+// Prefer the worktree, then fall back to the repo. Remember any unusable file for the UI.
+function resolveVerifyConfig(
+  repoRoot: string,
+  workingDir: string
+): VerifyConfig | 'unverified' | 'invalid_config' {
+  let found = false;
+  for (const base of new Set([workingDir, repoRoot])) {
     const cfgPath = path.join(base, '.kite', 'verify.json');
-    if (!fs.existsSync(cfgPath)) continue;
     try {
-      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf-8')) as {
-        commands?: unknown[];
-        timeoutMs?: number;
-      };
-      const commands = Array.isArray(parsed?.commands)
-        ? parsed.commands.map(String).map((c) => c.trim()).filter(Boolean)
-        : [];
-      if (commands.length > 0) {
-        return { commands, timeoutMs: parsed.timeoutMs };
-      }
+      if (!fs.lstatSync(cfgPath, { throwIfNoEntry: false })) continue;
+      found = true;
+      if (!fs.statSync(cfgPath).isFile()) continue;
+      const config = parseVerifyConfig(fs.readFileSync(cfgPath, 'utf-8'));
+      if (config) return config;
     } catch {
-      // ignore malformed verify.json
+      // An unreadable or malformed worktree file can still fall back to a valid root config.
+      found = true;
     }
   }
-  return null;
+  return found ? 'invalid_config' : 'unverified';
+}
+
+export function loadVerifyConfig(repoRoot: string, workingDir: string): VerifyConfig | null {
+  const result = resolveVerifyConfig(repoRoot, workingDir);
+  return typeof result === 'string' ? null : result;
 }
 
 /**
@@ -106,6 +128,7 @@ export async function runHarnessVerificationGate(
       failureOutput: preHook.output,
       runs,
       attestation: {
+        verificationStatus: 'failed',
         verifiedByHarness: false,
         touchedFiles,
         diffStat,
@@ -115,17 +138,18 @@ export async function runHarnessVerificationGate(
     };
   }
 
-  const cfg = loadVerifyConfig(repoRoot, workingDir);
-  if (!cfg) {
+  const cfg = resolveVerifyConfig(repoRoot, workingDir);
+  if (typeof cfg === 'string') {
     return {
       passed: true,
       configured: false,
-      runs: [],
+      runs,
       attestation: {
-        verifiedByHarness: true,
+        verificationStatus: cfg,
+        verifiedByHarness: false,
         touchedFiles,
         diffStat,
-        verificationRuns: [],
+        verificationRuns: runs,
         attestedAt: Date.now(),
       },
     };
@@ -151,6 +175,7 @@ export async function runHarnessVerificationGate(
         failureOutput: snippet,
         runs,
         attestation: {
+          verificationStatus: 'failed',
           verifiedByHarness: false,
           touchedFiles,
           diffStat,
@@ -166,6 +191,7 @@ export async function runHarnessVerificationGate(
     configured: true,
     runs,
     attestation: {
+      verificationStatus: 'passed',
       verifiedByHarness: true,
       touchedFiles,
       diffStat,

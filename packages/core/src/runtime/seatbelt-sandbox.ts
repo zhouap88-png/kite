@@ -17,7 +17,8 @@ export interface SandboxExecOptions {
 
 export interface SandboxExecResult {
   ok: boolean;
-  exitCode: number;
+  /** A signal, timeout or spawn error may leave no numeric exit status. */
+  exitCode: number | null;
   stdout: string;
   stderr: string;
   sandboxed: boolean;
@@ -152,7 +153,7 @@ export async function execInSeatbeltSandbox(
     };
   } catch (err: unknown) {
     const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string };
-    const exitCode = typeof e.code === 'number' ? e.code : 1;
+    const exitCode = typeof e.code === 'number' ? e.code : null;
     return {
       ok: false,
       exitCode,

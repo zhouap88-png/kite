@@ -16,7 +16,7 @@ Kite follows an **Open-Core** model:
 
 ### Contact for Commercial Licensing
 - GitHub: [@zhouap88-png](https://github.com/zhouap88-png)
-- Repository Discussions: [zhouap88-png/kite/discussions](https://github.com/zhouap88-png/kite/discussions)
+- [GitHub Issues](https://github.com/zhouap88-png/kite/issues)
 - Email: [zhouap88@gmail.com](mailto:zhouap88@gmail.com)
 
 ---
@@ -33,4 +33,4 @@ Kite 采用 **Open-Core（开源内核 + 企业私有化商业授权）** 模式
 
 ### 商业授权与私有化部署咨询
 - GitHub：[@zhouap88-png](https://github.com/zhouap88-png)
-- 欢迎通过仓库 Issues / Discussions 或邮件联系作者洽谈企业私有化方案。
+- 欢迎通过[仓库 Issues](https://github.com/zhouap88-png/kite/issues) 或[邮件](mailto:zhouap88@gmail.com)联系作者洽谈企业私有化方案。

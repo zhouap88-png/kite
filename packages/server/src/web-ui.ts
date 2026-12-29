@@ -1,3 +1,9 @@
+import {
+  getHandoffVerificationStatus,
+  getVerificationStatus,
+  HANDOFF_VERIFICATION_LABELS,
+} from '@relay-space/core/shared';
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -583,6 +589,32 @@ export function renderWebWorkbenchHtml(companyName: string): string {
         return found ? found.name : actorId;
       }
 
+      // Keep the inline workbench on the same rules as the desktop without a second bundle.
+      const getVerificationStatus = ${getVerificationStatus.toString()};
+      const getHandoffVerificationStatus = ${getHandoffVerificationStatus.toString()};
+      const verificationLabels = ${JSON.stringify(HANDOFF_VERIFICATION_LABELS)};
+      const verificationColors = { passed: 'pill-emerald', failed: 'pill-rose', invalid_config: 'pill-amber' };
+
+      function renderHandoffVerification(payload) {
+        const status = getHandoffVerificationStatus(payload);
+        if (!status) return '';
+        const att = payload.harnessAttestation;
+        const details = [];
+        if (status === 'invalid_config') details.push('.kite/verify.json');
+        if (typeof att?.diffStat === 'string' && att.diffStat) details.push(att.diffStat.slice(0, 160));
+        if (Array.isArray(att?.verificationRuns)) {
+          for (const run of att.verificationRuns) {
+            if (typeof run?.command === 'string' && run.command.trim() && Number.isInteger(run.exitCode)) {
+              details.push('$ ' + run.command + ' · exit ' + run.exitCode);
+            }
+          }
+        }
+        return '<div style="margin-top:8px;"><span class="pill ' + (verificationColors[status] || '') + '">' +
+          esc(verificationLabels[status]) + '</span>' +
+          details.map((line) => '<div style="margin-top:4px;overflow-wrap:anywhere;"><code>' + esc(line) + '</code></div>').join('') +
+          '</div>';
+      }
+
       function renderMessages() {
         const box = el('msg-stream');
         const msgs = (currentDetail?.messages || []).filter((m) => m.msgType !== 'tool_trace');
@@ -605,9 +637,8 @@ export function renderWebWorkbenchHtml(companyName: string): string {
                 '<input class="clar-inp" data-qid="' + esc(q.id) + '" style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;" placeholder="' + esc((q.options || [])[0] || '输入回答...') + '" value="' + esc((q.options || [])[0] || '') + '" /></div>'
               ).join('') +
               '<button type="button" class="btn btn-primary clar-submit" data-mid="' + esc(m.id) + '">提交澄清回答</button></div>';
-          } else if (m.msgType === 'handoff_card' && payload.harnessAttestation?.verifiedByHarness) {
-            extra = '<div style="margin-top:8px;"><span class="pill pill-emerald">宿主实测通过 · ' +
-              esc((payload.harnessAttestation.diffStat || '验证命令 exit 0').slice(0, 80)) + '</span></div>';
+          } else if (m.msgType === 'handoff_card') {
+            extra = renderHandoffVerification(payload);
           }
           return '<div class="msg-card">' +
             '<div class="msg-meta"><strong>' + esc(actorNameOf(m.actorId)) + '</strong><span>' + new Date(m.createdAt).toLocaleTimeString() + '</span></div>' +
