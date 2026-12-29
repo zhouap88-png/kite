@@ -47,6 +47,7 @@ import {
   type GitCheckpoint,
   type ManualVerificationResult,
   type MergePreflightResult,
+  type Message,
   type Requirement,
   type RequirementSpec,
   type Subtask,
@@ -57,17 +58,11 @@ import { RoleAvatarBadge, SFBranchIcon, SFDocIcon } from './SFIcons';
 import { SegmentedControl } from './ui';
 import { MarkdownView, type OpenFileCallback } from './MarkdownView';
 import { StructuredDiffViewer } from './StructuredDiffViewer';
-
-interface ManualCheckReceipt {
-  requirementId: string;
-  worktreePath: Requirement['worktreePath'];
-  finishedAt: string;
-  message: string;
-  runs: Pick<ManualVerificationResult['runs'][number], 'command' | 'exitCode' | 'durationMs'>[];
-}
+import { CheckHistory, type ManualCheckReceipt } from './CheckHistory';
 
 interface SpecRightPanelProps {
   requirement: Requirement;
+  messages?: Message[];
   specs: RequirementSpec[];
   runs: AgentRun[];
   subtasks: Subtask[];
@@ -191,6 +186,7 @@ export const BranchStatusBoard: React.FC<{
 
 export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   requirement,
+  messages = [],
   specs,
   runs,
   subtasks,
@@ -1042,21 +1038,25 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       onClick={async () => {
                         setGitActionBusy(verifyAction);
                         setLastCheck(null);
-                        const scope = { requirementId: requirement.id, worktreePath: requirement.worktreePath };
+                        const scope = {
+                          requirementId: requirement.id,
+                          worktreePath: requirement.worktreePath,
+                          branchName: requirement.branchName,
+                        };
                         try {
                           const { message, runs } = await onRunVerificationGate();
                           // A preview probe can succeed without a single project check.
                           // Keep the host's verdict, without retaining raw process output.
                           setLastCheck({
                             ...scope,
-                            finishedAt: new Date().toLocaleString(),
+                            finishedAt: Date.now(),
                             message,
                             runs: runs.map(({ command, exitCode, durationMs }) => ({ command, exitCode, durationMs })),
                           });
                         } catch {
                           setLastCheck({
                             ...scope,
-                            finishedAt: new Date().toLocaleString(),
+                            finishedAt: Date.now(),
                             message: '未取得检查结果。请检查工作区连接后重试。',
                             runs: [],
                           });
@@ -1079,23 +1079,9 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                     {desktop.projectCommandNotice}
                   </p>
                 )}
-                {!codeIsRemote && onRunVerificationGate && lastCheck?.requirementId === requirement.id &&
-                  lastCheck.worktreePath === requirement.worktreePath && (
-                    <div role="status" data-testid="manual-check-result"
-                      className="mt-2 rounded-xl bg-zinc-50 p-2.5 text-[11px] text-zinc-700 ring-1 ring-inset ring-black/5">
-                      <div className="mb-1 text-zinc-500">上次手动检查 · {lastCheck.finishedAt}</div>
-                      <div className="break-words font-medium text-ink">{lastCheck.message}</div>
-                      {lastCheck.runs.map(({ command, exitCode, durationMs }, index) => (
-                        <div key={index} className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 font-mono">
-                          <code className="min-w-0 break-all">{command}</code>
-                          <span className={exitCode === 0 ? 'text-emerald-800' : 'text-red-700'}>
-                            {exitCode == null ? '无退出码' : `exit ${exitCode}`} · {durationMs} ms
-                          </span>
-                        </div>
-                      ))}
-                      <div className="mt-1.5 text-zinc-500">代码或配置变化后，请重新检查。</div>
-                    </div>
-                  )}
+                {!codeIsRemote && onRunVerificationGate && gitActionBusy !== verifyAction && (
+                  <CheckHistory requirement={requirement} messages={messages} lastCheck={lastCheck} />
+                )}
                 {evidences.some((ev) => ev.kind === 'screenshot') && (
                   <div className="mt-2.5 border-t border-black/[0.05] pt-2">
                     {evidences

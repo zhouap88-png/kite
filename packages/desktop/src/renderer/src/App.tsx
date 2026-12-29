@@ -3108,6 +3108,7 @@ export default function App() {
               {activeReq && activeReq.kind !== 'chat' && rightPanelOpen && (
                 <SpecRightPanel
                   requirement={activeReq}
+                  messages={messages}
                   specs={specs}
                   runs={runs}
                   subtasks={subtasks}
