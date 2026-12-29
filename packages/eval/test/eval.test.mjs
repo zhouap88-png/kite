@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import { createRuntimeTools, WorktreeManager } from '@relay-space/core';
 import {
@@ -77,4 +79,42 @@ test('Live Model Benchmark Runner verifies real micro-repo repairs via host .kit
   assert.ok(md.includes('Kite Live Model Benchmark'));
   assert.ok(md.includes('claude-sonnet-4-20250514'));
   assert.ok(md.includes('100.0%'));
+});
+
+function runCli(...args) {
+  return spawnSync(process.execPath, [fileURLToPath(new URL('../dist/cli.js', import.meta.url)), ...args], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR },
+    timeout: 30_000,
+  });
+}
+
+const gateId = 'eval-02-deterministic-gate';
+
+for (const args of [
+  ['--filter', 'missing-task'],
+  ['--filter', gateId + ',missing-task'],
+  ['--filter', ' , '],
+  ['--filter'],
+  ['--filter=missing-task'],
+  ['--live', '--filter', 'missing-task'],
+]) {
+  test(`eval CLI rejects an invalid filter before running any checks (${args.join(' ')})`, () => {
+    const result = runCli(...args);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, /--filter/);
+    assert.equal(result.stdout, '');
+  });
+}
+
+test('eval CLI still selects one real, zero-token verification with --filter', () => {
+  const result = runCli('--filter', gateId, '--json');
+  assert.equal(result.status, 0, result.stderr);
+  const card = JSON.parse(result.stdout);
+  assert.deepEqual(card.results.map((task) => task.id), [gateId]);
+  assert.equal(card.totalTasks, 1);
+  assert.equal(card.passedTasks, 1);
+  assert.equal(card.totalTokens, 0);
+  assert.equal(card.totalSteps, 2);
+  assert.match(card.results[0].summary, /带病拦截=true，修复后放行=true，宿主证据条数=1/);
 });
