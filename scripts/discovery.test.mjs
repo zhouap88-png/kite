@@ -33,7 +33,7 @@ test('a visitor without JavaScript can read the outcome, get the source, and run
   assert.equal(find('#commands').textContent.trim(), [
     'git clone https://github.com/zhouap88-png/kite.git',
     'cd kite',
-    'pnpm --filter @relay-space/eval... install --frozen-lockfile',
+    'pnpm --filter "@relay-space/eval..." install --frozen-lockfile',
     'pnpm run demo',
   ].join('\n'));
   const links = [...window.document.links].map((link) => link.href);
@@ -122,6 +122,15 @@ test('repository and social previews are real, lightweight PNGs with legible sou
   assert.match(read('site/index.html'), /og:image[^>]*\/docs\/assets\/social-preview\.png/);
 });
 
+test('shared replay links describe both desktop platforms and the pictured check', (t) => {
+  const { find } = page(t, '', false);
+  const meta = (name) => find('meta[property="' + name + '"]').content;
+  assert.equal(meta('og:image:width'), '1280');
+  assert.equal(meta('og:image:height'), '640');
+  for (const word of ['Windows', 'Mac', 'exit 0']) assert.ok(meta('og:image:alt').includes(word));
+  assert.match(meta('og:description'), /Claude Code.*Codex/);
+});
+
 test('the kite at the top right stays in the replay frame when the aspect ratio changes', (t) => {
   const { find } = page(t);
   assert.equal(find('.wind').getAttribute('preserveAspectRatio'), 'xMaxYMin slice');
@@ -134,4 +143,33 @@ test('project instructions match the allowed build-to-review transition in both 
   find('#language').click();
   assert.match(find('.guide').textContent, /从开发转交评审/);
   assert.doesNotMatch(find('.guide').textContent, /标记完成/);
+});
+
+test('the desktop download section identifies both architectures in each language', (t) => {
+  const { find } = page(t);
+  assert.equal(find('.actions a.secondary').hash, '#downloads');
+  for (const language of ['en', 'zh']) {
+    const section = find('#downloads');
+    assert.match(section.textContent, /Apple Silicon/);
+    assert.match(section.textContent, /Windows x64/);
+    assert.match(section.textContent, language === 'en' ? /unsigned/i : /未签名/);
+    assert.ok(section.querySelector('a[href$=".dmg"]'));
+    assert.ok(section.querySelector('a[href$="-setup.exe"]'));
+    assert.ok(section.querySelector('a[href$="-win-amd64.zip"]'));
+    assert.ok(section.querySelector('a[href$="SHA256SUMS.txt"]'));
+    find('#language').click();
+  }
+});
+
+test('search titles name the coding tools and language links keep a stable URL', (t) => {
+  const { find, window } = page(t, '?lang=zh&source=test');
+  const base = 'https://zhouap88-png.github.io/kite/';
+  for (const [lang, url] of [['zh-CN', base + '?lang=zh'], ['en', base]]) {
+    assert.equal(window.document.documentElement.lang, lang);
+    assert.match(window.document.title, /Claude Code.*Codex/);
+    assert.match(window.document.title, lang === 'en' ? /test/i : /测试/);
+    assert.equal(find('link[rel="canonical"]').href, url);
+    assert.equal(find('link[hreflang="' + lang + '"]').href, url);
+    find('#language').click();
+  }
 });

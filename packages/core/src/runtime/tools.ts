@@ -898,7 +898,9 @@ export function createRuntimeTools(
     }),
 
     run_command: tool({
-      description: '在当前需求的隔离 Worktree 目录中执行 Shell 命令（默认运行在 macOS Seatbelt OS 级写边界沙箱内，高危命令会被自动拦截）。',
+      description: process.platform === 'win32'
+        ? '在当前工作目录用 Windows cmd.exe 执行命令。命令使用当前用户权限，没有系统级写入沙箱。请使用 Windows 兼容命令。'
+        : '在当前工作目录执行 Shell 命令。macOS 默认使用 Seatbelt 限制写入目录，高危命令会被自动拦截。',
       parameters: z.object({
         command: z.string(),
       }),

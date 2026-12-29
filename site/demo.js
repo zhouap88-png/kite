@@ -28,7 +28,10 @@
 
   function language() {
     document.documentElement.lang = zh ? 'zh-CN' : 'en';
-    document.title = local(title, 'Kite · 交接前，看看测试到底跑过没有');
+    document.title = local(title, 'Kite · 在 Windows 和 Mac 上测试 Claude Code 与 Codex 的改动');
+    const alternate = document.querySelector('link[hreflang="' + document.documentElement.lang + '"]');
+    const canonical = document.querySelector('link[rel="canonical"]');
+    if (canonical && alternate) canonical.href = alternate.href;
     for (const [el, en] of labels) el.textContent = local(en, el.dataset.zh);
     replay.querySelector('.switch').setAttribute('aria-label', local('Handoff attempts', '切换交接记录'));
     byId('language').lang = zh ? 'en' : 'zh-CN';

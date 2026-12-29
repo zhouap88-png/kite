@@ -3,14 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Kite · Check the code before the handoff</title>
-  <meta name="description" content="See a local test block an AI coding handoff, then inspect the passing result. Reproduce it on your Mac without an API key.">
+  <title>Kite · Test Claude Code and Codex changes on Windows and Mac</title>
+  <link rel="canonical" href="https://zhouap88-png.github.io/kite/">
+  <link rel="alternate" hreflang="en" href="https://zhouap88-png.github.io/kite/">
+  <link rel="alternate" hreflang="zh-CN" href="https://zhouap88-png.github.io/kite/?lang=zh">
+  <meta name="description" content="See a local test block an AI coding handoff, then inspect the passing result. Try Kite for Windows or Mac without an API key.">
   <meta name="theme-color" content="#fbfcfe">
   <meta property="og:title" content="Kite · Did the tests actually run?">
-  <meta property="og:description" content="Replay a failed check and a verified handoff. Run the same demo locally with no API key.">
+  <meta property="og:description" content="Check edits from Claude Code and Codex before review. Replay a failed test and a fix, then run both locally without an API key.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://zhouap88-png.github.io/kite/">
   <meta property="og:image" content="https://raw.githubusercontent.com/zhouap88-png/kite/main/docs/assets/social-preview.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="Kite for Windows and Mac. The replay shows node check.mjs returning exit 0 after the file's value changes to 42.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="./assets/kite.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
@@ -42,12 +48,12 @@
   <main>
     <section class="hero shell" aria-labelledby="headline">
       <div class="intro">
-        <p class="eyebrow"><span class="pulse"></span><span data-zh="Mac 上的 AI 编程工作台">AI coding workspace for Mac</span></p>
+        <p class="eyebrow"><span class="pulse"></span><span data-zh="AI 编程工作台 · Windows 与 Mac">AI coding workspace for Windows &amp; Mac</span></p>
         <h1 id="headline"><span data-zh="AI 说改好了，">Did the tests</span><br><em data-zh="测试">actually</em><span data-zh="跑过吗？"> run?</span></h1>
-        <p class="lede" data-zh="Kite 在交接前，用你的 Mac 运行项目指定的检查。测试失败就暂停交接。通过后，评审人能看到实际命令、退出码和改动文件。">Before an AI agent hands off code, Kite runs the checks you choose on your Mac. A failure stops the handoff. Your reviewer sees the command, exit code and changed files.</p>
+        <p class="lede" data-zh="Kite 在交接前，会在本机运行项目指定的检查。测试失败就暂停交接。通过后，评审人能看到实际命令、退出码和改动文件。">Before an AI agent hands off code, Kite runs the checks you choose on your computer. A failure stops the handoff. Your reviewer sees the command, exit code and changed files.</p>
         <div class="actions">
           <a class="button primary" href="#try"><svg><use href="#terminal"/></svg><span data-zh="本机复现">Try it locally</span></a>
-          <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/latest"><svg><use href="#download"/></svg><span data-zh="下载 Mac 版">Get the Mac app</span></a>
+          <a class="button secondary" href="#downloads"><svg><use href="#download"/></svg><span data-zh="下载客户端">Get Kite</span></a>
         </div>
         <p class="tools" data-zh="支持 Claude Code、Codex 和自配模型。">Works with Claude Code, Codex, and your own models.</p>
       </div>
@@ -90,7 +96,7 @@
         <p class="section-label" data-zh="无需 API 密钥">No API key required</p>
         <h2 id="local-title" data-zh="亲自跑一遍">Run the same check.</h2>
         <p class="sub" data-zh="示例会新建一个临时 Git 仓库。脚本把 0 改成 42，然后再次请求交接。你能看到两次真实的检查结果。">The demo creates a temporary Git repo. A script changes 0 to 42 and tries the handoff again. You see both results on your machine.</p>
-        <p class="prereqs" data-zh="在 Mac 上准备 Git、Node.js 22.12+ 和 pnpm 10。">On a Mac with Git, Node.js 22.12+ and pnpm 10.</p>
+        <p class="prereqs" data-zh="请先准备 Git、Node.js 22.12+ 和 pnpm 10。">Requires Git, Node.js 22.12+ and pnpm 10.</p>
       </div>
       <div class="snippet">
         <div class="snippet-top"><span><svg><use href="#terminal"/></svg>Terminal</span>
@@ -98,7 +104,7 @@
         </div>
         <pre><code id="commands">git clone https://github.com/zhouap88-png/kite.git
 cd kite
-pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm --filter "@relay-space/eval..." install --frozen-lockfile
 pnpm run demo</code></pre>
         <a class="source" href="https://github.com/zhouap88-png/kite/blob/main/packages/eval/src/tasks.ts"><span data-zh="核对演示源码">Inspect the demo source</span><svg><use href="#up-right"/></svg></a>
       </div>
@@ -118,6 +124,39 @@ pnpm run demo</code></pre>
     <b>"pnpm test"</b>
   ]
 }</code></pre>
+      </div>
+    </section>
+    <section id="downloads" class="local shell" aria-labelledby="downloads-title">
+      <div>
+        <p class="section-label">Kite 0.4.0</p>
+        <h2 id="downloads-title" data-zh="下载桌面端">Get Kite desktop.</h2>
+        <p class="sub" data-zh="Windows x64 预览版未签名。Mac 版未通过 Apple 公证。请核对来源和校验值，保留系统安全保护。">The Windows x64 preview is unsigned. The Mac app is unnotarized. Check the source and file hash before installing. Keep system protections enabled.</p>
+        <p class="download-info">
+          <a href="https://github.com/zhouap88-png/kite/releases/latest" data-zh="发布说明">Release notes</a>
+          <a href="https://github.com/zhouap88-png/kite/releases/download/v0.4.0/SHA256SUMS.txt" data-zh="文件校验值">SHA-256 checksums</a>
+        </p>
+      </div>
+      <div class="download-list">
+        <div class="download-row">
+          <div>
+            <h3>Windows x64</h3>
+            <a href="https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md" data-zh="技术预览 · 安装指南">Preview · Install guide</a>
+          </div>
+          <div class="download-options">
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.0/Kite-0.4.0-win-amd64.zip" aria-label="Windows x64 ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.0/Kite-0.4.0-win-x64-setup.exe" aria-label="Windows x64 EXE"><svg><use href="#download"/></svg>EXE</a>
+          </div>
+        </div>
+        <div class="download-row">
+          <div>
+            <h3>Mac · Apple Silicon</h3>
+            <a href="https://github.com/zhouap88-png/kite/blob/main/docs/BUILD_AND_PACKAGE.md" data-zh="安装与本机构建">Install &amp; build guide</a>
+          </div>
+          <div class="download-options">
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.0/Kite-0.4.0-arm64-mac.zip" aria-label="Mac Apple Silicon ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.0/Kite-0.4.0-arm64.dmg" aria-label="Mac Apple Silicon DMG"><svg><use href="#download"/></svg>DMG</a>
+          </div>
+        </div>
       </div>
     </section>
   </main>

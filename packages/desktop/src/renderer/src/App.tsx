@@ -1,3 +1,4 @@
+import { desktop } from './utils/platform';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -278,9 +279,9 @@ export default function App() {
 
   const COMPOSER_PLACEHOLDERS = [
     '输入 @ 检索代码文件或成员，输入 / 调用技能，直接描述你要改什么...',
-    '试试输入：@src/ 定位目标文件，或粘贴报错截图（⌘V）直接修复...',
+    '输入 @src/ 定位目标文件，或粘贴报错截图（' + desktop.paste + '）直接修复...',
     '试试输入：@研发 基于当前上下文直接编码并跑通测试门禁...',
-    '按 ⌘K 随时搜索需求，或输入一句话回车极速直出新任务...',
+    '按 ' + desktop.search + ' 搜索需求，或输入一句话回车创建任务...',
   ];
 
   useEffect(() => {
@@ -1178,7 +1179,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setCmdOpen(true)}
-              title="搜索需求与页面 (⌘K)"
+              title={'搜索需求与页面 (' + desktop.search + ')'}
               className="liquid-glass-search mx-auto flex h-9 w-9 items-center justify-center rounded-xl text-zinc-600 active:scale-95"
             >
               <Search className="h-4 w-4" strokeWidth={1.5} />
@@ -1194,7 +1195,7 @@ export default function App() {
                 <span>搜索需求或项目</span>
               </span>
               <span className="rounded-md bg-white/70 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 ring-1 ring-black/[0.05]">
-                ⌘K
+                {desktop.search}
               </span>
             </button>
           )}
@@ -3403,7 +3404,12 @@ export default function App() {
               {updateState.status === 'available' && (
                 <div className="space-y-2.5">
                   <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3.5 py-3 text-[12.5px] text-emerald-900">
-                    发现新版本 <strong>v{updateState.latestVersion}</strong>，支持一键下载并自动重启更新（免手动传输）。
+                    发现新版本 <strong>v{updateState.latestVersion}</strong>。
+                    {!updateState.assetName
+                      ? '请在 GitHub 发布页查看适合本机的版本。'
+                      : desktop.windows
+                        ? '安装包将通过浏览器下载。请退出 Kite 后运行安装程序。'
+                        : '请先保存工作，再开始更新。'}
                   </div>
                   {updateState.releaseNotes && (
                     <div className="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-xl bg-zinc-50 px-3.5 py-2.5 text-[12px] leading-relaxed text-zinc-700">
@@ -3463,7 +3469,7 @@ export default function App() {
                     onClick={() => void window.relayApi.downloadAndInstallUpdate()}
                     className="rounded-xl bg-zinc-900 px-4 py-1.5 text-[12px] font-medium text-white shadow-xs transition hover:bg-zinc-800"
                   >
-                    立即下载并更新
+                    {updateState.assetName ? desktop.install : '查看发布页'}
                   </button>
                 )}
               </div>

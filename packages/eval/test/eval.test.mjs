@@ -175,6 +175,20 @@ test('eval-02 rejects a successful handoff that lacks command results', async (t
   assert.equal(card.results[0].error, undefined);
 });
 
+test('Git sees a portable null device for config and hooks on Windows as well as POSIX', async (t) => {
+  const { isolateFixtureGit, initFixtureRepo } = await import('../dist/fixture-git.js');
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: 'do-not-read', GIT_TEMPLATE_DIR: 'do-not-run' };
+  isolateFixtureGit(env);
+  assert.equal(env.GIT_CONFIG_GLOBAL, '/dev/null');
+  assert.equal(env.GIT_CONFIG_NOSYSTEM, '1');
+  assert.equal(env.GIT_TEMPLATE_DIR, undefined);
+  const cwd = initFixtureRepo('kite-portable-git-');
+  t.after(() => rmSync(cwd, { recursive: true, force: true, maxRetries: 3 }));
+  const read = (...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
+  assert.equal(read('config', '--local', '--get', 'core.hooksPath'), '/dev/null');
+  assert.equal(read('log', '-1', '--pretty=%s'), 'init');
+});
+
 test('the temporary demo works without access to a developer’s signing key', (t) => {
   const home = mkdtempSync(join(tmpdir(), 'kite-demo-home-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));

@@ -1,16 +1,17 @@
 # Kite
 
-> A macOS workspace for coding agents. Kite runs the repository's configured checks when a local task moves from development to review. Reviewers can inspect the commands, exit codes and changed files.
+> A desktop workspace for coding agents on macOS and Windows. Kite runs the repository's configured checks when a local task moves from development to review. Reviewers can inspect the commands, exit codes and changed files.
 
 ## Try Kite
 
 - [Repository](https://github.com/zhouap88-png/kite)
 - [Browser replay](https://zhouap88-png.github.io/kite/), a recording of a scripted local example
+- [Windows x64 technical preview](https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md), unsigned per-user EXE and ZIP. Project commands use cmd.exe with the current user’s permissions.
 - [Apple Silicon downloads](https://github.com/zhouap88-png/kite/releases/latest), DMG and ZIP
 - [English](https://github.com/zhouap88-png/kite/blob/main/README.md), [简体中文](https://github.com/zhouap88-png/kite/blob/main/README.zh-CN.md), [日本語](https://github.com/zhouap88-png/kite/blob/main/README.ja.md)
 - [Issues](https://github.com/zhouap88-png/kite/issues)
 
-After cloning, run `pnpm --filter @relay-space/eval... install --frozen-lockfile` and `pnpm run demo`. A temporary Git repository starts with val.txt set to 0. A real node check.mjs command fails, blocking handoff. A script changes the value to 42. The same check succeeds and Kite records evidence. This example uses no model, API key, Electron app or Team Hub.
+After cloning, run `pnpm --filter "@relay-space/eval..." install --frozen-lockfile` and `pnpm run demo`. A temporary Git repository starts with val.txt set to 0. A real node check.mjs command fails, blocking handoff. A script changes the value to 42. The same check succeeds and Kite records evidence. This example uses no model, API key, Electron app or Team Hub.
 
 The desktop **Demo** simulates agent messages and handoffs. The script itself does not edit your source code or generate test results. At handoff, Kite still runs the commands in a valid `.kite/verify.json`. A failure blocks the handoff. Try Demo only in a repository you trust.
 

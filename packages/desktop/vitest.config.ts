@@ -11,6 +11,8 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    pool: 'forks',
+    setupFiles: ['./src/test-home.ts'],
     include: ['src/**/*.test.{ts,tsx}'],
   },
 });

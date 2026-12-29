@@ -5,7 +5,7 @@ import test from 'node:test';
 const read = (name) => readFileSync(new URL('../' + name, import.meta.url), 'utf8');
 const repo = 'https://github.com/zhouap88-png/kite';
 const replay = 'https://zhouap88-png.github.io/kite/';
-const install = 'pnpm --filter @relay-space/eval... install --frozen-lockfile';
+const install = 'pnpm --filter "@relay-space/eval..." install --frozen-lockfile';
 const readmes = [
   ['README.md', /personal/i, /unverified/i, /config(?:uration)? error/i, /simulat/i],
   ['README.zh-CN.md', /个人/, /未验证/, /配置错误/, /模拟/],

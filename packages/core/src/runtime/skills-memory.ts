@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { resolveSafePath } from '../worktree/worktree-manager.js';
+import { windowsSystemBinary } from './windows-process.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -952,17 +953,25 @@ export async function importSkillFromArchive(params: {
   }
   const extractDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-skill-zip-'));
   try {
-    const { stdout: listOut } = await execFileAsync('unzip', ['-Z1', params.archivePath], {
+    const windows = process.platform === 'win32';
+    const program = windows ? windowsSystemBinary('tar.exe') : 'unzip';
+    const list = windows ? ['-tf', params.archivePath] : ['-Z1', params.archivePath];
+    const { stdout: listOut } = await execFileAsync(program, list, {
+      windowsHide: true,
       timeout: 15_000,
     });
     for (const rawEntry of listOut.split(/\r?\n/)) {
       const entry = rawEntry.trim();
       if (!entry) continue;
-      if (path.isAbsolute(entry) || entry.split(/[\\/]/).includes('..')) {
+      if (path.isAbsolute(entry) || (windows && entry.includes(':')) || entry.split(/[\\/]/).includes('..')) {
         throw new Error(`拒绝解压包含越界路径的压缩包条目：${entry}`);
       }
     }
-    await execFileAsync('unzip', ['-oq', params.archivePath, '-d', extractDir], {
+    const extract = windows
+      ? ['-xf', params.archivePath, '-C', extractDir]
+      : ['-oq', params.archivePath, '-d', extractDir];
+    await execFileAsync(program, extract, {
+      windowsHide: true,
       timeout: 30_000,
     });
     return importSkillFromDirectory({

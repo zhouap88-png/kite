@@ -101,6 +101,24 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
     }
   };
 
+  const handleRestore = async () => {
+    setSubmitting(true);
+    setError(null);
+    try {
+      const next = await window.relayApi.restoreHubSession();
+      if (next.mode !== 'hub') {
+        setError('未能恢复登录。可以继续使用本地模式或重新登录。');
+        return;
+      }
+      onConnected(next);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleSaveTwin = async () => {
     setSubmitting(true);
     setError(null);
@@ -202,7 +220,7 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
                 </div>
                 <div className="mt-3 flex items-center gap-1.5 text-[11px] text-emerald-800/80">
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  <span>登录态已通过系统钥匙串加密保存，群聊可直接 @ 企业内同事</span>
+                  <span>{status?.sessionSaved ? '登录信息已通过系统加密保存' : '登录信息仅在本次使用中有效'}</span>
                 </div>
               </div>
 
@@ -302,6 +320,16 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-3.5">
+              {status?.canRestoreSession && (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleRestore}
+                  className="w-full rounded-xl bg-zinc-900 px-4 py-2.5 text-[12px] font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                >
+                  恢复上次登录
+                </button>
+              )}
               {/* Server URL + Probe */}
               <div>
                 <label className="mb-1 block text-[11px] font-medium text-zinc-600">
@@ -443,7 +471,7 @@ export const HubAuthModal: React.FC<HubAuthModalProps> = ({
 
               <div className="flex items-center justify-between pt-1">
                 <span className="text-[11px] text-zinc-400">
-                  登录态将通过 macOS 钥匙串加密保存
+                  系统加密不可用时，仅本次登录有效
                 </span>
                 <button
                   type="submit"

@@ -57,7 +57,7 @@
 | **M-07** | [Git Worktree 隔离、快照回滚与 PR 协同](#m-07) | 管理每需求独立 Git Worktree、防符号链接逃逸与 `.git/` 只读保护、运行前自动 Checkpoint 快照回退、GitHub/零 `glab` GitLab MR 推送与本地合并主分支。 | `稳定` |
 | **M-08** | [外部 IM 渠道投影桥接](#m-08) | 实现桌面群聊与飞书群机器人的双向交互卡片投影、HMAC-SHA256 签名与 `tool_trace` 降噪防环路过滤。 | `稳定` |
 | **M-09** | [多端实时同步、零安装网页协同台与 Runner 注册服务端](#m-09) | 提供带同源/Origin/Host/Bearer 防护的 HTTP REST + SSE 协同中台、零安装 Web 工作台与带 TTL 清理的 Runner 注册表。 | `稳定` |
-| **M-10** | [macOS 桌面宿主与安全 IPC 桥](#m-10) | 管理 macOS 毛玻璃窗口生命周期、系统原生 `@` 通知、文件导出对话框、优雅退出排空及 `window.relayApi` 类型安全桥。 | `稳定` |
+| **M-10** | [macOS 与 Windows 桌面宿主及 IPC 桥](#m-10) | 管理 macOS 与 Windows 原生窗口生命周期、系统原生 `@` 通知、文件导出对话框、优雅退出排空及 `window.relayApi` 类型安全桥。 | `稳定` |
 | **M-11** | [需求作战群与活文档共编工作台](#m-11) | 渲染贴边液态玻璃可折叠侧边栏、顶部阶段进度条、瀑布流 Agent Trace、GFM Markdown 群聊、交互审批/交付卡、双层模型权限输入框、对话刻度尺与三模式 Living Spec 面板。 | `稳定` |
 | **M-12** | [项目管理、全屏设置中心与全局命令面板](#m-12) | 提供六视图 AI 原生工程项目管理工作台（项目集总览、列表台账、阶段看板、分诊池、迭代冲刺、路线图与站会）、全屏分类设置中心与全局 `⌘K` 命令面板。 | `稳定` |
 | **M-13** | [Harness 本机演示与评测套件](#m-13) | 基于隔离微仓库提供可复现的 Harness 基准回归评测（沙箱防逃逸、宿主门禁、原子编辑、行切片注入、Trace 断点续跑）与量化记分卡。 | `稳定` |
@@ -136,6 +136,7 @@
 <a name="m-05"></a>
 
 ### M-05 · 内置原生与外部 CLI 双模运行时 (`Core · Native & External CLI Runtimes`)
+- **Windows CLI**。`packages/core/src/runtime/windows-cli.ts` 中的 `windowsCliPath` 补充 npm 和用户目录。`findWindowsCli` 与 `windowsInvocation` 解析原生程序和标准 npm 入口。外部 CLI、ACP 与 MCP 使用参数数组传递提示词。程序查找不搜索工作区相对路径。
 - **职责**：统一实现 `AgentRuntime` 流式执行接口：(1) `NativeRuntime` 基于 Vercel AI SDK 驱动多模型配置（`ModelProfile`）与零配置 Demo 接力演示，默认 40 步工具上限并在 `finishReason === 'tool-calls'` 撞上限或无文字时自动补发无工具收尾总结轮，支持 `runIsolatedSubagent()` 在洁净上下文派生子智能体（严格受父角色 `allowedTools` 权限交集约束，并支持 `.kite/agents` 自定义专家配置进一步收窄工具与系统提示词），真实 Provider 分支会合并工作区 MCP 工具并保证结束/失败/中止时关闭连接；(2) `ExternalCliRuntime` 无头调用本机 `Claude Code`、`Codex` 与 `Qoder CN` CLI，按角色写/Shell 权限自动映射 `--permission-mode`、`--sandbox` 与安全测试命令白名单，并在 `每次询问` 模式下启动前触发交互式权限审批卡。
 - **演示与真实运行**：桌面端的 **Demo 模式** 模拟助手消息和交接。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。外部 CLI 退出时不一定请求交接。若要在验收前复查，打开「右侧面板 → 变更 → 运行宿主门禁」。`M-13` 的免密钥示例会实际执行命令。
 - **入口文件**：`packages/core/src/runtime/native-runtime.ts`、`packages/core/src/runtime/external-cli-runtime.ts`
@@ -150,6 +151,7 @@
 <a name="m-06"></a>
 
 ### M-06 · 沙箱工具箱、生命周期钩子与后台会话 (`Core · Runtime Tools, Sandbox & Command Policy`)
+- **Windows 命令**。`packages/core/src/runtime/windows-process.ts` 的 `execWindowsCommand` 用系统 `cmd.exe` 运行项目命令。`stopWindowsTree` 在超时或停止时结束该子进程树。没有 macOS Seatbelt 的目录限制。`project-config.ts` 通过 `readProjectConfig` 读取 UTF-8 或带字节序标记的 UTF-16LE 检查与钩子配置。
 - **职责**：按当前角色 `allowedTools` 白名单构造 Agent 可调用工具集（含 `submit_plan` Plan-First 写锁、`read_skill` 恒暴露只读、优先 `rg` 支持正则/glob/上下文行的 `grep_search`、支持多块原子回滚的 `edit_file`、`start_bg_session`/`read_bg_session`/`stop_bg_session` 长驻后台进程工具），通过 `evaluateCommandPolicy()` 拦截高危 Shell，通过 `execInSeatbeltSandbox()` 在 macOS 上实施 `/usr/bin/sandbox-exec` 内核级写边界隔离，并支持 `.kite/hooks.json` 的 `preToolUse`/`postToolUse`/`preHandoff` 确定性钩子。
 - **入口文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`、`packages/core/src/runtime/seatbelt-sandbox.ts`、`packages/core/src/runtime/hooks-runner.ts`、`packages/core/src/runtime/background-sessions.ts`
 - **关键文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/pii-redactor.ts`、`packages/core/src/runtime/diagnostics.ts`、`packages/core/src/runtime/tool-policy.ts`、`packages/core/src/runtime/seatbelt-sandbox.ts`、`packages/core/src/runtime/hooks-runner.ts`、`packages/core/src/runtime/background-sessions.ts`
@@ -208,11 +210,13 @@
 
 <a name="m-10"></a>
 
-### M-10 · macOS 桌面宿主与安全 IPC 桥 (`Desktop · Electron Main & Preload Bridge`)
-- **职责**：作为 macOS 桌面应用主进程宿主，配置原生 `vibrancy: 'sidebar'` 浅色毛玻璃窗口与高清 Dock 图标，初始化本地 `~/.relay-space/relay-space.sqlite` 数据库与 `RelayOrchestrator`，在真人被 `@` 时推送 macOS 原生 `Notification`（点击直达对应需求群），提供原生文件夹选择与 Markdown 保存弹窗，处理 `before-quit` 防重入优雅排空关库，并通过 Preload `contextBridge` 向渲染层暴露类型安全的 `window.relayApi`。
+### M-10 · macOS 与 Windows 桌面宿主及 IPC 桥 (`Desktop · Electron Main & Preload Bridge`)
+- **平台和分发**。`packages/desktop/src/main/desktop-platform.ts` 的 `desktopWindowOptions` 与 `playgroundPath` 区分系统窗口和打包后的示例目录。`main/updater.ts` 的 `chooseReleaseAsset` 匹配系统、架构、版本和 GitHub 下载地址。Windows 打开对应安装包链接。`pnpm dist:win` 生成 x64 EXE 和 ZIP。
+- **企业登录**。`main/hub-client.ts` 的 `restoreAtStartup` 在 macOS 上保留本地模式。`HubConnectionStatus` 通过 `canRestoreSession` 和 `sessionSaved` 提示登录状态。`relay:restoreHubSession` 只在用户操作后发起解密。系统加密不可用时，新令牌仅在内存中保留。
+- **职责**：管理 Windows 标准标题栏以及 macOS 原生 `vibrancy: 'sidebar'` 浅色毛玻璃窗口与高清 Dock 图标，初始化本地 `~/.relay-space/relay-space.sqlite` 数据库与 `RelayOrchestrator`，在真人被 `@` 时推送系统原生 `Notification`（点击直达对应需求群），提供原生文件夹选择与 Markdown 保存弹窗，处理 `before-quit` 防重入优雅排空关库，并通过 Preload `contextBridge` 向渲染层暴露类型安全的 `window.relayApi`。
 - **入口文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`
 - **关键文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`、`packages/desktop/electron.vite.config.ts`、`packages/desktop/electron-builder.yml`
-- **对外接口**：`window.relayApi`（`RelayDesktopApi` 共 86 个 `relay:*` IPC invoke 方法 + `onEvent` / `onFocusRequirement` / `onHubStatusChanged` / `onUpdateStateChanged` 事件订阅），含项目治理与迭代冲刺接口（`updateProject`、`deleteProject`、`listCycles`、`createCycle`、`updateCycle`、`deleteCycle`，以及 Hub 模式下自动对齐本地与中台工作区的 `ensureHubWorkspaceId`）、`listInboxItems`、`promoteChatToRequirement`、`deriveQuickChatTitle`（自由对话首句自动提取精简语义标题）、`forkRequirement`、`resolveToolApproval`、`setPlanMode`、`runVerificationGate`、`resumeLastRun`、`checkMergeClean`、`mergeToMain`、`discardWorktreeFile`、`getBgSessionState`、`startBgSession`、`readBgSession`、`stopBgSession`、`openExternalUrl`、`getContextBudget`、`listWorkspaceFiles`、`inspectTraceFile`、`listStarterTemplates`、`applyStarterTemplate`、`listExternalApps`、`openInExternalApp`、企业 Hub 登录与分身接口（`getHubStatus`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`、`declineDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 与目录/URL 导入更新的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`importSkillFromDirectory`、`importSkillFromUrl`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）；并在 macOS Finder 打包启动 `process.cwd() === '/'` 时自动使用 `~/.relay-space/playground` 作为默认沙盒目录。
+- **对外接口**：`window.relayApi`（`RelayDesktopApi` 的只读 `platform` 字段与 `relay:*` IPC 方法 + `onEvent` / `onFocusRequirement` / `onHubStatusChanged` / `onUpdateStateChanged` 事件订阅），含项目治理与迭代冲刺接口（`updateProject`、`deleteProject`、`listCycles`、`createCycle`、`updateCycle`、`deleteCycle`，以及 Hub 模式下自动对齐本地与中台工作区的 `ensureHubWorkspaceId`）、`listInboxItems`、`promoteChatToRequirement`、`deriveQuickChatTitle`（自由对话首句自动提取精简语义标题）、`forkRequirement`、`resolveToolApproval`、`setPlanMode`、`runVerificationGate`、`resumeLastRun`、`checkMergeClean`、`mergeToMain`、`discardWorktreeFile`、`getBgSessionState`、`startBgSession`、`readBgSession`、`stopBgSession`、`openExternalUrl`、`getContextBudget`、`listWorkspaceFiles`、`inspectTraceFile`、`listStarterTemplates`、`applyStarterTemplate`、`listExternalApps`、`openInExternalApp`、企业 Hub 登录与分身接口（`getHubStatus`、`restoreHubSession`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`、`declineDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 与目录/URL 导入更新的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`importSkillFromDirectory`、`importSkillFromUrl`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）。打包应用首次启动使用主目录里的 `.relay-space/playground` 作为示例目录。
 - **Hub 模式下的本机执行**：收到 `task_dispatch` 后，`executeDispatchedTaskLocally()` 按信封里的 `remoteUrl` 用 `resolveLocalRepoForDispatch()` 匹配本机仓库，找不到弹「克隆到本机 / 选择已有目录 / 拒绝」并记住选择，再用 `prepareDispatchWorktree()` 在 `.relay-worktrees/<id>` 建需求分支 worktree（远程已有则继续），用本机模型配置执行。执行经 `createRemoteDispatchBridge()` 把轨迹合并后发 `remote-events`、把 AC / 证据 / 交棒发 `remote-tool`；交棒前先 `commitAndPush()`，推送失败不交棒；执行结束和之后每 2 分钟 `PUT branch-report`；最终结果经 `runner-result` 回群。Hub 返回 409（已在 Hub 上停止）时本机停止执行、不再上报。信封要求自动开工或本人分身为 `autopilot` 时直接开工，否则先弹确认，拒绝时调 `declineDispatchedTask` 在群里说明。发送含 `@研发` 的消息前，`resolveSendBaseline()` 校验当前分支已推送，未推送则拦截。个人模型配置不再推送到 Hub。Hub 模式下回退快照 / 回滚 / 提 PR / 合并 / 拉评论 / 建工作区 / 取 diff 等本机 git IPC 被 `HUB_LOCAL_ONLY` 拦截。
 - **依赖**：`electron`、`@relay-space/core`。
 - **状态**：`稳定`

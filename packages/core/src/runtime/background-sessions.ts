@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { BackgroundSessionInfo } from '../types.js';
 import { buildMacOsSeatbeltProfile } from './seatbelt-sandbox.js';
+import { stopWindowsTree, windowsCommand } from './windows-process.js';
 
 export type { BackgroundSessionInfo };
 
@@ -84,31 +85,22 @@ export class BackgroundSessionManager {
       process.platform === 'darwin' &&
       fs.existsSync('/usr/bin/sandbox-exec');
     const isolatedTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-bg-tmp-'));
-    const childEnv: NodeJS.ProcessEnv = { ...process.env, TMPDIR: isolatedTmpDir };
-
-    const child = useSeatbelt
-      ? spawn(
-          '/usr/bin/sandbox-exec',
-          [
-            '-p',
-            buildMacOsSeatbeltProfile({ cwd: input.cwd, isolatedTmpDir }),
-            '/bin/sh',
-            '-lc',
-            input.command,
-          ],
-          {
-            cwd: input.cwd,
-            detached: true,
-            stdio: ['ignore', 'pipe', 'pipe'],
-            env: childEnv,
+    const windows = process.platform === 'win32';
+    const env = {
+      ...process.env, TMPDIR: isolatedTmpDir,
+      ...(windows ? { TEMP: isolatedTmpDir, TMP: isolatedTmpDir } : {}),
+    };
+    const { command, args, ...shellFlags } = windows
+      ? windowsCommand(input.command)
+      : useSeatbelt
+        ? {
+            command: '/usr/bin/sandbox-exec',
+            args: ['-p', buildMacOsSeatbeltProfile({ cwd: input.cwd, isolatedTmpDir }), '/bin/sh', '-lc', input.command],
           }
-        )
-      : spawn('/bin/sh', ['-lc', input.command], {
-          cwd: input.cwd,
-          detached: true,
-          stdio: ['ignore', 'pipe', 'pipe'],
-          env: childEnv,
-        });
+        : { command: '/bin/sh', args: ['-lc', input.command] };
+    const child = spawn(command, args, {
+      ...shellFlags, cwd: input.cwd, detached: !windows, stdio: ['ignore', 'pipe', 'pipe'], env,
+    });
 
     const session: InternalSession = {
       sessionId,
@@ -144,7 +136,7 @@ export class BackgroundSessionManager {
         const dir = session.isolatedTmpDir;
         session.isolatedTmpDir = undefined;
         try {
-          fs.rmSync(dir, { recursive: true, force: true });
+          fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
         } catch {
           // ignore cleanup failure
         }
@@ -245,9 +237,13 @@ export class BackgroundSessionManager {
     if (session.status !== 'running') return;
     session.status = 'stopped';
     session.endedAt = Date.now();
+    if (process.platform === 'win32') {
+      stopWindowsTree(session.child);
+      return;
+    }
     const pid = session.child.pid;
     try {
-      if (pid && process.platform !== 'win32') {
+      if (pid) {
         process.kill(-pid, 'SIGTERM');
       } else {
         session.child.kill('SIGTERM');
@@ -261,7 +257,7 @@ export class BackgroundSessionManager {
     }
     const timer = setTimeout(() => {
       try {
-        if (pid && process.platform !== 'win32') {
+        if (pid) {
           process.kill(-pid, 'SIGKILL');
         } else {
           session.child.kill('SIGKILL');

@@ -1,3 +1,4 @@
+import { desktop } from '../utils/platform';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { isImeComposingEvent } from '../utils/ime';
 import {
@@ -634,11 +635,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <SegmentedControl
                         options={[
                           { key: 'enter', label: 'Enter' },
-                          { key: 'cmd_enter', label: '⌘+Enter' },
+                          { key: 'cmd_enter', label: desktop.send },
                         ]}
                         value={settings.sendKey ?? 'enter'}
                         onChange={(v) =>
-                          void persistPatch({ sendKey: v }, `发送快捷键已设为 ${v === 'enter' ? 'Enter' : '⌘+Enter'}`)
+                          void persistPatch({ sendKey: v }, `发送快捷键已设为 ${v === 'enter' ? 'Enter' : desktop.send}`)
                         }
                       />
                     </div>
@@ -1714,7 +1715,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div>
                     <div className="text-[13.5px] font-medium text-ink">轮次完成通知</div>
                     <div className="mt-0.5 text-[12px] text-zinc-500">
-                      Agent 完成一轮接力后通过 macOS 系统通知提醒你
+                      Agent 完成一轮接力后通过系统通知提醒你
                     </div>
                   </div>
                   <input

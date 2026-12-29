@@ -1,9 +1,10 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, nativeTheme, Notification, screen, shell } from 'electron';
+import { desktopWindowOptions, playgroundPath } from './desktop-platform';
 import {
   AcpRuntime,
   applyStarterTemplate,
@@ -671,11 +672,7 @@ const hubClient = new DesktopHubClient({
 });
 
 function resolveDefaultPlaygroundDir(): string {
-  const cwd = process.cwd();
-  if (cwd && cwd !== '/' && !cwd.includes('.app/Contents')) {
-    return cwd;
-  }
-  const playground = path.join(os.homedir(), '.relay-space', 'playground');
+  const playground = playgroundPath(os.homedir(), process.cwd(), app.isPackaged);
   fs.mkdirSync(playground, { recursive: true });
   return playground;
 }
@@ -712,16 +709,8 @@ function createWindow(): void {
   }
 
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 1080,
-    minHeight: 700,
+    ...desktopWindowOptions(process.platform, screen.getPrimaryDisplay().workAreaSize),
     ...(iconImage ? { icon: iconImage } : {}),
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 17 },
-    vibrancy: 'sidebar',
-    visualEffectState: 'active',
-    backgroundColor: '#00000000',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -1719,14 +1708,32 @@ function registerIpcHandlers(): void {
             }
           }
         }
-        const { command, args } = buildOpenInAppArgs(
+        const { command, args, cwd } = buildOpenInAppArgs(
           input.appId,
           targetDir,
           undefined,
           undefined,
           input.filePath ? { filePath: input.filePath, line: input.line } : undefined
         );
-        await execFileAsync(command, args);
+        if (process.platform !== 'win32') {
+          await execFileAsync(command, args);
+        } else if (input.appId === 'finder') {
+          if (args[0] === '/select,') {
+            shell.showItemInFolder(args[1]);
+          } else {
+            const error = await shell.openPath(args[0]);
+            if (error) throw new Error(error);
+          }
+        } else {
+          // The IDE or terminal can outlive Kite. Wait for startup, not process exit.
+          await new Promise<void>((resolve, reject) => {
+            const child = spawn(command, args, {
+              cwd, stdio: 'ignore', detached: true, windowsHide: input.appId !== 'terminal',
+            });
+            child.once('error', reject);
+            child.once('spawn', () => { child.unref(); resolve(); });
+          });
+        }
         const appLabel =
           detectAvailableExternalApps().find((a) => a.id === input.appId)?.label ?? input.appId;
         return { ok: true, message: `已在 ${appLabel} 中打开工作目录` };
@@ -2167,6 +2174,7 @@ function registerIpcHandlers(): void {
 
   // ── Enterprise Light Hub Auth & Connection IPCs ──
   ipcMain.handle('relay:getHubStatus', async () => hubClient.getStatus());
+  ipcMain.handle('relay:restoreHubSession', async () => hubClient.restoreFromDisk());
   ipcMain.handle('relay:hubProbe', async (_e, serverUrl: string) => hubClient.probe(serverUrl));
   ipcMain.handle(
     'relay:hubRegister',
@@ -2228,10 +2236,11 @@ function registerIpcHandlers(): void {
 }
 
 app.setName('Kite');
+if (process.platform === 'win32') app.setAppUserModelId('com.kite.workspace');
 
 app.whenReady().then(async () => {
   await initOrchestrator();
-  await hubClient.restoreFromDisk();
+  await hubClient.restoreAtStartup();
   registerIpcHandlers();
   createWindow();
 

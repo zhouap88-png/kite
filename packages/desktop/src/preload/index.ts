@@ -60,6 +60,7 @@ export interface UpdateState {
 }
 
 export interface RelayDesktopApi {
+  readonly platform: NodeJS.Platform;
   getSettings: () => Promise<AppSettings>;
   saveSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   listWorkspaces: () => Promise<Workspace[]>;
@@ -521,6 +522,7 @@ export interface RelayDesktopApi {
   onEvent: (listener: (event: RuntimeEvent) => void) => () => void;
   onFocusRequirement: (listener: (requirementId: string) => void) => () => void;
   getHubStatus: () => Promise<HubConnectionStatus>;
+  restoreHubSession: () => Promise<HubConnectionStatus>;
   hubProbe: (serverUrl: string) => Promise<HubAuthInfo & { serverUrl: string }>;
   hubRegister: (input: {
     serverUrl: string;
@@ -553,6 +555,7 @@ export interface RelayDesktopApi {
 }
 
 const api: RelayDesktopApi = {
+  platform: process.platform,
   getSettings: () => ipcRenderer.invoke('relay:getSettings'),
   saveSettings: (patch) => ipcRenderer.invoke('relay:saveSettings', patch),
   listWorkspaces: () => ipcRenderer.invoke('relay:listWorkspaces'),
@@ -658,6 +661,7 @@ const api: RelayDesktopApi = {
     return () => ipcRenderer.removeListener('relay:focusRequirement', wrapped);
   },
   getHubStatus: () => ipcRenderer.invoke('relay:getHubStatus'),
+  restoreHubSession: () => ipcRenderer.invoke('relay:restoreHubSession'),
   hubProbe: (serverUrl) => ipcRenderer.invoke('relay:hubProbe', serverUrl),
   hubRegister: (input) => ipcRenderer.invoke('relay:hubRegister', input),
   hubLogin: (input) => ipcRenderer.invoke('relay:hubLogin', input),

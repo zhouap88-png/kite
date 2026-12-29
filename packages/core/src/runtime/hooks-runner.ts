@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readProjectConfig } from './project-config.js';
 import { execInSeatbeltSandbox } from './seatbelt-sandbox.js';
 
 export type LifecycleHookEvent = 'preToolUse' | 'postToolUse' | 'preHandoff';
@@ -27,7 +28,7 @@ export function loadWorkspaceHooks(repoRoot: string): WorkspaceHooksConfig {
   const hookPath = path.join(repoRoot, '.kite', 'hooks.json');
   if (!fs.existsSync(hookPath)) return {};
   try {
-    const parsed = JSON.parse(fs.readFileSync(hookPath, 'utf-8')) as WorkspaceHooksConfig;
+    const parsed = JSON.parse(readProjectConfig(hookPath)) as WorkspaceHooksConfig;
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};

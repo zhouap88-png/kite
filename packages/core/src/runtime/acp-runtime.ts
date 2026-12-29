@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { stopWindowsTree } from './windows-process.js';
+import { findWindowsCli, windowsCliPath, windowsInvocation } from './windows-cli.js';
 import { promisify } from 'node:util';
 import { buildSystemPrompt } from './context-compiler.js';
 import { isTrustedMcpSourceFile, loadWorkspaceMcpServers } from './skills-memory.js';
@@ -41,6 +42,7 @@ export function buildAugmentedCliPath(
   basePath = process.env.PATH ?? '',
   homeDir = os.homedir()
 ): string {
+  if (process.platform === 'win32') return windowsCliPath(basePath, homeDir);
   const extras = [
     path.join(homeDir, '.local', 'bin'),
     path.join(homeDir, '.npm-global', 'bin'),
@@ -74,10 +76,12 @@ interface AcpPermissionOption {
   kind?: string;
 }
 
-async function whichBin(bin: string, homeDir = os.homedir()): Promise<string | null> {
+export async function whichBin(bin: string, homeDir = os.homedir()): Promise<string | null> {
+  const search = buildAugmentedCliPath(process.env.PATH, homeDir);
+  if (process.platform === 'win32') return findWindowsCli(bin, search);
   try {
     const { stdout } = await execFileAsync('which', [bin], {
-      env: { ...process.env, PATH: buildAugmentedCliPath(process.env.PATH, homeDir) },
+      env: { ...process.env, PATH: search },
     });
     const out = stdout.trim();
     return out || null;
@@ -193,6 +197,10 @@ export async function resolveAcpBinary(
         };
       }
     }
+    if (process.platform === 'win32') {
+      const cb = await whichBin('codebuddy', home);
+      return cb ? { command: cb, args: ['--acp'], displayPath: cb } : null;
+    }
     const candidates = [
       path.join(home, '.workbuddy', 'bin', 'workbuddy'),
       path.join(home, '.local', 'bin', 'workbuddy'),
@@ -220,6 +228,7 @@ export async function resolveAcpBinary(
         };
       }
     }
+    if (process.platform === 'win32') return null;
     const candidates = [
       path.join(home, '.codebuddy', 'bin', 'codebuddy'),
       path.join(home, '.npm-global', 'bin', 'codebuddy'),
@@ -318,19 +327,24 @@ export class AcpRuntime implements AgentRuntime {
     const shouldRedact = ctx.settings?.piiRedactionEnabled !== false;
     const piiVault = shouldRedact ? createPiiRedactionVault() : undefined;
 
-    const child = spawn(spec.command, spec.args, {
+    const windows = process.platform === 'win32';
+    const search = buildAugmentedCliPath(spec.env?.PATH ?? process.env.PATH);
+    const invocation = windows ? windowsInvocation(spec.command, spec.args, search) : spec;
+    const child = spawn(invocation.command, invocation.args, {
       cwd: workingDir,
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        PATH: buildAugmentedCliPath(process.env.PATH),
         ...(spec.env ?? {}),
+        PATH: search,
       },
-      detached: true,
+      detached: !windows,
+      windowsHide: true,
     });
 
     const killGroup = (sig: NodeJS.Signals) => {
       if (!child.pid) return;
+      if (windows) return stopWindowsTree(child);
       try {
         process.kill(-child.pid, sig);
       } catch {

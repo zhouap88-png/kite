@@ -4,13 +4,13 @@
 
 **AI 说改好了，这次到底跑了哪些测试？**
 
-Kite 是给 Claude Code、Codex 等编程助手用的 macOS 工作台。开发任务交给评审前，Kite 会在你的 Mac 上运行项目配置的检查。命令失败就暂停交接，评审人可以核对命令、退出码和改动文件。
+Kite 是给 Claude Code、Codex 等编程助手用的桌面工作台，支持 macOS 和 Windows。开发任务交给评审前，Kite 会在本机运行项目配置的检查。命令失败就暂停交接，评审人可以核对命令、退出码和改动文件。
 
-**[看失败与修复回放](https://zhouap88-png.github.io/kite/?lang=zh)** · **[在本机复现](#免密钥跑一次)** · **[下载 Apple Silicon 版](https://github.com/zhouap88-png/kite/releases/latest)**
+**[看失败与修复回放](https://zhouap88-png.github.io/kite/?lang=zh)** · **[在本机复现](#免密钥跑一次)** · **[Windows x64 预览版](docs/WINDOWS.md)** · **[Mac · Apple Silicon](https://github.com/zhouap88-png/kite/releases/latest)**
 
 [![交接实录。val.txt 的值为 0 时检查失败，脚本把它改为 42 后再次交接成功。](./docs/assets/gate-preview.png)](https://zhouap88-png.github.io/kite/?lang=zh)
 
-[个人在本机使用免费](LICENSE)。团队私有化部署需另行取得[商业授权](COMMERCIAL_LICENSE.md)。
+[现行许可](LICENSE)明确允许个人在 Mac 本地免费使用。Windows 版为未签名的技术预览。团队私有化部署需另行取得[商业授权](COMMERCIAL_LICENSE.md)。
 
 ## 免密钥跑一次
 
@@ -19,7 +19,7 @@ Kite 是给 Claude Code、Codex 等编程助手用的 macOS 工作台。开发�
 ```bash
 git clone https://github.com/zhouap88-png/kite.git
 cd kite
-pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm --filter "@relay-space/eval..." install --frozen-lockfile
 pnpm run demo
 ```
 
@@ -38,7 +38,7 @@ pnpm run demo
 
 1. 在 Kite 里选择一个你信任、至少有一次提交的 Git 仓库。绑定本机已登录的 Claude Code 或 Codex，也可以在**设置 → 模型管理**中配置模型。
 2. 在仓库中添加 `.kite/verify.json`。如果项目已有 `typecheck` 和 `test` 脚本，可以使用下方示例。运行前先检查命令内容。
-3. 按 **⌘K**，输入一个小改动，选择**极速直出**。Kite 会为任务创建 Git 工作树。记得在这个工作树中安装测试需要的依赖。
+3. Windows 按 **Ctrl+K**，Mac 按 **⌘K**，输入一个小改动，选择**极速直出**。Kite 会为任务创建 Git 工作树。记得在这个工作树中安装测试需要的依赖。
 4. 打开**右侧面板 → 变更 → 运行宿主门禁**，可以随时手动复查。外部 CLI 完成后如果没有发起交接，也可以用这个入口。
 
 ```json
@@ -68,7 +68,7 @@ Kite 先找任务工作树中的配置，再尝试仓库根目录。本机任务
 
 ## 从源码启动桌面端
 
-回到仓库根目录安装完整依赖。打包、首次启动及常见问题见 [macOS 构建指南](docs/BUILD_AND_PACKAGE.md)。
+回到仓库根目录安装完整依赖。打包、首次启动及常见问题见 [桌面端构建指南](docs/BUILD_AND_PACKAGE.md)。
 
 ```bash
 pnpm install --frozen-lockfile
