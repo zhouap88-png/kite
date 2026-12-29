@@ -1,4 +1,5 @@
 export * from './types.js';
+export * from './verification-status.js';
 export * from './db/database.js';
 export * from './presets/roles.js';
 export * from './execution-owner.js';
