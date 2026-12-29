@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { renderWebWorkbenchHtml } from '../dist/web-ui.js';
 import { createKiteSyncServer } from '../dist/index.js';
 
 test('U-14 serves zero-install Web Workbench at GET / and allows same-origin API calls while blocking foreign Origins', async () => {
@@ -106,4 +108,70 @@ test('U-14 (GAP-04) prunes expired Runner registrations past runnerTtlMs while k
   } finally {
     await hub.close();
   }
+});
+
+test('the compiled Web Workbench checks handoff records and escapes command and diff text', async () => {
+  const run = { command: 'test <input>', exitCode: 0, durationMs: 7 };
+  const good = { verifiedByHarness: true, verificationRuns: [run], diffStat: 'file <one>' };
+  const card = (harnessAttestation, fromStage = 'build', toStage = 'verify') => ({
+    msgType: 'handoff_card', actorId: 'actor_dev', createdAt: 1,
+    payload: { fromStage, toStage, harnessAttestation, summary: 'Review' },
+  });
+  const messages = [
+    card(good),
+    card({ ...good, verificationRuns: [] }),
+    card({ ...good, verificationStatus: 'invalid_config', verificationRuns: [] }),
+    card({ ...good, verificationRuns: [run, { ...run, exitCode: 3 }] }),
+    card({ ...good, verifiedByHarness: false }),
+    card({ ...good, verificationRuns: [null] }),
+    card(undefined, 'clarify', 'build'),
+    card(good, 'verify', 'done'),
+  ];
+
+  // Execute the shipped inline script against a small read-only DOM and API fixture.
+  const requirement = { id: 'REQ-1', stage: 'verify', title: 'Review' };
+  const apiData = {
+    '/api/auth/info': {},
+    '/api/auth/me': {},
+    '/api/requirements': [requirement],
+    '/api/requirements/REQ-1': { requirement, messages },
+  };
+  const nodes = new Map();
+  const document = {
+    querySelectorAll: () => [],
+    getElementById(id) {
+      if (!nodes.has(id)) {
+        nodes.set(id, {
+          classList: { add() {}, remove() {}, toggle() {} },
+          querySelectorAll: () => [],
+        });
+      }
+      return nodes.get(id);
+    },
+  };
+  const html = renderWebWorkbenchHtml('Kite');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  runInNewContext(script, {
+    document,
+    localStorage: { getItem: () => null },
+    EventSource: class {},
+    fetch: async (url) => ({ ok: true, json: async () => apiData[url] ?? [] }),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const cards = document.getElementById('msg-stream').innerHTML.split('<div class="msg-card">').slice(1);
+  assert.equal(cards.length, messages.length);
+  assert.match(cards[0], /宿主实测通过/);
+  assert.match(cards[1], /未验证/);
+  assert.match(cards[0], /test &lt;input&gt;/);
+  assert.match(cards[0], /exit 0/);
+  assert.match(cards[1], /file &lt;one&gt;/);
+  assert.match(cards[2], /配置错误/);
+  assert.match(cards[2], /\.kite\/verify\.json/);
+  assert.match(cards[3], /校验失败/);
+  assert.match(cards[3], /exit 3/);
+  assert.match(cards[4], /未验证/);
+  assert.match(cards[5], /未验证/);
+  assert.doesNotMatch(cards.slice(1).join(''), /宿主实测通过|pill-emerald/);
+  assert.doesNotMatch(cards.slice(6).join(''), /未验证|配置错误|校验失败/);
+  assert.doesNotMatch(cards.join(''), /<input>|<one>/);
 });
