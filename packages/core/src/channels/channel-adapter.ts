@@ -1,4 +1,5 @@
 import { createHmac } from 'node:crypto';
+import { getHandoffVerificationStatus, HANDOFF_VERIFICATION_LABELS } from '../verification-status.js';
 import type {
   ClarificationCardPayload,
   GateCardPayload,
@@ -367,13 +368,14 @@ export function buildFeishuInteractiveCard(
 
   if (message.msgType === 'handoff_card' && message.payload) {
     const handoff = message.payload as HandoffCardPayload;
-    const attested = handoff.harnessAttestation?.verifiedByHarness
-      ? '\n\n✅ **宿主实测通过**（`.kite/verify.json` exit 0）'
+    const status = getHandoffVerificationStatus(handoff);
+    const attested = status
+      ? `\n\n**${HANDOFF_VERIFICATION_LABELS[status]}**（\`.kite/verify.json\`${status === 'passed' ? ' exit 0' : ''}）`
       : '';
     return {
       config: { wide_screen_mode: true },
       header: {
-        template: 'green',
+        template: status === 'passed' ? 'green' : status === 'failed' ? 'red' : status === 'invalid_config' ? 'orange' : 'blue',
         title: {
           tag: 'plain_text',
           content: `[阶段交棒] ${requirement.id} · ${handoff.fromStage} → ${handoff.toStage}`,
