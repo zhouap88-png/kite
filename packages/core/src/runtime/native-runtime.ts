@@ -515,7 +515,6 @@ export class NativeRuntime implements AgentRuntime {
       yield* emitText(
         '当前运行环境处于 **Demo 演示模式**（未配置真实模型 API Key）。请在左下角「设置 → 模型管理」中配置并启用你的模型，保存后即可在自由对话中直接调用真实大模型。'
       );
-      yield { type: 'usage', inputTokens: 60, outputTokens: 50 };
       return;
     }
 
@@ -673,8 +672,6 @@ export class NativeRuntime implements AgentRuntime {
         `收到！作为自定义角色「${ctx.actor.name}」，我已结合当前需求「${ctx.requirement.title}」的最新 Spec 与群内讨论完成了响应。（当前处于 Demo 模拟模式，在设置中配置真实 API Key 后我将按你的自定义职责指令执行真实任务）`
       );
     }
-
-    yield { type: 'usage', inputTokens: 420, outputTokens: 210 };
   }
 }
 

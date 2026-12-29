@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { RelayDatabase, RelayOrchestrator, type HandoffCardPayload } from '../index.js';
 
-async function runDemo(command?: string) {
+async function runDemo(command?: string, kind: 'chat' | 'feature' = 'feature') {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-demo-evidence-'));
   const db = await RelayDatabase.open(null);
   const orch = new RelayOrchestrator(db);
@@ -16,6 +16,7 @@ async function runDemo(command?: string) {
     const ws = await orch.createWorkspace({ name: 'demo', repoPath: repo });
     const req = await orch.createRequirement({
       workspaceId: ws.id,
+      kind,
       title: '演示交接',
       workflowTier: 'lite',
       autoStartClarify: false,
@@ -52,6 +53,15 @@ async function runDemo(command?: string) {
 }
 
 describe('Built-in demo verification evidence', () => {
+  it.each(['chat', 'feature'] as const)('does not bill the model-free %s demo for tokens', async (kind) => {
+    const { detail, cards } = await runDemo(undefined, kind);
+    expect(cards).toHaveLength(kind === 'chat' ? 0 : 2);
+    expect(detail.runs).toHaveLength(kind === 'chat' ? 1 : 2);
+    for (const run of detail.runs) {
+      expect(run).toMatchObject({ inputTokens: 0, outputTokens: 0, costUsd: 0 });
+    }
+  });
+
   it('labels simulated handoffs, leaves prior work intact and creates no test evidence by default', async () => {
     const { detail, cards } = await runDemo();
     expect(detail.evidences).toEqual([]);
