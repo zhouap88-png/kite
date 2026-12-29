@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -78,13 +79,30 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
-function resolveCurrentMacAppBundle(): string | null {
-  if (process.platform !== 'darwin' || !app.isPackaged) return null;
-  // process.execPath is typically /Applications/Kite.app/Contents/MacOS/Kite
-  const idx = process.execPath.indexOf('.app/');
-  if (idx === -1) return null;
-  return process.execPath.slice(0, idx + 4);
+export function macBundlePath(executable: string): string | null {
+  const suffix = '/Contents/MacOS/Kite';
+  if (!executable.startsWith('/') || !executable.endsWith('.app' + suffix)) return null;
+  return executable.slice(0, -suffix.length);
 }
+
+// Pass paths as arguments. On rollback failure leave the previous bundle
+// inside the private staging directory for recovery.
+export const MAC_SWAP = `
+set -eu
+while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.2; done
+/bin/mv "$2" "$3/previous.app"
+if [ ! -e "$2" ] && /bin/mv "$3/Kite.app" "$2"; then
+  "$4" "$2"
+  /bin/rm -rf "$3"
+else
+  if [ ! -e "$2" ]; then
+    /bin/mv "$3/previous.app" "$2"
+    "$4" "$2"
+    /bin/rm -rf "$3"
+  fi
+  exit 1
+fi
+`;
 
 export class KiteUpdater {
   private state: UpdateState;
@@ -123,12 +141,17 @@ export class KiteUpdater {
   }
 
   async checkForUpdates(): Promise<UpdateState> {
-    if (this.state.status === 'downloading' || this.state.status === 'installing') {
+    if (['checking', 'downloading', 'installing'].includes(this.state.status)) {
       return this.getState();
     }
-    this.update({ status: 'checking', error: null });
+    this.digest = undefined;
+    this.update({
+      status: 'checking', error: null, latestVersion: null, downloadUrl: null,
+      assetName: null, releaseUrl: RELEASES, releaseNotes: '', progress: 0,
+    });
     try {
       const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+        signal: AbortSignal.timeout(20_000),
         headers: {
           Accept: 'application/vnd.github+json',
           'User-Agent': `Kite/${app.getVersion()}`,
@@ -172,6 +195,7 @@ export class KiteUpdater {
   }
 
   async downloadAndInstall(): Promise<UpdateState> {
+    if (this.state.status !== 'available') return this.getState();
     if (!this.state.downloadUrl || !this.state.assetName) {
       if (this.state.releaseUrl) {
         await shell.openExternal(this.state.releaseUrl);
@@ -180,20 +204,22 @@ export class KiteUpdater {
     }
 
     // If not running as a packaged macOS .app (e.g. dev mode) or asset is .dmg, open download directly
-    const currentAppPath = this.platform === 'darwin' ? resolveCurrentMacAppBundle() : null;
-    if (!currentAppPath || !this.state.assetName.endsWith('.zip') || !this.digest?.startsWith('sha256:')) {
+    const currentAppPath = this.platform === 'darwin' && app.isPackaged ? macBundlePath(process.execPath) : null;
+    if (!currentAppPath || !this.state.assetName.endsWith('.zip') || !/^sha256:[a-f0-9]{64}$/.test(this.digest ?? '')) {
       await shell.openExternal(this.state.downloadUrl);
       return this.getState();
     }
 
     this.update({ status: 'downloading', progress: 1, error: null });
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-update-'));
-    const zipPath = path.join(tmpDir, this.state.assetName);
-
+    let tmpDir: string | undefined;
+    let stage: string | undefined;
     try {
+      tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-update-'));
+      const zipPath = path.join(tmpDir, this.state.assetName);
       const res = await fetch(this.state.downloadUrl, {
         headers: { 'User-Agent': `Kite/${app.getVersion()}` },
         redirect: 'follow',
+        signal: AbortSignal.timeout(10 * 60_000),
       });
       if (!res.ok || !res.body) {
         throw new Error(`下载安装包失败 (HTTP ${res.status})`);
@@ -201,80 +227,57 @@ export class KiteUpdater {
 
       const totalBytes = Number(res.headers.get('content-length') || 0);
       let receivedBytes = 0;
-      const out = fs.createWriteStream(zipPath);
       const hash = createHash('sha256');
       const reader = res.body.getReader();
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (value) {
-          out.write(Buffer.from(value));
+      const out = await fs.promises.open(zipPath, 'wx', 0o600);
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          await out.writeFile(value);
           hash.update(value);
           receivedBytes += value.byteLength;
           if (totalBytes > 0) {
             const pct = Math.min(99, Math.max(1, Math.round((receivedBytes / totalBytes) * 100)));
-            if (pct !== this.state.progress) {
-              this.update({ progress: pct });
-            }
+            if (pct !== this.state.progress) this.update({ progress: pct });
           }
         }
+      } finally {
+        await out.close();
+        await reader.cancel().catch(() => {});
       }
-      await new Promise<void>((resolve, reject) => {
-        out.end(() => resolve());
-        out.on('error', reject);
-      });
 
       if ('sha256:' + hash.digest('hex') !== this.digest) throw new Error('更新包 SHA-256 校验失败');
       this.update({ status: 'installing', progress: 100 });
 
-      // Extract with ditto (preserves macOS .framework symlinks accurately)
-      const extractDir = path.join(tmpDir, 'extracted');
-      fs.mkdirSync(extractDir, { recursive: true });
-      await execFileAsync('/usr/bin/ditto', ['-xk', zipPath, extractDir]);
+      // Stage on the same volume. A read-only location fails before Kite quits.
+      stage = fs.mkdtempSync(path.join(path.dirname(currentAppPath), '.kite-update-'));
+      await execFileAsync('/usr/bin/ditto', ['-xk', zipPath, stage]);
+      const bundle = path.join(stage, 'Kite.app');
+      if (!fs.lstatSync(bundle).isDirectory()) throw new Error('更新包内未找到 Kite.app');
+      await execFileAsync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
+      const { stdout: id } = await execFileAsync('/usr/bin/plutil', [
+        '-extract', 'CFBundleIdentifier', 'raw', '-o', '-', path.join(bundle, 'Contents/Info.plist'),
+      ]);
+      if (id.trim() !== 'com.kite.workspace') throw new Error('更新包的应用标识不匹配');
 
-      const extractedApp = fs
-        .readdirSync(extractDir)
-        .find((name) => name.endsWith('.app'));
-      if (!extractedApp) {
-        throw new Error('更新包内未找到 Kite.app');
-      }
-      const newAppPath = path.join(extractDir, extractedApp);
-
-      // Spawn detached swap script: wait for current PID to exit -> swap bundle -> relaunch
-      const scriptPath = path.join(tmpDir, 'apply-update.sh');
-      const pid = process.pid;
-      const backupPath = `${currentAppPath}.old`;
-      const script = [
-        '#!/bin/sh',
-        `while kill -0 ${pid} 2>/dev/null; do sleep 0.2; done`,
-        `rm -rf "${backupPath}"`,
-        `mv "${currentAppPath}" "${backupPath}" && mv "${newAppPath}" "${currentAppPath}"`,
-        'if [ $? -eq 0 ]; then',
-        `  rm -rf "${backupPath}"`,
-        `  open "${currentAppPath}"`,
-        'else',
-        `  mv "${backupPath}" "${currentAppPath}" 2>/dev/null || true`,
-        'fi',
-        `rm -rf "${tmpDir}"`,
-      ].join('\n');
-      fs.writeFileSync(scriptPath, script, { mode: 0o755 });
-
-      const child = spawn('/bin/sh', [scriptPath], {
-        detached: true,
-        stdio: 'ignore',
-      });
+      const child = spawn('/bin/sh', [
+        '-c', MAC_SWAP, 'kite-update', String(process.pid), currentAppPath, stage, '/usr/bin/open',
+      ], { detached: true, stdio: 'ignore' });
+      await once(child, 'spawn');
       child.unref();
-
-      // Quit current app so the swap script completes and relaunches the new version
+      stage = undefined; // The detached process now owns this directory.
       setTimeout(() => app.quit(), 250);
       return this.getState();
     } catch (err) {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
       return this.update({
         status: 'error',
         error: err instanceof Error ? err.message : String(err),
       });
+    } finally {
+      for (const dir of [tmpDir, stage]) {
+        if (dir) await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+      }
     }
   }
 

@@ -1,7 +1,11 @@
 // @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { shell } from 'electron';
-import { chooseReleaseAsset, KiteUpdater } from './updater';
+import { chooseReleaseAsset, KiteUpdater, macBundlePath, MAC_SWAP } from './updater';
 vi.mock('electron', () => ({
   app: { getVersion: () => '0.3.5', isPackaged: false },
   shell: { openExternal: vi.fn() },
@@ -51,4 +55,53 @@ it('opens the release page if no matching installer is available', async () => {
   expect(await updater.checkForUpdates()).toMatchObject({ status: 'available', assetName: null });
   await updater.downloadAndInstall();
   expect(shell.openExternal).toHaveBeenCalledWith(base + '/tag/v0.4.0');
+});
+
+it('drops stale assets when an update disappears or a later check fails', async () => {
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ tag_name: 'v0.4.0', assets }))
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ tag_name: 'v0.4.0', assets }))
+    .mockRejectedValueOnce(new Error('offline')));
+  const updater = new KiteUpdater(() => {}, 'win32', 'x64');
+  await updater.checkForUpdates();
+  expect(await updater.checkForUpdates()).toMatchObject({ status: 'up_to_date', downloadUrl: null, assetName: null });
+  await updater.checkForUpdates();
+  expect(await updater.checkForUpdates()).toMatchObject({ status: 'error', downloadUrl: null, assetName: null });
+  await updater.downloadAndInstall();
+  expect(shell.openExternal).not.toHaveBeenCalled();
+});
+
+it('only derives the running bundle from an exact Kite executable path', () => {
+  expect(macBundlePath('/private/Foo.app/Kite.app/Contents/MacOS/Kite')).toBe('/private/Foo.app/Kite.app');
+  expect(macBundlePath('/Applications/Renamed Kite.app/Contents/MacOS/Kite')).toBe('/Applications/Renamed Kite.app');
+  expect(macBundlePath('/Applications/Foo.app/Contents/MacOS/Foo')).toBeNull();
+  expect(macBundlePath('/Applications/Kite.app/bin/Kite')).toBeNull();
+  expect(macBundlePath('Kite.app/Contents/MacOS/Kite')).toBeNull();
+});
+
+it.skipIf(process.platform === 'win32')('replaces only Kite, preserves old neighbors and rolls back if a move fails', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-updater-test-'));
+  const current = path.join(root, 'My "$HOME" Kite.app');
+  const neighbor = current + '.old';
+  const stage = path.join(root, '.kite-update-stage');
+  const apply = () => execFileSync('/bin/sh', ['-c', MAC_SWAP, 'kite', '99999999', current, stage, '/usr/bin/true'], {
+    cwd: root, stdio: 'pipe', timeout: 4000,
+  });
+  try {
+    fs.mkdirSync(current);
+    fs.writeFileSync(path.join(current, 'version'), '1');
+    fs.writeFileSync(neighbor, 'unrelated');
+    fs.mkdirSync(stage);
+    expect(apply).toThrow();
+    expect(fs.readFileSync(path.join(current, 'version'), 'utf8')).toBe('1');
+    fs.mkdirSync(path.join(stage, 'Kite.app'), { recursive: true });
+    fs.writeFileSync(path.join(stage, 'Kite.app', 'version'), '2');
+    apply();
+    expect(fs.readFileSync(path.join(current, 'version'), 'utf8')).toBe('2');
+    expect(fs.readFileSync(neighbor, 'utf8')).toBe('unrelated');
+    expect(fs.existsSync(stage)).toBe(false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
