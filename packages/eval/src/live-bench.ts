@@ -8,7 +8,9 @@ import {
   RelayOrchestrator,
   WorktreeManager,
   calculateModelCostUsd,
+  getVerificationStatus,
   loadRunTrace,
+  loadVerifyConfig,
   runHarnessVerificationGate,
 } from '@relay-space/core';
 import type {
@@ -177,6 +179,9 @@ export async function runLiveModelEval(
     const orch = new RelayOrchestrator(db);
     try {
       task.setupRepo(repoDir);
+      const testPath = path.join(repoDir, 'test.mjs');
+      const builtIn = LIVE_BENCH_TASKS.some((fixture) => fixture.setupRepo === task.setupRepo);
+      const originalTest = builtIn ? fs.readFileSync(testPath) : null;
 
       // Sanity check: repository starts broken before the model runs
       const preGate = await runHarnessVerificationGate(repoDir, repoDir);
@@ -215,7 +220,24 @@ export async function runLiveModelEval(
       });
 
       const runRecord = await orch.triggerBatonRun(req.id);
-      const postGate = await runHarnessVerificationGate(repoDir, repoDir, req.id, 'dev');
+      // Check the built-in grader before executing it. Custom tasks define their own layout.
+      let fixtureError = '';
+      if (originalTest) {
+        const config = loadVerifyConfig(repoDir, repoDir);
+        if (config && (config.commands.length !== 1 || config.commands[0] !== preGate.runs[0]?.command)) {
+          fixtureError = '评测失败，验证命令已更改';
+        } else if (fs.existsSync(path.join(repoDir, '.kite/hooks.json'))) {
+          fixtureError = '评测失败，新增了 .kite/hooks.json';
+        } else if (
+          !fs.lstatSync(testPath, { throwIfNoEntry: false })?.isFile() ||
+          !fs.readFileSync(testPath).equals(originalTest)
+        ) {
+          fixtureError = '评测失败，test.mjs 已更改';
+        }
+      }
+      const postGate = fixtureError ? null : await runHarnessVerificationGate(repoDir, repoDir, req.id, 'dev');
+      const status = getVerificationStatus(postGate?.attestation);
+      const passed = postGate?.passed === true && status === 'passed';
 
       const runs = db.listAgentRuns(req.id);
       const inputTokens = runs.reduce((s, r) => s + r.inputTokens, 0);
@@ -224,14 +246,25 @@ export async function runLiveModelEval(
       const toolCalls = traceEvents.filter((e) => e.type === 'tool_call').length;
       const costUsd = calculateModelCostUsd(model, inputTokens, outputTokens);
 
+      let summary = fixtureError;
+      if (postGate) {
+        if (passed) {
+          summary = `宿主实测通过 · 工具调用=${toolCalls} · 变更文件=${postGate.attestation.touchedFiles.join(', ') || '已提交'}`;
+        } else if (status === 'unverified') {
+          summary = '未验证，缺少宿主命令执行记录';
+        } else if (status === 'invalid_config') {
+          summary = '配置错误，请检查 .kite/verify.json';
+        } else {
+          summary = `宿主验证未通过 (${postGate.failedCommand ?? 'verify'}): ${(postGate.failureOutput ?? '').slice(0, 140)}`;
+        }
+      }
+
       results.push({
         id: task.id,
         name: task.name,
         category: 'verification',
-        passed: postGate.passed,
-        summary: postGate.passed
-          ? `宿主实测通过 · 工具调用=${toolCalls} · 变更文件=${postGate.attestation.touchedFiles.join(', ') || '已提交'}`
-          : `宿主验证未通过 (${postGate.failedCommand ?? 'verify'}): ${(postGate.failureOutput ?? '').slice(0, 140)}`,
+        passed,
+        summary,
         metrics: {
           steps: Math.max(1, toolCalls),
           inputTokens,

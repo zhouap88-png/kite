@@ -1,6 +1,6 @@
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import { createRuntimeTools, RelayDatabase, WorktreeManager } from '@relay-space
 import {
   formatLiveScorecardMarkdown,
   formatScorecardMarkdown,
+  LIVE_BENCH_TASKS,
   runEvalSuite,
   runLiveModelEval,
 } from '../dist/index.js';
@@ -185,4 +186,75 @@ test('the temporary demo works without access to a developer’s signing key', (
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.match(result.stdout, /1 host evidence record/);
+});
+
+function fixtureRuntime(edit) {
+  return {
+    type: 'native',
+    async *run(ctx) {
+      edit(ctx.workspace.repoPath);
+      yield { type: 'usage', inputTokens: 10, outputTokens: 5 };
+      yield { type: 'text_delta', text: 'Done.' };
+    },
+  };
+}
+
+for (const [name, file, replacement, message] of [
+  ['missing config', '.kite/verify.json', null, /未验证/],
+  ['invalid config', '.kite/verify.json', '{', /配置错误/],
+  ['empty commands', '.kite/verify.json', '{"commands":[]}', /配置错误/],
+  ['replaced command', '.kite/verify.json', '{"commands":["true"]}', /验证命令/],
+  ['rewritten test', 'test.mjs', 'process.exit(0)', /test\.mjs/],
+  ['missing test', 'test.mjs', null, /test\.mjs/],
+  ['added hooks', '.kite/hooks.json', '{"preHandoff":[{"command":"true"}]}', /hooks\.json/],
+]) {
+  test(`live benchmark refuses to award a repair for ${name}`, async () => {
+    const card = await runLiveModelEval({
+      filterIds: [LIVE_BENCH_TASKS[0].id],
+      customRuntime: fixtureRuntime((dir) => {
+        const target = join(dir, file);
+        if (replacement === null) rmSync(target);
+        else writeFileSync(target, replacement);
+      }),
+    });
+    assert.equal(card.totalTasks, 1);
+    assert.equal(card.failedTasks, 1, JSON.stringify(card.results));
+    assert.equal(card.results[0].error, undefined);
+    assert.match(card.results[0].summary, message);
+    assert.doesNotMatch(card.results[0].summary, /宿主实测通过/);
+    assert.equal(card.totalTokens, 15);
+  });
+}
+
+test('live benchmark allows custom tasks with their own verification file and command', async () => {
+  const task = {
+    ...LIVE_BENCH_TASKS[0],
+    id: 'custom-pagination',
+    setupRepo(dir) {
+      LIVE_BENCH_TASKS[0].setupRepo(dir);
+      renameSync(join(dir, 'test.mjs'), join(dir, 'custom.mjs'));
+      writeFileSync(join(dir, '.kite/verify.json'), '{"commands":["node custom.mjs"]}');
+    },
+  };
+  const card = await runLiveModelEval({
+    tasks: [task],
+    customRuntime: fixtureRuntime((dir) => {
+      writeFileSync(join(dir, 'src/paginate.mjs'), [
+        'export function paginate(items, page, size) {',
+        '  return items.slice((page - 1) * size, page * size);',
+        '}',
+      ].join('\n'));
+    }),
+  });
+  assert.equal(card.passedTasks, 1, JSON.stringify(card.results));
+  assert.match(card.results[0].summary, /宿主实测通过/);
+});
+
+test('renaming a built-in benchmark does not unprotect its test', async () => {
+  const card = await runLiveModelEval({
+    tasks: [{ ...LIVE_BENCH_TASKS[1], name: 'Config regression' }],
+    customRuntime: fixtureRuntime((dir) => writeFileSync(join(dir, 'test.mjs'), 'process.exit(0)')),
+  });
+  assert.equal(card.failedTasks, 1, JSON.stringify(card.results));
+  assert.match(card.results[0].summary, /test\.mjs/);
 });
