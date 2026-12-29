@@ -19,7 +19,7 @@ Git、Node.js 22.12 以上、pnpm 10 を用意してください。以下のコ�
 ```bash
 git clone https://github.com/zhouap88-png/kite.git
 cd kite
-pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm --filter "@relay-space/eval..." install --frozen-lockfile
 pnpm run demo
 ```
 

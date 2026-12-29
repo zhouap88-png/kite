@@ -7,7 +7,7 @@ A useful first contribution is a small example that shows a handoff behaving dif
 From a fresh clone, with Git, Node.js 22.12+ and pnpm 10, try the scripted example. It runs a real check in a temporary Git repository and needs no API key.
 
 ```bash
-pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm --filter "@relay-space/eval..." install --frozen-lockfile
 pnpm run demo
 ```
 

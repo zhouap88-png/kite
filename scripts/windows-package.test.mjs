@@ -40,7 +40,7 @@ test('Windows users can reach setup, ZIP, checksums and build instructions in th
     const text = read(name);
     for (const file of files) assert.ok(text.includes(prefix + file), name + ' missing ' + file);
   }
-  for (const term of ['cmd.exe', 'Get-FileHash', 'pnpm dist:win', 'Git for Windows', 'Kite.exe', 'Seatbelt']) {
+  for (const term of ['cmd.exe', 'Get-FileHash', 'pnpm dist:win', 'Git for Windows', 'pnpm --filter "@relay-space/core" exec vitest', 'Kite.exe', 'Seatbelt']) {
     assert.ok(read('docs/WINDOWS.md').includes(term), term);
   }
 });

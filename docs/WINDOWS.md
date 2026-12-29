@@ -44,7 +44,7 @@ Use Git, Node.js 22.12+ and pnpm 10 in a terminal at the repository root. The ta
 ```powershell
 pnpm install --frozen-lockfile
 pnpm typecheck
-pnpm --filter @relay-space/core exec vitest run windows-runtime windows-cli windows-files external-editors
+pnpm --filter "@relay-space/core" exec vitest run windows-runtime windows-cli windows-files external-editors
 pnpm dist:win
 ```
 

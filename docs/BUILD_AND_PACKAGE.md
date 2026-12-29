@@ -11,7 +11,7 @@ macOS 的 DMG 和 ZIP 面向 Apple Silicon（`arm64`）。请到 [GitHub Release
 在仓库根目录使用 Git、Node.js 22.12 或更高版本和 pnpm 10。这个示例仅需 core 和 eval 两个工作区包及其依赖。
 
 ```bash
-pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm --filter "@relay-space/eval..." install --frozen-lockfile
 pnpm run demo
 ```
 

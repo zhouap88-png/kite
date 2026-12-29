@@ -19,7 +19,7 @@ Kite 是给 Claude Code、Codex 等编程助手用的桌面工作台，支持 ma
 ```bash
 git clone https://github.com/zhouap88-png/kite.git
 cd kite
-pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm --filter "@relay-space/eval..." install --frozen-lockfile
 pnpm run demo
 ```
 

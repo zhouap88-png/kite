@@ -19,7 +19,7 @@ With Git, Node.js 22.12+ and pnpm 10, run this from a terminal. It installs only
 ```bash
 git clone https://github.com/zhouap88-png/kite.git
 cd kite
-pnpm --filter @relay-space/eval... install --frozen-lockfile
+pnpm --filter "@relay-space/eval..." install --frozen-lockfile
 pnpm run demo
 ```
 

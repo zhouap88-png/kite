@@ -33,7 +33,7 @@ test('a visitor without JavaScript can read the outcome, get the source, and run
   assert.equal(find('#commands').textContent.trim(), [
     'git clone https://github.com/zhouap88-png/kite.git',
     'cd kite',
-    'pnpm --filter @relay-space/eval... install --frozen-lockfile',
+    'pnpm --filter "@relay-space/eval..." install --frozen-lockfile',
     'pnpm run demo',
   ].join('\n'));
   const links = [...window.document.links].map((link) => link.href);
