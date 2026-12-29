@@ -4,8 +4,8 @@
   "private": true,
   "description": "Requirement-first, group-relay AI engineering space for macOS",
   "scripts": {
-    "dev": "pnpm --filter @relay-space/desktop dev",
-    "server": "pnpm --filter @relay-space/server dev",
+    "dev": "pnpm --filter @relay-space/core build && pnpm --filter @relay-space/desktop dev",
+    "server": "pnpm --filter @relay-space/core build && pnpm --filter @relay-space/server dev",
     "build": "pnpm --filter @relay-space/core build && pnpm --filter @relay-space/server build && pnpm --filter @relay-space/desktop build",
     "dist:mac": "pnpm build && pnpm --filter @relay-space/desktop exec electron-builder --mac",
     "release:mac": "bash scripts/release-mac.sh",
