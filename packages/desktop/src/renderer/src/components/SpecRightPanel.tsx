@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { desktop } from '../utils/platform';
+import { useWorktreeChanges } from './useWorktreeChanges';
 import { isImeComposingEvent } from '../utils/ime';
 import {
   Check,
@@ -102,7 +103,7 @@ interface SpecRightPanelProps {
   onFetchDiff: () => Promise<string>;
   availableApps?: ExternalAppOption[];
   onOpenInApp?: (appId: ExternalAppId) => Promise<{ ok: boolean; message: string }>;
-  mergePreflight?: MergePreflightResult | null;
+  onCheckMerge?: () => Promise<MergePreflightResult>;
   bgSessions?: BackgroundSessionInfo[];
   defaultDevCommand?: string;
   onStartBgSession?: (command?: string) => Promise<void>;
@@ -215,7 +216,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   onFetchDiff,
   availableApps = [],
   onOpenInApp,
-  mergePreflight = null,
+  onCheckMerge,
   bgSessions = [],
   defaultDevCommand = 'npm run dev',
   onStartBgSession,
@@ -235,8 +236,6 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
       onExternalTabHandled?.();
     }
   }, [externalTab, onExternalTabHandled]);
-  const [diffText, setDiffText] = useState<string>('');
-  const [loadingDiff, setLoadingDiff] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [addingEvAcId, setAddingEvAcId] = useState<string | null>(null);
   const [evTitle, setEvTitle] = useState('');
@@ -288,21 +287,10 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
     setDocMode('preview');
   }, [requirement.id, latestSpec?.id]);
 
-  const refreshDiff = async () => {
-    setLoadingDiff(true);
-    try {
-      const text = await onFetchDiff();
-      setDiffText(text);
-    } finally {
-      setLoadingDiff(false);
-    }
-  };
-
-  useEffect(() => {
-    if (tab === 'diff' && !codeIsRemote) {
-      void refreshDiff();
-    }
-  }, [tab, requirement.id, requirement.updatedAt, codeIsRemote]);
+  const { diffText, loadingDiff, mergePreflight, refreshDiff } = useWorktreeChanges(
+    requirement, tab === 'diff' && !codeIsRemote,
+    { onFetchDiff, onCheckMerge: requirement.branchName ? onCheckMerge : undefined }
+  );
 
   const cycleAcStatus = (idx: number) => {
     setDraftAc((prev) =>
@@ -959,19 +947,20 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   </div>
                 )}
 
-                {!codeIsRemote && mergePreflight?.ok && (
+                {!codeIsRemote && mergePreflight && (
                   <div
                     className={`mt-2.5 rounded-xl px-2.5 py-2 text-[11px] ring-1 ring-inset ${
-                      mergePreflight.clean
+                      mergePreflight.ok && mergePreflight.clean && !mergePreflight.uncommittedFiles
                         ? 'bg-emerald-50/80 text-emerald-800 ring-emerald-600/20'
                         : 'bg-amber-50/90 text-amber-900 ring-amber-600/25'
                     }`}
                   >
-                    <div className="font-medium">
-                      {mergePreflight.clean
-                        ? mergePreflight.message || '合并预检通过 · 与主分支无冲突'
-                        : mergePreflight.message ||
-                          `检测到 ${mergePreflight.conflictingFiles.length} 个合并冲突文件`}
+                    <div className="font-medium" data-testid="merge-preflight">
+                      {mergePreflight.message || (!mergePreflight.ok
+                        ? '无法完成合并预检，请刷新重试。'
+                        : mergePreflight.clean
+                          ? '合并预检通过 · 与主分支无冲突'
+                          : `检测到 ${mergePreflight.conflictingFiles.length} 个合并冲突文件`)}
                     </div>
                     {!mergePreflight.clean && mergePreflight.conflictingFiles.length > 0 && (
                       <div className="mt-1 font-mono text-[10.5px] text-amber-800/90">
@@ -995,6 +984,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       try {
                         const res = await onCreatePr();
                         showToast(res.message);
+                        void refreshDiff();
                       } finally {
                         setGitActionBusy(null);
                       }
@@ -1014,6 +1004,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                         try {
                           const res = await onMergeToMain();
                           showToast(res.message);
+                          void refreshDiff();
                         } finally {
                           setGitActionBusy(null);
                         }
@@ -1033,6 +1024,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       try {
                         const res = await onSyncPrComments();
                         showToast(res.message);
+                        void refreshDiff();
                       } finally {
                         setGitActionBusy(null);
                       }
@@ -1070,6 +1062,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                           });
                         } finally {
                           setGitActionBusy(null);
+                          void refreshDiff();
                         }
                       }}
                       title={`运行 .kite/verify.json 并检查本地预览服务。${desktop.projectCommandNotice}`}
@@ -1296,6 +1289,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                   </button>
                   <button
                     onClick={refreshDiff}
+                    title="刷新变更和合并预检"
                     className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11px] text-zinc-600 shadow-[0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.04] transition-all duration-150 hover:text-zinc-900 hover:shadow-[0_2px_6px_rgba(0,0,0,0.1)] active:scale-95"
                   >
                     <RefreshCw className={`h-3 w-3 ${loadingDiff ? 'animate-spin' : ''}`} />
@@ -1306,7 +1300,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
               <StructuredDiffViewer
                 rawDiff={diffText}
-                emptyFallback="暂无未提交变更"
+                emptyFallback={loadingDiff ? '正在读取变更…' : '暂无未提交变更'}
                 onQuoteRef={onQuoteDiffRef}
                 onDiscardFile={
                   onDiscardFile

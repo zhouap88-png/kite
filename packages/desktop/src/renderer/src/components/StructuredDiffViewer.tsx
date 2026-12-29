@@ -41,7 +41,7 @@ export const StructuredDiffViewer: React.FC<StructuredDiffViewerProps> = ({
 
   if (parsed.files.length === 0) {
     const msg =
-      parsed.emptyReason === 'No uncommitted diff in current worktree.'
+      !rawDiff.trim() || parsed.emptyReason === 'No uncommitted diff in current worktree.'
         ? emptyFallback
         : parsed.emptyReason || emptyFallback;
     return (

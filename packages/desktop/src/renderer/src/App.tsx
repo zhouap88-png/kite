@@ -52,7 +52,6 @@ import {
   type HubConnectionStatus,
   type ImageAttachment,
   type InboxItem,
-  type MergePreflightResult,
   type Message,
   type Milestone,
   type Project,
@@ -142,7 +141,6 @@ export default function App() {
   const [evidences, setEvidences] = useState<VerificationEvidence[]>([]);
   const [checkpoints, setCheckpoints] = useState<GitCheckpoint[]>([]);
   const [branchReport, setBranchReport] = useState<BranchReport | null>(null);
-  const [mergePreflight, setMergePreflight] = useState<MergePreflightResult | null>(null);
   const [bgSessions, setBgSessions] = useState<BackgroundSessionInfo[]>([]);
   const [defaultDevCommand, setDefaultDevCommand] = useState('npm run dev');
   const [planModeActive, setPlanModeActive] = useState(false);
@@ -511,10 +509,6 @@ export default function App() {
     setPlanModeActive(Boolean(detail.planModeActive));
     if (detail.requirement.branchName && detail.requirement.kind !== 'chat') {
       void window.relayApi
-        .checkMergeClean(reqId)
-        .then((result) => { if (isCurrent()) setMergePreflight(result); })
-        .catch(() => { if (isCurrent()) setMergePreflight(null); });
-      void window.relayApi
         .getBgSessionState(reqId)
         .then((res) => {
           if (!isCurrent()) return;
@@ -523,7 +517,6 @@ export default function App() {
         })
         .catch(() => {});
     } else {
-      setMergePreflight(null);
       setBgSessions([]);
     }
   };
@@ -544,7 +537,6 @@ export default function App() {
       setEvidences([]);
       setCheckpoints([]);
       setBranchReport(null);
-      setMergePreflight(null);
       setBgSessions([]);
       setPlanModeActive(false);
       setPinnedChars(0);
@@ -3113,7 +3105,7 @@ export default function App() {
                   checkpoints={checkpoints}
                   branchReport={branchReport}
                   onOpenFile={handleOpenFileFromChat}
-                  mergePreflight={mergePreflight}
+                  onCheckMerge={() => window.relayApi.checkMergeClean(activeReq.id)}
                   bgSessions={bgSessions}
                   defaultDevCommand={defaultDevCommand}
                   onStartBgSession={async (cmd) => {
