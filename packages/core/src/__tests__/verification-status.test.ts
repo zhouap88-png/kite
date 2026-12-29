@@ -68,6 +68,21 @@ describe('verification configuration and handoff evidence', () => {
     expect(result.passed).toBe(true);
   });
 
+  it.each([false, true])('rejects NUL in any argument before running earlier commands (fallback: %s)', async (fallback) => {
+    const worktree = path.join(repo, 'worktree');
+    fs.mkdirSync(path.join(worktree, '.kite'), { recursive: true });
+    fs.writeFileSync(path.join(worktree, '.kite/verify.json'), JSON.stringify({
+      commands: ['touch should-not-exist', 'echo invalid\0command'],
+    }));
+    if (fallback) fs.writeFileSync(config, JSON.stringify({ commands: ['echo checked'] }));
+
+    const result = await runHarnessVerificationGate(repo, worktree);
+    expect(fs.existsSync(path.join(worktree, 'should-not-exist'))).toBe(false);
+    expect(result.passed).toBe(true);
+    expect(result.attestation.verificationStatus).toBe(fallback ? 'passed' : 'invalid_config');
+    expect(result.runs.map((run) => run.command)).toEqual(fallback ? ['echo checked'] : []);
+  });
+
   it('keeps worktree precedence and runs valid root checks when the local config is unusable', async () => {
     const worktree = path.join(repo, 'worktree');
     fs.mkdirSync(path.join(worktree, '.kite'), { recursive: true });

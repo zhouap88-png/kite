@@ -30,7 +30,7 @@ function parseVerifyConfig(contents: string): VerifyConfig | null {
   if (
     !Array.isArray(commands) ||
     commands.length === 0 ||
-    commands.some((cmd) => typeof cmd !== 'string' || !cmd.trim())
+    commands.some((cmd) => typeof cmd !== 'string' || !cmd.trim() || cmd.includes('\0'))
   ) {
     return null;
   }
