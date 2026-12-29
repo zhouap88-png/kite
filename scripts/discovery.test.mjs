@@ -108,3 +108,21 @@ test('the replay points to its fixture and communicates the active language and 
   assert.match(find('.switch').getAttribute('aria-label'), /交接/);
   assert.equal(window.location.search, '?lang=zh');
 });
+
+test('repository and social previews are real, lightweight PNGs with legible source dimensions', () => {
+  for (const name of ['gate-preview', 'social-preview']) {
+    const png = readFileSync(new URL('../docs/assets/' + name + '.png', import.meta.url));
+    assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+    const width = png.readUInt32BE(16);
+    const height = png.readUInt32BE(20);
+    assert.ok(png.length < 1_000_000 && png.length > 10_000);
+    if (name === 'social-preview') assert.deepEqual([width, height], [1280, 640]);
+    else assert.ok(width >= 1440 && height >= 540 && width > height);
+  }
+  assert.match(read('site/index.html'), /og:image[^>]*\/docs\/assets\/social-preview\.png/);
+});
+
+test('the kite at the top right stays in the replay frame when the aspect ratio changes', (t) => {
+  const { find } = page(t);
+  assert.equal(find('.wind').getAttribute('preserveAspectRatio'), 'xMaxYMin slice');
+});

@@ -54,7 +54,7 @@ nav { gap: 30px; font-size: 14px; font-weight: 540; }
 .pulse { box-shadow: 0 0 0 4px #e2edff; margin-left: 4px; }
 h1 {
   font-size: clamp(54px, 5.73vw, 83px); line-height: 1.03; font-weight: 670;
-  margin: 25px 0 24px; letter-spacing: -.05em;
+  margin: 25px 0 24px; letter-spacing: -.045em; word-spacing: .04em;
 }
 h1 em { font-family: Georgia, "Times New Roman", serif; font-weight: 400; letter-spacing: -.05em; color: var(--blue); }
 .lede, .sub { font-size: 18px; letter-spacing: -.015em; color: var(--muted); line-height: 1.6; max-width: 447px; text-wrap: pretty; }
