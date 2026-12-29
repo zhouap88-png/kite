@@ -6,6 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { RelayDatabase } from '../db/database.js';
 import { RelayOrchestrator } from '../orchestrator.js';
+import { windowsSystemBinary } from '../runtime/windows-process.js';
 import type { Actor } from '../types.js';
 import {
   buildSystemPrompt,
@@ -202,7 +203,13 @@ describe('M-02 Skill folder/archive/URL import, refresh & `/` turn-0 full-text a
     // Test `.zip` archive import
     const zipDir = tmp('kite-zip-out-');
     const zipPath = path.join(zipDir, 'api-checklist.skill');
-    execFileSync('zip', ['-rq', zipPath, '.'], { cwd: srcFolder });
+    if (process.platform === 'win32') {
+      execFileSync(windowsSystemBinary('tar.exe'), ['--format=zip', '-cf', zipPath, '.'], {
+        cwd: srcFolder, windowsHide: true,
+      });
+    } else {
+      execFileSync('zip', ['-rq', zipPath, '.'], { cwd: srcFolder });
+    }
     const importedZip = await importSkillFromArchive({
       archivePath: zipPath,
       repoRoot: repoDir,

@@ -100,7 +100,7 @@ const dummyCallbacks: RuntimeToolCallbacks = {
 };
 
 describe('Harness Phase 2B — Tool Kernel Upgrade', () => {
-  it('run_command distinguishes termination by signal from a real non-zero exit code', async () => {
+  it('run_command distinguishes forced termination from a real non-zero exit code', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-command-exit-'));
     try {
       const tools = createRuntimeTools(makeTestCtx(dir), dummyCallbacks, new WorktreeManager());
@@ -108,13 +108,22 @@ describe('Harness Phase 2B — Tool Kernel Upgrade', () => {
         tools.run_command.execute!({ command }, { toolCallId: 'cmd', messages: [] });
       expect(await run('exit 0')).toMatchObject({ ok: true, exitCode: 0 });
       expect(await run('exit 7')).toMatchObject({ ok: false, exitCode: 7, error: 'Command exited with code 7' });
-      expect(await run('kill -TERM $$')).toMatchObject({
+      // cmd.exe has no SIGTERM. Exceed the 2 MiB output limit to make the
+      // Windows runner terminate its child without reporting a normal exit.
+      const forced = process.platform === 'win32'
+        ? '"' + process.execPath + '" -e "process.stdout.write(Buffer.alloc(2097153,120))"'
+        : 'kill -TERM $$';
+      const result = await run(forced);
+      expect(result).toMatchObject({
         ok: false, exitCode: null, error: 'Command failed without an exit code',
       });
+      if (process.platform === 'win32') {
+        expect(result).toMatchObject({ stderr: expect.stringContaining('exceeded the command output limit') });
+      }
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it('grep_search supports regex, glob filtering, and maxMatches truncation', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-2b-grep-'));
@@ -287,22 +296,15 @@ describe('Harness Phase 2B — Tool Kernel Upgrade', () => {
       const info = mgr.start({
         requirementId: 'REQ-2B',
         cwd: dir,
-        command: 'echo "SERVER_READY_999" && sleep 10',
+        command: process.platform === 'win32'
+          ? '"' + process.execPath + '" -e "console.log(\'SERVER_READY_999\');setTimeout(()=>{},30000)"'
+          : 'echo "SERVER_READY_999" && sleep 10',
       });
       expect(info.status).toBe('running');
       expect(info.pid).toBeGreaterThan(0);
 
-      // Wait briefly for stdout to arrive
-      let output = '';
-      for (let i = 0; i < 20; i++) {
-        await new Promise((r) => setTimeout(r, 40));
-        const readRes = mgr.read(info.sessionId);
-        if (readRes.output?.includes('SERVER_READY_999')) {
-          output = readRes.output;
-          break;
-        }
-      }
-      expect(output).toContain('SERVER_READY_999');
+      await expect.poll(() => mgr.read(info.sessionId).output, { timeout: 15_000 })
+        .toContain('SERVER_READY_999');
 
       const stopRes = mgr.stop(info.sessionId);
       expect(stopRes.ok).toBe(true);
@@ -322,7 +324,7 @@ describe('Harness Phase 2B — Tool Kernel Upgrade', () => {
       expect(blocked.blockedByPolicy).toBe(true);
     } finally {
       mgr.stopAll();
-      fs.rmSync(dir, { recursive: true, force: true });
+      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10 });
     }
-  });
+  }, 30_000);
 });

@@ -11,10 +11,10 @@ import {
 
 const tempDirs: string[] = [];
 
-afterEach(() => {
+afterEach(async () => {
   while (tempDirs.length > 0) {
     const d = tempDirs.pop();
-    if (d && fs.existsSync(d)) fs.rmSync(d, { recursive: true, force: true });
+    if (d) await fs.promises.rm(d, { recursive: true, force: true, maxRetries: 10 });
   }
 });
 
@@ -44,41 +44,33 @@ describe('U-12 background dev-server preview detection & orchestrator lifecycle'
     tempDirs.push(dir);
     const db = await RelayDatabase.open(path.join(dir, 'test.sqlite'));
     const orch = new RelayOrchestrator(db);
-    const ws = await orch.createWorkspace({ name: 'PreviewRepo', repoPath: dir });
-    const req = await orch.createRequirement({
-      workspaceId: ws.id,
-      title: '预览服务测试',
-      workflowTier: 'lite',
-      autoStartClarify: false,
-    });
+    try {
+      const ws = await orch.createWorkspace({ name: 'PreviewRepo', repoPath: dir });
+      const req = await orch.createRequirement({
+        workspaceId: ws.id,
+        title: '预览服务测试',
+        workflowTier: 'lite',
+        autoStartClarify: false,
+      });
 
-    expect(() => orch.startRequirementBgSession(req.id, 'rm -rf /')).toThrow();
+      expect(() => orch.startRequirementBgSession(req.id, 'rm -rf /')).toThrow();
+      const started = orch.startRequirementBgSession(
+        req.id,
+        'node -e "console.log(\'ready at http://127.0.0.1:4321/\'); setTimeout(() => {}, 30000)"'
+      );
+      expect(started.status).toBe('running');
+      await expect.poll(() => orch.readRequirementBgSession(started.sessionId).previewUrls, {
+        timeout: 15_000,
+      }).toContain('http://127.0.0.1:4321/');
 
-    const started = orch.startRequirementBgSession(
-      req.id,
-      'node -e "console.log(\'ready at http://127.0.0.1:4321/\'); setTimeout(() => {}, 5000)"'
-    );
-    expect(started.status).toBe('running');
-
-    let foundUrl = false;
-    for (let i = 0; i < 40; i++) {
-      const snap = orch.readRequirementBgSession(started.sessionId);
-      if (snap.previewUrls?.includes('http://127.0.0.1:4321/')) {
-        foundUrl = true;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 30));
+      const list = orch.listRequirementBgSessions(req.id);
+      expect(list.some((s) => s.sessionId === started.sessionId)).toBe(true);
+      const stopped = orch.stopRequirementBgSession(started.sessionId);
+      expect(stopped.ok).toBe(true);
+      expect(stopped.info?.status).toBe('stopped');
+    } finally {
+      await orch.interruptAllRunsAndWait();
+      db.close();
     }
-    expect(foundUrl).toBe(true);
-
-    const list = orch.listRequirementBgSessions(req.id);
-    expect(list.some((s) => s.sessionId === started.sessionId)).toBe(true);
-
-    const stopped = orch.stopRequirementBgSession(started.sessionId);
-    expect(stopped.ok).toBe(true);
-    expect(stopped.info?.status).toBe('stopped');
-
-    await orch.interruptAllRunsAndWait();
-    db.close();
-  });
+  }, 30_000);
 });
