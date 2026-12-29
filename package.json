@@ -7,6 +7,7 @@
     "dev": "pnpm --filter @relay-space/core build && pnpm --filter @relay-space/desktop dev",
     "server": "pnpm --filter @relay-space/core build && pnpm --filter @relay-space/server dev",
     "build": "pnpm --filter @relay-space/core build && pnpm --filter @relay-space/server build && pnpm --filter @relay-space/desktop build",
+    "dist:check": "node packages/desktop/scripts/build-check.mjs",
     "dist:win": "pnpm build && pnpm --filter @relay-space/desktop exec electron-builder --win --x64 --publish never",
     "dist:mac:local": "bash scripts/build-mac-local.sh",
     "dist:mac": "pnpm build && pnpm --filter @relay-space/desktop exec electron-builder --mac",
