@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { buildAugmentedCliPath, resolveAcpBinary } from './acp-runtime.js';
+import { buildAugmentedCliPath, resolveAcpBinary, whichBin as whichBinary } from './acp-runtime.js';
+import { stopWindowsTree } from './windows-process.js';
+import { windowsInvocation } from './windows-cli.js';
 import { buildSystemPrompt } from './context-compiler.js';
 import { resolveEffectivePermissionMode } from './tools.js';
 import type {
@@ -23,23 +25,12 @@ export interface DetectedRuntimeInfo {
   binaryPath?: string;
 }
 
-async function whichBinary(bin: string): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync('which', [bin], {
-      env: { ...process.env, PATH: buildAugmentedCliPath(process.env.PATH) },
-    });
-    const resolved = stdout.trim();
-    return resolved || null;
-  } catch {
-    return null;
-  }
-}
-
 async function resolveQoderBinary(): Promise<string | null> {
   for (const name of ['qodercli', 'qoderclicn']) {
     const found = await whichBinary(name);
     if (found) return found;
   }
+  if (process.platform === 'win32') return null;
   const home = os.homedir();
   const candidates = [
     path.join(home, '.qoderwake-cn', 'bin', 'qodercli-cn-wake'),
@@ -259,14 +250,17 @@ export class ExternalCliRuntime implements AgentRuntime {
       if (signal.aborted) return;
     }
 
-    const child = spawn(resolved, args, {
+    const windows = process.platform === 'win32';
+    const search = buildAugmentedCliPath(process.env.PATH);
+    const invocation = windows ? windowsInvocation(resolved, args, search) : { command: resolved, args };
+    const child = spawn(invocation.command, invocation.args, {
       cwd: workingDir,
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, PATH: buildAugmentedCliPath(process.env.PATH) },
-      // Own process group, so pausing can reach the tool subprocesses the CLI spawned.
-      detached: true,
-      // Node terminates the child itself even when the signal was already aborted before spawn.
-      signal,
+      env: { ...process.env, PATH: search },
+      // On Windows taskkill must see the parent alive to stop its descendants.
+      detached: !windows,
+      windowsHide: true,
+      signal: windows ? undefined : signal,
     });
 
     // `child.kill()` only reaches the direct child: the grandchildren a headless CLI starts
@@ -283,6 +277,7 @@ export class ExternalCliRuntime implements AgentRuntime {
 
     let escalation: NodeJS.Timeout | undefined;
     const onAbort = () => {
+      if (windows) return stopWindowsTree(child);
       killGroup('SIGTERM');
       // SIGTERM is advisory; a CLI that ignores it must not outlive a pause.
       escalation = setTimeout(() => killGroup('SIGKILL'), 3000);
@@ -330,6 +325,7 @@ export class ExternalCliRuntime implements AgentRuntime {
       // After an abort we stop forwarding output but still wait for the process tree to die,
       // so "paused" never resolves while a tool subprocess is still writing to the worktree.
       while (!ended || (queue.length > 0 && !signal.aborted)) {
+        if (signal.aborted) queue.length = 0;
         if (queue.length === 0) {
           if (ended) break;
           await new Promise<void>((resolve) => {

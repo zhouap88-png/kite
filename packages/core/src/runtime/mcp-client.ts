@@ -1,6 +1,9 @@
 import path from 'node:path';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { z } from 'zod';
+import os from 'node:os';
+import { stopWindowsTree } from './windows-process.js';
+import { windowsCliPath, windowsInvocation } from './windows-cli.js';
 import { jsonSchema, tool, type CoreTool } from 'ai';
 import {
   isTrustedMcpSourceFile,
@@ -138,10 +141,16 @@ export class McpStdioClient implements McpClient {
 
   async connect(): Promise<void> {
     if (!this.config.command) throw new Error(`MCP stdio server missing command: ${this.config.name}`);
-    const child = spawn(this.config.command, this.config.args ?? [], {
-      cwd: this.cwd,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, ...(this.config.env ?? {}) },
+    const env = { ...process.env, ...(this.config.env ?? {}) };
+    const args = this.config.args ?? [];
+    const bin = this.config.command;
+    const windows = process.platform === 'win32';
+    if (windows) env.PATH = windowsCliPath(env.PATH ?? '', os.homedir(), env);
+    const invocation = windows
+      ? windowsInvocation(bin, args, env.PATH ?? '')
+      : { command: bin, args };
+    const child = spawn(invocation.command, invocation.args, {
+      cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], env, windowsHide: true,
     });
     this.child = child;
     child.on('error', (err) => {
@@ -219,12 +228,13 @@ export class McpStdioClient implements McpClient {
       // ignore
     }
     if (child.exitCode === null) {
-      child.kill('SIGTERM');
+      if (process.platform === 'win32') stopWindowsTree(child);
+      else child.kill('SIGTERM');
       await new Promise<void>((resolve) => {
         const timer = setTimeout(() => {
           if (child.exitCode === null) child.kill('SIGKILL');
           resolve();
-        }, 500);
+        }, process.platform === 'win32' ? 10_000 : 500);
         child.once('exit', () => {
           clearTimeout(timer);
           resolve();
