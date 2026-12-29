@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kite · Test Claude Code and Codex changes on Windows and Mac</title>
   <link rel="canonical" href="https://zhouap88-png.github.io/kite/">
@@ -40,6 +41,7 @@
     <a class="brand" href="./" aria-label="Kite"><img src="./assets/kite.svg" alt="" width="32" height="40">Kite</a>
     <nav aria-label="Kite">
       <a class="nav-local" href="#try" data-zh="本机复现">Run locally</a>
+      <a class="nav-local" href="#checks" data-zh="生成配置">Set up checks</a>
       <button type="button" id="language" class="interactive" data-zh="English" lang="zh-CN">中文</button>
       <a class="button star" href="https://github.com/zhouap88-png/kite"><svg><use href="#star"/></svg><span data-zh="在 GitHub 上加星">Star on GitHub</span></a>
     </nav>
@@ -110,20 +112,59 @@ pnpm run demo</code></pre>
       </div>
     </section>
 
-    <section class="guide shell" aria-labelledby="project-title">
+    <section id="checks" class="guide shell" aria-labelledby="project-title">
       <div>
-        <h2 id="project-title" data-zh="换成你自己的检查">Use your own checks.</h2>
-        <p class="sub" data-zh="把测试命令写进可信项目的 .kite/verify.json。从开发转交评审时，Kite 会运行这些命令。如果评审后又修改了代码，请在最终验收前手动重跑。">In a trusted project, add test commands to .kite/verify.json. Kite runs them when a task moves from development to review. If the code changes again, rerun the checks before final approval.</p>
-        <p class="sub" data-zh="如果缺少有效配置，仍可交接。Kite 会显示“未验证”或“配置错误”。">With no usable configuration, handoffs can continue. Kite labels the work unverified or flags the configuration error.</p>
+        <h2 id="project-title" data-zh="配置你的项目检查">Set up your checks.</h2>
+        <p class="sub" data-zh="把配置保存到可信仓库的 .kite/verify.json。从开发转交评审时，Kite 会按顺序运行命令，遇到失败就停止。">Save this file as .kite/verify.json in a trusted repository. When work moves from development to review, Kite runs the commands in order and stops at the first failure.</p>
+        <div class="check-editor" hidden>
+          <label><span data-zh="选择示例">Example</span>
+            <select id="check-stack" autocomplete="off">
+              <option value="pnpm">pnpm</option>
+              <option value="npm">npm</option>
+              <option value="python">pytest</option>
+              <option value="go">Go</option>
+              <option value="rust">Rust · Cargo</option>
+              <option value="dotnet">.NET</option>
+              <option value="custom" data-zh="自定义">Custom</option>
+            </select>
+          </label>
+          <label><span data-zh="单条命令超时">Timeout per command</span>
+            <select id="check-limit" autocomplete="off">
+              <option value="30000" data-zh="30 秒">30 seconds</option>
+              <option value="120000" selected data-zh="2 分钟">2 minutes</option>
+              <option value="300000" data-zh="5 分钟">5 minutes</option>
+              <option value="600000" data-zh="10 分钟">10 minutes</option>
+            </select>
+          </label>
+          <label class="command-lines"><span data-zh="检查命令，每行一条">Commands, one per line</span>
+            <textarea id="check-input" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="check-help check-note"></textarea>
+          </label>
+          <p id="check-help" data-zh="内容只在本页处理。请勿填写密钥。">Edits stay in this tab. Leave out passwords and keys.</p>
+        </div>
       </div>
-      <div class="config">
-        <div class="filename"><svg><use href="#file"/></svg>.kite/verify.json</div>
-        <pre><code>{
+      <div class="check-result">
+        <div class="config">
+          <div class="filename"><svg><use href="#file"/></svg>.kite/verify.json</div>
+          <pre><code id="check-output">{
   <span>"commands"</span>: [
     <b>"pnpm typecheck"</b>,
     <b>"pnpm test"</b>
-  ]
+  ],
+  <span>"timeoutMs"</span>: 120000
 }</code></pre>
+          <div class="check-actions" hidden>
+            <p id="check-note" role="status"></p>
+            <div class="check-buttons">
+              <button id="check-copy" class="button secondary" type="button" aria-live="polite"><svg><use href="#copy-icon"/></svg><span data-zh="复制 JSON">Copy JSON</span></button>
+              <button id="check-save" class="button primary" type="button"><svg><use href="#download"/></svg><span data-zh="下载文件">Download file</span></button>
+            </div>
+          </div>
+        </div>
+        <details>
+          <summary data-zh="如何在 Kite 里运行？">How do I run these in Kite?</summary>
+          <p data-zh="先核对命令和已有配置，再把文件放进 .kite 文件夹。在任务工作树里装好依赖。Windows 使用 cmd.exe，以你的账户权限执行。">Review the commands and any existing file before placing verify.json in the .kite folder. Install dependencies in the task worktree. On Windows, cmd.exe runs with your account permissions.</p>
+          <p data-zh="如果没有有效配置，仍可交接，Kite 会显示“未验证”或“配置错误”。改动代码后，在右侧「变更」面板点击「运行宿主门禁」重新检查。">Missing or invalid configuration still allows handoff, marked unverified or with a configuration error. After edits, rerun the checks in the right panel under 变更 → 运行宿主门禁.</p>
+        </details>
       </div>
     </section>
     <section id="downloads" class="local shell" aria-labelledby="downloads-title">

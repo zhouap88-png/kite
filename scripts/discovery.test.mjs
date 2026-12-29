@@ -173,3 +173,101 @@ test('search titles name the coding tools and language links keep a stable URL',
     find('#language').click();
   }
 });
+
+test('the check builder keeps a readable example without JavaScript and accepts no URL commands', (t) => {
+  const expected = { commands: ['pnpm typecheck', 'pnpm test'], timeoutMs: 120000 };
+  const basic = page(t, '', false);
+  assert.deepEqual(JSON.parse(basic.find('#check-output').textContent), expected);
+  const { find } = page(t, '?commands=echo%20injected&stack=ignored#checks');
+  assert.deepEqual(JSON.parse(find('#check-output').textContent), expected);
+  assert.equal(find('a[href="#checks"]').hash, '#checks');
+  assert.match(find('#checks').textContent, /trusted|trust/i);
+  assert.match(find('meta[http-equiv="Content-Security-Policy"]').content, /connect-src 'none'/);
+  for (const name of ['README.md', 'README.zh-CN.md', 'README.ja.md', 'llms.txt']) {
+    assert.ok(read(name).includes('https://zhouap88-png.github.io/kite/' +
+      (name === 'README.zh-CN.md' ? '?lang=zh' : '') + '#checks'), name);
+  }
+});
+
+test('presets, custom edits and the per-command timeout survive switching languages', (t) => {
+  const { find, window } = page(t, '?lang=zh#checks');
+  const stack = find('#check-stack'), input = find('#check-input'), limit = find('#check-limit');
+  const config = () => JSON.parse(find('#check-output').textContent);
+  for (const control of [stack, input, limit]) assert.ok(control.labels.length);
+  const change = (control, value, event = 'change') => {
+    control.value = value;
+    control.dispatchEvent(new window.Event(event, { bubbles: true }));
+  };
+  for (const [name, cmd] of Object.entries({
+    npm: 'npm test', python: 'python -m pytest -q', go: 'go test ./...', rust: 'cargo test', dotnet: 'dotnet test',
+  })) {
+    change(stack, name);
+    assert.deepEqual(config().commands, [cmd]);
+  }
+  change(limit, '300000');
+  const text = 'node "检查 & 校验.mjs" <x-example>\\path';
+  change(input, '  ' + text + ' \n\n npm test\r\n', 'input');
+  assert.deepEqual(config(), { commands: [text, 'npm test'], timeoutMs: 300000 });
+  assert.equal(find('#check-output').querySelector('x-example'), null);
+  assert.match(find('#check-note').textContent, /未执行|尚未运行/);
+  find('#language').click();
+  assert.match(find('#check-note').textContent, /not run|nothing has run/i);
+  assert.deepEqual(config().commands, [text, 'npm test']);
+  assert.equal(window.location.hash, '#checks');
+  assert.equal(window.location.search, '');
+  assert.equal(window.localStorage.length + window.sessionStorage.length, 0);
+  change(stack, 'go');
+  change(stack, 'dotnet');
+  assert.deepEqual(config(), { commands: [text, 'npm test'], timeoutMs: 300000 });
+});
+
+test('invalid edits clear the previous JSON, block both exports and recover on valid input', (t) => {
+  const { find, window } = page(t);
+  const input = find('#check-input');
+  const edit = (value) => {
+    input.value = value;
+    input.dispatchEvent(new window.Event('input'));
+  };
+  for (const bad of ['   \n  ', 'npm test\0extra']) {
+    edit(bad);
+    assert.equal(input.getAttribute('aria-invalid'), 'true');
+    assert.equal(find('#check-output').textContent, '');
+    for (const action of ['#check-copy', '#check-save']) assert.equal(find(action).disabled, true);
+    assert.ok(find('#check-note').textContent.trim());
+  }
+  edit('node --test');
+  assert.equal(find('#check-save').disabled, false);
+  assert.equal(find('#check-copy').disabled, false);
+  assert.deepEqual(JSON.parse(find('#check-output').textContent).commands, ['node --test']);
+});
+
+test('copy and download export the preview as UTF-8 JSON with a final newline', async (t) => {
+  const { find, window } = page(t);
+  const input = find('#check-input');
+  input.value = 'node "校验.mjs"';
+  input.dispatchEvent(new window.Event('input'));
+  const preview = find('#check-output').textContent;
+  let copied, blob, filename;
+  const clipboard = { writeText: async (text) => { copied = text; } };
+  Object.defineProperty(window.navigator, 'clipboard', { value: clipboard });
+  find('#check-copy').click();
+  await new Promise(setImmediate);
+  assert.equal(copied.trimEnd(), preview.trimEnd());
+  clipboard.writeText = async () => { throw new Error('Permission denied'); };
+  find('#check-copy').click();
+  await new Promise(setImmediate);
+  assert.equal(window.getSelection().toString().trimEnd(), preview.trimEnd());
+  window.URL.createObjectURL = (data) => { blob = data; return 'blob:fixture'; };
+  window.URL.revokeObjectURL = () => {};
+  window.HTMLAnchorElement.prototype.click = function () { filename = this.download; };
+  find('#check-save').click();
+  assert.equal(filename, 'verify.json');
+  assert.match(blob.type, /^application\/json/);
+  const reader = new window.FileReader();
+  const result = new Promise((resolve, reject) => {
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+  });
+  reader.readAsText(blob);
+  assert.equal(await result, preview.trimEnd() + '\n');
+});
