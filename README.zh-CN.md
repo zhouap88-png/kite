@@ -38,7 +38,7 @@ pnpm run demo
 
 桌面端的 **Demo 模式** 模拟助手消息和交接。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
 
-**想在桌面端试一次**，可以先克隆[练习分支](https://github.com/zhouap88-png/kite/tree/examples/first-handoff#中文操作步骤)。用 Demo 模式打开它，第一次交接会被拦截。在任务工作树中把 `0` 改为 `42`，再发起交接，就能看到通过记录。无需安装示例依赖，也不用打开自己的项目。
+**[跟着三张截图试一次桌面交接](https://zhouap88-png.github.io/kite/zh.html#practice)**。先克隆[练习分支](https://github.com/zhouap88-png/kite/tree/examples/first-handoff#中文操作步骤)。用 Demo 模式打开它，第一次交接会被拦截。在任务工作树中把 `0` 改为 `42`，再发起交接，就能看到通过记录。无需安装示例依赖，也不用打开自己的项目。
 
 ## 用自己的项目试试
 

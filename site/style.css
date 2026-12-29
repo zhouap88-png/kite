@@ -137,12 +137,36 @@ h2 { font-weight: 635; font-size: clamp(34px, 3vw, 48px); line-height: 1.1; lett
 .snippet, .config { min-width: 0; overflow: hidden; border: 1px solid #dbe4f1; border-radius: 17px; background: white; box-shadow: 0 6px 20px #23407506; }
 .snippet-top, .config .filename { height: 53px; gap: 10px; padding: 0 22px; background: #f0f4f9; color: #394c67; font-size: 14px; }
 .snippet-top > * { gap: 8px; font-weight: 550; }
-#copy { font-size: 13px; color: var(--blue); min-height: 40px; }
+#copy, #practice-copy { font-size: 13px; color: var(--blue); min-height: 40px; }
 pre { font-size: clamp(12px, 1.04vw, 14px); line-height: 1.92; padding: 20px 22px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .source { gap: 5px; width: fit-content; padding: 0 22px 19px; color: var(--blue); font-size: 13.5px; font-weight: 550; }
 .source:hover, footer a:hover { text-decoration: underline; }
 .config code span { color: #204fa5; }
 .config code b { color: #00724e; font-weight: 500; }
+.practice > * { min-width: 0; }
+.practice .snippet { margin-top: 22px; }
+.practice .snippet-top { min-height: 49px; height: auto; flex-wrap: wrap; }
+.practice pre { line-height: 1.7; }
+#practice-clone span { white-space: nowrap; }
+.practice-note { margin-top: 16px; color: var(--muted); font-size: 13px; }
+.practice-steps { border-block: 1px solid var(--hairline); }
+.practice-steps details + details { border-top: 1px solid var(--hairline); }
+.practice-steps summary {
+  display: flex; align-items: center; gap: 14px; padding: 18px 2px; cursor: pointer;
+  font-size: 17px; font-weight: 600; line-height: 1.35; list-style: none;
+}
+.practice-steps summary::-webkit-details-marker { display: none; }
+.step-no { font: 550 13px var(--mono); color: var(--blue); }
+.practice-steps summary::after {
+  content: ""; flex: none; margin: 0 7px 4px auto; width: 7px; height: 7px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg);
+}
+.practice-steps summary:focus-visible { outline: 3px solid #508bff; outline-offset: 2px; }
+.practice-steps summary:hover, .practice-steps details[open] summary { color: var(--blue); }
+.practice-steps details[open] summary::after { transform: rotate(225deg); margin-block: 5px 0; }
+.practice-steps p { color: var(--muted); line-height: 1.65; overflow-wrap: anywhere; }
+.practice-steps img { display: block; width: min(100%, 390px); height: auto; margin: 19px auto 27px; border-radius: 14px; box-shadow: 0 3px 16px #1e335215; }
+
 .guide > *, .check-editor label { min-width: 0; }
 .check-editor:not([hidden]) {
   display: grid; grid-template-columns: 1fr 1fr; gap: 15px;
