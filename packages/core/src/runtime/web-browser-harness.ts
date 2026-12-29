@@ -1019,6 +1019,8 @@ export async function inspectBrowserPage(input: {
   actions?: BrowserInspectAction[];
   captureScreenshot?: boolean;
   screenshotDir?: string;
+  /** Avoid even transient profile files when the system temp directory is inside a working tree. */
+  workspaceRoots?: readonly string[];
   viewportWidth?: number;
   viewportHeight?: number;
   timeoutMs?: number;
@@ -1059,7 +1061,7 @@ export async function inspectBrowserPage(input: {
   const width = Math.min(Math.max(input.viewportWidth ?? 1280, 360), 1920);
   const height = Math.min(Math.max(input.viewportHeight ?? 800, 360), 1400);
   const timeoutMs = input.timeoutMs ?? 20_000;
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cdp-profile-'));
+  let profileDir: string | undefined;
 
   const launch = () => spawn(
     binary,
@@ -1090,6 +1092,14 @@ export async function inspectBrowserPage(input: {
   const actionResults: Array<{ action: string; ok: boolean; detail?: string }> = [];
 
   try {
+    const tempRoot = fs.realpathSync.native(os.tmpdir());
+    for (const root of new Set(input.workspaceRoots)) {
+      const rel = path.relative(fs.realpathSync.native(root), tempRoot);
+      if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) {
+        throw new Error('浏览器临时目录位于项目内，请将系统临时目录移到工作区外。');
+      }
+    }
+    profileDir = fs.mkdtempSync(path.join(tempRoot, 'kite-cdp-profile-'));
     const child = launch();
     stopBrowser = trackPreviewBrowser(child);
     const launchBudget = Math.min(timeoutMs, 20_000);
@@ -1290,11 +1300,13 @@ export async function inspectBrowserPage(input: {
       const pngShot = await session.send('Page.captureScreenshot', { format: 'png' });
       const pngBase64 = String(pngShot.data ?? '');
       if (pngBase64) {
-        const saveRoot = input.screenshotDir ?? path.join(os.tmpdir(), 'kite-screenshots');
-        fs.mkdirSync(saveRoot, { recursive: true });
+        // A shared folder can be pre-created by someone else. Give each automatic
+        // capture its own private directory, outside the Git tree and browser profile.
+        const saveRoot = input.screenshotDir ?? fs.mkdtempSync(path.join(tempRoot, 'kite-screenshots-'));
+        if (input.screenshotDir) fs.mkdirSync(saveRoot, { recursive: true });
         const fileName = `page-${Date.now()}.png`;
         screenshotPath = path.join(saveRoot, fileName);
-        fs.writeFileSync(screenshotPath, Buffer.from(pngBase64, 'base64'));
+        fs.writeFileSync(screenshotPath, Buffer.from(pngBase64, 'base64'), { flag: 'wx', mode: 0o600 });
 
         // Keep inline dataUrl compact (< 280KB) for SQLite/PG evidence storage
         if (pngBase64.length <= 280_000) {
@@ -1348,7 +1360,7 @@ export async function inspectBrowserPage(input: {
     }
     try {
       // Chrome helpers can keep files open briefly, especially on Windows.
-      await fs.promises.rm(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 75 });
+      if (profileDir) await fs.promises.rm(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 75 });
     } catch {
       // Never remove other profiles or fail a completed inspection on a locked file.
     }

@@ -1419,13 +1419,12 @@ export function createRuntimeTools(
           );
           if (!check.ok) return check.result;
         }
-        const screenshotDir = path.join(workingDir, '.kite', 'screenshots');
         const res = await inspectBrowserPage({
           url,
           allowLocalhost: !callbacks.readCodeDiff,
           actions,
           captureScreenshot: true,
-          screenshotDir,
+          workspaceRoots: [ctx.workspace.repoPath, workingDir],
         });
         let attachedEvidenceId: string | undefined;
         if (

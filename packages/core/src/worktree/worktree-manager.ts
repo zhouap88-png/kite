@@ -7,6 +7,29 @@ import type { MergePreflightResult } from '../types.js';
 
 const execFileAsync = promisify(execFile);
 
+const legacyPreview = /(?:^|\/)\.kite\/screenshots\/page-\d+\.png$/i;
+const pendingPreviewMessage =
+  '发现旧版预览截图 .kite/screenshots/page-*.png，已暂停自动提交。请检查暂存区和工作区，将截图移出项目，或确认内容后手动提交。';
+
+// Include staged additions and edits even if a user has since ignored this folder.
+// Deletion of a previously committed capture must remain possible.
+async function hasPendingPreview(cwd: string): Promise<boolean> {
+  const { stdout } = await execFileAsync('git', [
+    '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all',
+    '--', ':(top,icase,glob)**/.kite/screenshots/page-*.png',
+  ], { cwd });
+  return stdout.split('\0').some(row =>
+    legacyPreview.test(row.slice(3)) && row.slice(0, 2) !== ' D' && row.slice(0, 2) !== 'D '
+  );
+}
+
+async function stageTaskEdits(cwd: string): Promise<void> {
+  if (await hasPendingPreview(cwd)) throw new Error(pendingPreviewMessage);
+  await execFileAsync('git', ['add', '-A'], { cwd });
+  // Older clients can finish writing a preview between the initial check and git add.
+  if (await hasPendingPreview(cwd)) throw new Error(pendingPreviewMessage);
+}
+
 export interface WorktreeInfo {
   worktreePath: string;
   branchName: string;
@@ -148,7 +171,8 @@ export class WorktreeManager {
             norm.startsWith('.git/') ||
             norm.startsWith('node_modules/') ||
             norm.startsWith('.relay-worktrees/') ||
-            norm.startsWith('.kite/traces/')
+            norm.startsWith('.kite/traces/') ||
+            legacyPreview.test(norm)
           );
         };
 
@@ -269,7 +293,7 @@ export class WorktreeManager {
     try {
       const { stdout: status } = await execFileAsync('git', ['status', '--porcelain'], { cwd: worktreePath });
       if (status.trim()) {
-        await execFileAsync('git', ['add', '-A'], { cwd: worktreePath });
+        await stageTaskEdits(worktreePath);
         await execFileAsync('git', ['commit', '--quiet', '-m', message], { cwd: worktreePath });
         committed = true;
       }
@@ -760,6 +784,9 @@ export class WorktreeManager {
         uncommittedFiles++;
         if (record.startsWith('2 ')) i++; // A rename occupies two NUL records.
       }
+      if (uncommittedFiles && await hasPendingPreview(worktreePath)) {
+        return { ok: false, message: pendingPreviewMessage };
+      }
       return { ok: true, uncommittedFiles };
     } catch {
       return { ok: false, message: '无法读取独立工作区状态，请检查目录和 Git 后刷新。' };
@@ -767,7 +794,7 @@ export class WorktreeManager {
   }
 
   private async commitTaskEdits(workingDir: string, title: string): Promise<void> {
-    await execFileAsync('git', ['add', '-A'], { cwd: workingDir });
+    await stageTaskEdits(workingDir);
     await execFileAsync(
       'git', ['commit', '--quiet', '-m', title.replace(/\r?\n/g, ' ').slice(0, 120)], { cwd: workingDir }
     );

@@ -211,7 +211,7 @@ export async function runHarnessVerificationGate(
 export async function probeLocalPreviewUrl(
   rawUrl: string,
   timeoutMs = 4000,
-  options?: { captureVisualScreenshot?: boolean; screenshotDir?: string }
+  options?: { captureVisualScreenshot?: boolean; screenshotDir?: string; workspaceRoots?: readonly string[] }
 ): Promise<PreviewProbeResult> {
   let parsed: URL;
   try {
@@ -248,6 +248,7 @@ export async function probeLocalPreviewUrl(
         allowLocalhost: true,
         captureScreenshot: true,
         screenshotDir: options.screenshotDir,
+        workspaceRoots: options.workspaceRoots,
         timeoutMs: 10_000,
       });
       if (visual.ok) {

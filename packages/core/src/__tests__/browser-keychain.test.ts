@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { inspectBrowserPage } from '../runtime/web-browser-harness.js';
 import { stopWindowsTree } from '../runtime/windows-process.js';
@@ -83,6 +85,18 @@ it('stops only the launched Windows browser tree on a startup timeout', async ()
   expect((await result).error).toContain('启动无头浏览器超时');
   expect(stopWindowsTree).toHaveBeenCalledExactlyOnceWith(child);
   expectCleanedUp(false);
+});
+
+it('refuses to launch when temporary browser files would land inside a checkout', async () => {
+  vi.stubEnv('KITE_CHROME_PATH', process.execPath);
+  const result = await inspectBrowserPage({
+    url: 'http://127.0.0.1/',
+    allowLocalhost: true,
+    workspaceRoots: [dirname(tmpdir())],
+    timeoutMs: 20,
+  });
+  expect(spawn).not.toHaveBeenCalled();
+  expect(result).toMatchObject({ ok: false, error: expect.stringContaining('临时目录') });
 });
 
 it('removes the temporary profile even if spawn throws before returning a child', async () => {
