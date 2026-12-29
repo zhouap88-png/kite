@@ -1,9 +1,10 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { stopWindowsTree } from './windows-process.js';
 
 const MAX_FETCH_BYTES = 6 * 1024 * 1024;
 const DEFAULT_MAX_MARKDOWN_CHARS = 80_000;
@@ -882,6 +883,17 @@ class MinimalCdpSession {
     });
   }
 
+  requestBrowserClose(): boolean {
+    // Chrome can disconnect before it acknowledges this command. Wait for the
+    // child to close its pipes instead of waiting for a protocol response.
+    try {
+      this.ws.send(JSON.stringify({ id: this.nextId++, method: 'Browser.close' }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   close(): void {
     try {
       this.ws.close();
@@ -889,6 +901,34 @@ class MinimalCdpSession {
       // ignore
     }
   }
+}
+
+function trackPreviewBrowser(child: ChildProcess) {
+  let closed = false;
+  const done = new Promise<void>((resolve) => {
+    child.once('close', () => {
+      closed = true;
+      resolve();
+    });
+  });
+  async function waitForClose() {
+    if (closed) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, 1_500); });
+    await Promise.race([done, deadline]);
+    clearTimeout(timer);
+  }
+
+  return async (session: MinimalCdpSession | null) => {
+    if (!closed && session?.requestBrowserClose()) await waitForClose();
+    session?.close();
+    if (closed) return;
+    if (child.exitCode == null && child.signalCode == null) {
+      if (process.platform === 'win32' && child.pid) stopWindowsTree(child);
+      else child.kill('SIGKILL');
+    }
+    await waitForClose();
+  };
 }
 
 const SNAPSHOT_EXTRACTOR_JS = `(() => {
@@ -989,7 +1029,7 @@ export async function inspectBrowserPage(input: {
   const timeoutMs = input.timeoutMs ?? 20_000;
   const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cdp-profile-'));
 
-  const child = spawn(
+  const launch = () => spawn(
     binary,
     [
       '--headless=new',
@@ -1011,12 +1051,15 @@ export async function inspectBrowserPage(input: {
   );
 
   let session: MinimalCdpSession | null = null;
+  let stopBrowser: ReturnType<typeof trackPreviewBrowser> | undefined;
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const networkErrors: string[] = [];
   const actionResults: Array<{ action: string; ok: boolean; detail?: string }> = [];
 
   try {
+    const child = launch();
+    stopBrowser = trackPreviewBrowser(child);
     const browserWsUrl = await new Promise<string>((resolve, reject) => {
       let stderrBuf = '';
       const timer = setTimeout(() => {
@@ -1275,16 +1318,16 @@ export async function inspectBrowserPage(input: {
       error: `浏览器检查失败: ${err instanceof Error ? err.message : String(err)}`,
     };
   } finally {
-    session?.close();
     try {
-      child.kill('SIGKILL');
+      await stopBrowser?.(session);
     } catch {
-      // ignore
+      // A process that has already exited must not obscure the inspection result.
     }
     try {
-      fs.rmSync(profileDir, { recursive: true, force: true });
+      // Chrome helpers can keep files open briefly, especially on Windows.
+      await fs.promises.rm(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 75 });
     } catch {
-      // ignore
+      // Never remove other profiles or fail a completed inspection on a locked file.
     }
   }
 }
