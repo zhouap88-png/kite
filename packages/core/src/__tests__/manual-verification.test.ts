@@ -3,8 +3,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { RelayDatabase, RelayOrchestrator } from '../index.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { RelayDatabase, RelayOrchestrator, type HandoffCardPayload, type HarnessAttestation } from '../index.js';
 
 describe('P-06 Manual 1-click host verification gate & live preview HTTP probe', () => {
   it('runs .kite/verify.json commands, probes live localhost preview server, and records real VerificationEvidence', async () => {
@@ -81,4 +81,98 @@ describe('P-06 Manual 1-click host verification gate & live preview HTTP probe',
       fs.rmSync(repo, { recursive: true, force: true });
     }
   }, 20_000);
+});
+
+describe('verification evidence through local and Hub handoffs', () => {
+  const handoff = {
+    toRole: 'reviewer' as const, toStage: 'verify' as const, summary: 'Ready for review', artifacts: [], openRisks: [],
+  };
+  const run = { command: 'pnpm test', durationMs: 7, exitCode: 0, outputSnippet: 'ok' };
+  const legacy: HarnessAttestation = {
+    verifiedByHarness: true, verificationRuns: [run], touchedFiles: ['value.txt'], diffStat: '', attestedAt: 1,
+  };
+  let repo: string;
+  let db: RelayDatabase;
+  let orch: RelayOrchestrator;
+  let id: string;
+
+  beforeEach(async () => {
+    repo = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-handoff-'));
+    db = await RelayDatabase.open(null);
+    orch = new RelayOrchestrator(db);
+    const ws = db.createWorkspace({ name: 'verification', repoPath: repo, defaultBranch: 'main' });
+    id = db.createRequirement({
+      workspaceId: ws.id, title: 'Verification', workflowTier: 'lite', initialStage: 'build',
+    }).id;
+  });
+
+  afterEach(() => {
+    db.close();
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+
+  function pushedBranch() {
+    orch.setExecutionLocation('hub');
+    orch.recordBranchReport({
+      requirementId: id, ownerActorId: 'actor_dev', ownerName: 'Dev', host: 'Mac', branchName: 'req/test',
+      baseCommit: 'base', localHead: 'head', remoteHead: 'head', unpushedCount: 0, dirtyCount: 0,
+      merged: false, diffStat: '', diff: '',
+    });
+  }
+
+  function card() {
+    return db.listMessages(id).find((m) => m.msgType === 'handoff_card')?.payload as HandoffCardPayload;
+  }
+
+  it.each([
+    ['unverified', '未验证'],
+    ['invalid_config', '配置错误'],
+  ])('allows %s handoffs without successful evidence, including after a manual check', async (status, label) => {
+    if (status === 'invalid_config') {
+      fs.mkdirSync(path.join(repo, '.kite'));
+      fs.writeFileSync(path.join(repo, '.kite/verify.json'), '{');
+    }
+    const manual = await orch.runRequirementVerification(id);
+    expect(manual).toMatchObject({ ok: false, configured: false, runs: [] });
+    expect(manual.message).toContain(label);
+    expect(manual.message).toContain('.kite/verify.json');
+    expect(await orch.attemptVerifiedHandoff(id, 'actor_dev', handoff)).toMatchObject({ ok: true });
+    expect(db.getRequirement(id)?.stage).toBe('verify');
+    expect(card().harnessAttestation).toMatchObject({
+      verificationStatus: status, verifiedByHarness: false, verificationRuns: [],
+    });
+    expect(db.listEvidences(id)).toHaveLength(0);
+  });
+
+  it.each([
+    { ...legacy, verificationRuns: [] },
+    { ...legacy, verifiedByHarness: false },
+    { ...legacy, verificationRuns: [{ ...run, command: ' ' }] },
+    { ...legacy, verificationStatus: 'invalid_config' as const },
+  ])('normalizes unverified remote reports without creating evidence %#', async (remoteAttestation) => {
+    pushedBranch();
+    expect(await orch.attemptVerifiedHandoff(id, 'actor_dev', handoff, { remoteAttestation })).toMatchObject({ ok: true });
+    expect(card().harnessAttestation?.verifiedByHarness).toBe(false);
+    expect(card().artifacts).toContain('value.txt');
+    expect(db.listEvidences(id)).toHaveLength(0);
+  });
+
+  it('prevents failed remote checks from creating a handoff or positive evidence', async () => {
+    pushedBranch();
+    const remoteAttestation = { ...legacy, verificationRuns: [run, { ...run, exitCode: 8 }] };
+    expect(await orch.attemptVerifiedHandoff(id, 'actor_dev', handoff, { remoteAttestation })).toMatchObject({
+      ok: false, gateBlocked: true, failedCommand: run.command, failedExitCode: 8,
+    });
+    expect(db.getRequirement(id)?.stage).toBe('build');
+    expect(card()).toBeUndefined();
+    expect(db.listEvidences(id)).toHaveLength(0);
+  });
+
+  it('accepts a legacy remote report with successful command evidence', async () => {
+    pushedBranch();
+    expect(await orch.attemptVerifiedHandoff(id, 'actor_dev', handoff, { remoteAttestation: legacy }))
+      .toMatchObject({ ok: true });
+    expect(card().harnessAttestation?.verifiedByHarness).toBe(true);
+    expect(db.listEvidences(id)).toMatchObject([{ title: '[Dev 本机实测通过] pnpm test' }]);
+  });
 });

@@ -167,6 +167,7 @@ describe('Harness Phase 1 — Seatbelt Sandbox, Hooks, Deterministic Gate & Plan
       });
       expect(blocked.ok).toBe(false);
       expect(blocked.gateBlocked).toBe(true);
+      expect(blocked.failedExitCode).toBe(1);
       expect(db.getRequirement(req.id)?.stage).toBe('build');
 
       // Fix check.js in the active working directory -> handoff must pass & record host-attested state

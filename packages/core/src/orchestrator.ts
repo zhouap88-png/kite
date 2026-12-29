@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { RelayDatabase } from './db/database.js';
+import { getVerificationStatus } from './verification-status.js';
 import {
   FeishuChannelBridge,
   parseFeishuInboundEvent,
@@ -87,6 +88,7 @@ import type {
   GateCardPayload,
   GitCheckpoint,
   HandoffCardPayload,
+  HarnessAttestation,
   HubUser,
   Message,
   Milestone,
@@ -899,6 +901,26 @@ export class RelayOrchestrator {
     return backgroundSessionManager.stop(sessionId);
   }
 
+  private recordPassedVerification(
+    requirementId: string,
+    attestation: HarnessAttestation | undefined,
+    remote?: Pick<BranchReport, 'ownerName' | 'host'>
+  ): void {
+    if (!attestation || getVerificationStatus(attestation) !== 'passed') return;
+    const runs = attestation.verificationRuns;
+    const label = remote ? `${remote.ownerName} 本机实测通过` : '宿主实测通过';
+    this.db.createEvidence({
+      requirementId,
+      acId: this.db.getLatestSpec(requirementId)?.acChecklist[0]?.id ?? 'HARNESS-GATE',
+      kind: 'test_log',
+      title: `[${label}] ${runs.map((r) => r.command).join(' && ')}`,
+      content: runs
+        .map((r) => `$ ${r.command} (exit=${r.exitCode}, ${r.durationMs}ms)\n${r.outputSnippet}`)
+        .join('\n\n'),
+      createdBy: remote ? `Kite Harness · ${remote.host}` : 'Kite Harness',
+    });
+  }
+
   async runRequirementVerification(
     requirementId: string,
     options?: { previewUrls?: string[] }
@@ -939,18 +961,7 @@ export class RelayOrchestrator {
     const firstAcId =
       this.db.getLatestSpec(requirementId)?.acChecklist[0]?.id ?? 'HARNESS-GATE';
 
-    if (gate.configured && gate.passed && gate.runs.length > 0) {
-      this.db.createEvidence({
-        requirementId,
-        acId: firstAcId,
-        kind: 'test_log',
-        title: `[宿主实测通过] ${gate.runs.map((r) => r.command).join(' && ')}`,
-        content: gate.runs
-          .map((r) => `$ ${r.command} (exit=${r.exitCode}, ${r.durationMs}ms)\n${r.outputSnippet}`)
-          .join('\n\n'),
-        createdBy: 'Kite Harness',
-      });
-    }
+    this.recordPassedVerification(requirementId, gate.attestation);
 
     for (const check of previewChecks) {
       if (check.ok) {
@@ -984,22 +995,30 @@ export class RelayOrchestrator {
       }
     }
 
-    const allPreviewsOk = previewChecks.every((p) => p.ok);
-    const ok = gate.passed && allPreviewsOk;
+    const status = getVerificationStatus(gate.attestation);
+    const failedPreview = previewChecks.find((check) => !check.ok);
+    const ranCheck = gate.runs.length > 0 || previewChecks.length > 0;
+    const ok = ranCheck && gate.passed && !failedPreview;
 
-    const message = !gate.passed
-      ? `门禁命令未通过（${gate.failedCommand ?? 'verify'}）`
-      : !allPreviewsOk
-        ? `预览服务探活失败（${previewChecks.find((p) => !p.ok)?.url ?? ''}）`
-        : gate.configured
-          ? `宿主门禁通过（${gate.runs.length} 条校验命令 exit 0${previewChecks.length > 0 ? ` · ${previewChecks.length} 个预览端口 200` : ''}）`
-          : previewChecks.length > 0
-            ? `预览端口探活通过（${previewChecks.length} 个地址 HTTP 200；尚未配置 .kite/verify.json）`
-            : '当前仓库尚未配置 .kite/verify.json（可在「设置 → 工作区与 Git」一键初始化）';
+    let message: string;
+    if (!gate.passed) {
+      message = `门禁命令未通过（${gate.failedCommand ?? 'verify'}）`;
+    } else if (status === 'passed') {
+      message = `宿主门禁通过（${gate.runs.length} 条校验命令 exit 0）`;
+    } else if (status === 'invalid_config') {
+      message = '配置错误，未执行校验命令。请检查 .kite/verify.json';
+    } else {
+      message = '未验证，尚未配置 .kite/verify.json（可在「设置 → 工作区与 Git」一键初始化）';
+    }
+    if (failedPreview) {
+      message += ` · 预览服务探活失败（${failedPreview.url}）`;
+    } else if (previewChecks.length > 0) {
+      message += ` · ${previewChecks.length} 个预览地址探活通过`;
+    }
 
     this.db.appendWorkflowLog(
       requirementId,
-      ok ? '[宿主实测]' : '[宿主实测未过]',
+      !ranCheck && gate.passed ? '[未验证]' : ok ? '[宿主实测]' : '[宿主实测未过]',
       message
     );
 
@@ -3067,6 +3086,7 @@ export class RelayOrchestrator {
     ok: boolean;
     gateBlocked?: boolean;
     failedCommand?: string;
+    failedExitCode?: number;
     output?: string;
     waitingHuman?: boolean;
     autoWakeNextBaton?: boolean;
@@ -3126,20 +3146,31 @@ export class RelayOrchestrator {
           output: `交棒前必须把需求分支推送到远程（${problem}）。评审只读远程分支和本机上传的 diff。`,
         };
       }
-      attestation = opts.remoteAttestation;
-      const runs = attestation?.verificationRuns ?? [];
-      if (runs.length > 0) {
-        const firstAcId = this.db.getLatestSpec(requirementId)?.acChecklist[0]?.id ?? 'HARNESS-GATE';
-        this.db.createEvidence({
-          requirementId,
-          acId: firstAcId,
-          kind: 'test_log',
-          title: `[${report!.ownerName} 本机实测通过] ${runs.map((r) => r.command).join(' && ')}`,
-          content: runs
-            .map((r) => `$ ${r.command} (exit=${r.exitCode}, ${r.durationMs}ms)\n${r.outputSnippet}`)
-            .join('\n\n'),
-          createdBy: `Kite Harness · ${report!.host}`,
-        });
+      const remote = opts.remoteAttestation;
+      if (remote) {
+        const status = getVerificationStatus(remote);
+        const runs = Array.isArray(remote.verificationRuns) ? remote.verificationRuns : [];
+        if (status === 'failed') {
+          const failure = runs.find((run) => typeof run?.exitCode === 'number' && run.exitCode !== 0);
+          const output = '持棒人本机校验未通过，请修复后重新执行。';
+          this.db.appendWorkflowLog(requirementId, '[宿主门禁拦截]', output);
+          return {
+            ok: false,
+            gateBlocked: true,
+            failedCommand: failure?.command,
+            failedExitCode: failure?.exitCode,
+            output,
+          };
+        }
+        // Keep legacy clients from stamping an empty or contradictory report as verified.
+        attestation = {
+          ...remote,
+          verifiedByHarness: status === 'passed',
+          verificationStatus: status,
+          verificationRuns: runs,
+          touchedFiles: Array.isArray(remote.touchedFiles) ? remote.touchedFiles : [],
+        };
+        this.recordPassedVerification(requirementId, attestation, report!);
       }
     } else if (shouldRunVerification) {
       const gateRes = await runHarnessVerificationGate(
@@ -3158,24 +3189,12 @@ export class RelayOrchestrator {
           ok: false,
           gateBlocked: true,
           failedCommand: gateRes.failedCommand,
+          failedExitCode: gateRes.runs.at(-1)?.exitCode,
           output: `宿主强制验收门禁未通过（命令: ${gateRes.failedCommand}）。请先修复以下真实报错后再调用 handoff_baton：\n${gateRes.failureOutput ?? ''}`,
         };
       }
       attestation = gateRes.attestation;
-      if (gateRes.configured && gateRes.runs.length > 0) {
-        const latestSpec = this.db.getLatestSpec(requirementId);
-        const firstAcId = latestSpec?.acChecklist[0]?.id ?? 'HARNESS-GATE';
-        this.db.createEvidence({
-          requirementId,
-          acId: firstAcId,
-          kind: 'test_log',
-          title: `[宿主实测通过] ${gateRes.runs.map((r) => r.command).join(' && ')}`,
-          content: gateRes.runs
-            .map((r) => `$ ${r.command} (exit=${r.exitCode}, ${r.durationMs}ms)\n${r.outputSnippet}`)
-            .join('\n\n'),
-          createdBy: 'Kite Harness',
-        });
-      }
+      this.recordPassedVerification(requirementId, attestation);
     }
 
     const mergedArtifacts = Array.from(
