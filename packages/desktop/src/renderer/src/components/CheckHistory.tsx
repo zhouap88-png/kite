@@ -1,8 +1,7 @@
 import React from 'react';
 import {
-  getHandoffVerificationStatus,
+  getLatestHandoffCheck,
   HANDOFF_VERIFICATION_LABELS,
-  type HandoffCardPayload,
   type HarnessCommandRun,
   type Message,
   type Requirement,
@@ -21,30 +20,19 @@ export type ManualCheckReceipt = CheckReceipt & {
 };
 
 function lastHandoff(requirement: Requirement, messages: Message[]): CheckReceipt | null {
-  // While building (including a return from review), an earlier handoff is no longer relevant.
-  if (!['verify', 'done', 'archived'].includes(requirement.stage)) return null;
-  let latest: CheckReceipt | null = null;
-  let timestamp = -Infinity;
-  for (const message of messages) {
-    if (message.msgType !== 'handoff_card' || message.requirementId !== requirement.id ||
-        !message.payload || message.createdAt < timestamp) continue;
-    const card = message.payload as HandoffCardPayload;
-    const status = getHandoffVerificationStatus(card);
-    if (!status) continue;
-    const attestation = card.harnessAttestation;
-    const runs = attestation?.verificationRuns;
-    const attestedAt = attestation?.attestedAt;
-    timestamp = message.createdAt;
-    latest = {
-      finishedAt: typeof attestedAt === 'number' && Number.isFinite(attestedAt) ? attestedAt : timestamp,
-      message: HANDOFF_VERIFICATION_LABELS[status],
-      runs: Array.isArray(runs) && status !== 'invalid_config' && status !== 'unverified'
-        ? runs.filter((run) => typeof run?.command === 'string' && Number.isFinite(run.durationMs)
-          && (Number.isInteger(run.exitCode) || run.exitCode === null))
-        : [],
-    };
-  }
-  return latest;
+  const check = getLatestHandoffCheck(requirement, messages);
+  if (!check) return null;
+  const { status, attestation, createdAt } = check;
+  const runs = attestation?.verificationRuns;
+  const attestedAt = attestation?.attestedAt;
+  return {
+    finishedAt: typeof attestedAt === 'number' && Number.isFinite(attestedAt) ? attestedAt : createdAt,
+    message: HANDOFF_VERIFICATION_LABELS[status],
+    runs: Array.isArray(runs) && status !== 'invalid_config' && status !== 'unverified'
+      ? runs.filter((run) => typeof run?.command === 'string' && Number.isFinite(run.durationMs)
+        && (Number.isInteger(run.exitCode) || run.exitCode === null))
+      : [],
+  };
 }
 
 function Receipt({ check, manual }: { check: CheckReceipt; manual: boolean }) {

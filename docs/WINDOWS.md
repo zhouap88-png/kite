@@ -57,6 +57,10 @@ Only the first outcome blocks handoff at this step. Missing or invalid configura
 
 仅第一种情况会让这一步的交接暂停。没有配置或配置出错时，Kite 会标明原因，允许继续交接。其他钩子和审批仍然生效。代码或配置变化后，请重新检查。
 
+When creating a PR or MR, check the task title, files and remote. Kite pushes the branch. The review description contains only the previous handoff check summary. [What is shared](FAQ.md#what-does-the-pr--mr-button-send)
+
+提 PR 或 MR 前，请核对任务标题、文件和远程地址。分支仍会推送。正文只包含上次交接检查摘要。完整交付报告可在本地下载。
+
 ### After editing in another app · 从编辑器返回
 
 Keep **变更** open when switching back to Kite. The file list and the merge check refresh together. **刷新** does the same on demand. Neither action runs the project's test scripts. Git compares commits when checking for conflicts. Uncommitted edits are listed separately. Review them before creating a PR or merging, since Kite can commit those edits for you.

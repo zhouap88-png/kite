@@ -184,6 +184,9 @@ export const BranchStatusBoard: React.FC<{
   );
 };
 
+export const PR_ACTION_HINT =
+  '请先核对文件和任务标题。此操作可能自动提交改动并推送任务分支。PR / MR 使用任务标题，正文只含交接检查摘要。完整交付报告可在本地下载。';
+
 export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
   requirement,
   messages = [],
@@ -985,7 +988,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                         setGitActionBusy(null);
                       }
                     }}
-                    title="GitHub 自动走 gh；GitLab 无需 glab，自动通过 git push -o merge_request.create 创建 MR"
+                    title={PR_ACTION_HINT}
                     className="btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-60"
                   >
                     <GitPullRequest className="h-3 w-3" />

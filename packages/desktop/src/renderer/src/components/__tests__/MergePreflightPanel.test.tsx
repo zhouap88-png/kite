@@ -97,6 +97,15 @@ const refresh = async () => {
 };
 
 describe('Worktree changes and merge preflight', () => {
+  it('explains the branch push, title and check summary before creating a PR', async () => {
+    await renderPanel();
+    const action = [...container.querySelectorAll('button')].find((el) => el.textContent === '一键提 PR / MR');
+    expect(action?.title).toContain('推送');
+    expect(action?.title).toContain('任务标题');
+    expect(action?.title).toContain('交接检查摘要');
+    expect(action?.title).toContain('本地下载');
+  });
+
   it('renders conflicts on the changes tab', async () => {
     await renderPanel({
       onCheckMerge: async () => ({ ok: true, clean: false, conflictingFiles: ['src/shared.ts'] }),

@@ -90,7 +90,7 @@ import {
 import { ComposerControls } from './components/ComposerControls';
 import { MarkdownView } from './components/MarkdownView';
 import { SettingsView } from './components/SettingsView';
-import { SpecRightPanel } from './components/SpecRightPanel';
+import { PR_ACTION_HINT, SpecRightPanel } from './components/SpecRightPanel';
 import { ProjectBoardView } from './components/ProjectBoardView';
 import { InboxView } from './components/InboxView';
 import { isImeComposingEvent, useImeComposition } from './utils/ime';
@@ -2414,6 +2414,7 @@ export default function App() {
                                     ) : (
                                       <button
                                         type="button"
+                                        title={PR_ACTION_HINT}
                                         disabled={deliveryBusy}
                                         onClick={async () => {
                                           setDeliveryBusy(true);
