@@ -42,7 +42,7 @@ pnpm run demo
 
 ## 用自己的项目试试
 
-[在浏览器中生成 verify.json](https://zhouap88-png.github.io/kite/zh.html#checks)。可选 pnpm、npm、Python、Go、Rust 和 .NET 示例，也可以填写自己的命令。页面只生成配置，不上传或执行命令。
+[在浏览器中生成 verify.json](https://zhouap88-png.github.io/kite/zh.html#checks)。可编辑 pnpm、npm、Python、Go、Rust 和 .NET 示例。JavaScript 项目可以直接选择本机的 `package.json`，按执行顺序点选已有的检查脚本。网页只识别常用脚本名，不上传文件，也不执行命令。
 
 1. 在 Kite 里选择一个你信任、至少有一次提交的 Git 仓库。绑定本机已登录的 Claude Code 或 Codex，也可以在**设置 → 模型管理**中配置模型。
 2. 在仓库中添加 `.kite/verify.json`。如果项目已有 `typecheck` 和 `test` 脚本，可以使用下方示例。运行前先检查命令内容。

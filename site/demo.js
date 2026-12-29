@@ -46,6 +46,7 @@
     toggle.href = local('./zh.html', './');
     resetCommands();
     resetPractice();
+    showPackage();
     preview();
     display(replay.dataset.state);
   }
@@ -114,8 +115,109 @@
     ['go', 'go test ./...'],
     ['rust', 'cargo test'],
     ['dotnet', 'dotnet test'],
+    ['package', ''],
     ['custom', ''],
   ]);
+  // Never interpolate file contents into a command. Offer only names from these lists.
+  const managers = ['npm', 'pnpm', 'yarn', 'bun'];
+  const commonChecks = ['typecheck', 'type-check', 'check:types', 'lint', 'test', 'test:unit',
+    'test:ci', 'test:integration', 'test:e2e', 'check'];
+  const fileInput = byId('package-file');
+  const manager = byId('package-manager');
+  const suggestions = byId('package-options');
+  const chooseButton = byId('package-pick');
+  let scripts = [];
+  let readId = 0;
+  let message = ['Choose a local package.json.', '请选择本地的 package.json。'];
+
+  function labelPicker() {
+    chooseButton.querySelector('span').textContent = scripts.length || drafts.get('package')
+      ? local('Choose a file and reset My scripts', '另选文件并重置脚本草稿')
+      : local('Find scripts in package.json', '从 package.json 选脚本');
+  }
+
+  function showPackage() {
+    const active = stack.value === 'package';
+    byId('package-panel').hidden = !active;
+    byId('package-tools').hidden = !scripts.length;
+    labelPicker();
+    suggestions.replaceChildren();
+    if (!active) return;
+    const note = byId('package-note');
+    if (!scripts.length) {
+      note.textContent = local(...message);
+      return;
+    }
+    const runner = managers.find(name => name === manager.value);
+    if (!runner) {
+      note.textContent = local('Choose the package manager your project uses.', '请先选择项目使用的包管理器。');
+      return;
+    }
+    note.textContent = local(
+      'Add checks in order. Select a script again to remove it. Changing managers leaves added commands unchanged.',
+      '按顺序选择脚本，再点一次移除。切换包管理器不会修改已添加的命令。');
+    for (const name of scripts) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.value = runner + ' run ' + name;
+      button.addEventListener('click', () => {
+        if (button.getAttribute('aria-pressed') === 'true') {
+          editor.value = editor.value.split('\n').filter(line => line.trim() !== button.value).join('\n');
+        } else {
+          editor.value += (editor.value && !editor.value.endsWith('\n') ? '\n' : '') + button.value;
+        }
+        editor.dispatchEvent(new Event('input'));
+      });
+      suggestions.append(button);
+    }
+    updateButtons();
+  }
+
+  function updateButtons() {
+    const chosen = new Set(editor.value.split('\n').map(line => line.trim()));
+    for (const button of suggestions.children) {
+      const pressed = chosen.has(button.value);
+      button.setAttribute('aria-pressed', String(pressed));
+      button.setAttribute('aria-label', button.value);
+      button.textContent = (pressed ? '− ' : '+ ') + button.value;
+    }
+  }
+
+  chooseButton.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    fileInput.value = '';
+    const id = ++readId;
+    scripts = [];
+    manager.value = '';
+    drafts.set('package', '');
+    message = ['Reading the script names…', '正在读取脚本名…'];
+    stack.value = 'package';
+    stack.dispatchEvent(new Event('change'));
+    if (file.name !== 'package.json' || file.size > 512 * 1024) {
+      message = ['Choose package.json, at most 512 KiB.', '请选择不超过 512 KiB 的 package.json。'];
+    } else {
+      try {
+        const text = await file.text();
+        if (id !== readId) return;
+        const pkg = JSON.parse(text.replace(/^\uFEFF/, ''));
+        const values = pkg?.scripts;
+        scripts = commonChecks.filter(name => {
+          const value = values?.[name];
+          return typeof value === 'string' && value.trim() && !/no test specified/i.test(value);
+        });
+        const declared = typeof pkg?.packageManager === 'string' ? pkg.packageManager.split('@')[0] : '';
+        manager.value = managers.includes(declared) ? declared : '';
+        message = ['No common check scripts found. Enter commands below.', '未找到常用检查脚本，可在下方手动输入命令。'];
+      } catch {
+        if (id !== readId) return;
+        message = ['Could not read this JSON file. Review it and try again.', '无法读取此 JSON 文件，请检查后重试。'];
+      }
+    }
+    showPackage();
+  });
+
   function preview() {
     resetPreview();
     const commands = editor.value.split('\n').map((line) => line.trim()).filter(Boolean);
@@ -142,12 +244,16 @@
 
   stack.addEventListener('change', () => {
     editor.value = drafts.get(stack.value);
+    showPackage();
     preview();
   });
   editor.addEventListener('input', () => {
     drafts.set(stack.value, editor.value);
+    if (stack.value === 'package') labelPicker();
+    updateButtons();
     preview();
   });
+  manager.addEventListener('change', showPackage);
   timeout.addEventListener('change', preview);
   save.addEventListener('click', () => {
     const file = new Blob([output.textContent], { type: 'application/json;charset=utf-8' });
