@@ -2,7 +2,9 @@
 
 [本机演示](../README.zh-CN.md#免密钥跑一次) · [浏览器回放](https://zhouap88-png.github.io/kite/?lang=zh) · [当前 CI](https://github.com/zhouap88-png/kite/actions/workflows/ci.yml)
 
-运行 `pnpm run demo` 可以在临时 Git 仓库中复现一次失败和修复后的交接。示例由脚本修改文件，Kite 真实执行 `node check.mjs`。桌面端 Demo 的助手回复和自测记录为模拟内容。
+运行 `pnpm run demo` 可以在临时 Git 仓库中复现一次失败和修复后的交接。示例由脚本修改文件，Kite 真实执行 `node check.mjs`。
+
+桌面端的 **Demo 模式** 模拟助手消息和交接。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
 
 [模块地图](./FEATURE_MAP.md) · [路线图](./ROADMAP.md) · [协作模型](./AI_NATIVE_COLLAB_MODEL_SPEC.md) · [运行时调研](./RESEARCH_QWEN_CODE_HARNESS.md)
 
@@ -32,9 +34,9 @@
 | **澄清卡片与一句话沉淀** | 群内 `ClarificationCard` / 消息下方「+ 转为 AC」「+ 存经验」 | 结构化单选/补充回答澄清问题，选「暂定」自动挂入 Spec 待决风险项；群聊关键结论一键提升为 AC 验收项或写入 `.kite/memory.md` 长期经验账本。 |
 | **从消息分叉** | 历史消息下的分叉图标 / 需求顶栏 | 可仅截取对话上下文，继续使用同一目录。也可创建新的 Git 工作树，带入当前未提交的变动。查看分叉后的文件状态再开始下一次实验。 |
 | **极简高密度执行轨迹与点击看修改** | 聊天流 `<AgentTraceCard />` | 剥离冗余瀑布条动画，按 `Edited / Created / Read / Ran / Searched / Listed` 高密度呈现每步操作与精确 `+新增 / -删除` 行数；**直接点击轨迹内文件名**即可弹窗查看本次修改双色 Diff、工作区 Diff 或带行号高亮的完整源码。 |
-| **查看差异与回滚文件** | 右侧「代码变更」 | 按文件查看增删内容，点击行号把 `@file#L` 引用放到输入框。回滚会丢弃对应本地改动，也可能删除未跟踪文件，请先保存需要保留的内容。 |
-| **Git 时间旅行快照 (`Checkpoint`)** | 右侧「代码变更」快照列表 | 每次编码运行前自动记录 Git Checkpoint SHA，支持一键整仓回退至任意历史运行前状态。 |
-| **无损冲突预检、本地 IDE 联跳与一键 PR/MR** | 右侧「代码变更」/ 群内交付卡 | 基于 `git merge-tree --write-tree` 内存三方合并实时预检与主分支的冲突文件列表；一键在 `Cursor / Qoder / Trae / VS Code / Warp / iTerm / 终端 / 访达` 打开隔离目录；一键创建 GitHub PR（`gh`）、免装 `glab` 的 GitLab MR（`git push -o merge_request.create`）或本地合并主分支。 |
+| **查看差异与回滚文件** | 右侧面板「变更」 | 按文件查看增删内容，点击行号把 `@file#L` 引用放到输入框。回滚会丢弃对应本地改动，也可能删除未跟踪文件，请先保存需要保留的内容。 |
+| **Git 时间旅行快照 (`Checkpoint`)** | 右侧面板「变更」快照列表 | 每次编码运行前自动记录 Git Checkpoint SHA，支持一键整仓回退至任意历史运行前状态。 |
+| **无损冲突预检、本地 IDE 联跳与一键 PR/MR** | 右侧面板「变更」/ 群内交付卡 | 基于 `git merge-tree --write-tree` 内存三方合并实时预检与主分支的冲突文件列表；一键在 `Cursor / Qoder / Trae / VS Code / Warp / iTerm / 终端 / 访达` 打开隔离目录；一键创建 GitHub PR（`gh`）、免装 `glab` 的 GitLab MR（`git push -o merge_request.create`）或本地合并主分支。 |
 
 ---
 
@@ -59,8 +61,8 @@
 | 能力项 | 使用入口 / 触发方式 | 已实现的核心机制 |
 | :--- | :--- | :--- |
 | **macOS Seatbelt 写入限制** | `seatbelt-sandbox.ts` | 部分内置命令和后台会话在 macOS 上通过 `/usr/bin/sandbox-exec` 限制写入。工作树、临时目录和部分缓存目录可写。没有该工具时会直接运行命令。外部 CLI 使用各自的权限机制。 |
-| **交接验证** | `build` → `verify` 或 `done` | 本机先查工作树，再查仓库根目录的 `.kite/verify.json`。命令失败会阻止交接。没有可用配置时允许交接，显示「未验证」或「配置错误」。只有实际运行的命令均成功，才显示「宿主实测通过」。其他审批及钩子仍然有效。 |
-| **手动检查和预览** | 代码变更 → 运行宿主门禁 | 外部 CLI 结束未必触发交接。手动检查可附带本机预览服务的 HTTP 状态。装有兼容浏览器时可尝试截取 PNG 和控制台信息。临时无头浏览器在 macOS 上使用模拟钥匙串。网页可访问不能代替命令成功。 |
+| **交接验证** | `build` → `verify` | 本机先查工作树，再查仓库根目录的 `.kite/verify.json`。命令失败会阻止交接。没有可用配置时允许交接，显示「未验证」或「配置错误」。只有实际运行的命令均成功，才显示「宿主实测通过」。其他审批及钩子仍然有效。 |
+| **手动检查和预览** | 右侧面板 → 变更 → 运行宿主门禁 | 外部 CLI 结束未必触发交接。评审中如有改动，可在验收前手动重跑。手动检查可附带本机预览服务的 HTTP 状态。装有兼容浏览器时可尝试截取 PNG 和控制台信息。临时无头浏览器在 macOS 上使用模拟钥匙串。网页可访问不能代替命令成功。 |
 | **读写检查 (`FileReadTracker`)** | `read_file` / `edit_file` / `write_file` | 修改已有非空文件前，检查当前会话的读取记录并比对修改时间和文件大小，降低覆盖外部变更的风险。 |
 | **确定性生命周期钩子 (`.kite/hooks.json`)** | 工作区配置 `.kite/hooks.json` | 支持 `preToolUse`（可阻断工具调用）、`postToolUse`（如写文件后自动格式化/Lint）、`preHandoff` 三阶段 Shell 钩子。 |
 | **Plan-First 只读规划锁与三档权限 + 组织级 `strict` 锁** | 输入框规划锁开关 / 权限切换器 / 企业中台策略 | 开启规划锁后锁死写工具，直至 Agent 调用 `submit_plan` 获人类批准；提供「每次询问 / 自动审批安全操作 / 完全访问」三档权限与高危命令多段 AST 级策略拦截；企业中台设为 `orgSecurityPosture: 'strict'` 时强制封禁客户端切往「完全访问」。 |
@@ -91,7 +93,7 @@
 | 能力项 | 使用入口 / 触发方式 | 已实现的核心机制 |
 | :--- | :--- | :--- |
 | **多维项目管理、分诊池、冲刺周期与站会** | 侧边栏「首页看板 / 项目」 | 提供**「球在谁手里」聚焦视图**、**Triage 分诊收件池**、**Cycles 迭代冲刺周期**、**拖拽阶段看板**、**版本里程碑时间线（一键导出 Release Notes）**与**每日站会摘要生成**；已交付需求支持一键发起带 `D1 / D2` 编号的线上 Bug 修复前滚单（Fix-Forward）。 |
-| **长驻后台预览会话 (`BackgroundSessionManager`)** | 右侧「代码变更」后台预览卡片 / `start_bg_session` 工具 | 在 Seatbelt 沙箱与独立进程组内启停 `pnpm dev` 等开发服务，自动剥离 ANSI 控制码提取 `http://localhost:<port>` 一键预览链接，中断或退出应用时干净回收整棵进程树。 |
+| **长驻后台预览会话 (`BackgroundSessionManager`)** | 右侧面板「变更」后台预览卡片 / `start_bg_session` 工具 | 在 Seatbelt 沙箱与独立进程组内启停 `pnpm dev` 等开发服务，自动剥离 ANSI 控制码提取 `http://localhost:<port>` 一键预览链接，中断或退出应用时干净回收整棵进程树。 |
 | **检查更新** | 侧边栏「检查更新」 | 可查询 GitHub Releases 并下载更新。安装前核对目标架构、来源和版本。签名与校验的限制见下文。 |
 | **本地演示和评测** | `pnpm run demo` / `pnpm run eval -- --all` | 演示专注于单次交接。完整套件还涵盖编辑回滚、上下文、跟踪、代码索引等场景。可选的 `--live` 会调用已配置的模型，可能产生费用。部分平台相关断言只在 macOS 上执行。 |
 

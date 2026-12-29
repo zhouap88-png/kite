@@ -6,17 +6,19 @@
 
 ### Can I try Kite without a model account?
 
-Yes. The [browser replay](https://zhouap88-png.github.io/kite/) shows a recorded example. To rerun the check locally, follow the [terminal instructions](../README.md#try-it-without-an-api-key). The `pnpm run demo` script changes a file in a disposable repository and Kite runs the real check twice. The desktop's **Demo** option simulates the agent's responses and test output. For actual coding, connect an installed CLI such as Claude Code or Codex, or configure a model.
+Yes. The [browser replay](https://zhouap88-png.github.io/kite/) shows a recorded example. To rerun the check locally, follow the [terminal instructions](../README.md#try-it-without-an-api-key). The `pnpm run demo` script changes a file in a disposable repository and Kite runs the real check twice. For actual coding, connect an installed CLI such as Claude Code or Codex, or configure a model.
+
+The desktop **Demo** simulates agent messages and handoffs. The script itself does not edit your source code or generate test results. At handoff, Kite still runs the commands in a valid `.kite/verify.json`. A failure blocks the handoff. Try Demo only in a repository you trust.
 
 ### What does a verified handoff tell me?
 
 Kite ran the configured commands in the task directory and captured successful exit codes. It records the commands and a summary of changes for review. Check that the commands actually cover your change. A successful run cannot guarantee correctness or cover later edits.
 
-On a local handoff from `build` to `verify` or `done`, Kite checks `.kite/verify.json` in the worktree, then the repository root. If a command fails, handoff stops. Missing or invalid configuration without a usable fallback lets the task proceed, marked **Unverified** or **Configuration error**. A `preHandoff` hook can still block it. A preview responding to HTTP does not count as a passed test command.
+On a local handoff from `build` to `verify`, Kite checks `.kite/verify.json` in the worktree, then the repository root. If a command fails, handoff stops. Missing or invalid configuration without a usable fallback lets the task proceed, marked **Unverified** or **Configuration error**. A `preHandoff` hook can still block it. A preview responding to HTTP does not count as a passed test command.
 
 ### Why don't I see a test record after an agent finishes?
 
-An external CLI may finish without requesting a handoff. In the local task, open **代码变更 → 运行宿主门禁** to run verification manually. Check that the active worktree has the dependencies your commands need. A fresh Git worktree does not include ignored files such as `node_modules`. Create a configuration using **设置 → 工作区与 Git** or use the [JSON example](../README.md#use-your-own-checks).
+An external CLI may finish without requesting a handoff. Use **右侧面板 → 变更 → 运行宿主门禁** (right panel → Changes → Run checks) to run verification manually. If you edit the code during review, rerun these checks before final approval. Check that the active worktree has the dependencies your commands need. A fresh Git worktree does not include ignored files such as `node_modules`. Create a configuration using **设置 → 工作区与 Git** or use the [JSON example](../README.md#use-your-own-checks).
 
 ### Where does my code go?
 
@@ -36,17 +38,19 @@ The [published downloads](https://github.com/zhouap88-png/kite/releases/latest) 
 
 ### 没有模型账号，能试哪些功能？
 
-[网页回放](https://zhouap88-png.github.io/kite/?lang=zh)可以直接看结果。[终端示例](../README.zh-CN.md#免密钥跑一次)中的 `pnpm run demo` 会在临时仓库里真实跑两次检查，由脚本修改文件。桌面端的 **Demo 模式**用模拟消息、差异和测试输出展示协作过程。要让助手实际编写代码，请接入本机已登录的 CLI 或配置模型。
+[网页回放](https://zhouap88-png.github.io/kite/?lang=zh)可以直接看结果。[终端示例](../README.zh-CN.md#免密钥跑一次)中的 `pnpm run demo` 会在临时仓库里真实跑两次检查，由脚本修改文件。要让助手实际编写代码，请接入本机已登录的 CLI 或配置模型。
+
+桌面端的 **Demo 模式** 模拟助手消息和交接。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
 
 ### 「宿主实测通过」能说明什么？
 
 Kite 在任务目录执行了已配置的命令，记录了成功退出码。评审时也要看这些命令是否覆盖了本次改动。之后又改了文件，需要重新验证。
 
-本机从 `build` 转到 `verify` 或 `done` 时，Kite 先找任务工作树里的 `.kite/verify.json`，再尝试仓库根目录。检查命令失败就暂停交接。缺少配置，或配置有误且没有可用的备用配置时，任务仍可交接，分别显示**未验证**或**配置错误**。其他审批及 `preHandoff` 钩子依然有效。预览网址返回 HTTP 200 不能代替测试结果。
+本机从 `build` 转到 `verify` 时，Kite 先找任务工作树里的 `.kite/verify.json`，再尝试仓库根目录。检查命令失败就暂停交接。缺少配置，或配置有误且没有可用的备用配置时，任务仍可交接，分别显示**未验证**或**配置错误**。其他审批及 `preHandoff` 钩子依然有效。预览网址返回 HTTP 200 不能代替测试结果。
 
 ### 助手说完成了，为什么没看到运行记录？
 
-外部 CLI 返回结果时未必会触发交接。在本机任务中打开**代码变更 → 运行宿主门禁**可手动执行。新建工作树通常没有 `node_modules` 等被 Git 忽略的文件，请先准备好项目依赖。可以在**设置 → 工作区与 Git**里初始化模板，或参考 [JSON 示例](../README.zh-CN.md#用自己的项目试试)。
+外部 CLI 返回结果时未必会触发交接。在本机任务中打开**右侧面板 → 变更 → 运行宿主门禁**可手动执行。评审中又改了代码，请在最终验收前手动重跑。新建工作树通常没有 `node_modules` 等被 Git 忽略的文件，请先准备好项目依赖。可以在**设置 → 工作区与 Git**里初始化模板，或参考 [JSON 示例](../README.zh-CN.md#用自己的项目试试)。
 
 ### 我的代码会离开电脑吗？
 

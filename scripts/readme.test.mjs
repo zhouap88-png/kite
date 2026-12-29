@@ -71,3 +71,66 @@ test('architecture index links stay usable when module names change', () => {
     assert.ok(map.includes('<a name="' + anchor + '"></a>'), 'Missing target for ' + id);
   }
 });
+
+const demoGuidance = [
+  {
+    locale: 'en',
+    files: ['README.md', 'llms.txt', 'docs/FAQ.md'],
+    rules: [
+      /simulates? agent messages and handoffs/i,
+      /does not (?:edit|change).*source code or generate test results/i,
+      /still runs?.*commands/i,
+      /failure blocks.*handoff/i,
+      /repository you trust/i,
+    ],
+  },
+  {
+    locale: 'zh-CN',
+    files: ['README.zh-CN.md', 'docs/FAQ.md', 'docs/CAPABILITIES.md', 'docs/FEATURE_MAP.md'],
+    rules: [
+      /模拟助手消息和交接/,
+      /不修改.*源码.*不生成测试结果/,
+      /实际运行.*命令/,
+      /失败.*阻止交接/,
+      /信任的项目/,
+    ],
+  },
+  {
+    locale: 'ja',
+    files: ['README.ja.md'],
+    rules: [
+      /メッセージと引き継ぎを模擬/,
+      /ソースコードを変更せず.*テスト結果も生成しません/,
+      /コマンドを実際に実行/,
+      /失敗.*引き継ぎ.*止ま/,
+      /信頼できるプロジェクト/,
+    ],
+  },
+];
+
+for (const { files, rules, locale } of demoGuidance) {
+  for (const file of files) {
+    test(file + ' distinguishes desktop Demo from configured commands (' + locale + ')', () => {
+      const paragraphs = read(file).split('\n\n').filter((text) => text.includes('Demo'));
+      assert.ok(paragraphs.some((text) =>
+        text.includes('.kite/verify.json') && rules.every((rule) => rule.test(text))
+      ), 'Explain simulated handoffs and real checks together');
+    });
+  }
+}
+
+const guidanceFiles = new Set(demoGuidance.flatMap(({ files }) => files));
+
+test('the documented check runs at review handoff without promising a direct path to done', () => {
+  for (const name of guidanceFiles) {
+    const text = read(name);
+    assert.match(text, /\bbuild\b.*\bverify\b/, name);
+    assert.doesNotMatch(text, /\bbuild\b.*\bverify\b.*\bdone\b|review or completion/i, name);
+  }
+});
+
+test('manual verification instructions use the actual tab and button names', () => {
+  for (const name of guidanceFiles) {
+    assert.match(read(name), /右侧面板 → 变更 → 运行宿主门禁/, name);
+  }
+});

@@ -30,14 +30,16 @@ The [example](packages/eval/src/tasks.ts) creates a temporary Git repository and
 | First | `0` | Exit 1 | Kite keeps the task in development. |
 | After the edit | `42` | Exit 0 | The task moves to review with a test record. |
 
-The [browser replay](https://zhouap88-png.github.io/kite/) shows a recording of the same example. You can watch it without installing Kite. The **Demo** option inside the desktop app simulates agent messages, edits and test output to show the interface.
+The [browser replay](https://zhouap88-png.github.io/kite/) shows a recording of the same example. You can watch it without installing Kite.
+
+The desktop **Demo** simulates agent messages and handoffs. The script itself does not edit your source code or generate test results. At handoff, Kite still runs the commands in a valid `.kite/verify.json`. A failure blocks the handoff. Try Demo only in a repository you trust.
 
 ## Use your own checks
 
 1. Open a trusted Git repository with at least one commit in Kite. Connect a CLI you've already signed in to, or configure a model under **设置 → 模型管理**. The desktop interface currently uses Chinese labels.
 2. Add `.kite/verify.json` to that repository. For a project with `typecheck` and `test` scripts, start with the example below. Review the commands before running them.
 3. Press **⌘K**, describe a small change and choose **极速直出**. Kite creates a Git worktree for the task. Install any dependencies your checks need in that worktree.
-4. Open **代码变更 → 运行宿主门禁** to run the checks yourself. This also works when an external CLI finishes without requesting a handoff.
+4. To run the checks yourself, use **右侧面板 → 变更 → 运行宿主门禁** (right panel → Changes → Run checks). This also works when an external CLI finishes without requesting a handoff.
 
 ```json
 {
@@ -46,7 +48,7 @@ The [browser replay](https://zhouap88-png.github.io/kite/) shows a recording of 
 }
 ```
 
-Kite looks in the task worktree first, then the repository root. On a local handoff from `build` to `verify` or `done`, the [verification gate](packages/core/src/runtime/harness-gate.ts) stops at the first failing command.
+Kite looks in the task worktree first, then the repository root. On a local handoff from `build` to `verify`, the [verification gate](packages/core/src/runtime/harness-gate.ts) stops at the first failing command.
 
 | Local check result | Can the handoff proceed? |
 | --- | --- |
@@ -55,7 +57,7 @@ Kite looks in the task worktree first, then the repository root. On a local hand
 | No configuration | Yes, marked **Unverified** (未验证). |
 | Configuration error with no usable fallback | Yes, marked **Configuration error** (配置错误). |
 
-Other approvals and hooks still apply. A successful check covers the commands you configured at that point in time. Rerun them after further edits.
+Other approvals and hooks still apply. A successful check covers the commands you configured at that point in time. If the code changes during review, rerun the checks manually before final approval.
 
 ## Beyond a single task
 
