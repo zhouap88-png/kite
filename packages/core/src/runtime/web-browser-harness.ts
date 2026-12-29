@@ -903,6 +903,38 @@ class MinimalCdpSession {
   }
 }
 
+async function waitForPreviewPage(child: ChildProcess, port: string, launchDeadline: number): Promise<string> {
+  // Edge can announce its DevTools port before it creates the first page.
+  // Only poll target discovery. Navigation and user actions must run once.
+  const deadline = Math.min(launchDeadline, Date.now() + 4_000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(0, deadline - Date.now()));
+  try {
+    while (!controller.signal.aborted && Date.now() < deadline) {
+      if (child.exitCode != null || child.signalCode != null) {
+        throw new Error('无头浏览器提前退出');
+      }
+      const list = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: controller.signal });
+      if (!list.ok) throw new Error(`浏览器调试目标查询失败 (HTTP ${list.status})`);
+      const targets = (await list.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+      const page = targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl);
+      if (page?.webSocketDebuggerUrl) {
+        // Browser.close must only go to the endpoint of this disposable launch.
+        const socket = new URL(page.webSocketDebuggerUrl);
+        if (socket.origin !== `ws://127.0.0.1:${port}` || socket.username || socket.password) {
+          throw new Error('浏览器 Page 调试地址与预览端口不一致');
+        }
+        return socket.href;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(100, remaining)));
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  throw new Error('未找到可用的浏览器 Page 调试目标');
+}
+
 function trackPreviewBrowser(child: ChildProcess) {
   let closed = false;
   const done = new Promise<void>((resolve) => {
@@ -1060,11 +1092,13 @@ export async function inspectBrowserPage(input: {
   try {
     const child = launch();
     stopBrowser = trackPreviewBrowser(child);
+    const launchBudget = Math.min(timeoutMs, 20_000);
+    const launchDeadline = Date.now() + launchBudget;
     const browserWsUrl = await new Promise<string>((resolve, reject) => {
       let stderrBuf = '';
       const timer = setTimeout(() => {
         reject(new Error('启动无头浏览器超时（未收到 DevTools WebSocket 端口）'));
-      }, Math.min(timeoutMs, 20_000));
+      }, launchBudget);
       child.stderr.on('data', (chunk: Buffer) => {
         stderrBuf += chunk.toString('utf-8');
         const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/[^\s\r\n]+)/.exec(stderrBuf);
@@ -1085,19 +1119,8 @@ export async function inspectBrowserPage(input: {
 
     const portMatch = /:(\d+)\//.exec(browserWsUrl);
     const debugPort = portMatch ? portMatch[1] : '';
-    const listRes = await fetch(`http://127.0.0.1:${debugPort}/json/list`, {
-      signal: AbortSignal.timeout(4000),
-    });
-    const targets = (await listRes.json()) as Array<{
-      type?: string;
-      webSocketDebuggerUrl?: string;
-    }>;
-    const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (!pageTarget?.webSocketDebuggerUrl) {
-      throw new Error('未找到可用的浏览器 Page 调试目标');
-    }
-
-    session = await MinimalCdpSession.connect(pageTarget.webSocketDebuggerUrl, 6000);
+    const pageSocket = await waitForPreviewPage(child, debugPort, launchDeadline);
+    session = await MinimalCdpSession.connect(pageSocket, 6000);
     await Promise.all([
       session.send('Page.enable'),
       session.send('Runtime.enable'),

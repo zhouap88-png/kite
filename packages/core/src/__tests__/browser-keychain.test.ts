@@ -23,7 +23,7 @@ afterEach(() => {
 async function launchPreview(timeoutMs?: number) {
   vi.useFakeTimers();
   vi.stubEnv('KITE_CHROME_PATH', process.execPath);
-  // By default, stop at target discovery without a network connection.
+  // Simulate a live debugging endpoint that has no pages yet.
   vi.stubGlobal('fetch', vi.fn(async () => Response.json([])));
   const result = inspectBrowserPage({ url: 'http://127.0.0.1/', allowLocalhost: true, timeoutMs });
   await vi.advanceTimersByTimeAsync(0);
@@ -95,13 +95,64 @@ it('removes the temporary profile even if spawn throws before returning a child'
   expect(existsSync(profile!)).toBe(false);
 });
 
-it('accepts a DevTools port after 9 seconds within the 10-second preview budget', async () => {
+it('uses the remaining second for page discovery after a 9-second port handshake', async () => {
   const { child, result, expectCleanedUp } = await launchPreview(10_000);
   await vi.advanceTimersByTimeAsync(9_000);
   child.stderr.emit('data', Buffer.from('DevTools listening on ws://127.0.0.1:9222/devtools/browser/test\n'));
+  await vi.advanceTimersByTimeAsync(1_000);
   expect((await result).error).toContain('未找到可用的浏览器 Page 调试目标');
-  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledTimes(10);
   expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:9222/json/list', expect.anything());
+  expectCleanedUp();
+});
+
+it('caps page discovery at four seconds even with a longer launch budget', async () => {
+  const { child, result, expectCleanedUp } = await launchPreview(60_000);
+  const startedAt = Date.now();
+  const elapsed = result.then(() => Date.now() - startedAt);
+  child.stderr.emit('data', Buffer.from('DevTools listening on ws://127.0.0.1:9222/devtools/browser/test\n'));
+  await vi.advanceTimersByTimeAsync(4_000);
+  expect((await result).error).toContain('未找到可用的浏览器 Page 调试目标');
+  expect(await elapsed).toBe(4_000);
+  expect(fetch).toHaveBeenCalledTimes(40);
+  expectCleanedUp();
+});
+
+it('stops polling when the temporary browser exits', async () => {
+  const { child, result, expectCleanedUp } = await launchPreview();
+  child.stderr.emit('data', Buffer.from('DevTools listening on ws://127.0.0.1:9222/devtools/browser/test\n'));
+  await vi.advanceTimersByTimeAsync(125);
+  Object.assign(child, { exitCode: 0 });
+  child.emit('exit', 0);
+  child.emit('close', 0);
+  await vi.advanceTimersByTimeAsync(100);
+  expect((await result).error).toContain('提前退出');
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expectCleanedUp(false);
+});
+
+it('never connects to a page exposed by a different browser process', async () => {
+  const { child, result, expectCleanedUp } = await launchPreview();
+  const connect = vi.fn();
+  vi.stubGlobal('WebSocket', class {
+    constructor(url: string) { connect(url); throw new Error('unexpected browser connection'); }
+  });
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json([
+    { type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:9333/devtools/page/test' },
+  ]));
+  child.stderr.emit('data', Buffer.from('DevTools listening on ws://127.0.0.1:9222/devtools/browser/test\n'));
+  expect((await result).ok).toBe(false);
+  expect(connect).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expectCleanedUp();
+});
+
+it('reports a failed page query without replaying the request', async () => {
+  const { child, result, expectCleanedUp } = await launchPreview();
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json([], { status: 503 }));
+  child.stderr.emit('data', Buffer.from('DevTools listening on ws://127.0.0.1:9222/devtools/browser/test\n'));
+  expect((await result).error).toContain('HTTP 503');
+  expect(fetch).toHaveBeenCalledTimes(1);
   expectCleanedUp();
 });
 
@@ -123,18 +174,29 @@ it.each([
 
 it.each([
   { navigation: 'load', timeoutMs: 20_000, waitMs: 0 },
+  { navigation: 'late page', timeoutMs: 20_000, waitMs: 200 },
   { navigation: 'ignores close', timeoutMs: 20_000, waitMs: 0 },
   { navigation: 'error', timeoutMs: 20_000, waitMs: 0 },
   { navigation: 'no event', timeoutMs: 20_000, waitMs: 10_000 },
   { navigation: 'no event', timeoutMs: 1_000, waitMs: 1_000 },
 ])('releases the load timer after $navigation (timeout $timeoutMs ms)', async ({ navigation, timeoutMs, waitMs }) => {
   const { child, result, expectCleanedUp } = await launchPreview(timeoutMs);
+  if (navigation === 'late page') {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([
+        { type: 'service_worker', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/worker' },
+        { type: 'page' },
+      ]));
+  }
   vi.mocked(fetch).mockResolvedValueOnce(Response.json([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/page' }]));
   const commands: string[] = [];
+  const sockets: string[] = [];
   vi.stubGlobal('WebSocket', class extends EventEmitter {
     addEventListener = this.on;
-    constructor() {
+    constructor(url: string) {
       super();
+      sockets.push(url);
       queueMicrotask(() => this.emit('open'));
     }
     send(frame: string) {
@@ -142,7 +204,7 @@ it.each([
       commands.push(method);
       if (method === 'Browser.close' && navigation !== 'ignores close') child.emit('close', 0);
       const navigating = method === 'Page.navigate';
-      if (navigating && (navigation === 'load' || navigation === 'ignores close')) {
+      if (navigating && navigation !== 'error' && navigation !== 'no event') {
         this.emit('message', { data: JSON.stringify({ method: 'Page.loadEventFired' }) });
       }
       const error = navigating && navigation === 'error' ? { message: 'navigation failed' } : undefined;
@@ -157,6 +219,9 @@ it.each([
   const expectedMs = navigation === 'error' ? 0 : waitMs + 350 + (stuck ? 1_500 : 0);
   await vi.advanceTimersByTimeAsync(expectedMs);
   expect(await elapsed).toBe(expectedMs);
+  expect(fetch).toHaveBeenCalledTimes(navigation === 'late page' ? 3 : 1);
+  expect(sockets).toEqual(['ws://127.0.0.1:9222/page']);
+  expect(commands.filter(method => method === 'Page.navigate')).toHaveLength(1);
   expect(commands.at(-1)).toBe('Browser.close');
   expectCleanedUp(stuck);
   if (navigation === 'error') expect((await result).error).toContain('navigation failed');
