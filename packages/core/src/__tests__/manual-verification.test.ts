@@ -125,6 +125,30 @@ describe('verification evidence through local and Hub handoffs', () => {
   }
 
   it.each([
+    ['kill -TERM $$', null],
+    ['exec sleep 3', null],
+    ['exit 1', 1],
+    ['exit 7', 7],
+  ] as const)('blocks %s and reports only an observed exit code', async (command, exitCode) => {
+    fs.mkdirSync(path.join(repo, '.kite'));
+    fs.writeFileSync(path.join(repo, '.kite/verify.json'), JSON.stringify({
+      commands: ['exit 0', command],
+      timeoutMs: command === 'exec sleep 3' ? 250 : 5000,
+    }));
+    const blocked = await orch.attemptVerifiedHandoff(id, 'actor_dev', handoff);
+    expect(blocked).toMatchObject({ ok: false, gateBlocked: true, failedCommand: command });
+    if (exitCode === null) expect(blocked).not.toHaveProperty('failedExitCode');
+    else expect(blocked.failedExitCode).toBe(exitCode);
+    expect(db.getRequirement(id)?.stage).toBe('build');
+    expect(card()).toBeUndefined();
+    expect(db.listEvidences(id)).toEqual([]);
+    const manual = await orch.runRequirementVerification(id, { previewUrls: [] });
+    expect(manual).toMatchObject({
+      ok: false, failedCommand: command, runs: [{ exitCode: 0 }, { command, exitCode }],
+    });
+  });
+
+  it.each([
     ['unverified', '未验证'],
     ['invalid_config', '配置错误'],
   ])('allows %s handoffs without successful evidence, including after a manual check', async (status, label) => {
@@ -155,6 +179,19 @@ describe('verification evidence through local and Hub handoffs', () => {
     expect(card().harnessAttestation?.verifiedByHarness).toBe(false);
     expect(card().artifacts).toContain('value.txt');
     expect(db.listEvidences(id)).toHaveLength(0);
+  });
+
+  it.each(['failed', undefined] as const)('blocks a remote interruption with status %s', async (verificationStatus) => {
+    pushedBranch();
+    const remoteAttestation: HarnessAttestation = {
+      ...legacy, verifiedByHarness: false, verificationStatus,
+      verificationRuns: [{ ...run, exitCode: null }],
+    };
+    const result = await orch.attemptVerifiedHandoff(id, 'actor_dev', handoff, { remoteAttestation });
+    expect(result).toMatchObject({ ok: false, gateBlocked: true, failedCommand: run.command });
+    expect(result).not.toHaveProperty('failedExitCode');
+    expect(card()).toBeUndefined();
+    expect(db.listEvidences(id)).toEqual([]);
   });
 
   it('prevents failed remote checks from creating a handoff or positive evidence', async () => {

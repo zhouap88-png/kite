@@ -3151,14 +3151,16 @@ export class RelayOrchestrator {
         const status = getVerificationStatus(remote);
         const runs = Array.isArray(remote.verificationRuns) ? remote.verificationRuns : [];
         if (status === 'failed') {
-          const failure = runs.find((run) => typeof run?.exitCode === 'number' && run.exitCode !== 0);
+          const failure = runs.find((run) =>
+            run?.exitCode === null || (typeof run?.exitCode === 'number' && run.exitCode !== 0)
+          );
           const output = '持棒人本机校验未通过，请修复后重新执行。';
           this.db.appendWorkflowLog(requirementId, '[宿主门禁拦截]', output);
           return {
             ok: false,
             gateBlocked: true,
             failedCommand: failure?.command,
-            failedExitCode: failure?.exitCode,
+            ...(typeof failure?.exitCode === 'number' ? { failedExitCode: failure.exitCode } : {}),
             output,
           };
         }
@@ -3180,6 +3182,7 @@ export class RelayOrchestrator {
         actor?.roleKey ?? undefined
       );
       if (!gateRes.passed) {
+        const exitCode = gateRes.runs.at(-1)?.exitCode;
         this.db.appendWorkflowLog(
           requirementId,
           '[宿主门禁拦截]',
@@ -3189,7 +3192,7 @@ export class RelayOrchestrator {
           ok: false,
           gateBlocked: true,
           failedCommand: gateRes.failedCommand,
-          failedExitCode: gateRes.runs.at(-1)?.exitCode,
+          ...(typeof exitCode === 'number' ? { failedExitCode: exitCode } : {}),
           output: `宿主强制验收门禁未通过（命令: ${gateRes.failedCommand}）。请先修复以下真实报错后再调用 handoff_baton：\n${gateRes.failureOutput ?? ''}`,
         };
       }

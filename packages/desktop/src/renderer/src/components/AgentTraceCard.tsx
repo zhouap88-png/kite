@@ -106,7 +106,7 @@ export interface NormalizedTraceStep {
     stdout: string;
     stderr: string;
     errorText: string;
-    exitCode: number;
+    exitCode: number | null;
   };
   searchMatches?: Array<{ file: string; line: number; content: string }>;
   dirEntries?: string[];
@@ -519,8 +519,7 @@ export function normalizeTraceStep(msg: Message): NormalizedTraceStep {
   ) {
     const fullCommand = String(args.command ?? args.cmd ?? args.sessionId ?? toolName).trim();
     const stripped = stripCommandBoilerplate(fullCommand);
-    const exitCode =
-      typeof result.exitCode === 'number' ? result.exitCode : hasError ? 1 : 0;
+    const exitCode = typeof result.exitCode === 'number' ? result.exitCode : null;
     const stdout = String(result.stdout ?? result.output ?? '');
     const stderr = String(result.stderr ?? '');
     const errorText = typeof result.error === 'string' ? result.error : '';
@@ -532,9 +531,9 @@ export function normalizeTraceStep(msg: Message): NormalizedTraceStep {
       hasError,
       subjectText: stripped.length > 64 ? `${stripped.slice(0, 64)}…` : stripped,
       metaText:
-        lower === 'run_command' || typeof result.exitCode === 'number'
+        exitCode !== null
           ? `Exited with code ${exitCode}`
-          : undefined,
+          : lower === 'run_command' ? '无退出码' : undefined,
       commandDetail: {
         fullCommand,
         stdout,
@@ -1456,7 +1455,9 @@ export const AgentTraceCard: React.FC<AgentTraceCardProps> = ({
                           !step.commandDetail.stderr.trim() &&
                           !step.commandDetail.errorText && (
                             <div className="px-3 py-2 text-[11px] text-zinc-400">
-                              （命令无标准输出，退出码 {step.commandDetail.exitCode}）
+                              （命令无标准输出，{step.commandDetail.exitCode === null
+                                ? '无退出码'
+                                : `退出码 ${step.commandDetail.exitCode}`}）
                             </div>
                           )}
                       </div>

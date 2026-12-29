@@ -100,6 +100,22 @@ const dummyCallbacks: RuntimeToolCallbacks = {
 };
 
 describe('Harness Phase 2B — Tool Kernel Upgrade', () => {
+  it('run_command distinguishes termination by signal from a real non-zero exit code', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-command-exit-'));
+    try {
+      const tools = createRuntimeTools(makeTestCtx(dir), dummyCallbacks, new WorktreeManager());
+      const run = (command: string) =>
+        tools.run_command.execute!({ command }, { toolCallId: 'cmd', messages: [] });
+      expect(await run('exit 0')).toMatchObject({ ok: true, exitCode: 0 });
+      expect(await run('exit 7')).toMatchObject({ ok: false, exitCode: 7, error: 'Command exited with code 7' });
+      expect(await run('kill -TERM $$')).toMatchObject({
+        ok: false, exitCode: null, error: 'Command failed without an exit code',
+      });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('grep_search supports regex, glob filtering, and maxMatches truncation', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-2b-grep-'));
     try {

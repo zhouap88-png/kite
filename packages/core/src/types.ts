@@ -266,7 +266,8 @@ export interface ClarificationCardPayload {
 
 export interface HarnessCommandRun {
   command: string;
-  exitCode: number;
+  /** Null when the command failed without a numeric exit status. */
+  exitCode: number | null;
   durationMs: number;
   outputSnippet: string;
 }

@@ -5,7 +5,9 @@ export function getVerificationStatus(attestation?: HarnessAttestation | null): 
   const status = attestation?.verificationStatus;
   const runs = attestation?.verificationRuns;
   if (status === 'failed') return 'failed';
-  if (Array.isArray(runs) && runs.some((run) => typeof run?.exitCode === 'number' && run.exitCode !== 0)) {
+  if (Array.isArray(runs) && runs.some((run) =>
+    run?.exitCode === null || (typeof run?.exitCode === 'number' && run.exitCode !== 0)
+  )) {
     return 'failed';
   }
   if (status === 'invalid_config') return 'invalid_config';

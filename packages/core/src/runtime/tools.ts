@@ -962,6 +962,7 @@ export function createRuntimeTools(
           return {
             ok: true,
             sandboxed: res.sandboxed,
+            exitCode: res.exitCode,
             riskLevel: policy.level,
             stdout: res.stdout.slice(0, 8000),
             stderr: res.stderr.slice(0, 4000),
@@ -971,7 +972,9 @@ export function createRuntimeTools(
           ok: false,
           sandboxed: res.sandboxed,
           exitCode: res.exitCode,
-          error: `Command exited with code ${res.exitCode}`,
+          error: res.exitCode === null
+            ? 'Command failed without an exit code'
+            : `Command exited with code ${res.exitCode}`,
           stdout: res.stdout.slice(0, 4000),
           stderr: res.stderr.slice(0, 4000),
         };
