@@ -30,9 +30,17 @@ Kite can limit writes by some built-in commands with macOS Seatbelt. Worktree, t
 
 Configure MCP servers in `~/.kite/mcp.json` or `.kite/mcp.json` in the repository. Repository settings take precedence for duplicate names. Settings also supports importing skills from a directory, ZIP or repository URL. Invoke a skill with `/skill-name`. See the [architecture map](FEATURE_MAP.md) for the CLI, ACP and native runtime paths.
 
+### How do I start on Windows?
+
+The [Windows x64 guide](WINDOWS.md) covers the installer, ZIP, checksum and source build. Use **Ctrl+K** for search. Review project checks and hooks first. They run with your Windows account permissions through cmd.exe.
+
+### Why did Kite reopen in local mode on my Mac?
+
+macOS can ask for Keychain access when an app decrypts a saved Hub session. Kite waits until you choose **企业协同中台 → 恢复上次登录**. A failed unlock leaves the saved file in place. New sessions stay in memory when system encryption is unavailable.
+
 ### Which Mac should I use?
 
-The [published downloads](https://github.com/zhouap88-png/kite/releases/latest) target Apple Silicon. Check the release notes for signing status. If macOS blocks a download, verify its origin and follow [Apple's guidance](https://support.apple.com/en-us/102445). You can also [build from source](BUILD_AND_PACKAGE.md). The desktop interface currently uses Chinese labels.
+The [Mac downloads](https://github.com/zhouap88-png/kite/releases/latest) target Apple Silicon. Check the release notes for signing status. If macOS blocks a download, verify its origin and follow [Apple's guidance](https://support.apple.com/en-us/102445). You can also [build from source](BUILD_AND_PACKAGE.md). The desktop interface currently uses Chinese labels.
 
 ## 简体中文
 
@@ -62,9 +70,17 @@ macOS Seatbelt 可限制部分内置命令的写入范围，工作树、临时�
 
 全局 MCP 配置位于 `~/.kite/mcp.json`，项目配置位于仓库的 `.kite/mcp.json`，同名配置优先使用仓库版本。可在设置中从文件夹、ZIP 或仓库地址导入技能，在对话中输入 `/技能名` 调用。
 
+### Windows 上怎么开始？
+
+参阅 [Windows x64 安装与校验](WINDOWS.md#中文安装说明)。用 Ctrl+K 打开命令面板。项目检查和钩子使用 cmd.exe，以当前用户权限执行，请先审阅仓库中的配置。
+
+### 为什么 Mac 上次登录了中台，重新打开却是本地模式？
+
+为了避免启动时弹出钥匙串窗口，Kite 只在你点击「企业协同中台 → 恢复上次登录」后解密已有登录文件。解密被拒绝时文件仍保留。系统加密不可用时，新登录只在本次启动期间有效。
+
 ### 可以在 Intel Mac 上直接安装吗？
 
-[发行版](https://github.com/zhouap88-png/kite/releases/latest)提供 Apple Silicon 安装包。Intel 用户可参考[源码构建指南](BUILD_AND_PACKAGE.md)，具体兼容性尚需在目标机器验证。
+[发行版](https://github.com/zhouap88-png/kite/releases/latest)中的 Mac 包面向 Apple Silicon。Intel 用户可参考[源码构建指南](BUILD_AND_PACKAGE.md)，具体兼容性尚需在目标机器验证。
 
 ## Team Hub
 

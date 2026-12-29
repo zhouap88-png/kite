@@ -4,13 +4,13 @@
 
 **レビューに回す前に、どのテストが実行されたか確認できますか？**
 
-Kite は Claude Code や Codex と一緒に使う macOS アプリです。開発からレビューに進むとき、Kite がプロジェクトで指定したコマンドを Mac 上で実行します。失敗すると引き継ぎが止まり、成功するとレビュー担当者がコマンド、終了コード、変更ファイルを確認できます。
+Kite は Claude Code や Codex と一緒に使う macOS・Windows 向けデスクトップアプリです。開発からレビューに進むとき、Kite がプロジェクトで指定したコマンドを手元の環境で実行します。失敗すると引き継ぎが止まり、成功するとレビュー担当者がコマンド、終了コード、変更ファイルを確認できます。
 
-**[失敗と修正の記録を見る](https://zhouap88-png.github.io/kite/)** · **[手元で試す](#api-キーなしで試す)** · **[Apple Silicon 版を入手](https://github.com/zhouap88-png/kite/releases/latest)**
+**[失敗と修正の記録を見る](https://zhouap88-png.github.io/kite/)** · **[手元で試す](#api-キーなしで試す)** · **[Windows x64 プレビュー](docs/WINDOWS.md)** · **[Mac · Apple Silicon](https://github.com/zhouap88-png/kite/releases/latest)**
 
 [![val.txt の値が 0 のときに失敗し、スクリプトが 42 に書き換えた後に成功する例](./docs/assets/gate-preview.png)](https://zhouap88-png.github.io/kite/)
 
-[個人の Mac でのローカル利用](LICENSE)は無料です。チーム向けのプライベート環境への導入には[商用ライセンス](COMMERCIAL_LICENSE.md)が必要です。
+[個人の Mac でのローカル利用](LICENSE)は無料です。Windows 版は未署名の技術プレビューです。チーム向けのプライベート環境への導入には[商用ライセンス](COMMERCIAL_LICENSE.md)が必要です。
 
 ## API キーなしで試す
 
@@ -38,7 +38,7 @@ pnpm run demo
 
 1. 信頼できる Git リポジトリを選びます。コミットが 1 件以上必要です。ログイン済みの CLI を接続するか、**设置 → 模型管理** でモデルを設定します。アプリの表示言語は中国語です。
 2. リポジトリに `.kite/verify.json` を追加します。下の例は `typecheck` と `test` スクリプトがあるプロジェクト用です。コマンドの内容を確認してから実行してください。
-3. **⌘K** で小さな変更を入力し、**极速直出** を選びます。タスク用の Git ワークツリーに必要な依存関係をインストールします。
+3. Windows では **Ctrl+K**、Mac では **⌘K** で小さな変更を入力し、**极速直出** を選びます。タスク用の Git ワークツリーに必要な依存関係をインストールします。
 4. **右侧面板 → 变更 → 运行宿主门禁**（右側のパネル → 変更 → 検証を実行）から手動でも検証できます。外部 CLI が引き継ぎを要求せずに終了した場合にも使えます。
 
 ```json

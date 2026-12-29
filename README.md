@@ -4,13 +4,13 @@
 
 **Which tests ran on the code you're about to review?**
 
-Kite is a macOS workspace for Claude Code, Codex and other coding agents. When a task moves from development to review, Kite runs your configured checks on your Mac. A failing command blocks the handoff. Reviewers can see the command, its exit code and the changed files.
+Kite is a desktop workspace for Claude Code, Codex and other coding agents on macOS and Windows. When a task moves from development to review, Kite runs your configured checks locally. A failing command blocks the handoff. Reviewers can see the command, its exit code and the changed files.
 
-**[Replay a failed handoff](https://zhouap88-png.github.io/kite/)** · **[Run it locally](#try-it-without-an-api-key)** · **[Download for Apple Silicon](https://github.com/zhouap88-png/kite/releases/latest)**
+**[Replay a failed handoff](https://zhouap88-png.github.io/kite/)** · **[Run it locally](#try-it-without-an-api-key)** · **[Windows x64 preview](docs/WINDOWS.md)** · **[Mac · Apple Silicon](https://github.com/zhouap88-png/kite/releases/latest)**
 
 [![Kite demo. A check fails when val.txt contains 0. The script changes it to 42 and the next handoff passes.](./docs/assets/gate-preview.png)](https://zhouap88-png.github.io/kite/)
 
-Free for [personal use on your Mac](LICENSE). Private team deployments require a [commercial license](COMMERCIAL_LICENSE.md).
+The [license](LICENSE) covers personal use on a Mac. The Windows build is an unsigned technical preview. Private team deployments require a [commercial license](COMMERCIAL_LICENSE.md).
 
 ## Try it without an API key
 
@@ -38,7 +38,7 @@ The desktop **Demo** simulates agent messages and handoffs. The script itself do
 
 1. Open a trusted Git repository with at least one commit in Kite. Connect a CLI you've already signed in to, or configure a model under **设置 → 模型管理**. The desktop interface currently uses Chinese labels.
 2. Add `.kite/verify.json` to that repository. For a project with `typecheck` and `test` scripts, start with the example below. Review the commands before running them.
-3. Press **⌘K**, describe a small change and choose **极速直出**. Kite creates a Git worktree for the task. Install any dependencies your checks need in that worktree.
+3. Press **Ctrl+K** on Windows or **⌘K** on Mac, describe a small change and choose **极速直出**. Kite creates a Git worktree for the task. Install any dependencies your checks need in that worktree.
 4. To run the checks yourself, use **右侧面板 → 变更 → 运行宿主门禁** (right panel → Changes → Run checks). This also works when an external CLI finishes without requesting a handoff.
 
 ```json
@@ -68,7 +68,7 @@ Other approvals and hooks still apply. A successful check covers the commands yo
 
 ## Build and contribute
 
-For the full desktop app, install all workspace dependencies from the repository root. See the [macOS build guide](docs/BUILD_AND_PACKAGE.md) for packaging and first launch.
+For the full desktop app, install all workspace dependencies from the repository root. See the [desktop build guide](docs/BUILD_AND_PACKAGE.md) for packaging and first launch.
 
 ```bash
 pnpm install --frozen-lockfile

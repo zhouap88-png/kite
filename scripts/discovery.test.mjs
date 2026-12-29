@@ -135,3 +135,19 @@ test('project instructions match the allowed build-to-review transition in both 
   assert.match(find('.guide').textContent, /从开发转交评审/);
   assert.doesNotMatch(find('.guide').textContent, /标记完成/);
 });
+
+test('the desktop download section identifies both architectures in each language', (t) => {
+  const { find } = page(t);
+  assert.equal(find('.actions a.secondary').hash, '#downloads');
+  for (const language of ['en', 'zh']) {
+    const section = find('#downloads');
+    assert.match(section.textContent, /Apple Silicon/);
+    assert.match(section.textContent, /Windows x64/);
+    assert.match(section.textContent, language === 'en' ? /unsigned/i : /未签名/);
+    assert.ok(section.querySelector('a[href$=".dmg"]'));
+    assert.ok(section.querySelector('a[href$="-setup.exe"]'));
+    assert.ok(section.querySelector('a[href$="-win-amd64.zip"]'));
+    assert.ok(section.querySelector('a[href$="SHA256SUMS.txt"]'));
+    find('#language').click();
+  }
+});

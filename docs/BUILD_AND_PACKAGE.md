@@ -1,8 +1,10 @@
-# 在 macOS 上构建 Kite
+# 在 macOS 和 Windows 上构建 Kite
 
 [English quick start](../README.md#build-and-contribute) · [贡献指南](../CONTRIBUTING.md) · [发布记录](https://github.com/zhouap88-png/kite/releases)
 
-预编译的 DMG 和 ZIP 面向 Apple Silicon（`arm64`）。请到 [GitHub Releases](https://github.com/zhouap88-png/kite/releases/latest) 核对版本、架构、校验信息和签名说明。使用 DMG 时打开镜像，将 `Kite.app` 拖入「应用程序」。如果 macOS 无法验证应用来源，请先停止安装，参照 [Apple 的说明](https://support.apple.com/en-us/102445) 核对来源，也可按下文从源码构建。Intel Mac 需要单独验证源码构建和运行兼容性。
+Windows x64 技术预览提供当前用户安装包和免安装压缩包。请参阅 [Windows 下载、校验和本机构建](WINDOWS.md)。安装依赖后，在根目录执行 `pnpm dist:win` 即可生成 EXE 和 ZIP，命令不会发布文件。
+
+macOS 的 DMG 和 ZIP 面向 Apple Silicon（`arm64`）。请到 [GitHub Releases](https://github.com/zhouap88-png/kite/releases/latest) 核对版本、架构、校验信息和签名说明。使用 DMG 时打开镜像，将 `Kite.app` 拖入「应用程序」。如果 macOS 无法验证应用来源，请先停止安装，参照 [Apple 的说明](https://support.apple.com/en-us/102445) 核对来源，也可按下文从源码构建。Intel Mac 需要单独验证源码构建和运行兼容性。
 
 ## 只想试试交接验证
 
@@ -34,6 +36,10 @@ node --test scripts/*.test.mjs
 - **原生依赖缺失**。检查 pnpm 版本与 [工作区构建策略](../pnpm-workspace.yaml)，确认 electron 和 esbuild 的安装脚本已正常执行。开发桌面端时不要设置 `ELECTRON_SKIP_BINARY_DOWNLOAD`。
 - **修复旧版安装**。如果之前在 Node.js 26 上遇到 `Electron failed to install correctly`，更新源码并执行 `pnpm install --frozen-lockfile` 后，在仓库根目录运行一次 `pnpm --filter @relay-space/desktop rebuild electron`，再用 `node --test scripts/electron-install.test.mjs` 检查安装结果。
 - **浏览器预览测试**。在 Mac 上安装支持的 Chromium 系浏览器即可测试本机网页预览。可用 `KITE_CHROME_PATH` 指定可执行文件。Kite 会为临时无头浏览器使用独立用户目录和模拟钥匙串，不修改日常浏览器配置。
+
+## 首次启动与企业登录
+
+打包版在用户主目录下的 .relay-space/playground 创建空白示例工作区。macOS 启动后默认使用本地模式，不会自动解密企业登录。需要继续登录时，在「企业协同中台」点击「恢复上次登录」。系统拒绝解密时可继续在本机使用。系统加密不可用时，新登录只保留在内存中。
 
 ## 在 Apple Silicon 上打包
 

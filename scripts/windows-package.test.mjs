@@ -25,3 +25,22 @@ test('ships x64 per-user setup and an unpacked ZIP distinct from the old Mac upd
   assert.match(section('mac'), /- dmg\b/);
   assert.match(section('mac'), /- zip\b/);
 });
+
+test('Windows users can reach setup, ZIP, checksums and build instructions in the current release', () => {
+  const version = JSON.parse(read('packages/desktop/package.json')).version;
+  const prefix = 'https://github.com/zhouap88-png/kite/releases/download/v' + version + '/';
+  const files = ['Kite-' + version + '-win-x64-setup.exe', 'Kite-' + version + '-win-amd64.zip', 'SHA256SUMS.txt'];
+  for (const name of ['README.md', 'README.zh-CN.md', 'README.ja.md']) {
+    const text = read(name);
+    assert.match(text.split('\n').slice(0, 15).join('\n'), /Windows x64/);
+    assert.ok(text.includes('docs/WINDOWS.md'), name);
+    assert.ok(text.includes('Ctrl+K'), name);
+  }
+  for (const name of ['site/index.html', 'docs/WINDOWS.md']) {
+    const text = read(name);
+    for (const file of files) assert.ok(text.includes(prefix + file), name + ' missing ' + file);
+  }
+  for (const term of ['cmd.exe', 'Get-FileHash', 'pnpm dist:win', 'Git for Windows', 'Kite.exe', 'Seatbelt']) {
+    assert.ok(read('docs/WINDOWS.md').includes(term), term);
+  }
+});
