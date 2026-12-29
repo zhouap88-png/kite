@@ -22,6 +22,9 @@ it('tells Windows users which shell runs their project checks', async () => {
     const markup = renderToStaticMarkup(<PlaygroundWelcome onChooseRepository={() => {}} />);
     expect(markup).toContain('cmd.exe');
     expect(markup).not.toContain('Mac');
+    // A 1024px Windows display leaves only 1008 CSS pixels inside native borders.
+    expect(markup).toContain('min-[920px]:grid-cols-');
+    expect(markup).toContain('min-w-0');
   } finally {
     vi.unstubAllGlobals();
   }

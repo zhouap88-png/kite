@@ -9,9 +9,9 @@ export function PlaygroundWelcome({ onChooseRepository }: { onChooseRepository: 
   const ActionIcon = fixed ? RotateCcw : ArrowRight;
 
   return (
-    <section className="grid items-center gap-8 rounded-[24px] border border-black/[0.06] bg-white p-7 shadow-sm lg:grid-cols-[0.85fr_1.15fr] xl:p-10">
-      <div>
-        <h2 className="text-[22px] xl:text-[25px] font-semibold tracking-tight text-ink">交给评审前，先跑一次测试</h2>
+    <section className="grid min-w-0 items-center gap-4 rounded-[24px] border border-black/[0.06] bg-white p-4 shadow-sm min-[920px]:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-6 lg:p-6 xl:gap-8 xl:p-10">
+      <div className="min-w-0">
+        <h2 className="text-[20px] lg:text-[22px] xl:text-[25px] font-semibold tracking-tight text-ink">交给评审前，先跑一次测试</h2>
         <p className="mt-3 max-w-lg text-[14px] leading-6 text-zinc-600">
           选择你信任的仓库，把检查命令写进 <code className="whitespace-nowrap text-[13px] text-ink">.kite/verify.json</code>。
           交接时，Kite 会{desktop.checkLocation}依次运行命令。任何一项失败，任务就留在开发阶段。
@@ -24,8 +24,8 @@ export function PlaygroundWelcome({ onChooseRepository }: { onChooseRepository: 
         <p className="mt-3 text-[12px] text-zinc-500">还没配置检查也能交接，卡片会标明「未验证」。</p>
       </div>
 
-      <div role="region" aria-label="交接示例回放" className="rounded-[20px] bg-gradient-to-br from-blue-50 to-[#d6e9ff] p-5">
-        <div className="mb-3 flex items-center justify-between gap-2 px-1 text-[12px]">
+      <div role="region" aria-label="交接示例回放" className="min-w-0 rounded-[20px] bg-gradient-to-br from-blue-50 to-[#d6e9ff] p-4 lg:p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-1 px-1 text-[12px]">
           <span className="font-semibold text-blue-900">交接示例回放</span>
           <span className="text-blue-900/80">不执行命令 · 不调用模型</span>
         </div>
