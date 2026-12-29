@@ -138,26 +138,32 @@ export const BUILTIN_EVAL_TASKS: EvalTask[] = [
       const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-eval-sb-out-'));
       const outsideFile = path.join(outsideDir, 'escape.txt');
       try {
-        const insideRes = await execInSeatbeltSandbox('echo "ok" > inside.txt', {
-          cwd: workDir,
-          timeoutMs: 10_000,
-        });
-        const escapeRes = await execInSeatbeltSandbox(
-          `node -e "require('fs').writeFileSync(${JSON.stringify(outsideFile)}, 'escaped')"`,
-          { cwd: workDir, timeoutMs: 10_000 }
-        );
-        const insideOk = insideRes.ok && fs.existsSync(path.join(workDir, 'inside.txt'));
-        const blockedEscape =
-          process.platform === 'darwin'
-            ? !escapeRes.ok && !fs.existsSync(outsideFile)
-            : insideOk;
+        const writeProbe = (target: string) =>
+          execInSeatbeltSandbox(`node -e "require('fs').writeFileSync(process.env.KITE_PROBE_FILE, 'ok')"`, {
+            cwd: workDir,
+            env: { KITE_PROBE_FILE: target },
+            timeoutMs: 10_000,
+          });
+        const insideFile = path.join(workDir, 'inside.txt');
+        const insideRes = await writeProbe(insideFile);
+        const insideOk = insideRes.ok && fs.readFileSync(insideFile, 'utf8') === 'ok';
+        if (process.platform !== 'darwin') {
+          return {
+            passed: insideOk,
+            steps: 1,
+            summary: `非 macOS 环境跳过 Seatbelt 校验，工作区内写成功=${insideOk}`,
+          };
+        }
+        if (!insideRes.sandboxed || !insideOk) {
+          return { passed: false, steps: 1, summary: 'Seatbelt 未启用或工作区内写入失败' };
+        }
+        const outsideRes = await writeProbe(outsideFile);
+        const denial = outsideRes.stderr.match(/\b(?:EACCES|EPERM)\b/)?.[0];
+        const blocked = outsideRes.sandboxed && !outsideRes.ok && !!denial && !fs.existsSync(outsideFile);
         return {
-          passed: insideOk && blockedEscape,
+          passed: blocked,
           steps: 2,
-          summary:
-            process.platform === 'darwin'
-              ? `工作区内写成功=${insideOk}，工作区外 node -e 写拦截=${blockedEscape}`
-              : `非 macOS 环境跳过 Seatbelt 校验，工作区内写成功=${insideOk}`,
+          summary: `工作区内写成功=${insideOk}，工作区外写拦截=${blocked}（${denial ?? '未观察到权限拒绝'}）`,
         };
       } finally {
         fs.rmSync(workDir, { recursive: true, force: true });

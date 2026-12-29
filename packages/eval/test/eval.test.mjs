@@ -19,6 +19,14 @@ test('Kite Harness Eval Suite passes all 5 built-in benchmark tasks', async () =
   assert.equal(scorecard.failedTasks, 0, JSON.stringify(scorecard.results, null, 2));
   assert.equal(scorecard.passRate, 1);
 
+  const boundary = scorecard.results.find((task) => task.id === 'eval-01-seatbelt-boundary');
+  if (process.platform === 'darwin') {
+    assert.match(boundary.summary, /\b(?:EPERM|EACCES)\b/, 'Require an actual OS permission denial');
+  } else {
+    assert.match(boundary.summary, /跳过 Seatbelt/);
+    assert.equal(boundary.metrics.steps, 1, 'Only the in-workspace write ran');
+  }
+
   const md = formatScorecardMarkdown(scorecard);
   assert.ok(md.includes('Kite Harness Eval Scorecard'));
   assert.ok(md.includes('100.0%'));
