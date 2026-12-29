@@ -124,16 +124,19 @@ describe('verification evidence through local and Hub handoffs', () => {
     return db.listMessages(id).find((m) => m.msgType === 'handoff_card')?.payload as HandoffCardPayload;
   }
 
+  const windows = process.platform === 'win32';
+  const longCommand = windows ? 'node -e "setTimeout(() => {}, 30000)"' : 'exec sleep 3';
   it.each([
-    ['kill -TERM $$', null],
-    ['exec sleep 3', null],
+    // cmd.exe reports a numeric process status where a POSIX shell can receive a signal.
+    windows ? ['exit /b -1073741819', 0xc0000005] as const : ['kill -TERM $$', null] as const,
+    [longCommand, null],
     ['exit 1', 1],
     ['exit 7', 7],
   ] as const)('blocks %s and reports only an observed exit code', async (command, exitCode) => {
     fs.mkdirSync(path.join(repo, '.kite'));
     fs.writeFileSync(path.join(repo, '.kite/verify.json'), JSON.stringify({
       commands: ['exit 0', command],
-      timeoutMs: command === 'exec sleep 3' ? 250 : 5000,
+      timeoutMs: command === longCommand ? (windows ? 2500 : 250) : 5000,
     }));
     const blocked = await orch.attemptVerifiedHandoff(id, 'actor_dev', handoff);
     expect(blocked).toMatchObject({ ok: false, gateBlocked: true, failedCommand: command });
@@ -146,7 +149,7 @@ describe('verification evidence through local and Hub handoffs', () => {
     expect(manual).toMatchObject({
       ok: false, failedCommand: command, runs: [{ exitCode: 0 }, { command, exitCode }],
     });
-  });
+  }, 30_000);
 
   it.each([
     ['unverified', '未验证'],

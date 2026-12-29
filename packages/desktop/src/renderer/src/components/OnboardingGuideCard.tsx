@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { desktop } from '../utils/platform';
 import {
   Building2,
   CheckCircle2,
@@ -76,10 +77,10 @@ export const OnboardingGuideCard: React.FC<OnboardingGuideCardProps> = ({
             <span>当前为内置演示模式（零 Key 体验）</span>
           </div>
           <h3 className="mt-2 text-[15px] font-semibold tracking-tight text-ink">
-            10 秒接入真实编码环境，开始并行推进研发任务
+            选择仓库和编码工具，开始第一个任务
           </h3>
           <p className="mt-0.5 text-[12px] text-zinc-500">
-            完成以下任一接入方式后，AI 将在隔离 Git Worktree 与 Seatbelt 沙箱中真实读写代码。
+            {desktop.projectCommandNotice}外部工具按各自权限运行。
           </p>
         </div>
         {onDismiss && (

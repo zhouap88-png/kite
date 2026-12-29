@@ -5,6 +5,7 @@
 ## Try Kite
 
 - [Repository](https://github.com/zhouap88-png/kite)
+- [Single-file example](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/kite-check.mjs) for Git and Node.js 22.12+. [Review the source](https://github.com/zhouap88-png/kite/blob/v0.4.1/scripts/quick-check.mjs) and [check SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt) before running `node kite-check.mjs` to test four outcomes in a temporary repo. This example does not create a task.
 - [Create .kite/verify.json](https://zhouap88-png.github.io/kite/#checks) in the browser. This page only generates JSON. Kite runs the checks locally.
 - [Browser replay](https://zhouap88-png.github.io/kite/), a recording of a scripted local example
 - [Windows x64 technical preview](https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md), unsigned per-user EXE and ZIP. Project commands use cmd.exe with the current user’s permissions.
@@ -12,7 +13,7 @@
 - [English](https://github.com/zhouap88-png/kite/blob/main/README.md), [简体中文](https://github.com/zhouap88-png/kite/blob/main/README.zh-CN.md), [日本語](https://github.com/zhouap88-png/kite/blob/main/README.ja.md)
 - [Issues](https://github.com/zhouap88-png/kite/issues)
 
-After cloning, run `pnpm --filter "@relay-space/eval..." install --frozen-lockfile` and `pnpm run demo`. A temporary Git repository starts with val.txt set to 0. A real node check.mjs command fails, blocking handoff. A script changes the value to 42. The same check succeeds and Kite records evidence. This example uses no model, API key, Electron app or Team Hub.
+For a full handoff, use Git, Node.js 22.12+ and pnpm 10. On Windows start with [Node.js 22.24.0](https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md#source-demo). After cloning, run `pnpm --filter "@relay-space/eval..." install --frozen-lockfile` and `pnpm run demo`. A temporary Git repository starts with val.txt set to 0. A real node check.mjs command fails, blocking handoff. A script changes the value to 42. The same check succeeds and Kite records evidence. This example uses no model, API key, Electron app or Team Hub.
 
 The desktop **Demo** simulates agent messages and handoffs. The script itself does not edit your source code or generate test results. At handoff, Kite still runs the commands in a valid `.kite/verify.json`. A failure blocks the handoff. Try Demo only in a repository you trust.
 

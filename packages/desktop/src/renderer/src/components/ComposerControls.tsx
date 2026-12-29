@@ -172,13 +172,13 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="relative flex items-center gap-1.5">
+    <div ref={containerRef} className="relative flex max-w-full flex-wrap items-center gap-1.5">
       {/* Model Selector Trigger */}
       <button
         type="button"
         onClick={() => toggleMenu('model')}
         title="切换已配置的执行模型"
-        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+        className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
           openMenu === 'model'
             ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
             : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
@@ -201,7 +201,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
           data-testid="work-mode-trigger"
           onClick={() => toggleMenu('mode')}
           title="切换当前 AI 工作模式（也可在输入框敲 /编码 /方案 /澄清 /评审）"
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+          className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
             openMenu === 'mode'
               ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
               : 'bg-white/80 text-zinc-700 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
@@ -232,7 +232,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
         type="button"
         onClick={() => toggleMenu('permission')}
         title="切换 Agent 执行权限策略"
-        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+        className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
           currentMode === 'full_access'
             ? 'bg-[#f6ede8] text-[#9a411f] ring-1 ring-inset ring-[#c46a45]/25 hover:bg-[#f2e4dc]'
             : openMenu === 'permission'
@@ -259,7 +259,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
               ? 'Plan-First 只读规划已开启：Agent 必须先提交执行计划获批后才能修改文件（点击关闭）'
               : '开启 Plan-First 只读规划锁：先只读探索并提交计划，审批通过后再允许写文件'
           }
-          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+          className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
             planModeActive
               ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-300/70 hover:bg-indigo-100/80'
               : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'

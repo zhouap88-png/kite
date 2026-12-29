@@ -8,7 +8,13 @@ macOS 的 DMG 和 ZIP 面向 Apple Silicon（`arm64`）。请到 [GitHub Release
 
 ## 只想试试交接验证
 
-在仓库根目录使用 Git、Node.js 22.12 或更高版本和 pnpm 10。这个示例仅需 core 和 eval 两个工作区包及其依赖。
+**只检查命令**时，可直接审阅[单文件示例的入口](../scripts/quick-check.mjs)，从[版本页](https://github.com/zhouap88-png/kite/releases/tag/v0.4.1)下载 `kite-check.mjs` 并核对 SHA-256。有 Git 和 Node.js 22.12+ 即可在下载目录运行 `node kite-check.mjs`。它只操作临时仓库，不接受项目路径。它调用桌面端使用的检查逻辑，不创建任务或写入交接记录。
+
+维护者可在安装完整依赖后运行 `pnpm dist:check`，生成 `packages/desktop/dist-release/kite-check.mjs`。发布前请用系统终端从独立目录运行此文件，核对先拦截后通过、缺失配置和无效配置四种结果，并为发布文件计算 SHA-256。
+
+**检查完整任务交接**时，按下方步骤操作。
+
+在仓库根目录使用 Git、Node.js 22.12 或更高版本和 pnpm 10。这个示例仅需 core 和 eval 两个工作区包及其依赖。Windows 运行完整示例时建议先用 Node.js 22.24.0，另见[首次运行异常的实测记录](WINDOWS.md#source-demo)。
 
 ```bash
 pnpm --filter "@relay-space/eval..." install --frozen-lockfile
@@ -49,7 +55,7 @@ node --test scripts/*.test.mjs
 pnpm dist:mac:local
 ```
 
-本机命令只打包 Apple Silicon 版本。它关闭签名证书自动查找，使用本地临时签名并检查完整性，不会上传文件。公开下载的 0.4.0 Mac 版也只用了临时签名，没有 Developer ID 签名或 Apple 公证，实测 Gatekeeper 评估拒绝了这个版本。请保留系统保护，审阅代码后可在本机从源码构建。已有签名环境的维护者仍可使用 `pnpm dist:mac`。
+本机命令只打包 Apple Silicon 版本。它关闭签名证书自动查找，使用本地临时签名并检查完整性，不会上传文件。公开下载的 0.4.1 Mac 版也只用了临时签名，没有 Developer ID 签名或 Apple 公证，实测 Gatekeeper 评估拒绝了这个版本。请保留系统保护，审阅代码后可在本机从源码构建。已有签名环境的维护者仍可使用 `pnpm dist:mac`。
 
 | 输出（相对 `packages/desktop/dist-release/`） | 用途 |
 | --- | --- |

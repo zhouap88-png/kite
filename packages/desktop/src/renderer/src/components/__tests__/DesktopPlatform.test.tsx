@@ -21,6 +21,17 @@ it('tells Windows users which shell runs their project checks', async () => {
     const { PlaygroundWelcome } = await import('../PlaygroundWelcome');
     const markup = renderToStaticMarkup(<PlaygroundWelcome onChooseRepository={() => {}} />);
     expect(markup).toContain('cmd.exe');
+    expect(markup).toContain('当前用户权限');
+    const { OnboardingGuideCard } = await import('../OnboardingGuideCard');
+    const guide = renderToStaticMarkup(<OnboardingGuideCard
+      activeWorkspace={null} detectedRuntimes={[]} onPickWorkspace={() => {}}
+      onBindCliToDev={async () => {}} onOpenModelSettings={() => {}}
+      onOpenHubModal={() => {}} onOpenWorkspaceSettings={() => {}}
+    />);
+    expect(guide).toContain('当前用户权限');
+    expect(guide).toContain('cmd.exe');
+    expect(guide).not.toMatch(/Seatbelt|沙箱|10 秒/);
+    expect(desktopLabels('darwin').projectCommandNotice).not.toContain('cmd.exe');
     expect(markup).not.toContain('Mac');
     // A 1024px Windows display leaves only 1008 CSS pixels inside native borders.
     expect(markup).toContain('min-[920px]:grid-cols-');

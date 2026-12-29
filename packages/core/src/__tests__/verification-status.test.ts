@@ -45,7 +45,7 @@ describe('verification configuration and handoff evidence', () => {
     '{"commands":[]}',
     '{"commands":["   "]}',
     '{"commands":["true", ""]}',
-    '{"commands":["touch should-not-exist", true]}',
+    '{"commands":["echo marker>should-not-exist", true]}',
     '{"commands":["true"],"timeoutMs":"1000"}',
     '{"commands":["true"],"timeoutMs":-1}',
     '{"commands":["true"],"timeoutMs":0}',
@@ -72,7 +72,7 @@ describe('verification configuration and handoff evidence', () => {
     const worktree = path.join(repo, 'worktree');
     fs.mkdirSync(path.join(worktree, '.kite'), { recursive: true });
     fs.writeFileSync(path.join(worktree, '.kite/verify.json'), JSON.stringify({
-      commands: ['touch should-not-exist', 'echo invalid\0command'],
+      commands: ['echo marker>should-not-exist', 'echo invalid\0command'],
     }));
     if (fallback) fs.writeFileSync(config, JSON.stringify({ commands: ['echo checked'] }));
 
@@ -87,7 +87,7 @@ describe('verification configuration and handoff evidence', () => {
     const worktree = path.join(repo, 'worktree');
     fs.mkdirSync(path.join(worktree, '.kite'), { recursive: true });
     const local = path.join(worktree, '.kite/verify.json');
-    fs.writeFileSync(config, JSON.stringify({ commands: ['  true  ', 'exit 3', 'exit 4'] }));
+    fs.writeFileSync(config, JSON.stringify({ commands: ['  exit 0  ', 'exit 3', 'exit 4'] }));
     fs.writeFileSync(local, JSON.stringify({ commands: ['  exit 0  '], timeoutMs: 10_000 }));
     expect(loadVerifyConfig(repo, worktree)).toEqual({ commands: ['exit 0'], timeoutMs: 10_000 });
     const passed = await runHarnessVerificationGate(repo, worktree);
@@ -99,7 +99,7 @@ describe('verification configuration and handoff evidence', () => {
     const blocked = await runHarnessVerificationGate(repo, worktree);
     expect(blocked).toMatchObject({
       configured: true, passed: false, failedCommand: 'exit 3',
-      runs: [{ command: 'true', exitCode: 0 }, { command: 'exit 3', exitCode: 3 }],
+      runs: [{ command: 'exit 0', exitCode: 0 }, { command: 'exit 3', exitCode: 3 }],
       attestation: { verificationStatus: 'failed', verifiedByHarness: false },
     });
   });

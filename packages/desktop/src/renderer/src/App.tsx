@@ -482,8 +482,15 @@ export default function App() {
     return () => { current = false; };
   }, [activeWorkspaceId]);
 
-  const reloadDetail = async (reqId: string) => {
+  const selectedRequirement = useRef(activeReqId);
+  React.useLayoutEffect(() => {
+    selectedRequirement.current = activeReqId;
+  }, [activeReqId]);
+
+  const reloadDetail = async (reqId: string, isCurrent = () => true) => {
+    if (!isCurrent()) return;
     const detail = await window.relayApi.getRequirementDetail(reqId);
+    if (!isCurrent()) return;
     if (detail.requirement.workspaceId && detail.requirement.workspaceId !== activeWorkspaceId) {
       setActiveWorkspaceId(detail.requirement.workspaceId);
     }
@@ -505,11 +512,12 @@ export default function App() {
     if (detail.requirement.branchName && detail.requirement.kind !== 'chat') {
       void window.relayApi
         .checkMergeClean(reqId)
-        .then(setMergePreflight)
-        .catch(() => setMergePreflight(null));
+        .then((result) => { if (isCurrent()) setMergePreflight(result); })
+        .catch(() => { if (isCurrent()) setMergePreflight(null); });
       void window.relayApi
         .getBgSessionState(reqId)
         .then((res) => {
+          if (!isCurrent()) return;
           setDefaultDevCommand(res.defaultCommand);
           setBgSessions(res.sessions);
         })
@@ -2008,8 +2016,8 @@ export default function App() {
                         activeReq.status === 'running' ||
                         runs.some((r) => r.status === 'running');
                       return (
-                        <div className="flex shrink-0 justify-center border-b border-black/[0.04] bg-white/90 px-6 py-2.5">
-                          <div className="inline-flex items-center gap-2 rounded-full bg-white px-4 py-1.5 shadow-[0_1px_3px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.07]">
+                        <div className="@container flex shrink-0 flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 border-b border-black/[0.04] bg-white/90 px-4 py-2.5">
+                          <div className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-white px-2.5 py-1.5 @min-[430px]:gap-2 @min-[430px]:px-4 shadow-[0_1px_3px_rgba(0,0,0,0.04)] ring-1 ring-black/[0.07]">
                             {steps.map((step, idx) => {
                               const completed = isDone || idx < currentIdx;
                               const active = !isDone && idx === currentIdx;
@@ -2019,7 +2027,7 @@ export default function App() {
                                   {idx > 0 && (
                                     <span
                                       aria-hidden="true"
-                                      className={`h-px w-5 transition-colors duration-300 ${
+                                      className={`h-px w-2 transition-colors duration-300 @min-[430px]:w-5 ${
                                         idx <= currentIdx ? 'bg-black/20' : 'bg-black/[0.08]'
                                       }`}
                                     />
@@ -2044,6 +2052,8 @@ export default function App() {
                                     </span>
                                     <span
                                       className={`text-[12px] tracking-tight transition-colors ${
+                                        steps.length > 3 && !active ? 'sr-only @min-[430px]:not-sr-only' : ''
+                                      } ${
                                         active
                                           ? 'font-semibold text-ink'
                                           : completed
@@ -2066,7 +2076,7 @@ export default function App() {
                                 await handleUpdateRequirementMeta(activeReq.id, { stage: 'done' });
                                 await reloadDetail(activeReq.id);
                               }}
-                              className="btn-primary ml-2.5 inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11.5px] font-medium"
+                              className="btn-primary inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-3 py-1 text-[11.5px] font-medium"
                             >
                               <Check className="h-3.5 w-3.5" strokeWidth={2.2} />
                               <span>确认交付</span>
@@ -2881,7 +2891,7 @@ export default function App() {
                               }
                             />
 
-                            <div className="flex items-center gap-2">
+                            <div className="ml-auto flex items-center gap-2">
                               {(() => {
                                 const budget = estimateContextBudget(
                                   specs[0] ?? null,
@@ -3185,7 +3195,10 @@ export default function App() {
                   }}
                   onRunVerificationGate={async () => {
                     const res = await window.relayApi.runVerificationGate(activeReq.id);
-                    await reloadDetail(activeReq.id);
+                    // A slow check can finish after the user switches tasks. Keep its
+                    // verdict independent of the best-effort evidence refresh.
+                    void reloadDetail(activeReq.id, () => selectedRequirement.current === activeReq.id)
+                      .catch(() => console.warn('无法刷新检查证据，请重新打开任务。'));
                     return res;
                   }}
                   onExportSpec={() => window.relayApi.exportSpecMarkdown(activeReq.id)}

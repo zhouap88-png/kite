@@ -14,7 +14,11 @@ The [license](LICENSE) covers personal use on a Mac. The Windows build is an uns
 
 ## Try it without an API key
 
-With Git, Node.js 22.12+ and pnpm 10, run this from a terminal. It installs only the core and evaluation packages and their dependencies. You can leave Electron and the team server uninstalled.
+**Run just the checks** with Git and Node.js 22.12+. [Download kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/kite-check.mjs), [review the source](scripts/quick-check.mjs) and [compare the SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.1/SHA256SUMS.txt). In the download folder run `node kite-check.mjs`. The script tests four outcomes in a temporary Git repo and removes it on exit. It needs no package install.
+
+**Run the full handoff** to see the task change stage and save a test record.
+
+With Git, Node.js 22.12+ and pnpm 10, run this from a terminal. This installs only the core and evaluation packages and their dependencies. On Windows, try Node.js 22.24.0 for this demo. [See Windows test results](docs/WINDOWS.md#source-demo).
 
 ```bash
 git clone https://github.com/zhouap88-png/kite.git
