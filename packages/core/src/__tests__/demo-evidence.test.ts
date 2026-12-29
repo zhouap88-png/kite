@@ -8,6 +8,7 @@ async function runDemo(command?: string, kind: 'chat' | 'feature' = 'feature') {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-demo-evidence-'));
   const db = await RelayDatabase.open(null);
   const orch = new RelayOrchestrator(db);
+  const dispatch = vi.spyOn(orch, 'triggerBatonRun');
   try {
     if (command) {
       fs.mkdirSync(path.join(repo, '.kite'));
@@ -30,12 +31,17 @@ async function runDemo(command?: string, kind: 'chat' | 'feature' = 'feature') {
     const task = db.createSubtask({ requirementId: req.id, prefix: 'BE', type: 'dev', title: 'Real work' });
 
     await orch.sendHumanMessage({ requirementId: req.id, content: '@研发 交接' });
-    await vi.waitFor(() => {
-      const runs = db.listAgentRuns(req.id);
-      expect(runs.length).toBeGreaterThan(0);
-      expect(runs.every((run) => run.status === 'completed')).toBe(true);
-      expect(db.getRequirement(req.id)?.status).not.toBe('running');
-    }, { timeout: 3500 });
+    // The first run may start its reviewer before it resolves. Follow each real
+    // dispatch, including those added while awaiting the previous one.
+    for (let i = 0; i < dispatch.mock.results.length; i++) {
+      const result = dispatch.mock.results[i];
+      if (result.type !== 'return') throw result.value;
+      await result.value;
+    }
+    const runs = db.listAgentRuns(req.id);
+    expect(runs.length).toBeGreaterThan(0);
+    expect(runs.every((run) => run.status === 'completed')).toBe(true);
+    expect(db.getRequirement(req.id)?.status).not.toBe('running');
 
     const detail = orch.getRequirementDetail(req.id);
     const cards = detail.messages.filter((msg) => msg.msgType === 'handoff_card');
@@ -46,13 +52,14 @@ async function runDemo(command?: string, kind: 'chat' | 'feature' = 'feature') {
     expect(text).toMatch(/演示/);
     return { detail, cards, text };
   } finally {
+    dispatch.mockRestore();
     await orch.interruptAllRunsAndWait();
     db.close();
     fs.rmSync(repo, { recursive: true, force: true });
   }
 }
 
-describe('Built-in demo verification evidence', () => {
+describe('Built-in demo verification evidence', { timeout: 30_000 }, () => {
   it.each(['chat', 'feature'] as const)('does not bill the model-free %s demo for tokens', async (kind) => {
     const { detail, cards } = await runDemo(undefined, kind);
     expect(cards).toHaveLength(kind === 'chat' ? 0 : 2);
