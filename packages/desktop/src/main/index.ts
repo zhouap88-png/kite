@@ -2167,6 +2167,7 @@ function registerIpcHandlers(): void {
 
   // ── Enterprise Light Hub Auth & Connection IPCs ──
   ipcMain.handle('relay:getHubStatus', async () => hubClient.getStatus());
+  ipcMain.handle('relay:restoreHubSession', async () => hubClient.restoreFromDisk());
   ipcMain.handle('relay:hubProbe', async (_e, serverUrl: string) => hubClient.probe(serverUrl));
   ipcMain.handle(
     'relay:hubRegister',
@@ -2231,7 +2232,7 @@ app.setName('Kite');
 
 app.whenReady().then(async () => {
   await initOrchestrator();
-  await hubClient.restoreFromDisk();
+  await hubClient.restoreAtStartup();
   registerIpcHandlers();
   createWindow();
 

@@ -42,6 +42,7 @@ export class HubRequestError extends Error {
 
 export class DesktopHubClient {
   private session: PersistedHubSession | null = null;
+  private sessionSaved = false;
   private sseConnected = false;
   private sseReq: http.ClientRequest | null = null;
   private sseReadyResolvers: Array<() => void> = [];
@@ -67,6 +68,7 @@ export class DesktopHubClient {
     if (!this.session) {
       return {
         mode: 'local',
+        canRestoreSession: fs.existsSync(SESSION_FILE),
         connected: false,
         serverUrl: null,
         companyName: null,
@@ -77,6 +79,7 @@ export class DesktopHubClient {
     }
     return {
       mode: 'hub',
+      sessionSaved: this.sessionSaved,
       connected: this.sseConnected,
       serverUrl: this.session.serverUrl,
       companyName: this.session.companyName,
@@ -90,7 +93,15 @@ export class DesktopHubClient {
     return this.session?.actor.id ?? null;
   }
 
+  async restoreAtStartup(platform: NodeJS.Platform = process.platform): Promise<HubConnectionStatus> {
+    // macOS can show a blocking Keychain prompt even before the first window exists.
+    // Only an explicit user action may unlock a saved Hub login on this platform.
+    if (platform === 'darwin') return this.getStatus();
+    return this.restoreFromDisk();
+  }
+
   async restoreFromDisk(): Promise<HubConnectionStatus> {
+    if (this.session) return this.getStatus();
     const saved = this.loadPersistedSession();
     if (!saved) return this.getStatus();
     if (saved.expiresAt && saved.expiresAt <= Date.now()) {
@@ -111,7 +122,6 @@ export class DesktopHubClient {
           user: me.user,
           actor: me.actor,
         };
-        this.persistSession(this.session);
         this.lastError = null;
         this.startSseAndHeartbeat();
         await this.waitForSseReady(1500);
@@ -168,7 +178,7 @@ export class DesktopHubClient {
       expiresAt: res.expiresAt,
     };
     this.lastError = null;
-    this.persistSession(this.session);
+    this.sessionSaved = this.persistSession(this.session);
     this.startSseAndHeartbeat();
     await this.waitForSseReady(2000);
     const status = this.getStatus();
@@ -203,7 +213,7 @@ export class DesktopHubClient {
       expiresAt: res.expiresAt,
     };
     this.lastError = null;
-    this.persistSession(this.session);
+    this.sessionSaved = this.persistSession(this.session);
     this.startSseAndHeartbeat();
     await this.waitForSseReady(2000);
     const status = this.getStatus();
@@ -226,7 +236,7 @@ export class DesktopHubClient {
       user: res.user,
       ...(res.actor ? { actor: res.actor } : {}),
     };
-    this.persistSession(this.session);
+    // The next restore refreshes profile data via /auth/me. No extra Keychain access.
     const status = this.getStatus();
     this.onStatusChange(status);
     return status;
@@ -442,18 +452,25 @@ export class DesktopHubClient {
     this.sseConnected = false;
   }
 
-  private persistSession(session: PersistedHubSession): void {
+  private persistSession(session: PersistedHubSession): boolean {
+    const temp = SESSION_FILE + '.' + process.pid + '.tmp';
+    let created = false;
     try {
+      if (!safeStorage.isEncryptionAvailable()) return false;
+      const encrypted = safeStorage.encryptString(JSON.stringify(session));
       fs.mkdirSync(path.dirname(SESSION_FILE), { recursive: true });
-      const json = JSON.stringify(session);
-      if (safeStorage.isEncryptionAvailable()) {
-        const encrypted = safeStorage.encryptString(json);
-        fs.writeFileSync(SESSION_FILE, Buffer.concat([Buffer.from('ENC1:'), encrypted]));
-      } else {
-        fs.writeFileSync(SESSION_FILE, `RAW1:${json}`, { encoding: 'utf-8', mode: 0o600 });
-      }
+      fs.writeFileSync(temp, Buffer.concat([Buffer.from('ENC1:'), encrypted]), {
+        mode: 0o600, flag: 'wx',
+      });
+      created = true;
+      fs.renameSync(temp, SESSION_FILE);
+      return true;
     } catch {
-      // ignore disk write error
+      // Keep this login in memory. Never replace an existing session with plaintext.
+      if (created) {
+        try { fs.unlinkSync(temp); } catch { /* Restore can still use the previous file. */ }
+      }
+      return false;
     }
   }
 
@@ -464,10 +481,14 @@ export class DesktopHubClient {
       if (buf.subarray(0, 5).toString('utf-8') === 'ENC1:') {
         if (!safeStorage.isEncryptionAvailable()) return null;
         const decrypted = safeStorage.decryptString(buf.subarray(5));
-        return JSON.parse(decrypted) as PersistedHubSession;
+        const session = JSON.parse(decrypted) as PersistedHubSession;
+        this.sessionSaved = true;
+        return session;
       }
       if (buf.subarray(0, 5).toString('utf-8') === 'RAW1:') {
-        return JSON.parse(buf.subarray(5).toString('utf-8')) as PersistedHubSession;
+        const legacy = JSON.parse(buf.subarray(5).toString('utf-8')) as PersistedHubSession;
+        this.sessionSaved = this.persistSession(legacy);
+        return legacy;
       }
       return null;
     } catch {

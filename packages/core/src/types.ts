@@ -704,6 +704,9 @@ export interface HubAuthInfo {
 }
 
 export interface HubConnectionStatus {
+  /** A local session can be unlocked by an explicit desktop action. */
+  canRestoreSession?: boolean;
+  sessionSaved?: boolean;
   mode: 'local' | 'hub';
   connected: boolean;
   serverUrl: string | null;

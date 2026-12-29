@@ -521,6 +521,7 @@ export interface RelayDesktopApi {
   onEvent: (listener: (event: RuntimeEvent) => void) => () => void;
   onFocusRequirement: (listener: (requirementId: string) => void) => () => void;
   getHubStatus: () => Promise<HubConnectionStatus>;
+  restoreHubSession: () => Promise<HubConnectionStatus>;
   hubProbe: (serverUrl: string) => Promise<HubAuthInfo & { serverUrl: string }>;
   hubRegister: (input: {
     serverUrl: string;
@@ -658,6 +659,7 @@ const api: RelayDesktopApi = {
     return () => ipcRenderer.removeListener('relay:focusRequirement', wrapped);
   },
   getHubStatus: () => ipcRenderer.invoke('relay:getHubStatus'),
+  restoreHubSession: () => ipcRenderer.invoke('relay:restoreHubSession'),
   hubProbe: (serverUrl) => ipcRenderer.invoke('relay:hubProbe', serverUrl),
   hubRegister: (input) => ipcRenderer.invoke('relay:hubRegister', input),
   hubLogin: (input) => ipcRenderer.invoke('relay:hubLogin', input),
