@@ -995,6 +995,8 @@ export async function inspectBrowserPage(input: {
       '--headless=new',
       '--remote-debugging-port=0',
       `--user-data-dir=${profileDir}`,
+      // Disposable previews must never ask macOS for the user's Chrome Safe Storage key.
+      ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : []),
       `--window-size=${width},${height}`,
       '--no-first-run',
       '--no-default-browser-check',
