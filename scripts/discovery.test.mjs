@@ -126,3 +126,12 @@ test('the kite at the top right stays in the replay frame when the aspect ratio 
   const { find } = page(t);
   assert.equal(find('.wind').getAttribute('preserveAspectRatio'), 'xMaxYMin slice');
 });
+
+test('project instructions match the allowed build-to-review transition in both languages', (t) => {
+  const { find } = page(t);
+  assert.match(find('.guide').textContent, /development to review/);
+  assert.doesNotMatch(find('.guide').textContent, /or completion/);
+  find('#language').click();
+  assert.match(find('.guide').textContent, /从开发转交评审/);
+  assert.doesNotMatch(find('.guide').textContent, /标记完成/);
+});

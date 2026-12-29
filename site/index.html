@@ -107,7 +107,7 @@ pnpm run demo</code></pre>
     <section class="guide shell" aria-labelledby="project-title">
       <div>
         <h2 id="project-title" data-zh="换成你自己的检查">Use your own checks.</h2>
-        <p class="sub" data-zh="把测试命令写进可信项目的 .kite/verify.json。从开发转交评审或标记完成时，Kite 会运行这些命令。">In a trusted project, add test commands to .kite/verify.json. Kite runs them when a task moves from development to review or completion.</p>
+        <p class="sub" data-zh="把测试命令写进可信项目的 .kite/verify.json。从开发转交评审时，Kite 会运行这些命令。如果评审后又修改了代码，请在最终验收前手动重跑。">In a trusted project, add test commands to .kite/verify.json. Kite runs them when a task moves from development to review. If the code changes again, rerun the checks before final approval.</p>
         <p class="sub" data-zh="如果缺少有效配置，仍可交接。Kite 会显示“未验证”或“配置错误”。">With no usable configuration, handoffs can continue. Kite labels the work unverified or flags the configuration error.</p>
       </div>
       <div class="config">
