@@ -37,11 +37,13 @@ Both Windows packages use the same local account data, including `%USERPROFILE%\
 
 ## What we tested
 
-We tested the 0.4.0 installer and ZIP in an isolated Windows Server 2022 x64 Desktop Experience VM. Both opened a real Git repository with spaces and Chinese characters in its path. We ran the same check twice, saw it fail with exit 1 and pass with exit 0, then verified the missing and invalid configuration labels. The Windows test run passed 22 tests across four suites. We have not tested this build on Windows 10 or 11 hardware.
+We tested the 0.4.0 installer and ZIP in an isolated Windows Server 2022 x64 Desktop Experience VM. Both opened a real Git repository with spaces and Chinese characters in its path. We ran the same check twice, saw it fail with exit 1 and pass with exit 0, then verified the missing and invalid configuration labels. We have not tested this build on Windows 10 or 11 hardware.
+
+A standard account with Chinese characters and spaces in its profile path installed Kite, opened Playground, and detected both **Codex CLI 0.180.0** and **Claude Code 2.1.358**. We ran the official CLIs offline to check versions and supported flags. Model login and inference were outside this test.
 
 ## 中文安装说明
 
-上图为安装版截图。点击「查看修复后」可看回放，点击「选择 Git 仓库」可在自己的项目里实测。安装包和 ZIP 已在 Windows Server 2022 x64 桌面体验版虚拟机内验证，尚未在 Windows 10 或 11 实机上测试。
+上图为安装版截图。点击「查看修复后」可看回放，点击「选择 Git 仓库」可在自己的项目里实测。安装包和 ZIP 已在 Windows Server 2022 x64 桌面体验版虚拟机内验证，尚未在 Windows 10 或 11 实机上测试。普通账户安装版能识别 Codex CLI 0.180.0 和 Claude Code 2.1.358。验证只检查启动、版本和帮助参数，未登录或调用模型。
 
 1. 点击上表中的 **EXE** 为当前账号安装，或下载 **ZIP**，完整解压后双击 `Kite.exe`。请保留同目录的 DLL 和 `resources`。此版本为 Windows x64 技术预览，个人使用范围以[现行许可](../LICENSE)为准。
 2. 本版未签名。请从本仓库的 GitHub Releases 下载，用上面的 PowerShell 命令核对对应文件的 SHA-256。如果 Windows 阻止启动，请保留系统保护，先核对来源或审阅源码后在本机构建。

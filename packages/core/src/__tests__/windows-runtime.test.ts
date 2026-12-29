@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { describe, expect, it } from 'vitest';
+import { runHarnessVerificationGate } from '../runtime/harness-gate.js';
 import { windowsCommand, windowsSystemBinary } from '../runtime/windows-process.js';
 import { execInSeatbeltSandbox } from '../runtime/seatbelt-sandbox.js';
 import { evaluateCommandPolicy } from '../runtime/tool-policy.js';
@@ -47,6 +48,27 @@ describe.runIf(process.platform === 'win32')('Windows integration', () => {
       expect(success.stdout.trim()).toBe(cwd);
     } finally {
       fs.rmSync(cwd, { force: true, recursive: true });
+    }
+  }, 30_000);
+
+  it('blocks the handoff when the Windows status has its high bit set', async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-status-'));
+    try {
+      fs.mkdirSync(path.join(cwd, '.kite'));
+      // Simulate a nonzero NT status without crashing a process. In a batch file
+      // "if errorlevel 1" alone can miss this signed value.
+      const command = 'exit /b -1073741819';
+      fs.writeFileSync(path.join(cwd, '.kite', 'verify.json'), JSON.stringify({
+        commands: [command, 'exit /b 0'],
+      }));
+      const result = await runHarnessVerificationGate(cwd, cwd);
+      expect(result.passed).toBe(false);
+      expect(result.failedCommand).toBe(command);
+      expect(result.attestation).toMatchObject({ verificationStatus: 'failed', verifiedByHarness: false });
+      expect(result.runs).toHaveLength(1);
+      expect(Number(result.runs[0].exitCode) >>> 0).toBe(0xc0000005);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
     }
   }, 30_000);
 
