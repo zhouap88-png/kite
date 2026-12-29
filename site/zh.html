@@ -105,7 +105,7 @@
         <h2 id="local-title" data-zh="亲自跑一遍" data-en="Run the same check.">亲自跑一遍</h2>
         <p class="sub" data-zh="只需 Git 和 Node.js 22.12+。单文件示例在临时仓库里测试失败、通过、未验证、配置错误四种结果，最后清理临时文件。" data-en="With Git and Node.js 22.12+, try four outcomes in a temporary repo. This single file runs Kite’s checks and cleans up when it finishes.">只需 Git 和 Node.js 22.12+。单文件示例在临时仓库里测试失败、通过、未验证、配置错误四种结果，最后清理临时文件。</p>
         <div class="quick-options">
-          <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs"><svg><use href="#download"></use></svg><span>kite-check.mjs</span></a>
+          <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs" data-bytes="19617" data-sha256="836394d2f201832034074ea1768cb2f448c979d8ec0a16381926c3ded8384289"><svg><use href="#download"></use></svg><span>kite-check.mjs</span></a>
           <a href="https://github.com/zhouap88-png/kite/blob/v0.4.2/scripts/quick-check.mjs" data-zh="核对源码" data-en="Source">核对源码</a>
           <a href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt">SHA-256</a>
         </div>
@@ -221,8 +221,8 @@ pnpm run demo</code></pre>
             <a href="https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md" data-zh="技术预览 · 安装指南" data-en="Preview · Install guide">技术预览 · 安装指南</a>
           </div>
           <div class="download-options">
-            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-win-amd64.zip" aria-label="Windows x64 ZIP">ZIP</a>
-            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-win-x64-setup.exe" aria-label="Windows x64 EXE"><svg><use href="#download"></use></svg>EXE</a>
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-win-amd64.zip" data-bytes="121028313" data-sha256="44fa4f293de6ba5ea3d01573f124e85e7d5a7283b32a0055b93ccf43a27a3dd8" aria-label="Windows x64 ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-win-x64-setup.exe" data-bytes="93939519" data-sha256="a2bec0ab2f3621108cb7e9e880a46925e3dd2def73d1912792f1ec391e28c889" aria-label="Windows x64 EXE"><svg><use href="#download"></use></svg>EXE</a>
           </div>
         </div>
         <div class="download-row">
@@ -231,9 +231,18 @@ pnpm run demo</code></pre>
             <a href="https://github.com/zhouap88-png/kite/blob/main/docs/BUILD_AND_PACKAGE.md" data-zh="安装与本机构建" data-en="Install &amp; build guide">安装与本机构建</a>
           </div>
           <div class="download-options">
-            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-arm64-mac.zip" aria-label="Mac Apple Silicon ZIP">ZIP</a>
-            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-arm64.dmg" aria-label="Mac Apple Silicon DMG"><svg><use href="#download"></use></svg>DMG</a>
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-arm64-mac.zip" data-bytes="106436290" data-sha256="d7c3184ad65cfda17ac9c970932340b31176c67644d3e24143d69d5e787cdad5" aria-label="Mac Apple Silicon ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.2/Kite-0.4.2-arm64.dmg" data-bytes="110361458" data-sha256="88b0b70791cf5936e01d3359de53884dd5d8c9f8ad4fc9488943aa8efe048e1f" aria-label="Mac Apple Silicon DMG"><svg><use href="#download"></use></svg>DMG</a>
           </div>
+        </div>
+        <div id="integrity" hidden="">
+          <input id="integrity-file" type="file" accept=".dmg,.exe,.zip,.mjs" hidden="">
+          <button type="button" id="integrity-pick" aria-describedby="integrity-help">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"></circle><path d="m15 15 6 6m-14-11 2 2 4-4"></path></svg>
+            <span data-zh="选择下载的文件，核对 SHA-256" data-en="Choose a download to check SHA-256">选择下载的文件，核对 SHA-256</span>
+          </button>
+          <p id="integrity-help" data-zh="仅在本机核对，不上传文件。校验值无法证明发布者身份。" data-en="Your file stays on this device. A matching checksum cannot confirm the publisher’s identity.">仅在本机核对，不上传文件。校验值无法证明发布者身份。</p>
+          <p id="integrity-result" role="status" aria-atomic="true"></p>
         </div>
       </div>
     </section>
