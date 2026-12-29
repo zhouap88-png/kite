@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AcpRuntime, resolveAcpBinary } from '../runtime/acp-runtime.js';
 import { compileRunContext } from '../runtime/context-compiler.js';
 import type { CompiledRunContext, InternalRuntimeChunk } from '../types.js';
+import { writeWindowsCli } from './fixtures/windows-cli.js';
 
 const MOCK_WORKBUDDY_ACP_AGENT = `import readline from 'node:readline';
 const rl = readline.createInterface({ input: process.stdin });
@@ -286,11 +287,13 @@ describe('AC-M5: Bidirectional ACP v1 Runtime Adapter (WorkBuddy / CodeBuddy / C
         .join('');
       expect(fullText).toContain('WorkBuddy ACP 已完成代码修改并通过权限审批');
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      // The Windows runner stops the process tree asynchronously. The child's
+      // working directory is locked until that process actually exits.
+      await fs.promises.rm(tmpDir, { recursive: true, force: true, maxRetries: 10 });
     }
-  });
+  }, 30_000);
 
-  it('discovers macOS WorkBuddy.app unpacked CLI with lite-wb env and auto-switches to custom-local model on auth error', async () => {
+  it('discovers the platform WorkBuddy CLI and switches to a custom-local model on auth error', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-wb-app-'));
     try {
       const fakeHome = path.join(tmpDir, 'home');
@@ -357,15 +360,24 @@ rl.on('line', (line) => {
       // Rename/symlink `.mjs` behavior via package.json type module inside fake cli dir
       fs.writeFileSync(path.join(cliDir, 'package.json'), JSON.stringify({ type: 'module' }), 'utf-8');
 
+      const windows = process.platform === 'win32';
+      const shim = windows
+        ? writeWindowsCli(tmpDir, 'workbuddy-acp', fs.readFileSync(fakeCliScript, 'utf8'))
+        : null;
+      if (windows) vi.stubEnv('PATH', [tmpDir, path.dirname(process.execPath)].join(path.delimiter));
       const spec = await resolveAcpBinary('workbuddy', {
         homeDir: fakeHome,
         appRoots: [fakeApp],
       });
       expect(spec).not.toBeNull();
-      expect(spec?.args).toEqual([fakeCliScript, '--serve', '--acp']);
-      expect(spec?.displayPath).toBe(fakeCliScript);
-      expect(spec?.env?.CODEBUDDY_FORCE_LITE_WB_BUNDLE).toBe('1');
-      expect(spec?.env?.CODEBUDDY_CONFIG_DIR).toBe(path.join(fakeHome, '.workbuddy'));
+      if (windows) {
+        expect(spec).toEqual({ command: shim, displayPath: shim, args: [] });
+      } else {
+        expect(spec?.args).toEqual([fakeCliScript, '--serve', '--acp']);
+        expect(spec?.displayPath).toBe(fakeCliScript);
+        expect(spec?.env?.CODEBUDDY_FORCE_LITE_WB_BUNDLE).toBe('1');
+        expect(spec?.env?.CODEBUDDY_CONFIG_DIR).toBe(path.join(fakeHome, '.workbuddy'));
+      }
 
       const runtime = new AcpRuntime('workbuddy', {
         spawnResolver: () => spec,
@@ -393,7 +405,8 @@ rl.on('line', (line) => {
         .join('');
       expect(text).toContain('已使用 custom-local:fosun_ds_flash 响应');
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+      vi.unstubAllEnvs();
+      await fs.promises.rm(tmpDir, { recursive: true, force: true, maxRetries: 10 });
     }
-  });
+  }, 30_000);
 });
