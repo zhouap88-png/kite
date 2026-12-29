@@ -60,3 +60,40 @@ describe('U-09 external IDE & terminal discovery and safe open args', () => {
     ).toThrow();
   });
 });
+
+describe('Windows application integrations', () => {
+  it('discovers only installed editors plus Command Prompt and Explorer', () => {
+    const apps = makeTempDir();
+    fs.mkdirSync(path.join(apps, 'Microsoft VS Code'));
+    fs.writeFileSync(path.join(apps, 'Microsoft VS Code', 'Code.exe'), '');
+    const installed = detectAvailableExternalApps([apps], 'win32');
+    expect(installed.map(({ id }) => id)).toEqual(['vscode', 'terminal', 'finder']);
+    expect(installed.find(({ id }) => id === 'finder')?.label).toBe('文件资源管理器');
+    expect(installed.find(({ id }) => id === 'terminal')?.label).toBe('命令提示符');
+  });
+
+  it('opens line numbers and paths with spaces as literal arguments', () => {
+    const apps = makeTempDir();
+    const target = makeTempDir();
+    const editor = path.join(apps, 'Cursor', 'Cursor.exe');
+    fs.mkdirSync(path.dirname(editor));
+    fs.writeFileSync(editor, '');
+    const file = path.join(target, '例子 & a.ts');
+    fs.writeFileSync(file, '');
+    expect(buildOpenInAppArgs('cursor', target, [apps], 'win32', { filePath: file, line: 12 })).toEqual({
+      command: editor, args: ['--reuse-window', '-g', file + ':12', target],
+    });
+    expect(buildOpenInAppArgs('finder', target, [], 'win32', { filePath: file })).toMatchObject({
+      command: expect.stringMatching(/\\explorer\.exe$/i), args: ['/select,', file],
+    });
+    expect(buildOpenInAppArgs('finder', target, [], 'win32', { filePath: editor }).args).toEqual([target]);
+    expect(() => buildOpenInAppArgs('vscode', target, [], 'win32')).toThrow(/VS Code/);
+  });
+
+  it('uses cwd rather than interpolating a workspace path into a shell command', () => {
+    const target = makeTempDir();
+    expect(buildOpenInAppArgs('terminal', target, [], 'win32')).toMatchObject({
+      command: expect.stringMatching(/\\System32\\cmd\.exe$/i), args: ['/d'], cwd: target,
+    });
+  });
+});

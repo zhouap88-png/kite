@@ -168,7 +168,7 @@
     /* 必须透明：透出 macOS 原生 vibrancy: 'sidebar' 毛玻璃 */
     background-color: transparent;
     color: #1d1d1f;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Segoe UI", "Microsoft YaHei UI", sans-serif;
     letter-spacing: -0.011em;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
@@ -451,6 +451,15 @@
 
 .drag-region {
   -webkit-app-region: drag;
+}
+
+/* Windows has a native title bar and no traffic lights inside the page. */
+:root[data-platform="win32"] .drag-region {
+  -webkit-app-region: no-drag;
+}
+
+:root[data-platform="win32"] .drag-region:empty {
+  height: 1rem;
 }
 
 .no-drag {

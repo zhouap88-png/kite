@@ -1,3 +1,4 @@
+import { desktop } from '../utils/platform';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { isImeComposingEvent } from '../utils/ime';
 import {
@@ -237,7 +238,7 @@ export const WorkspaceSwitcher: React.FC<WorkspaceSwitcherProps> = ({
                 className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-[11.5px] text-zinc-500 transition hover:bg-black/[0.04] hover:text-ink"
               >
                 <ExternalLink className="h-3.5 w-3.5 text-zinc-400" strokeWidth={1.65} />
-                <span>在访达中查看当前目录</span>
+                <span>在{desktop.fileManager}中查看当前目录</span>
               </button>
             )}
           </div>

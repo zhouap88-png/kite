@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { windowsSystemBinary } from './windows-process.js';
 import type { ExternalAppId, ExternalAppOption } from '../types.js';
 
 interface ExternalAppSpec extends ExternalAppOption {
@@ -56,7 +57,31 @@ const APP_SPECS: ExternalAppSpec[] = [
   },
 ];
 
-function defaultMacAppDirs(): string[] {
+const WINDOWS_EDITORS: Partial<Record<ExternalAppId, string[]>> = {
+  vscode: ['Microsoft VS Code/Code.exe', 'Microsoft VS Code Insiders/Code - Insiders.exe'],
+  cursor: ['Cursor/Cursor.exe'],
+  qoder: ['Qoder/Qoder.exe', 'Qoder CN/Qoder CN.exe'],
+  trae: ['Trae/Trae.exe', 'Trae CN/Trae CN.exe'],
+};
+
+function findWindowsEditor(id: ExternalAppId, searchDirs: string[]): string | null {
+  for (const dir of searchDirs) {
+    for (const name of WINDOWS_EDITORS[id] ?? []) {
+      const candidate = path.join(dir, name);
+      if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) return candidate;
+    }
+  }
+  return null;
+}
+
+function defaultAppDirs(platform: NodeJS.Platform): string[] {
+  if (platform === 'win32') {
+    return [
+      path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Programs'),
+      process.env.ProgramFiles || 'C:\\Program Files',
+      process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)',
+    ];
+  }
   return ['/Applications', path.join(os.homedir(), 'Applications'), '/System/Applications/Utilities'];
 }
 
@@ -71,9 +96,20 @@ function findMacBundlePath(spec: ExternalAppSpec, searchDirs: string[]): string 
 }
 
 export function detectAvailableExternalApps(
-  searchDirs: string[] = defaultMacAppDirs(),
+  searchDirs: string[] | undefined = undefined,
   platform: NodeJS.Platform = process.platform
 ): ExternalAppOption[] {
+  searchDirs ??= defaultAppDirs(platform);
+  if (platform === 'win32') {
+    const editors: ExternalAppOption[] = APP_SPECS
+      .filter(({ id }) => findWindowsEditor(id, searchDirs))
+      .map(({ id, kind, label }) => ({ id, kind, label }));
+    return [
+      ...editors,
+      { id: 'terminal', label: '命令提示符', kind: 'terminal' },
+      { id: 'finder', label: '文件资源管理器', kind: 'file_manager' },
+    ];
+  }
   if (platform !== 'darwin') {
     return [{ id: 'finder', label: '文件管理器', kind: 'file_manager' }];
   }
@@ -90,10 +126,11 @@ export function detectAvailableExternalApps(
 export function buildOpenInAppArgs(
   appId: ExternalAppId,
   targetDir: string,
-  searchDirs: string[] = defaultMacAppDirs(),
+  searchDirs: string[] | undefined = undefined,
   platform: NodeJS.Platform = process.platform,
   fileTarget?: { filePath: string; line?: number }
-): { command: string; args: string[] } {
+): { command: string; args: string[]; cwd?: string } {
+  searchDirs ??= defaultAppDirs(platform);
   const spec = APP_SPECS.find((s) => s.id === appId);
   if (!spec) {
     throw new Error(`Unsupported external application: ${String(appId)}`);
@@ -119,6 +156,27 @@ export function buildOpenInAppArgs(
     ) {
       resolvedFile = candidate;
     }
+  }
+
+  if (platform === 'win32') {
+    if (appId === 'finder') {
+      return {
+        command: path.win32.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'),
+        args: resolvedFile ? ['/select,', resolvedFile] : [resolvedTarget],
+      };
+    }
+    if (appId === 'terminal') {
+      return { command: windowsSystemBinary('cmd.exe'), args: ['/d'], cwd: resolvedTarget };
+    }
+    const editor = findWindowsEditor(appId, searchDirs);
+    if (!editor) throw new Error('未在本机检测到已安装的 ' + spec.label);
+    const line = Math.max(1, Math.floor(fileTarget?.line ?? 1));
+    return {
+      command: editor,
+      args: resolvedFile
+        ? ['--reuse-window', '-g', resolvedFile + ':' + line, resolvedTarget]
+        : [resolvedTarget],
+    };
   }
 
   if (platform !== 'darwin' || appId === 'finder') {

@@ -131,13 +131,14 @@ export function parseFileReferenceToken(raw: string): {
   highlightRange?: { start: number; end: number };
 } | null {
   let text = raw.trim().replace(/^@/, '');
-  if (!text || /\s/.test(text)) return null;
+  if (!text || (/\s/.test(text) && !/^[a-z]:[\\/]/i.test(text))) return null;
   if (/^(https?:|mailto:|data:|javascript:)/i.test(text)) return null;
 
   if (text.startsWith('file://')) {
     try {
       const url = new URL(text);
-      text = decodeURIComponent(url.pathname) + (url.hash || '');
+      if (url.hostname) return null;
+      text = decodeURIComponent(url.pathname).replace(/^\/(?=[a-z]:\/)/i, '') + (url.hash || '');
     } catch {
       text = text.replace(/^file:\/\//i, '');
     }

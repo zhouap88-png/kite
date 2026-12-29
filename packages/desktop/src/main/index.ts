@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -1708,14 +1708,32 @@ function registerIpcHandlers(): void {
             }
           }
         }
-        const { command, args } = buildOpenInAppArgs(
+        const { command, args, cwd } = buildOpenInAppArgs(
           input.appId,
           targetDir,
           undefined,
           undefined,
           input.filePath ? { filePath: input.filePath, line: input.line } : undefined
         );
-        await execFileAsync(command, args);
+        if (process.platform !== 'win32') {
+          await execFileAsync(command, args);
+        } else if (input.appId === 'finder') {
+          if (args[0] === '/select,') {
+            shell.showItemInFolder(args[1]);
+          } else {
+            const error = await shell.openPath(args[0]);
+            if (error) throw new Error(error);
+          }
+        } else {
+          // The IDE or terminal can outlive Kite. Wait for startup, not process exit.
+          await new Promise<void>((resolve, reject) => {
+            const child = spawn(command, args, {
+              cwd, stdio: 'ignore', detached: true, windowsHide: input.appId !== 'terminal',
+            });
+            child.once('error', reject);
+            child.once('spawn', () => { child.unref(); resolve(); });
+          });
+        }
         const appLabel =
           detectAvailableExternalApps().find((a) => a.id === input.appId)?.label ?? input.appId;
         return { ok: true, message: `已在 ${appLabel} 中打开工作目录` };

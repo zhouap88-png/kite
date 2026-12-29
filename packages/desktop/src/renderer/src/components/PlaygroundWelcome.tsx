@@ -1,3 +1,4 @@
+import { desktop } from '../utils/platform';
 import React, { useState } from 'react';
 import { ArrowRight, CircleCheck, CircleX, FileText, FolderOpen, RotateCcw } from 'lucide-react';
 
@@ -13,7 +14,7 @@ export function PlaygroundWelcome({ onChooseRepository }: { onChooseRepository: 
         <h2 className="text-[22px] xl:text-[25px] font-semibold tracking-tight text-ink">交给评审前，先跑一次测试</h2>
         <p className="mt-3 max-w-lg text-[14px] leading-6 text-zinc-600">
           选择你信任的仓库，把检查命令写进 <code className="whitespace-nowrap text-[13px] text-ink">.kite/verify.json</code>。
-          交接时，Kite 会在这台 Mac 上依次运行命令。任何一项失败，任务就留在开发阶段。
+          交接时，Kite 会{desktop.checkLocation}依次运行命令。任何一项失败，任务就留在开发阶段。
         </p>
         <button type="button" onClick={onChooseRepository}
           className="btn-primary mt-5 inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-[13px] font-medium">
