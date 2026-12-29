@@ -28,6 +28,7 @@ win:
   # Keep the legacy Intel Mac updater from mistaking this for its x64 ZIP.
   artifactName: Kite-${version}-win-amd64.zip
 nsis:
+  include: kite-windows.nsh
   artifactName: Kite-${version}-win-x64-setup.exe
   oneClick: true
   perMachine: false

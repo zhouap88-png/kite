@@ -44,3 +44,14 @@ test('Windows users can reach setup, ZIP, checksums and build instructions in th
     assert.ok(read('docs/WINDOWS.md').includes(term), term);
   }
 });
+
+test('the one-click installer uses the Kite name and protects unrelated folders', () => {
+  const config = read('packages/desktop/electron-builder.yml');
+  assert.match(config, /nsis:\n  include: kite-windows\.nsh\n/);
+  const script = read('packages/desktop/resources/kite-windows.nsh');
+  assert.match(script, /!define \/redef APP_FILENAME "\$\{PRODUCT_FILENAME\}"/);
+  assert.match(script, /!macro customInit/);
+  assert.ok(script.includes('$INSTDIR != $perUserInstallationFolder'));
+  assert.ok(script.includes('IfFileExists "$INSTDIR\\*.*"'));
+  assert.match(script, /SetErrorLevel [1-9]\d*\s+Abort/);
+});

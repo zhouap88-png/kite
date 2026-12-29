@@ -27,6 +27,8 @@ Get-FileHash -Algorithm SHA256 .\Kite-0.4.0-win-amd64.zip
 4. Press **Ctrl+K** to find or create a task. Use **右侧面板 → 变更 → 运行宿主门禁** to inspect exit codes. A failure stops the handoff. **未验证** means no checks were configured and **配置错误** means the configuration was unusable. Neither is a passing test.
 5. **文件资源管理器** opens the working directory. **命令提示符** starts a shell there. Supported editors appear when Kite finds their executables in standard installation directories.
 
+On a fresh installation, the usual destination is `%LOCALAPPDATA%\Programs\Kite`. The installer preserves a registered Kite location during updates. If a different application already uses that folder, leave it intact and extract the ZIP into a separate directory.
+
 Both Windows packages use the same local account data, including `%USERPROFILE%\.relay-space\relay-space.sqlite`. The ZIP stores user data outside its extraction directory. Back up your data with Kite closed. Update by closing Kite and running the new installer, or extract the new ZIP into a fresh folder. Avoid running two copies against the same profile.
 
 ## 中文安装说明
@@ -35,7 +37,7 @@ Both Windows packages use the same local account data, including `%USERPROFILE%\
 2. 本版未签名。请从本仓库的 GitHub Releases 下载，用上面的 PowerShell 命令核对对应文件的 SHA-256。如果 Windows 阻止启动，请保留系统保护，先核对来源或审阅源码后在本机构建。
 3. 打开后可以直接看交接回放，无需模型账号。操作自己的仓库前，请安装 Git for Windows 与项目依赖，确认 CLI 能在新开的终端运行，再重启 Kite。
 4. 选择受信任且已有提交的仓库。按 **Ctrl+K** 新建任务，右侧「变更」里可手动运行检查。验证命令和钩子通过 `cmd.exe` 以当前账号权限执行。请先审阅脚本，Windows 没有 macOS Seatbelt 的写入限制。
-5. Windows 版点击更新会在浏览器中打开下载链接。退出旧版本后安装新版，或将新 ZIP 解压到新目录。两种版本共用用户目录下的本地数据。
+5. Windows 版点击更新会在浏览器中打开下载链接。退出旧版本后安装新版，或将新 ZIP 解压到新目录。两种版本共用用户目录下的本地数据。若安装目录被其他程序占用，请保留原文件，将 ZIP 解压到新目录。
 
 ## Build from source
 
