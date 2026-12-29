@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { commitFixture, fixtureGit, initFixtureRepo } from './fixture-git.js';
 import {
   RelayDatabase,
   RelayOrchestrator,
@@ -21,21 +21,9 @@ import {
 } from '@relay-space/core';
 import type { EvalTask } from './types.js';
 
-function initMicroRepo(prefix: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  execSync('git init -b main', { cwd: dir, stdio: 'ignore' });
-  execSync('git config user.email "eval@kite.local"', { cwd: dir, stdio: 'ignore' });
-  execSync('git config user.name "Kite Eval"', { cwd: dir, stdio: 'ignore' });
-  // These commits never leave the throwaway fixture. Do not invoke the user's signing agent.
-  execSync('git config --local commit.gpgSign false', { cwd: dir, stdio: 'ignore' });
-  fs.writeFileSync(path.join(dir, 'README.md'), '# Eval Micro Repo\n', 'utf-8');
-  execSync('git add . && git commit -m "init"', { cwd: dir, stdio: 'ignore' });
-  return dir;
-}
-
 /** Both the public demo and eval-02 exercise the same real local handoff. */
 export async function runGateDemo() {
-  const repoDir = initMicroRepo('kite-eval-gate-');
+  const repoDir = initFixtureRepo('kite-eval-gate-');
   const db = await RelayDatabase.open(null);
   const orch = new RelayOrchestrator(db);
   try {
@@ -48,7 +36,7 @@ export async function runGateDemo() {
       'import fs from "node:fs"; process.exit(fs.readFileSync("val.txt","utf-8").trim() === "42" ? 0 : 1);\n'
     );
     fs.writeFileSync(valueFile, '0\n');
-    execSync('git add . && git commit -m "add verify"', { cwd: repoDir, stdio: 'ignore' });
+    commitFixture(repoDir, 'add verify');
 
     const ws = await orch.createWorkspace({ name: 'eval-gate-ws', repoPath: repoDir });
     const req = await orch.createRequirement({
@@ -318,7 +306,7 @@ export const BUILTIN_EVAL_TASKS: EvalTask[] = [
     name: 'JSONL Trace 持久化、成本核算与断点续跑恢复',
     category: 'control-loop',
     async run() {
-      const repoDir = initMicroRepo('kite-eval-resume-');
+      const repoDir = initFixtureRepo('kite-eval-resume-');
       const db = await RelayDatabase.open(null);
       const orch = new RelayOrchestrator(db);
       try {
@@ -512,24 +500,24 @@ export const EXTENDED_EVAL_TASKS: EvalTask[] = [
     name: '多路并行 Worktree 无损三方合并冲突预检 (git merge-tree)',
     category: 'verification',
     async run() {
-      const repoDir = initMicroRepo('kite-eval-merge-');
+      const repoDir = initFixtureRepo('kite-eval-merge-');
       const wm = new WorktreeManager();
       try {
         fs.writeFileSync(path.join(repoDir, 'shared.ts'), 'export const LIMIT = 10;\n', 'utf-8');
-        execSync('git add . && git commit -m "add shared"', { cwd: repoDir, stdio: 'ignore' });
+        commitFixture(repoDir, 'add shared');
 
-        execSync('git checkout -b req/clean', { cwd: repoDir, stdio: 'ignore' });
+        fixtureGit(repoDir, 'checkout', '-b', 'req/clean');
         fs.writeFileSync(path.join(repoDir, 'extra.ts'), 'export const EXTRA = true;\n', 'utf-8');
-        execSync('git add . && git commit -m "add extra"', { cwd: repoDir, stdio: 'ignore' });
+        commitFixture(repoDir, 'add extra');
 
-        execSync('git checkout main', { cwd: repoDir, stdio: 'ignore' });
-        execSync('git checkout -b req/conflict', { cwd: repoDir, stdio: 'ignore' });
+        fixtureGit(repoDir, 'checkout', 'main');
+        fixtureGit(repoDir, 'checkout', '-b', 'req/conflict');
         fs.writeFileSync(path.join(repoDir, 'shared.ts'), 'export const LIMIT = 99;\n', 'utf-8');
-        execSync('git add . && git commit -m "conflict branch change"', { cwd: repoDir, stdio: 'ignore' });
+        commitFixture(repoDir, 'conflict branch change');
 
-        execSync('git checkout main', { cwd: repoDir, stdio: 'ignore' });
+        fixtureGit(repoDir, 'checkout', 'main');
         fs.writeFileSync(path.join(repoDir, 'shared.ts'), 'export const LIMIT = 20;\n', 'utf-8');
-        execSync('git add . && git commit -m "main advance"', { cwd: repoDir, stdio: 'ignore' });
+        commitFixture(repoDir, 'main advance');
 
         const cleanCheck = await wm.checkMergeClean(repoDir, 'req/clean', 'main');
         const conflictCheck = await wm.checkMergeClean(repoDir, 'req/conflict', 'main');

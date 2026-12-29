@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { isolateFixtureGit } from './fixture-git.js';
 import { formatScorecardMarkdown, runEvalSuite } from './runner.js';
 import { formatLiveScorecardMarkdown, LIVE_BENCH_TASKS, runLiveModelEval } from './live-bench.js';
 import { ALL_EVAL_TASKS, BUILTIN_EVAL_TASKS, runGateDemo } from './tasks.js';
@@ -29,6 +30,7 @@ function readTaskFilter(args: string[], tasks: { id: string }[]): string[] | und
 }
 
 async function main() {
+  isolateFixtureGit(process.env);
   const args = process.argv.slice(2);
   if (args.includes('--demo')) {
     if (args.some((arg) => arg !== '--' && arg !== '--demo')) {

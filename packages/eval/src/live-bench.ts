@@ -1,7 +1,6 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import { commitFixture, initFixtureRepo } from './fixture-git.js';
 import {
   NativeRuntime,
   RelayDatabase,
@@ -19,14 +18,6 @@ import type {
   LiveEvalScorecard,
   LiveModelEvalOptions,
 } from './types.js';
-
-function initBenchRepo(prefix: string): string {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  execSync('git init -b main', { cwd: dir, stdio: 'ignore' });
-  execSync('git config user.email "bench@kite.local"', { cwd: dir, stdio: 'ignore' });
-  execSync('git config user.name "Kite Live Bench"', { cwd: dir, stdio: 'ignore' });
-  return dir;
-}
 
 export const LIVE_BENCH_TASKS: LiveBenchTask[] = [
   {
@@ -66,10 +57,7 @@ export const LIVE_BENCH_TASKS: LiveBenchTask[] = [
         ].join('\n'),
         'utf-8'
       );
-      execSync('git add . && git commit -m "seed broken pagination"', {
-        cwd: repoDir,
-        stdio: 'ignore',
-      });
+      commitFixture(repoDir, 'seed broken pagination');
     },
   },
   {
@@ -118,10 +106,7 @@ export const LIVE_BENCH_TASKS: LiveBenchTask[] = [
         ].join('\n'),
         'utf-8'
       );
-      execSync('git add . && git commit -m "seed mutating config merge"', {
-        cwd: repoDir,
-        stdio: 'ignore',
-      });
+      commitFixture(repoDir, 'seed mutating config merge');
     },
   },
 ];
@@ -174,7 +159,7 @@ export async function runLiveModelEval(
 
   for (const task of selected) {
     const startedAt = Date.now();
-    const repoDir = initBenchRepo(`kite-live-${task.id}-`);
+    const repoDir = initFixtureRepo(`kite-live-${task.id}-`, 'bench');
     const db = await RelayDatabase.open(null);
     const orch = new RelayOrchestrator(db);
     try {

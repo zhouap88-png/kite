@@ -1,6 +1,6 @@
 import test from 'node:test';
-import { spawnSync } from 'node:child_process';
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -257,4 +257,128 @@ test('renaming a built-in benchmark does not unprotect its test', async () => {
   });
   assert.equal(card.failedTasks, 1, JSON.stringify(card.results));
   assert.match(card.results[0].summary, /test\.mjs/);
+});
+
+function gitSandbox(t) {
+  const home = mkdtempSync(join(tmpdir(), 'kite-eval-git-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, GIT_CONFIG_NOSYSTEM: '1' };
+  const run = (args, extra = {}) => spawnSync(process.execPath, args, {
+    cwd: home, env: { ...env, ...extra }, encoding: 'utf8', timeout: 30_000,
+  });
+  const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
+  return { home, git, run };
+}
+
+const library = new URL('../dist/index.js', import.meta.url).href;
+const libraryCall = (body) => ['--input-type=module', '-e', `
+  import assert from 'node:assert/strict';
+  import { runGateDemo, runEvalSuite, runLiveModelEval, LIVE_BENCH_TASKS } from ${JSON.stringify(library)};
+  const before = { ...process.env };
+  ${body}
+  assert.deepEqual({ ...process.env }, before);
+`];
+
+for (const [entry, args] of [
+  ['CLI', [cli, '--demo']],
+  ['demo API', libraryCall('await assert.rejects(runGateDemo(), /GIT_/);')],
+  ['suite API', libraryCall('await assert.rejects(runEvalSuite(), /GIT_/);')],
+  ['benchmark API', libraryCall(`
+    await assert.rejects(runLiveModelEval({ customRuntime: {
+      type: 'native', async *run() { throw new Error('unexpected agent execution'); }
+    } }), /GIT_/);
+  `)],
+]) {
+  test(`Git isolation protects both caller repositories from the ${entry}`, (t) => {
+    const { home, git, run } = gitSandbox(t);
+    const repos = ['caller', 'other'].map((name) => {
+      const dir = join(home, name);
+      git(home, 'init', '--template=', '-b', 'main', dir);
+      git(dir, 'config', 'user.name', 'Local Caller');
+      git(dir, 'config', 'user.email', 'caller@example.invalid');
+      writeFileSync(join(dir, 'file'), 'committed');
+      git(dir, 'add', '.');
+      git(dir, 'commit', '-m', 'caller');
+      writeFileSync(join(dir, 'file'), 'staged');
+      git(dir, 'add', '.');
+      writeFileSync(join(dir, 'local'), 'private change');
+      return dir;
+    });
+    const snapshot = () => repos.map((dir) => ({
+      head: git(dir, 'rev-parse', 'HEAD'),
+      config: readFileSync(join(dir, '.git/config'), 'utf8'),
+      index: readFileSync(join(dir, '.git/index'), 'base64'),
+      objects: readdirSync(join(dir, '.git/objects'), { recursive: true }).sort(),
+      untracked: git(dir, 'ls-files', '--others'),
+      local: readFileSync(join(dir, 'local'), 'utf8'),
+    }));
+    const before = snapshot();
+    const result = run(args, {
+      GIT_DIR: join(repos[0], '.git'),
+      GIT_WORK_TREE: repos[0],
+      GIT_COMMON_DIR: join(repos[0], '.git'),
+      GIT_INDEX_FILE: join(repos[1], '.git/index'),
+      GIT_OBJECT_DIRECTORY: join(repos[1], '.git/objects'),
+      GIT_ALTERNATE_OBJECT_DIRECTORIES: join(repos[0], '.git/objects'),
+    });
+    assert.deepEqual(snapshot(), before);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    if (entry === 'CLI') assert.match(result.stdout, /1 host evidence record/);
+  });
+}
+
+for (const source of ['global', 'template', 'injected config']) {
+  test(`Git isolation keeps ${source} hooks and signing out of temporary repositories`, (t) => {
+    const { home, run } = gitSandbox(t);
+    const hooks = join(home, 'template/hooks');
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, 'pre-commit'), '#!/bin/sh\necho rejected > "$HOME/hook-fired"\nexit 1\n', { mode: 0o755 });
+    const config = source === 'global' ? `[core]\n  hooksPath = ${hooks}\n[commit]\n  gpgSign = true\n[gpg]\n  program = false\n` : '';
+    writeFileSync(join(home, '.gitconfig'), config);
+    const extra = source === 'template' ? { GIT_TEMPLATE_DIR: join(home, 'template') } : source === 'injected config' ? {
+      GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks,
+      GIT_CONFIG_PARAMETERS: "'commit.gpgSign'='true' 'gpg.program'='false'",
+    } : {};
+    const result = run([cli, '--all', '--filter', [gateId, 'eval-05-budget-trace-resume', 'eval-08-merge-conflict-preflight'].join(','), '--json'], extra);
+    assert.equal(existsSync(join(home, 'hook-fired')), false);
+    assert.equal(readFileSync(join(home, '.gitconfig'), 'utf8'), config);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(JSON.parse(result.stdout).passedTasks, 3);
+    if (source === 'global') {
+      const direct = run(libraryCall(`
+        assert.equal((await runGateDemo()).passed, true);
+        const card = await runLiveModelEval({ customRuntime: {
+          type: 'native', async *run() { yield { type: 'text_delta', text: 'Unchanged.' }; }
+        } });
+        assert.equal(card.totalTasks, LIVE_BENCH_TASKS.length);
+        for (const task of card.results) assert.match(task.summary, /宿主验证未通过/);
+      `));
+      assert.equal(direct.status, 0, direct.stderr);
+      assert.equal(existsSync(join(home, 'hook-fired')), false);
+    }
+  });
+}
+
+test('Git isolation reports a real fixture setup failure and removes the incomplete repository', (t) => {
+  const { home, run } = gitSandbox(t);
+  writeFileSync(join(home, 'git'), '#!/bin/sh\necho "fixture setup failed" >&2\nexit 3\n', { mode: 0o755 });
+  const result = run([cli, '--demo'], { PATH: home });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /fixture setup failed/);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(readdirSync(home), ['git']);
+});
+
+test('Git isolation never discovers and commits to a parent of a benchmark fixture', (t) => {
+  const { home, git, run } = gitSandbox(t);
+  git(home, 'init', '--template=', '-b', 'main');
+  git(home, 'config', 'user.name', 'Local Caller');
+  git(home, 'config', 'user.email', 'caller@example.invalid');
+  git(home, 'commit', '--allow-empty', '-m', 'caller');
+  const head = git(home, 'rev-parse', 'HEAD');
+  mkdirSync(join(home, 'child'));
+  const result = run(libraryCall("assert.throws(() => LIVE_BENCH_TASKS[0].setupRepo('child'), /git/i);"));
+  assert.equal(git(home, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(home, 'ls-files'), '');
+  assert.equal(result.status, 0, result.stderr);
 });
