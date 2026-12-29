@@ -16,8 +16,10 @@ for (const [name, personal, unverified, invalid, simulated] of readmes) {
   test(name + ' offers a replay, the correct download and a minimal local example', () => {
     const text = read(name);
     const top = text.split('\n').slice(0, 24).join('\n');
-    const link = name === 'README.zh-CN.md' ? replay + '?lang=zh' : replay;
-    for (const target of [link, repo + '/releases/latest', './docs/assets/gate-preview.png']) {
+    const chinese = name === 'README.zh-CN.md';
+    const link = chinese ? replay + 'zh.html' : replay;
+    const screenshot = chinese ? './docs/assets/gate-preview-zh.png' : './docs/assets/gate-preview.png';
+    for (const target of [link, repo + '/releases/latest', screenshot]) {
       assert.ok(top.includes(target), 'Missing above the example: ' + target);
     }
     assert.match(top, personal);

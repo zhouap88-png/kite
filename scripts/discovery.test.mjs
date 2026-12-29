@@ -106,11 +106,11 @@ test('the replay points to its fixture and communicates the active language and 
   assert.match(find('.switch').getAttribute('aria-label'), /attempt/i);
   find('#language').click();
   assert.match(find('.switch').getAttribute('aria-label'), /交接/);
-  assert.equal(window.location.search, '?lang=zh');
+  assert.equal(window.location.href, 'https://zhouap88-png.github.io/kite/zh.html');
 });
 
 test('repository and social previews are real, lightweight PNGs with legible source dimensions', () => {
-  for (const name of ['gate-preview', 'social-preview']) {
+  for (const name of ['gate-preview', 'gate-preview-zh', 'social-preview']) {
     const png = readFileSync(new URL('../docs/assets/' + name + '.png', import.meta.url));
     assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
     const width = png.readUInt32BE(16);
@@ -164,7 +164,7 @@ test('the desktop download section identifies both architectures in each languag
 test('search titles name the coding tools and language links keep a stable URL', (t) => {
   const { find, window } = page(t, '?lang=zh&source=test');
   const base = 'https://zhouap88-png.github.io/kite/';
-  for (const [lang, url] of [['zh-CN', base + '?lang=zh'], ['en', base]]) {
+  for (const [lang, url] of [['zh-CN', base + 'zh.html'], ['en', base]]) {
     assert.equal(window.document.documentElement.lang, lang);
     assert.match(window.document.title, /Claude Code.*Codex/);
     assert.match(window.document.title, lang === 'en' ? /test/i : /测试/);
@@ -185,7 +185,7 @@ test('the check builder keeps a readable example without JavaScript and accepts 
   assert.match(find('meta[http-equiv="Content-Security-Policy"]').content, /connect-src 'none'/);
   for (const name of ['README.md', 'README.zh-CN.md', 'README.ja.md', 'llms.txt']) {
     assert.ok(read(name).includes('https://zhouap88-png.github.io/kite/' +
-      (name === 'README.zh-CN.md' ? '?lang=zh' : '') + '#checks'), name);
+      (name === 'README.zh-CN.md' ? 'zh.html' : '') + '#checks'), name);
   }
 });
 

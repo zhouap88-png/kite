@@ -38,6 +38,8 @@ The [browser replay](https://zhouap88-png.github.io/kite/) shows a recording of 
 
 The desktop **Demo** simulates agent messages and handoffs. The script itself does not edit your source code or generate test results. At handoff, Kite still runs the commands in a valid `.kite/verify.json`. A failure blocks the handoff. Try Demo only in a repository you trust.
 
+**Try the desktop app** with the [practice repository](https://github.com/zhouap88-png/kite/tree/examples/first-handoff). Clone just this example branch, open it in Demo mode and change one value in a task worktree. The first handoff fails. Retry after the edit to see the real check pass. No package install is needed for the sample.
+
 ## Use your own checks
 
 [Build a verify.json file in your browser](https://zhouap88-png.github.io/kite/#checks) with examples for pnpm, npm, Python, Go, Rust and .NET. The page previews your config without uploading or running commands.
