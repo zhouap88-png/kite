@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe('U-06 host-verified harnessAttestation stamp, execution_plan gate, and USD cost telemetry', () => {
-  it('renders 宿主实测通过 stamp, command exit code, and diffStat on HandoffCard', () => {
+  function renderHandoff(harnessAttestation: unknown, fromStage = 'build', toStage = 'verify') {
     const msg: Message = {
       id: 'msg_handoff_1',
       requirementId: 'REQ-10',
@@ -48,25 +48,12 @@ describe('U-06 host-verified harnessAttestation stamp, execution_plan gate, and 
       payload: {
         fromRole: '研发',
         toRole: 'reviewer',
-        fromStage: 'build',
-        toStage: 'verify',
-        summary: '已完成鉴权修复并通过门禁校验',
+        fromStage,
+        toStage,
+        summary: '已完成鉴权修复',
         artifacts: ['src/auth.ts'],
         openRisks: [],
-        harnessAttestation: {
-          verifiedByHarness: true,
-          touchedFiles: ['src/auth.ts'],
-          diffStat: '1 file changed, 18 insertions(+), 2 deletions(-)',
-          verificationRuns: [
-            {
-              command: 'pnpm test && pnpm typecheck',
-              exitCode: 0,
-              durationMs: 640,
-              outputSnippet: 'All tests passed',
-            },
-          ],
-          attestedAt: Date.now(),
-        },
+        harnessAttestation,
       },
       sourceChannel: 'desktop',
       externalMsgId: null,
@@ -84,11 +71,66 @@ describe('U-06 host-verified harnessAttestation stamp, execution_plan gate, and 
         />
       );
     });
+  }
 
+  const successfulRun = {
+    command: 'pnpm test && pnpm typecheck', exitCode: 0, durationMs: 640, outputSnippet: 'All tests passed',
+  };
+
+  it('renders 宿主实测通过 stamp, command exit code, and diffStat on HandoffCard', () => {
+    renderHandoff({
+      verifiedByHarness: true,
+      touchedFiles: ['src/auth.ts'],
+      diffStat: '1 file changed, 18 insertions(+), 2 deletions(-)',
+      verificationRuns: [successfulRun],
+      attestedAt: Date.now(),
+    });
     expect(container.textContent).toContain('宿主实测通过');
     expect(container.textContent).toContain('pnpm test && pnpm typecheck');
     expect(container.textContent).toContain('exit 0');
     expect(container.textContent).toContain('1 file changed, 18 insertions(+)');
+  });
+
+  it('keeps old git changes while marking historical empty verification results as unverified', () => {
+    renderHandoff({ verifiedByHarness: true, verificationRuns: [], diffStat: '1 file changed' });
+    expect(container.textContent).toContain('未验证');
+    expect(container.textContent).not.toContain('宿主实测通过');
+    expect(container.textContent).toContain('1 file changed');
+    expect(container.textContent).not.toContain('exit 0');
+  });
+
+  it.each([
+    undefined,
+    { verifiedByHarness: true, verificationRuns: [null] },
+    { verifiedByHarness: false, verificationRuns: [successfulRun] },
+    { verifiedByHarness: true, verificationRuns: [{ ...successfulRun, command: '' }] },
+    { verifiedByHarness: true, verificationRuns: [{ ...successfulRun, exitCode: '0' }] },
+  ])('rejects missing and inconsistent verification records %#', (report) => {
+    renderHandoff(report);
+    expect(container.textContent).toContain('未验证');
+    expect(container.textContent).not.toContain('宿主实测通过');
+  });
+
+  it('identifies invalid configuration and points to the file', () => {
+    renderHandoff({ verifiedByHarness: false, verificationStatus: 'invalid_config', verificationRuns: [] });
+    expect(container.textContent).toContain('配置错误');
+    expect(container.textContent).toContain('.kite/verify.json');
+    expect(container.textContent).not.toContain('宿主实测通过');
+  });
+
+  it('shows the real failure exit code even when the old boolean claims success', () => {
+    renderHandoff({ verifiedByHarness: true, verificationRuns: [successfulRun, { ...successfulRun, exitCode: 2 }] });
+    expect(container.textContent).toContain('校验失败');
+    expect(container.textContent).toContain('exit 2');
+    expect(container.textContent).not.toContain('宿主实测通过');
+  });
+
+  it('keeps transitions outside the build gate free of verification badges', () => {
+    renderHandoff(undefined, 'clarify', 'build');
+    expect(container.textContent).not.toContain('未验证');
+    renderHandoff({ verifiedByHarness: true, verificationRuns: [successfulRun] }, 'verify', 'done');
+    expect(container.textContent).not.toContain('宿主实测通过');
+    expect(container.textContent).not.toContain('exit 0');
   });
 
   it('renders execution_plan GateCard with plan unlock action instead of stage handoff picker', () => {

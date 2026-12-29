@@ -17,6 +17,8 @@ import type {
 } from '@relay-space/core/shared';
 import {
   formatExecutedBy,
+  getHandoffVerificationStatus,
+  HANDOFF_VERIFICATION_LABELS,
   readExecutedBy,
   readImageAttachments,
   STAGE_LABELS,
@@ -964,11 +966,25 @@ const ClarificationCard: React.FC<{
   );
 };
 
+const verificationBadgeStyles = {
+  passed: 'bg-emerald-50 text-emerald-700 ring-emerald-600/20',
+  failed: 'bg-rose-50 text-rose-700 ring-rose-600/20',
+  unverified: 'bg-white text-zinc-600 ring-black/10',
+  invalid_config: 'bg-amber-50 text-amber-800 ring-amber-600/20',
+};
+
 const HandoffCard: React.FC<{
   payload: HandoffCardPayload;
   onOpenFile?: OpenFileCallback;
 }> = ({ payload, onOpenFile }) => {
+  const status = getHandoffVerificationStatus(payload);
   const att = payload.harnessAttestation;
+  const diffStat = typeof att?.diffStat === 'string' ? att.diffStat : '';
+  const runs = Array.isArray(att?.verificationRuns)
+    ? att.verificationRuns.filter(
+        (run) => typeof run?.command === 'string' && run.command.trim() && Number.isInteger(run.exitCode)
+      )
+    : [];
   return (
     <div className="group/handoff mt-2 rounded-[18px] bg-inset/80 p-4 ring-1 ring-inset ring-black/[0.05] transition-shadow duration-300 hover:shadow-[0_4px_16px_rgba(0,0,0,0.05)]">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[12px] font-medium text-zinc-500">
@@ -979,22 +995,24 @@ const HandoffCard: React.FC<{
           <ArrowRight className="h-3.5 w-3.5 text-zinc-400 transition-transform duration-250 ease-spring group-hover/handoff:translate-x-0.5" />
           <span className="rounded-full bg-ink px-2 py-0.5 text-white">{payload.toRole}</span>
         </div>
-        {att?.verifiedByHarness && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-inset ring-emerald-600/20">
-            <SFShieldCheckIcon className="h-3 w-3" />
-            <span>宿主实测通过</span>
+        {status && (
+          <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${verificationBadgeStyles[status]}`}>
+            {status === 'passed' && <SFShieldCheckIcon className="h-3 w-3" />}
+            {(status === 'failed' || status === 'invalid_config') && <ShieldAlert className="h-3 w-3" />}
+            <span>{HANDOFF_VERIFICATION_LABELS[status]}</span>
+            {status === 'invalid_config' && <code>.kite/verify.json</code>}
           </span>
         )}
       </div>
       <MarkdownView content={payload.summary} onOpenFile={onOpenFile} />
-      {att?.verifiedByHarness && (att.verificationRuns.length > 0 || att.diffStat) && (
-        <div className="mt-2.5 space-y-1.5 rounded-xl bg-white/85 px-3 py-2 text-[11px] ring-1 ring-inset ring-emerald-600/15">
-          {att.diffStat && <div className="font-mono text-zinc-600">{att.diffStat}</div>}
-          {att.verificationRuns.map((run, idx) => (
+      {status && (runs.length > 0 || diffStat) && (
+        <div className="mt-2.5 space-y-1.5 rounded-xl bg-white/85 px-3 py-2 text-[11px] ring-1 ring-inset ring-black/[0.05]">
+          {diffStat && <div className="break-words font-mono text-zinc-600">{diffStat}</div>}
+          {runs.map((run, idx) => (
             <div key={idx} className="flex items-center justify-between gap-2 font-mono">
-              <span className="truncate text-zinc-700">$ {run.command}</span>
-              <span className="shrink-0 text-emerald-700">
-                exit {run.exitCode} · {run.durationMs}ms
+              <span className="truncate text-zinc-700" title={run.command}>$ {run.command}</span>
+              <span className={`shrink-0 ${run.exitCode !== 0 ? 'text-rose-700' : status === 'passed' ? 'text-emerald-700' : 'text-zinc-600'}`}>
+                exit {run.exitCode}{Number.isFinite(run.durationMs) && ` · ${run.durationMs}ms`}
               </span>
             </div>
           ))}
