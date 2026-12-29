@@ -91,6 +91,72 @@ describe('U-10 non-destructive git merge-tree conflict preflight & parallel badg
     expect(result.message).not.toContain('冲突');
   });
 
+  it('keeps a manually switched branch untouched when merge or PR is requested', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const { branchName, worktreePath } = await wm.ensureWorktree(repo, 'REQ-308', 'switch-before-action');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktreePath }).toString().trim();
+    git('checkout', '--quiet', '-b', 'req/someone-else');
+    fs.writeFileSync(path.join(worktreePath, 'local.txt'), 'other branch\n');
+    const head = git('rev-parse', 'HEAD');
+    const before = git('status', '--porcelain');
+    const merged = await wm.mergeBranchToDefault(repo, branchName, 'main', worktreePath);
+    expect(merged.ok).toBe(false);
+    expect(merged.message).toContain('与任务');
+    // This fixture has no remote. Check the target before even selecting a hosting provider.
+    const pr = await wm.createPullRequest(worktreePath, 'Task', 'Report', { repoPath: repo, branchName });
+    expect(pr.ok).toBe(false);
+    expect(pr.message).toContain('与任务');
+    expect(git('rev-parse', 'HEAD')).toBe(head);
+    expect(git('status', '--porcelain')).toBe(before);
+    expect(git('branch', '--show-current')).toBe('req/someone-else');
+    expect(fs.existsSync(path.join(repo, 'local.txt'))).toBe(false);
+  });
+
+  it('refuses to act on an unrelated checkout with the same branch name', async () => {
+    const repo = createGitRepo();
+    const other = createGitRepo();
+    const wm = new WorktreeManager();
+    const { branchName } = await wm.ensureWorktree(repo, 'REQ-309', 'same-name');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: other }).toString().trim();
+    git('checkout', '--quiet', '-b', branchName);
+    fs.writeFileSync(path.join(other, 'unrelated.txt'), 'local draft\n');
+    const before = git('status', '--porcelain');
+    const status = await wm.checkMergeClean(repo, branchName, 'main', other);
+    expect(status.ok).toBe(false);
+    expect((await wm.mergeBranchToDefault(repo, branchName, 'main', other)).ok).toBe(false);
+    const pr = await wm.createPullRequest(other, 'Task', 'Report', { repoPath: repo, branchName });
+    expect(pr.ok).toBe(false);
+    expect(pr.message).toContain('工作区');
+    expect(git('status', '--porcelain')).toBe(before);
+  });
+
+  it('does not auto-commit task edits if the main checkout is dirty or the target is missing', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-310', 'main-not-ready');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: wt.worktreePath }).toString().trim();
+    fs.writeFileSync(path.join(wt.worktreePath, 'pending.txt'), 'draft\n');
+    const before = git('status', '--porcelain');
+    const missing = await wm.mergeBranchToDefault(repo, wt.branchName, 'missing-base', wt.worktreePath);
+    expect(missing.ok).toBe(false);
+    expect(git('status', '--porcelain')).toBe(before);
+    fs.writeFileSync(path.join(repo, 'mine.txt'), 'unrelated\n');
+    const blocked = await wm.mergeBranchToDefault(repo, wt.branchName, 'main', wt.worktreePath);
+    expect(blocked.ok).toBe(false);
+    expect(git('status', '--porcelain')).toBe(before);
+    expect(fs.readFileSync(path.join(repo, 'mine.txt'), 'utf8')).toBe('unrelated\n');
+  });
+
+  it('refuses to merge a stale branch if its expected checkout went away', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const wt = await wm.ensureWorktree(repo, 'REQ-311', 'missing-on-merge');
+    const result = await wm.mergeBranchToDefault(repo, wt.branchName, 'main', path.join(repo, 'missing'));
+    expect(result.ok).toBe(false);
+    expect(result.message).toContain('独立工作区');
+  });
+
   it('detects clean vs conflicting branches without touching the main working tree or index', async () => {
     const repo = createGitRepo();
     const wm = new WorktreeManager();

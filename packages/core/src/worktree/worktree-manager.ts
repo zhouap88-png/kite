@@ -716,13 +716,65 @@ export class WorktreeManager {
     }
   }
 
+  /** Read Git's own checkout registration before relying on the task's stored path. */
+  private async inspectTaskCheckout(
+    repoPath: string,
+    worktreePath: string,
+    branchName: string
+  ): Promise<{ ok: true; uncommittedFiles: number } | { ok: false; message: string }> {
+    try {
+      const { stdout: listing } = await execFileAsync(
+        'git', ['worktree', 'list', '--porcelain', '-z'], { cwd: repoPath }
+      );
+      const entry = listing.split('\0\0').find((item) =>
+        item.split('\0').includes('branch refs/heads/' + branchName)
+      );
+      const registered = entry?.split('\0', 1)[0]?.slice('worktree '.length);
+      if (!registered || path.relative(fs.realpathSync(registered), fs.realpathSync(worktreePath))) {
+        return { ok: false, message: '独立工作区或当前分支与任务不符，请先核对目录和分支。' };
+      }
+
+      const { stdout } = await execFileAsync(
+        'git',
+        ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
+        { cwd: worktreePath, maxBuffer: 5 * 1024 * 1024 }
+      );
+      const records = stdout.split('\0');
+      if (records.find((line) => line.startsWith('# branch.head ')) !== '# branch.head ' + branchName) {
+        return { ok: false, message: '独立工作区的当前分支与任务不符，请先核对分支。' };
+      }
+      let uncommittedFiles = 0;
+      for (let i = 0; i < records.length; i++) {
+        const record = records[i];
+        if (!record || record.startsWith('# ')) continue;
+        uncommittedFiles++;
+        if (record.startsWith('2 ')) i++; // A rename occupies two NUL records.
+      }
+      return { ok: true, uncommittedFiles };
+    } catch {
+      return { ok: false, message: '无法读取独立工作区状态，请检查目录和 Git 后刷新。' };
+    }
+  }
+
+  private async commitTaskEdits(workingDir: string, title: string): Promise<void> {
+    await execFileAsync('git', ['add', '-A'], { cwd: workingDir });
+    await execFileAsync(
+      'git', ['commit', '--quiet', '-m', title.replace(/\r?\n/g, ' ').slice(0, 120)], { cwd: workingDir }
+    );
+  }
+
   async createPullRequest(
     workingDir: string,
     title: string,
-    body: string
+    body: string,
+    target?: { repoPath: string; branchName: string }
   ): Promise<{ ok: boolean; prUrl?: string; message: string }> {
     const isGit = await this.isGitRepo(workingDir);
     if (!isGit) return { ok: false, message: '当前目录不是 Git 仓库' };
+
+    const branchName = target?.branchName ?? await this.getDefaultBranch(workingDir);
+    const checkout = await this.inspectTaskCheckout(target?.repoPath ?? workingDir, workingDir, branchName);
+    if (!checkout.ok) return checkout;
 
     let remoteUrl = '';
     try {
@@ -734,28 +786,12 @@ export class WorktreeManager {
       return { ok: false, message: '当前仓库未配置 origin 远程地址，可直接使用「本地合并主分支」。' };
     }
 
-    // Auto-commit uncommitted edits on dedicated requirement branches before pushing PR/MR
-    try {
-      const { stdout: branchOut } = await execFileAsync(
-        'git',
-        ['rev-parse', '--abbrev-ref', 'HEAD'],
-        { cwd: workingDir }
-      );
-      if (branchOut.trim().startsWith('req/')) {
-        const { stdout: wtStatus } = await execFileAsync('git', ['status', '--porcelain'], {
-          cwd: workingDir,
-        });
-        if (wtStatus.trim()) {
-          await execFileAsync('git', ['add', '-A'], { cwd: workingDir });
-          await execFileAsync(
-            'git',
-            ['commit', '--quiet', '-m', title.replace(/\r?\n/g, ' ').slice(0, 120)],
-            { cwd: workingDir }
-          );
-        }
+    if (branchName.startsWith('req/') && checkout.uncommittedFiles > 0) {
+      try {
+        await this.commitTaskEdits(workingDir, title);
+      } catch {
+        return { ok: false, message: '工作区改动提交失败，未推送。请检查 Git 状态和提交配置。' };
       }
-    } catch {
-      // proceed with existing commits if auto-commit fails
     }
 
     const cliEnv = { ...process.env, PATH: buildAugmentedCliPath() };
@@ -895,33 +931,9 @@ export class WorktreeManager {
     };
     let uncommittedFiles = 0;
     if (worktreePath && worktreePath !== repoPath) {
-      try {
-        // An external editor can remove a checkout or switch its branch. Use one status
-        // snapshot for both the branch name and the list of files excluded from merge-tree.
-        const { stdout } = await execFileAsync(
-          'git',
-          ['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
-          { cwd: worktreePath, maxBuffer: 5 * 1024 * 1024 }
-        );
-        const records = stdout.split('\0');
-        if (records.find((line) => line.startsWith('# branch.head ')) !== '# branch.head ' + branchName) {
-          return {
-            ok: false, clean: false, conflictingFiles: [],
-            message: '独立工作区的当前分支与任务不符，请先核对分支。',
-          };
-        }
-        for (let i = 0; i < records.length; i++) {
-          const entry = records[i];
-          if (!entry || entry.startsWith('# ')) continue;
-          uncommittedFiles++;
-          if (entry.startsWith('2 ')) i++; // The second path in a rename is a separate NUL record.
-        }
-      } catch {
-        return {
-          ok: false, clean: false, conflictingFiles: [],
-          message: '无法读取独立工作区状态，请检查目录和 Git 后刷新。',
-        };
-      }
+      const checkout = await this.inspectTaskCheckout(repoPath, worktreePath, branchName);
+      if (!checkout.ok) return { ...checkout, clean: false, conflictingFiles: [] };
+      uncommittedFiles = checkout.uncommittedFiles;
     }
 
     const cleanMessage = uncommittedFiles
@@ -1042,23 +1054,8 @@ export class WorktreeManager {
     const isGit = await this.isGitRepo(repoPath);
     if (!isGit) return { ok: false, message: '主仓库不是有效的 Git 目录' };
     try {
-      if (worktreePath && worktreePath !== repoPath && fs.existsSync(worktreePath)) {
-        const { stdout: wtStatus } = await execFileAsync('git', ['status', '--porcelain'], {
-          cwd: worktreePath,
-        });
-        if (wtStatus.trim()) {
-          await execFileAsync('git', ['add', '-A'], { cwd: worktreePath });
-          await execFileAsync(
-            'git',
-            [
-              'commit',
-              '--quiet',
-              '-m',
-              (commitTitle || `feat: ${branchName}`).replace(/\r?\n/g, ' ').slice(0, 120),
-            ],
-            { cwd: worktreePath }
-          );
-        }
+      if (!(await this.refExists(repoPath, 'refs/heads/' + defaultBranch))) {
+        return { ok: false, message: '目标分支不存在，请核对本地主分支。' };
       }
       const { stdout: statusOut } = await execFileAsync('git', ['status', '--porcelain'], {
         cwd: repoPath,
@@ -1068,6 +1065,13 @@ export class WorktreeManager {
           ok: false,
           message: '主工作区存在未提交改动，请先提交或暂存主分支变更后再合并。',
         };
+      }
+      if (worktreePath && worktreePath !== repoPath) {
+        const checkout = await this.inspectTaskCheckout(repoPath, worktreePath, branchName);
+        if (!checkout.ok) return checkout;
+        if (checkout.uncommittedFiles > 0) {
+          await this.commitTaskEdits(worktreePath, commitTitle || `feat: ${branchName}`);
+        }
       }
       await execFileAsync('git', ['checkout', defaultBranch], { cwd: repoPath });
       const { stdout } = await execFileAsync(

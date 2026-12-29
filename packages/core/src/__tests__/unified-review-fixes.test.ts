@@ -92,6 +92,34 @@ describe('U-11 unified adversarial review fixes', () => {
     db.close();
   });
 
+  it('checks the recorded requirement branch before selecting a PR remote', async () => {
+    const repo = createGitRepo();
+    const db = await RelayDatabase.open(path.join(repo, 'test.sqlite'));
+    const orch = new RelayOrchestrator(db);
+    try {
+      const ws = await orch.createWorkspace({ name: 'PRRepo', repoPath: repo });
+      const req = await orch.createRequirement({
+        workspaceId: ws.id,
+        title: '核对分支',
+        workflowTier: 'lite',
+        autoStartClarify: false,
+      });
+      const cwd = orch.getRequirementDetail(req.id).requirement.worktreePath!;
+      const git = (...args: string[]) => execFileSync('git', args, { cwd }).toString().trim();
+      git('checkout', '--quiet', '-b', 'req/not-this-task');
+      fs.writeFileSync(path.join(cwd, 'draft.md'), 'draft');
+      const head = git('rev-parse', 'HEAD');
+      const pr = await orch.createPullRequestForRequirement(req.id);
+      expect(pr.ok).toBe(false);
+      expect(pr.message).toContain('与任务');
+      expect(git('rev-parse', 'HEAD')).toBe(head);
+      expect(git('status', '--porcelain')).toContain('draft.md');
+    } finally {
+      await orch.interruptAllRunsAndWait();
+      db.close();
+    }
+  });
+
   it('auto-commits uncommitted worktree edits on mergeRequirementToMain and reports dirty worktree in checkRequirementMergeClean', async () => {
     const repo = createGitRepo();
     const db = await RelayDatabase.open(path.join(repo, 'test.sqlite'));

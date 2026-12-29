@@ -848,11 +848,13 @@ export class RelayOrchestrator {
     if (!req) throw new Error(`Requirement not found: ${requirementId}`);
     const ws = this.db.getWorkspace(req.workspaceId);
     if (!ws) throw new Error(`Workspace not found: ${req.workspaceId}`);
+    if (!req.branchName) return { ok: false, message: '当前需求尚未创建独立分支' };
     const body = await this.buildDeliveryReportMarkdown(requirementId);
     const res = await this.worktreeManager.createPullRequest(
       req.worktreePath ?? ws.repoPath,
       `${req.id}: ${req.title}`,
-      body
+      body,
+      { repoPath: ws.repoPath, branchName: req.branchName }
     );
     if (res.ok && res.prUrl) {
       const updated = this.db.updateRequirement(requirementId, { prUrl: res.prUrl });
