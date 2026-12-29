@@ -32,6 +32,7 @@ node --test scripts/*.test.mjs
 
 - **Electron 下载超时**。检查网络或使用受信的缓存。需要镜像时，可为安装过程指定 `ELECTRON_MIRROR`，为打包工具指定 `ELECTRON_BUILDER_BINARIES_MIRROR`。保持校验开启。
 - **原生依赖缺失**。检查 pnpm 版本与 [工作区构建策略](../pnpm-workspace.yaml)，确认 electron 和 esbuild 的安装脚本已正常执行。开发桌面端时不要设置 `ELECTRON_SKIP_BINARY_DOWNLOAD`。
+- **修复旧版安装**。如果之前在 Node.js 26 上遇到 `Electron failed to install correctly`，更新源码并执行 `pnpm install --frozen-lockfile` 后，在仓库根目录运行一次 `pnpm --filter @relay-space/desktop rebuild electron`，再用 `node --test scripts/electron-install.test.mjs` 检查安装结果。
 - **浏览器预览测试**。在 Mac 上安装支持的 Chromium 系浏览器即可测试本机网页预览。可用 `KITE_CHROME_PATH` 指定可执行文件。Kite 会为临时无头浏览器使用独立用户目录和模拟钥匙串，不修改日常浏览器配置。
 
 ## 在 Apple Silicon 上打包
