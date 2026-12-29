@@ -55,3 +55,12 @@ test('the one-click installer uses the Kite name and protects unrelated folders'
   assert.ok(script.includes('IfFileExists "$INSTDIR\\*.*"'));
   assert.match(script, /SetErrorLevel [1-9]\d*\s+Abort/);
 });
+
+test('the guide shows the Windows build and names the environment actually tested', () => {
+  const guide = read('docs/WINDOWS.md');
+  assert.match(guide, /!\[.*Windows.*exit 1.*\]\(assets\/kite-windows.png\)/);
+  assert.match(guide, /Windows Server 2022.*Desktop Experience/);
+  const image = readFileSync(new URL('../docs/assets/kite-windows.png', import.meta.url));
+  assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.ok(image.readUInt32BE(16) >= 940 && image.readUInt32BE(20) >= 600);
+});

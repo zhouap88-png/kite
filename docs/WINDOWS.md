@@ -21,6 +21,10 @@ Get-FileHash -Algorithm SHA256 .\Kite-0.4.0-win-amd64.zip
 
 ## First handoff
 
+![Kite Playground on Windows. The sample check returns exit 1 and pauses the handoff. Choose 查看修复后 to inspect the corrected run.](assets/kite-windows.png)
+
+*Captured from the installed Windows x64 app. The right side is a replay. Choosing a Git repository lets you run your own commands.*
+
 1. Start Kite. **Kite Playground** replays a failed test and a correction without a model account. To run the test yourself, use the [local demo](../README.md#try-it-without-an-api-key).
 2. Install [Git for Windows](https://git-scm.com/downloads/win) for worktrees. Install the commands your project uses. Confirm `git --version`, `node --version` and any required CLI in a new terminal, then restart Kite. For global npm tools, Kite looks in `%APPDATA%\npm` as well as the system PATH. Standard npm launchers need Node.js.
 3. Select **选择 Git 仓库** and choose a trusted repository with at least one commit. Review the commands in `.kite/verify.json` and hooks in `.kite/hooks.json`. Windows runs these with your account's permissions through `cmd.exe`. The macOS Seatbelt write restrictions do not apply on Windows. Use portable scripts such as `node check.mjs`.
@@ -31,7 +35,13 @@ On a fresh installation, the usual destination is `%LOCALAPPDATA%\Programs\Kite`
 
 Both Windows packages use the same local account data, including `%USERPROFILE%\.relay-space\relay-space.sqlite`. The ZIP stores user data outside its extraction directory. Back up your data with Kite closed. Update by closing Kite and running the new installer, or extract the new ZIP into a fresh folder. Avoid running two copies against the same profile.
 
+## What we tested
+
+We tested the 0.4.0 installer and ZIP in an isolated Windows Server 2022 x64 Desktop Experience VM. Both opened a real Git repository with spaces and Chinese characters in its path. We ran the same check twice, saw it fail with exit 1 and pass with exit 0, then verified the missing and invalid configuration labels. The Windows test run passed 22 tests across four suites. We have not tested this build on Windows 10 or 11 hardware.
+
 ## 中文安装说明
+
+上图为安装版截图。点击「查看修复后」可看回放，点击「选择 Git 仓库」可在自己的项目里实测。安装包和 ZIP 已在 Windows Server 2022 x64 桌面体验版虚拟机内验证，尚未在 Windows 10 或 11 实机上测试。
 
 1. 点击上表中的 **EXE** 为当前账号安装，或下载 **ZIP**，完整解压后双击 `Kite.exe`。请保留同目录的 DLL 和 `resources`。此版本为 Windows x64 技术预览，个人使用范围以[现行许可](../LICENSE)为准。
 2. 本版未签名。请从本仓库的 GitHub Releases 下载，用上面的 PowerShell 命令核对对应文件的 SHA-256。如果 Windows 阻止启动，请保留系统保护，先核对来源或审阅源码后在本机构建。
