@@ -12,6 +12,8 @@ This Windows build is a technical preview with a Chinese interface. The [current
 
 ## Before you run it
 
+You can [check your download in the browser](https://zhouap88-png.github.io/kite/#downloads). Choose the original EXE or ZIP before opening it. The page computes SHA-256 locally and compares it with the release record. It never uploads the file. If the bytes differ, discard that copy and download it again.
+
 These Windows packages are unsigned. Download only from the [project's GitHub releases](https://github.com/zhouap88-png/kite/releases). In PowerShell, open the folder containing your download and use the matching command below. The checksum verifies the downloaded bytes. It does not establish publisher identity. If Windows blocks the app, keep your protection enabled and review the source before building locally.
 
 ```powershell
@@ -72,7 +74,7 @@ Keep **变更** open when switching back to Kite. The file list and the merge ch
 本页图片均取自 Windows 安装版。点击「查看修复后」可看回放，点击「选择 Git 仓库」可在自己的项目里实测。安装包和 ZIP 已在 Windows Server 2022 x64 桌面体验版虚拟机内验证，尚未在 Windows 10 或 11 实机上测试。普通账户安装版能识别 Codex CLI 0.180.0 和 Claude Code 2.1.358。另用 0.4.0 在本地测试服务上核对了两款官方 CLI 收发的中文和换行。未登录模型服务，也未调用真实模型。
 
 1. 点击上表中的 **EXE** 为当前账号安装，或下载 **ZIP**，完整解压后双击 `Kite.exe`。请保留同目录的 DLL 和 `resources`。此版本为 Windows x64 技术预览，个人使用范围以[现行许可](../LICENSE)为准。
-2. 本版未签名。请从本仓库的 GitHub Releases 下载，用上面的 PowerShell 命令核对对应文件的 SHA-256。如果 Windows 阻止启动，请保留系统保护，先核对来源或审阅源码后在本机构建。
+2. 本版未签名。请从本仓库的 GitHub Releases 下载。打开前到[下载页](https://zhouap88-png.github.io/kite/zh.html#downloads)选择原始 EXE 或 ZIP，在本机核对 SHA-256，也可以用上面的 PowerShell 命令。校验值不符请勿打开。若 Windows 阻止启动，请保留系统保护，先核对来源或审阅源码后在本机构建。
 3. 打开后可以直接看交接回放，无需模型账号。操作自己的仓库前，请安装 Git for Windows 与项目依赖，确认 CLI 能在新开的终端运行，再重启 Kite。
 4. 选择受信任且已有提交的仓库。按 **Ctrl+K** 新建任务，在右侧「变更」中点击「运行宿主门禁」，可查看上次手动检查的命令、退出码和耗时。修改代码或配置后请重新运行。验证命令和钩子通过 `cmd.exe` 以当前账号权限执行。请先审阅脚本，Windows 没有 macOS Seatbelt 的写入限制。
 5. Windows 版点击更新会在浏览器中打开下载链接。退出旧版本后安装新版，或将新 ZIP 解压到新目录。两种版本共用用户目录下的本地数据。若安装目录被其他程序占用，请保留原文件，将 ZIP 解压到新目录。

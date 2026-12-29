@@ -46,6 +46,7 @@
     toggle.href = local('./zh.html', './');
     resetCommands();
     resetPractice();
+    renderIntegrity();
     showPackage();
     preview();
     display(replay.dataset.state);
@@ -97,6 +98,74 @@
   }
 
   const resetShare = wireCopy(byId('share'), shareUrl);
+  const renderIntegrity = setupIntegrity();
+
+  function setupIntegrity() {
+    // The previous HTML may still be cached during a Pages deployment.
+    if (!byId('integrity')) return () => {};
+    const picker = byId('integrity-file');
+    const button = byId('integrity-pick');
+    const result = byId('integrity-result');
+    const downloads = new Map();
+    for (const anchor of document.querySelectorAll('a[data-sha256]')) {
+      const name = anchor.pathname.split('/').pop();
+      downloads.set(name, { bytes: Number(anchor.dataset.bytes), hash: anchor.dataset.sha256 });
+    }
+
+    let current = 0;
+    let message = ['', ''];
+    function render() { result.textContent = local(...message); }
+    function show(state, en, cn) {
+      result.dataset.state = state;
+      button.disabled = state === 'reading';
+      message = [en, cn];
+      render();
+    }
+    function mismatch() {
+      show('mismatch', 'File does not match. Do not open it. Download the release again.',
+        '文件与发布记录不符。请勿打开，请从发布页重新下载。');
+    }
+    function unavailable() {
+      show('error', 'Could not check this file. Use the SHA-256 checksums to compare it manually.',
+        '无法在浏览器中核对。请打开「文件校验值」手动比对。');
+    }
+    button.addEventListener('click', () => {
+      show('idle', '', '');
+      picker.click();
+    });
+    picker.addEventListener('change', async () => {
+      const file = picker.files[0];
+      if (!file) return;
+      picker.value = '';
+      const id = ++current;
+      // Browsers may number duplicate downloads. Reject unrelated files and
+      // check the declared byte count before allocating a buffer for Web Crypto.
+      const name = file.name.replace(/ \(\d+\)(?=\.[^.]+$)/, '');
+      const asset = downloads.get(name);
+      if (!asset) {
+        return show('unknown', 'Choose a file from this release with its original name.',
+          '请选择本次发布的文件，并保留下载时的文件名。');
+      }
+      if (file.size !== asset.bytes) return mismatch();
+      if (!window.crypto?.subtle) return unavailable();
+      show('reading', 'Checking SHA-256 on this device…', '正在本机核对 SHA-256…');
+      try {
+        const bytes = await file.arrayBuffer();
+        if (id !== current) return;
+        if (bytes.byteLength !== asset.bytes) return mismatch();
+        const digest = await window.crypto.subtle.digest('SHA-256', bytes);
+        if (id !== current) return;
+        const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+        if (hash !== asset.hash) return mismatch();
+        show('match', 'SHA-256 matches · ' + name, 'SHA-256 一致 · ' + name);
+      } catch {
+        if (id === current) unavailable();
+      }
+    });
+    byId('integrity').hidden = false;
+    return render;
+  }
+
   const resetCommands = wireCopy(byId('copy'), byId('commands'));
   const resetPractice = wireCopy(byId('practice-copy'), byId('practice-clone'));
   const editor = byId('check-input');

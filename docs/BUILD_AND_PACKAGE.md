@@ -74,6 +74,15 @@ shasum -a 256 "Kite-$version-arm64.dmg" "Kite-$version-arm64-mac.zip"
 
 ## 发布前
 
+[下载页](https://zhouap88-png.github.io/kite/zh.html#downloads)在浏览器本地核对文件，支持 DMG、EXE、两种 ZIP 和 `kite-check.mjs`。校验值一致只能说明文件与发布记录相符，不能证明发布者身份。
+
+更新版本时，将最终文件的字节数和 SHA-256 填入 `site/index.html` 中对应下载链接的 `data-bytes` 和 `data-sha256`。按文件名排序生成 `SHA256SUMS.txt`，每行用两个空格分隔小写摘要和文件名，以 LF 结束。用独立核对过的字节数和清单文件摘要更新 `scripts/download-integrity.test.mjs`，再运行以下命令。
+
+```bash
+node scripts/render-chinese.mjs
+node --test scripts/download-integrity.test.mjs scripts/share.test.mjs
+```
+
 在目标 Mac 上核验应用启动和主要操作，记录签名、公证与校验结果。发布说明应标明测试过的架构、已知限制、对应提交和校验摘要。用户可通过[问题反馈](https://github.com/zhouap88-png/kite/issues)提供现象和复现步骤，请勿附上私有仓库内容或登录凭据。
 
 [现有发布脚本](../scripts/release-mac.sh)会向 GitHub 上传文件，且可能覆盖同一标签的已有附件。只想构建本地应用时请使用 `pnpm dist:mac:local`。
