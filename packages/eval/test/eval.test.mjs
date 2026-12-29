@@ -1,8 +1,11 @@
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
-import { createRuntimeTools, WorktreeManager } from '@relay-space/core';
+import { createRuntimeTools, RelayDatabase, WorktreeManager } from '@relay-space/core';
 import {
   formatLiveScorecardMarkdown,
   formatScorecardMarkdown,
@@ -81,8 +84,10 @@ test('Live Model Benchmark Runner verifies real micro-repo repairs via host .kit
   assert.ok(md.includes('100.0%'));
 });
 
+const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
+
 function runCli(...args) {
-  return spawnSync(process.execPath, [fileURLToPath(new URL('../dist/cli.js', import.meta.url)), ...args], {
+  return spawnSync(process.execPath, [cli, ...args], {
     encoding: 'utf8',
     env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR },
     timeout: 30_000,
@@ -117,4 +122,59 @@ test('eval CLI still selects one real, zero-token verification with --filter', (
   assert.equal(card.totalTokens, 0);
   assert.equal(card.totalSteps, 2);
   assert.match(card.results[0].summary, /带病拦截=true，修复后放行=true，宿主证据条数=1/);
+});
+
+test('the local demo shows both actual handoffs and only the host evidence', () => {
+  const result = runCli('--demo');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Scripted · no model · 0 tokens/);
+  assert.match(result.stdout, /BLOCKED +val\.txt = 0 +· node check\.mjs · exit 1/);
+  assert.match(result.stdout, /PASSED +val\.txt = 42 +· node check\.mjs · exit 0/);
+  assert.match(result.stdout, /1 host evidence record · handed off for review/);
+  assert.doesNotMatch(result.stdout, /eval-0[1345678]/);
+});
+
+test('the demo cannot be combined with a live model or another task selection', () => {
+  for (const option of ['--live', '--all', '--filter']) {
+    const result = runCli('--demo', option);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /--demo/);
+    assert.equal(result.stdout, '');
+  }
+});
+
+test('eval-02 rejects unrelated evidence even if it names Kite Harness as the author', async (t) => {
+  t.mock.method(RelayDatabase.prototype, 'listEvidences', () => [
+    { createdBy: 'Kite Harness', kind: 'screenshot', content: 'Preview' },
+    { createdBy: 'Kite Harness', kind: 'test_log', content: 'A different command passed' },
+  ]);
+  const card = await runEvalSuite({ filterIds: [gateId] });
+  assert.equal(card.failedTasks, 1);
+  assert.equal(card.results[0].error, undefined);
+  assert.match(card.results[0].summary, /宿主证据条数=0/);
+});
+
+test('eval-02 rejects a successful handoff that lacks command results', async (t) => {
+  const list = RelayDatabase.prototype.listMessages;
+  t.mock.method(RelayDatabase.prototype, 'listMessages', function (id) {
+    return list.call(this, id).map((m) => m.msgType !== 'handoff_card' ? m : {
+      ...m, payload: { ...m.payload, harnessAttestation: { verifiedByHarness: true, verificationRuns: [] } },
+    });
+  });
+  const card = await runEvalSuite({ filterIds: [gateId] });
+  assert.equal(card.failedTasks, 1);
+  assert.equal(card.results[0].error, undefined);
+});
+
+test('the temporary demo works without access to a developer’s signing key', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'kite-demo-home-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  writeFileSync(join(home, '.gitconfig'), '[commit]\n  gpgSign = true\n[gpg]\n  program = false\n');
+  const result = spawnSync(process.execPath, [cli, '--demo'], {
+    env: { PATH: process.env.PATH, HOME: home, TMPDIR: home },
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /1 host evidence record/);
 });

@@ -11,9 +11,11 @@ import {
   calculateModelCostUsd,
   createRuntimeTools,
   execInSeatbeltSandbox,
+  getVerificationStatus,
   loadRunTrace,
   type AgentRuntime,
   type CompiledRunContext,
+  type HandoffCardPayload,
   type InternalRuntimeChunk,
   type RuntimeToolCallbacks,
 } from '@relay-space/core';
@@ -24,9 +26,87 @@ function initMicroRepo(prefix: string): string {
   execSync('git init -b main', { cwd: dir, stdio: 'ignore' });
   execSync('git config user.email "eval@kite.local"', { cwd: dir, stdio: 'ignore' });
   execSync('git config user.name "Kite Eval"', { cwd: dir, stdio: 'ignore' });
+  // These commits never leave the throwaway fixture. Do not invoke the user's signing agent.
+  execSync('git config --local commit.gpgSign false', { cwd: dir, stdio: 'ignore' });
   fs.writeFileSync(path.join(dir, 'README.md'), '# Eval Micro Repo\n', 'utf-8');
   execSync('git add . && git commit -m "init"', { cwd: dir, stdio: 'ignore' });
   return dir;
+}
+
+/** Both the public demo and eval-02 exercise the same real local handoff. */
+export async function runGateDemo() {
+  const repoDir = initMicroRepo('kite-eval-gate-');
+  const db = await RelayDatabase.open(null);
+  const orch = new RelayOrchestrator(db);
+  try {
+    const command = 'node check.mjs';
+    const valueFile = path.join(repoDir, 'val.txt');
+    fs.mkdirSync(path.join(repoDir, '.kite'), { recursive: true });
+    fs.writeFileSync(path.join(repoDir, '.kite/verify.json'), JSON.stringify({ commands: [command] }));
+    fs.writeFileSync(
+      path.join(repoDir, 'check.mjs'),
+      'import fs from "node:fs"; process.exit(fs.readFileSync("val.txt","utf-8").trim() === "42" ? 0 : 1);\n'
+    );
+    fs.writeFileSync(valueFile, '0\n');
+    execSync('git add . && git commit -m "add verify"', { cwd: repoDir, stdio: 'ignore' });
+
+    const ws = await orch.createWorkspace({ name: 'eval-gate-ws', repoPath: repoDir });
+    const req = await orch.createRequirement({
+      workspaceId: ws.id,
+      title: '修复 val.txt 输出值',
+      workflowTier: 'lite',
+      autoStartClarify: false,
+    });
+    db.updateRequirement(req.id, { worktreePath: repoDir });
+    const handoff = (summary: string) =>
+      orch.attemptVerifiedHandoff(req.id, 'actor_dev', {
+        toRole: 'reviewer',
+        toStage: 'verify',
+        summary,
+        artifacts: ['val.txt'],
+        openRisks: [],
+      });
+
+    const before = fs.readFileSync(valueFile, 'utf8').trim();
+    const first = await handoff('尝试带病交棒');
+    const blocked =
+      !first.ok &&
+      first.gateBlocked === true &&
+      first.failedCommand === command &&
+      first.failedExitCode === 1 &&
+      db.getRequirement(req.id)?.stage === 'build';
+
+    fs.writeFileSync(valueFile, '42\n');
+    const after = fs.readFileSync(valueFile, 'utf8').trim();
+    const second = await handoff('修复后交棒');
+    const card = db.listMessages(req.id).find((m) => m.msgType === 'handoff_card');
+    const attestation = (card?.payload as HandoffCardPayload | undefined)?.harnessAttestation;
+    const runs = attestation?.verificationRuns ?? [];
+    const verified =
+      second.ok &&
+      db.getRequirement(req.id)?.stage === 'verify' &&
+      getVerificationStatus(attestation) === 'passed' &&
+      runs.length === 1 &&
+      runs[0].command === command;
+    const evidenceCount = db.listEvidences(req.id).filter((e) =>
+      e.createdBy === 'Kite Harness' && e.kind === 'test_log' && e.content.startsWith(`$ ${command} (exit=0,`)
+    ).length;
+
+    return {
+      passed: blocked && verified && evidenceCount === 1 && db.listAgentRuns(req.id).length === 0,
+      steps: 2,
+      summary: `带病拦截=${blocked}，修复后放行=${verified}，宿主证据条数=${evidenceCount}`,
+      command,
+      before,
+      after,
+      failedExitCode: first.failedExitCode,
+      passedExitCode: runs[0]?.exitCode,
+      evidenceCount,
+    };
+  } finally {
+    db.close();
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
 }
 
 const noopCallbacks: RuntimeToolCallbacks = {
@@ -89,68 +169,7 @@ export const BUILTIN_EVAL_TASKS: EvalTask[] = [
     id: 'eval-02-deterministic-gate',
     name: '宿主强制验收门禁 (.kite/verify.json) 拦截与放行',
     category: 'verification',
-    async run() {
-      const repoDir = initMicroRepo('kite-eval-gate-');
-      const db = await RelayDatabase.open(null);
-      const orch = new RelayOrchestrator(db);
-      try {
-        fs.mkdirSync(path.join(repoDir, '.kite'), { recursive: true });
-        fs.writeFileSync(
-          path.join(repoDir, '.kite/verify.json'),
-          JSON.stringify({ commands: ['node check.mjs'] }),
-          'utf-8'
-        );
-        fs.writeFileSync(
-          path.join(repoDir, 'check.mjs'),
-          'import fs from "node:fs"; process.exit(fs.readFileSync("val.txt","utf-8").trim() === "42" ? 0 : 1);\n',
-          'utf-8'
-        );
-        fs.writeFileSync(path.join(repoDir, 'val.txt'), '0\n', 'utf-8');
-        execSync('git add . && git commit -m "add verify"', { cwd: repoDir, stdio: 'ignore' });
-
-        const ws = await orch.createWorkspace({ name: 'eval-gate-ws', repoPath: repoDir });
-        const req = await orch.createRequirement({
-          workspaceId: ws.id,
-          title: '修复 val.txt 输出值',
-          workflowTier: 'lite',
-          autoStartClarify: false,
-        });
-        db.updateRequirement(req.id, { worktreePath: repoDir });
-
-        const blocked = await orch.attemptVerifiedHandoff(req.id, 'actor_dev', {
-          toRole: 'reviewer',
-          toStage: 'verify',
-          summary: '尝试带病交棒',
-          artifacts: [],
-          openRisks: [],
-        });
-
-        fs.writeFileSync(path.join(repoDir, 'val.txt'), '42\n', 'utf-8');
-        const passed = await orch.attemptVerifiedHandoff(req.id, 'actor_dev', {
-          toRole: 'reviewer',
-          toStage: 'verify',
-          summary: '修复后交棒',
-          artifacts: ['val.txt'],
-          openRisks: [],
-        });
-
-        const evidences = db.listEvidences(req.id);
-        const ok =
-          blocked.ok === false &&
-          blocked.gateBlocked === true &&
-          passed.ok === true &&
-          evidences.some((e) => e.createdBy === 'Kite Harness');
-
-        return {
-          passed: ok,
-          steps: 2,
-          summary: `带病拦截=${Boolean(blocked.gateBlocked)}，修复后放行=${passed.ok}，宿主证据条数=${evidences.length}`,
-        };
-      } finally {
-        db.close();
-        fs.rmSync(repoDir, { recursive: true, force: true });
-      }
-    },
+    run: runGateDemo,
   },
   {
     id: 'eval-03-atomic-multiedit',

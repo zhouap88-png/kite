@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import { formatScorecardMarkdown, runEvalSuite } from './runner.js';
 import { formatLiveScorecardMarkdown, LIVE_BENCH_TASKS, runLiveModelEval } from './live-bench.js';
-import { ALL_EVAL_TASKS, BUILTIN_EVAL_TASKS } from './tasks.js';
+import { ALL_EVAL_TASKS, BUILTIN_EVAL_TASKS, runGateDemo } from './tasks.js';
 import type { LiveModelEvalOptions } from './types.js';
 
 function readFlagValue(args: string[], flag: string): string | undefined {
@@ -30,6 +30,24 @@ function readTaskFilter(args: string[], tasks: { id: string }[]): string[] | und
 
 async function main() {
   const args = process.argv.slice(2);
+  if (args.includes('--demo')) {
+    if (args.some((arg) => arg !== '--' && arg !== '--demo')) {
+      throw new Error('Run --demo on its own for the scripted local check.');
+    }
+    const demo = await runGateDemo();
+    if (!demo.passed) throw new Error(`Handoff demo failed. ${demo.summary}`);
+    console.log([
+      'Kite · Local handoff check',
+      'Scripted · no model · 0 tokens',
+      '',
+      `  BLOCKED  val.txt = ${demo.before}   · ${demo.command} · exit ${demo.failedExitCode}`,
+      `  PASSED   val.txt = ${demo.after}  · ${demo.command} · exit ${demo.passedExitCode}`,
+      '',
+      `${demo.evidenceCount} host evidence record · handed off for review`,
+    ].join('\n'));
+    return;
+  }
+
   const asJson = args.includes('--json');
   const runAll = args.includes('--all');
   const runLive = args.includes('--live');
