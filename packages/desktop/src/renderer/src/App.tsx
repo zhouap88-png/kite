@@ -115,6 +115,7 @@ import kiteLogoPng from './assets/kite-logo.png';
 export default function App() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('');
+  const [loadedWorkspaceId, setLoadedWorkspaceId] = useState('');
   const [projects, setProjects] = useState<Project[]>([]);
   const [cycles, setCycles] = useState<Cycle[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
@@ -462,18 +463,22 @@ export default function App() {
   // Load workspace projects, cycles, milestones & requirements
   useEffect(() => {
     if (!activeWorkspaceId) return;
+    let current = true;
     void Promise.all([
       window.relayApi.listProjects(activeWorkspaceId),
       window.relayApi.listCycles({ workspaceId: activeWorkspaceId }),
       window.relayApi.listMilestones(),
       window.relayApi.listRequirements(activeWorkspaceId),
     ]).then(([projList, cycList, msList, reqList]) => {
+      if (!current) return;
+      setLoadedWorkspaceId(activeWorkspaceId);
       setProjects(projList);
       setCycles(cycList);
       setMilestones(msList);
       setRequirements(reqList);
     });
     refreshInbox(activeWorkspaceId);
+    return () => { current = false; };
   }, [activeWorkspaceId]);
 
   const reloadDetail = async (reqId: string) => {
@@ -1706,6 +1711,13 @@ export default function App() {
           <div key="board" className="flex min-h-0 flex-1 animate-fade-in flex-col">
             <ProjectBoardView
               workspaceId={activeWorkspaceId}
+              onChooseRepository={
+                loadedWorkspaceId === activeWorkspaceId && hubStatus?.mode === 'local' &&
+                workspaces.length === 1 && activeWorkspace?.name === 'Kite Playground' &&
+                requirements.length === 0 && cycles.length === 0
+                  ? handlePickWorkspace
+                  : undefined
+              }
               project={activeProject}
               projects={projects}
               cycles={cycles}

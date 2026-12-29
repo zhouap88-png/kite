@@ -53,6 +53,7 @@ import {
   StatusDot,
   type StatusTone,
 } from './ui';
+import { PlaygroundWelcome } from './PlaygroundWelcome';
 import { MarkdownView } from './MarkdownView';
 
 export interface ProjectBoardViewProps {
@@ -66,6 +67,7 @@ export interface ProjectBoardViewProps {
   actorsById: Map<string, Actor>;
   onSelectProject?: (projectId: string | null) => void;
   onNewProject?: () => void;
+  onChooseRepository?: () => void;
   onEditProject?: (project: Project) => void;
   onUpdateProject?: (
     projectId: string,
@@ -192,6 +194,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
   actorsById,
   onSelectProject,
   onNewProject,
+  onChooseRepository,
   onEditProject,
   onUpdateProject,
   onOpenRequirement,
@@ -479,6 +482,8 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
     setMsDate('');
   };
 
+  const welcome = onChooseRepository && !project && projects.length === 0 && requirements.length === 0 &&
+    viewMode === 'focus' && !search.trim() && kindFilter === 'all';
   const projectHealth = project?.health ?? 'on_track';
   const healthInfo = HEALTH_META[projectHealth] ?? HEALTH_META.on_track;
   const projectLead = project?.leadActorId ? actorsById.get(project.leadActorId) : null;
@@ -497,7 +502,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                   </span>
                 )}
                 <h1 className="truncate text-[20px] font-semibold tracking-tight text-ink">
-                  {project ? project.name : '研发项目集与工程台账'}
+                  {project ? project.name : welcome ? '欢迎使用 Kite' : '研发项目集与工程台账'}
                 </h1>
 
                 {project && (
@@ -568,7 +573,9 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
                 </div>
               ) : (
                 <p className="mt-1 text-[12.5px] text-zinc-400">
-                  融合项目集治理（Portfolio）、需求分诊池（Intake）、周期冲刺（Cycles）与人机接力台账
+                  {welcome
+                    ? '在本机使用 Claude Code、Codex 或你配置的模型。'
+                    : '融合项目集治理（Portfolio）、需求分诊池（Intake）、周期冲刺（Cycles）与人机接力台账'}
                 </p>
               )}
             </div>
@@ -752,7 +759,7 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
         <div key="focus" className="flex-1 animate-fade-in overflow-y-auto px-8 py-6">
           <div className="mx-auto max-w-6xl space-y-6">
             {/* Project Portfolio Cards when viewing Workspace Root */}
-            {!project && (
+            {!project && !welcome && (
               <section>
                 <div className="mb-3 flex items-center justify-between px-1">
                   <div className="flex items-center gap-2">
@@ -918,7 +925,9 @@ export const ProjectBoardView: React.FC<ProjectBoardViewProps> = ({
             )}
 
             {/* Ball-in-Court Actionable Focus Stream */}
-            {filtered.length === 0 ? (
+            {welcome ? (
+              <PlaygroundWelcome onChooseRepository={onChooseRepository} />
+            ) : filtered.length === 0 ? (
               <div className="flex h-56 animate-rise-in flex-col items-center justify-center rounded-[24px] border border-dashed border-black/[0.08] bg-white/70 text-center">
                 <p className="text-[14px] font-medium text-zinc-700">当前筛选下暂无工作项</p>
                 <p className="mt-1 text-[12px] text-zinc-400">
