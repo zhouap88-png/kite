@@ -1,34 +1,113 @@
-import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { inspectBrowserPage } from '../runtime/web-browser-harness.js';
 
 // Intercept the actual launch without opening Chrome or prompting for credentials.
-vi.mock('node:child_process', () => ({
-  spawn: vi.fn(() => {
-    const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter(), kill: vi.fn() });
-    queueMicrotask(() => child.emit('exit', 0));
-    return child;
-  }),
-}));
+const spawn = vi.hoisted(() => vi.fn((_binary: string, _args: string[]) =>
+  Object.assign(new EventEmitter(), { stderr: new EventEmitter(), kill: vi.fn() })
+));
+vi.mock('node:child_process', () => ({ spawn }));
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
-it.each(['darwin', 'linux', 'win32'])('isolates the temporary %s preview from the macOS login keychain', async (platform) => {
+async function launchPreview(timeoutMs?: number) {
+  vi.useFakeTimers();
   vi.stubEnv('KITE_CHROME_PATH', process.execPath);
-  vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }));
-  await inspectBrowserPage({ url: 'http://127.0.0.1/', allowLocalhost: true });
-
+  // By default, stop at target discovery without a network connection.
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json([])));
+  const result = inspectBrowserPage({ url: 'http://127.0.0.1/', allowLocalhost: true, timeoutMs });
+  await vi.advanceTimersByTimeAsync(0);
   expect(spawn).toHaveBeenCalledTimes(1);
-  const args = vi.mocked(spawn).mock.calls[0][1] as readonly string[];
-  expect(args).toContain('--headless=new');
+  const child = spawn.mock.results[0].value;
+  const args = spawn.mock.calls[0][1];
   const profile = args.find((arg) => arg.startsWith('--user-data-dir='))?.split('=')[1];
   expect(profile).toContain('kite-cdp-profile-');
-  expect(existsSync(profile!)).toBe(false);
+  expect(existsSync(profile!)).toBe(true);
+
+  function expectCleanedUp() {
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledTimes(1);
+    expect(child.kill).toHaveBeenCalledWith('SIGKILL');
+    expect(existsSync(profile!)).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  }
+  return { child, args, result, expectCleanedUp };
+}
+
+it.each(['darwin', 'linux', 'win32'])('isolates the temporary %s preview from the macOS login keychain', async (platform) => {
+  vi.stubGlobal('process', Object.create(process, { platform: { value: platform } }));
+  const { child, args, result, expectCleanedUp } = await launchPreview();
+  child.emit('exit', 0);
+  expect((await result).error).toContain('提前退出');
+  expect(args).toContain('--headless=new');
   expect(args.includes('--use-mock-keychain')).toBe(platform === 'darwin');
+  expectCleanedUp();
+});
+
+it('accepts a DevTools port after 9 seconds within the 10-second preview budget', async () => {
+  const { child, result, expectCleanedUp } = await launchPreview(10_000);
+  await vi.advanceTimersByTimeAsync(9_000);
+  child.stderr.emit('data', Buffer.from('DevTools listening on ws://127.0.0.1:9222/devtools/browser/test\n'));
+  expect((await result).error).toContain('未找到可用的浏览器 Page 调试目标');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch).toHaveBeenCalledWith('http://127.0.0.1:9222/json/list', expect.anything());
+  expectCleanedUp();
+});
+
+it.each([
+  { timeoutMs: 250, expectedMs: 250 },
+  { timeoutMs: 10_000, expectedMs: 10_000 },
+  { timeoutMs: undefined, expectedMs: 20_000 },
+  { timeoutMs: 60_000, expectedMs: 20_000 },
+])('waits $expectedMs ms for the launch handshake with timeoutMs=$timeoutMs', async ({ timeoutMs, expectedMs }) => {
+  const { result, expectCleanedUp } = await launchPreview(timeoutMs);
+  const startedAt = Date.now();
+  const elapsed = result.then(() => Date.now() - startedAt);
+  await vi.runAllTimersAsync();
+  expect(await result).toMatchObject({ ok: false, error: expect.stringContaining('启动无头浏览器超时') });
+  expect(fetch).not.toHaveBeenCalled();
+  expectCleanedUp();
+  expect(await elapsed).toBe(expectedMs);
+});
+
+it.each([
+  { navigation: 'load', timeoutMs: 20_000, waitMs: 0 },
+  { navigation: 'error', timeoutMs: 20_000, waitMs: 0 },
+  { navigation: 'no event', timeoutMs: 20_000, waitMs: 10_000 },
+  { navigation: 'no event', timeoutMs: 1_000, waitMs: 1_000 },
+])('releases the load timer after $navigation (timeout $timeoutMs ms)', async ({ navigation, timeoutMs, waitMs }) => {
+  const { child, result, expectCleanedUp } = await launchPreview(timeoutMs);
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json([{ type: 'page', webSocketDebuggerUrl: 'ws://127.0.0.1:9222/page' }]));
+  vi.stubGlobal('WebSocket', class extends EventEmitter {
+    addEventListener = this.on;
+    constructor() {
+      super();
+      queueMicrotask(() => this.emit('open'));
+    }
+    send(frame: string) {
+      const { id, method } = JSON.parse(frame);
+      const navigating = method === 'Page.navigate';
+      if (navigating && navigation === 'load') {
+        this.emit('message', { data: JSON.stringify({ method: 'Page.loadEventFired' }) });
+      }
+      const error = navigating && navigation === 'error' ? { message: 'navigation failed' } : undefined;
+      this.emit('message', { data: JSON.stringify({ id, error }) });
+    }
+    close() { this.emit('close'); }
+  });
+  const startedAt = Date.now();
+  const elapsed = result.then(() => Date.now() - startedAt);
+  child.stderr.emit('data', Buffer.from('DevTools listening on ws://127.0.0.1:9222/devtools/browser/test\n'));
+  const expectedMs = navigation === 'error' ? 0 : waitMs + 350; // SPA hydration
+  await vi.advanceTimersByTimeAsync(expectedMs);
+  expectCleanedUp();
+  expect(await elapsed).toBe(expectedMs);
+  if (navigation === 'error') expect((await result).error).toContain('navigation failed');
+  else expect((await result).ok).toBe(true);
 });

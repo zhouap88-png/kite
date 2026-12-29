@@ -1021,7 +1021,7 @@ export async function inspectBrowserPage(input: {
       let stderrBuf = '';
       const timer = setTimeout(() => {
         reject(new Error('启动无头浏览器超时（未收到 DevTools WebSocket 端口）'));
-      }, 8000);
+      }, Math.min(timeoutMs, 20_000));
       child.stderr.on('data', (chunk: Buffer) => {
         stderrBuf += chunk.toString('utf-8');
         const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/[^\s\r\n]+)/.exec(stderrBuf);
@@ -1106,13 +1106,18 @@ export async function inspectBrowserPage(input: {
       }
     });
 
+    let loadTimer: ReturnType<typeof setTimeout> | undefined;
     const loadDone = new Promise<void>((resolve) => {
       session!.on('Page.loadEventFired', () => resolve());
-      setTimeout(resolve, Math.min(timeoutMs, 10_000));
+      loadTimer = setTimeout(resolve, Math.min(timeoutMs, 10_000));
     });
 
-    await session.send('Page.navigate', { url: urlCheck.url.href }, timeoutMs);
-    await loadDone;
+    try {
+      await session.send('Page.navigate', { url: urlCheck.url.href }, timeoutMs);
+      await loadDone;
+    } finally {
+      clearTimeout(loadTimer);
+    }
     // Allow client-side SPA frameworks (React/Vue) one brief hydration frame
     await new Promise((r) => setTimeout(r, 350));
 
