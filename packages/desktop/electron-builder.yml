@@ -12,6 +12,9 @@ files:
   - resources/icon.png
   - '!**/__tests__/**'
   - '!**/*.map'
+  # Kite only loads sql-wasm.js + sql-wasm.wasm in the main process.
+  - '!**/node_modules/sql.js/dist/{sql-asm*,sql-wasm-*,worker*,*.zip}'
+  - '!**/node_modules/zod/src/**'
 extraResources:
   - from: ../../LICENSE
     to: LICENSE.kite.txt
