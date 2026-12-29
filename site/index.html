@@ -138,6 +138,7 @@ pnpm run demo</code></pre>
               <option value="go">Go</option>
               <option value="rust">Rust · Cargo</option>
               <option value="dotnet">.NET</option>
+              <option value="package" data-zh="项目脚本">My scripts</option>
               <option value="custom" data-zh="自定义">Custom</option>
             </select>
           </label>
@@ -149,10 +150,32 @@ pnpm run demo</code></pre>
               <option value="600000" data-zh="10 分钟">10 minutes</option>
             </select>
           </label>
+          <div class="package-picker">
+            <input type="file" id="package-file" accept=".json,application/json" hidden>
+            <button type="button" id="package-pick" aria-describedby="package-info">
+              <svg><use href="#file"/></svg><span data-zh="从 package.json 选脚本">Find scripts in package.json</span>
+            </button>
+            <p id="package-info" data-zh="文件只在本页读取，不上传、不运行。">Files stay in this tab. Nothing runs or uploads.</p>
+            <div id="package-panel" hidden>
+              <div id="package-tools" hidden>
+                <label><span data-zh="包管理器">Package manager</span>
+                  <select id="package-manager" autocomplete="off">
+                    <option value="" data-zh="请选择">Choose one</option>
+                    <option value="npm">npm</option>
+                    <option value="pnpm">pnpm</option>
+                    <option value="yarn">Yarn</option>
+                    <option value="bun">Bun</option>
+                  </select>
+                </label>
+              </div>
+              <p id="package-note" role="status"></p>
+              <div id="package-options"></div>
+            </div>
+          </div>
           <label class="command-lines"><span data-zh="检查命令，每行一条">Commands, one per line</span>
             <textarea id="check-input" rows="3" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="check-help check-note"></textarea>
           </label>
-          <p id="check-help" data-zh="内容只在本页处理。请勿填写密钥。">Edits stay in this tab. Leave out passwords and keys.</p>
+          <p id="check-help" data-zh="请勿填写密钥。运行前核对命令、脚本及钩子。">Leave out secrets. Check commands, scripts and hooks before running them.</p>
         </div>
       </div>
       <div class="check-result">

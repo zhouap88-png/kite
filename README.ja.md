@@ -42,7 +42,7 @@ pnpm run demo
 
 ## 自分のプロジェクトで使う
 
-[ブラウザで verify.json を作成](https://zhouap88-png.github.io/kite/#checks)できます。pnpm、npm、Python、Go、Rust、.NET の例を編集できます。入力したコマンドはブラウザ内で処理され、送信も実行もされません。
+[ブラウザで verify.json を作成](https://zhouap88-png.github.io/kite/#checks)できます。pnpm、npm、Python、Go、Rust、.NET の例を編集できます。JavaScript プロジェクトなら、ローカルの `package.json` から一般的なテストや型チェックのスクリプトを実行順に選べます。ファイルは送信されず、ブラウザでコマンドが実行されることもありません。
 
 1. 信頼できる Git リポジトリを選びます。コミットが 1 件以上必要です。ログイン済みの CLI を接続するか、**设置 → 模型管理** でモデルを設定します。アプリの表示言語は中国語です。
 2. リポジトリに `.kite/verify.json` を追加します。下の例は `typecheck` と `test` スクリプトがあるプロジェクト用です。コマンドの内容を確認してから実行してください。
