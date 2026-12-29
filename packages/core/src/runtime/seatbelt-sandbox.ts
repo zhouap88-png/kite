@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { execWindowsCommand } from './windows-process.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -89,7 +90,7 @@ export function buildMacOsSeatbeltProfile(params: {
 
 /**
  * Runs a shell command inside macOS `/usr/bin/sandbox-exec` (Seatbelt) by default
- * on Darwin, falling back to direct `sh -c` only on non-macOS platforms or when explicitly disabled.
+ * on Darwin. Other hosts use the native shell directly, without Seatbelt protection.
  */
 export async function execInSeatbeltSandbox(
   command: string,
@@ -108,6 +109,7 @@ export async function execInSeatbeltSandbox(
     ...process.env,
     ...options.env,
     TMPDIR: isolatedTmpDir,
+    ...(process.platform === 'win32' ? { TEMP: isolatedTmpDir, TMP: isolatedTmpDir } : {}),
   };
 
   try {
@@ -137,12 +139,10 @@ export async function execInSeatbeltSandbox(
       };
     }
 
-    const { stdout, stderr } = await execFileAsync('/bin/sh', ['-c', command], {
-      cwd: options.cwd,
-      timeout,
-      maxBuffer,
-      env: mergedEnv,
-    });
+    const shellOptions = { cwd: options.cwd, timeout, maxBuffer, env: mergedEnv };
+    const { stdout, stderr } = process.platform === 'win32'
+      ? await execWindowsCommand(command, shellOptions)
+      : await execFileAsync('/bin/sh', ['-c', command], shellOptions);
     return {
       ok: true,
       exitCode: 0,
@@ -163,6 +163,11 @@ export async function execInSeatbeltSandbox(
       durationMs: Date.now() - started,
     };
   } finally {
-    fs.rmSync(isolatedTmpDir, { recursive: true, force: true });
+    // Windows may still hold a handle briefly after a terminated test runner.
+    try {
+      fs.rmSync(isolatedTmpDir, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // A busy temp file must not change the project's verification result.
+    }
   }
 }

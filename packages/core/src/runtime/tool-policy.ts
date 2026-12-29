@@ -259,7 +259,9 @@ function isSafeReadOnly(trimmed: string): boolean {
  * Classifies a shell command into safe / caution / dangerous.
  * Dangerous commands are blocked by default to protect the host machine.
  */
-export function evaluateCommandPolicy(command: string): CommandPolicyResult {
+export function evaluateCommandPolicy(
+  command: string, platform: NodeJS.Platform = process.platform
+): CommandPolicyResult {
   const trimmed = command.trim();
   if (!trimmed) {
     return { level: 'dangerous', allowed: false, reason: '空命令' };
@@ -275,11 +277,23 @@ export function evaluateCommandPolicy(command: string): CommandPolicyResult {
     if (rule.pattern.test(trimmed)) return block(rule.reason);
   }
 
+  const windows = platform === 'win32';
   for (const segment of trimmed.split(SEGMENT_SEPARATOR)) {
-    const reason = evaluateSegment(segment);
+    // cmd.exe is case-insensitive, supports carets and accepts .exe suffixes.
+    // Strip the shell prefix before checking the same git rules used on POSIX.
+    const normalized = windows
+      ? segment.replace(/\^/g, '').replace(/\\/g, '/').replace(/\.exe\b/gi, '')
+          .replace(/^\s*["']?(?:[^\s"']*\/)?cmd["']?\s+(?:\/\w+\s+)*?\/[ck]\s+/i, '')
+      : segment;
+    if (windows && (
+      /^\s*["']?(?:[^\s"']*\/)?(?:del|erase|rd|rmdir|format|diskpart|runas|shutdown|takeown|bcdedit)\b/i.test(normalized) ||
+      /(?:^|[\s"'])(?:Remove-Item|Clear-Disk|Format-Volume|Stop-Computer)\b/i.test(normalized)
+    )) return block('Windows 删除、提权或系统级命令');
+    const reason = evaluateSegment(normalized);
     if (reason) return block(reason);
   }
 
+  if (windows && /[%!^\r]/.test(trimmed)) return { level: 'caution', allowed: true };
   if (isSafeReadOnly(trimmed)) {
     return { level: 'safe', allowed: true };
   }
