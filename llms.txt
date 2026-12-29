@@ -5,6 +5,7 @@
 ## Try Kite
 
 - [Repository](https://github.com/zhouap88-png/kite)
+- [Create .kite/verify.json](https://zhouap88-png.github.io/kite/#checks) in the browser. This page only generates JSON. Kite runs the checks locally.
 - [Browser replay](https://zhouap88-png.github.io/kite/), a recording of a scripted local example
 - [Windows x64 technical preview](https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md), unsigned per-user EXE and ZIP. Project commands use cmd.exe with the current user’s permissions.
 - [Apple Silicon downloads](https://github.com/zhouap88-png/kite/releases/latest), DMG and ZIP

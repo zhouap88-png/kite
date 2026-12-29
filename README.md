@@ -36,6 +36,8 @@ The desktop **Demo** simulates agent messages and handoffs. The script itself do
 
 ## Use your own checks
 
+[Build a verify.json file in your browser](https://zhouap88-png.github.io/kite/#checks) with examples for pnpm, npm, Python, Go, Rust and .NET. The page previews your config without uploading or running commands.
+
 1. Open a trusted Git repository with at least one commit in Kite. Connect a CLI you've already signed in to, or configure a model under **设置 → 模型管理**. The desktop interface currently uses Chinese labels.
 2. Add `.kite/verify.json` to that repository. For a project with `typecheck` and `test` scripts, start with the example below. Review the commands before running them.
 3. Press **Ctrl+K** on Windows or **⌘K** on Mac, describe a small change and choose **极速直出**. Kite creates a Git worktree for the task. Install any dependencies your checks need in that worktree.

@@ -5,7 +5,6 @@
   const labels = [...document.querySelectorAll('[data-zh]')].map((el) => [el, el.textContent]);
   const title = document.title;
   let zh = new URL(location.href).searchParams.get('lang') === 'zh';
-  let resetTimer;
 
   function local(en, cn) {
     return zh ? cn : en;
@@ -35,7 +34,8 @@
     for (const [el, en] of labels) el.textContent = local(en, el.dataset.zh);
     replay.querySelector('.switch').setAttribute('aria-label', local('Handoff attempts', '切换交接记录'));
     byId('language').lang = zh ? 'en' : 'zh-CN';
-    byId('copy-icon-use').setAttribute('href', '#copy-icon');
+    resetCommands();
+    preview();
     display(replay.dataset.state);
   }
 
@@ -50,27 +50,101 @@
   for (const el of controls) el.addEventListener('click', () => display(el.dataset.attempt));
   byId('advance').addEventListener('click', () => display(replay.dataset.state === 'before' ? 'after' : 'before'));
 
-  byId('copy').addEventListener('click', async () => {
-    const text = byId('commands');
-    const label = byId('copy').querySelector('span');
-    const icon = byId('copy-icon-use');
-    clearTimeout(resetTimer);
-    try {
-      await navigator.clipboard.writeText(text.textContent);
-      icon.setAttribute('href', '#check');
-      label.textContent = local('Copied', '已复制');
-    } catch {
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.selectAllChildren(text);
+  // Copy only on a click. If permission is unavailable, leave the visible text selected.
+  function wireCopy(button, source) {
+    const icon = button.querySelector('use');
+    const label = button.querySelector('span');
+    const english = label.textContent;
+    let timer;
+    function reset() {
+      clearTimeout(timer);
       icon.setAttribute('href', '#copy-icon');
-      label.textContent = local('Selected · Copy now', '已选中，请复制');
+      label.textContent = local(english, label.dataset.zh);
     }
-    resetTimer = setTimeout(() => {
-      label.textContent = local('Copy commands', '复制命令');
-      icon.setAttribute('href', '#copy-icon');
-    }, 2600);
+    button.addEventListener('click', async () => {
+      reset();
+      const text = source.textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        if (text !== source.textContent) return;
+        icon.setAttribute('href', '#check');
+        label.textContent = local('Copied', '已复制');
+      } catch {
+        if (text !== source.textContent) return;
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.selectAllChildren(source);
+        label.textContent = local('Selected · Copy now', '已选中，请复制');
+      }
+      timer = setTimeout(reset, 2600);
+    });
+    return reset;
+  }
+
+  const resetCommands = wireCopy(byId('copy'), byId('commands'));
+  const editor = byId('check-input');
+  const stack = byId('check-stack');
+  const timeout = byId('check-limit');
+  const output = byId('check-output');
+  const copy = byId('check-copy');
+  const save = byId('check-save');
+  const resetPreview = wireCopy(copy, output);
+
+  // Only local, editable examples. Never load shell commands from a shared URL.
+  const drafts = new Map([
+    ['pnpm', JSON.parse(output.textContent).commands.join('\n')],
+    ['npm', 'npm test'],
+    ['python', 'python -m pytest -q'],
+    ['go', 'go test ./...'],
+    ['rust', 'cargo test'],
+    ['dotnet', 'dotnet test'],
+    ['custom', ''],
+  ]);
+  function preview() {
+    resetPreview();
+    const commands = editor.value.split('\n').map((line) => line.trim()).filter(Boolean);
+    const valid = commands.length > 0 && !editor.value.includes('\0');
+    editor.setAttribute('aria-invalid', String(!valid));
+    copy.disabled = save.disabled = !valid;
+    output.replaceChildren();
+    const note = byId('check-note');
+    if (!valid) {
+      note.textContent = commands.length === 0
+        ? local('Enter a command to generate JSON.', '请输入一条命令来生成 JSON。')
+        : local('Remove the null character.', '请移除空字符。');
+      return;
+    }
+    note.textContent = local('Preview only · Not run', '仅预览 · 未执行');
+    const json = JSON.stringify({ commands, timeoutMs: Number(timeout.value) }, null, 2);
+    // Highlight only complete lines, without parsing any user input as markup.
+    for (const line of json.split('\n')) {
+      const node = document.createElement(line.startsWith('    ') ? 'b' : 'span');
+      node.textContent = line + '\n';
+      output.append(node);
+    }
+  }
+
+  stack.addEventListener('change', () => {
+    editor.value = drafts.get(stack.value);
+    preview();
   });
+  editor.addEventListener('input', () => {
+    drafts.set(stack.value, editor.value);
+    preview();
+  });
+  timeout.addEventListener('change', preview);
+  save.addEventListener('click', () => {
+    const file = new Blob([output.textContent], { type: 'application/json;charset=utf-8' });
+    const link = document.createElement('a');
+    link.download = 'verify.json';
+    link.href = URL.createObjectURL(file);
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+  });
+
+  editor.value = drafts.get(stack.value);
+  document.querySelector('.check-editor').hidden = false;
+  document.querySelector('.check-actions').hidden = false;
 
   language();
   document.documentElement.classList.add('js');
