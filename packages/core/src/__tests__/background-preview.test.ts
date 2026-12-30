@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { RelayDatabase } from '../db/database.js';
 import { RelayOrchestrator } from '../orchestrator.js';
 import {
+  BackgroundSessionManager,
   detectDefaultDevCommand,
   extractPreviewUrls,
 } from '../runtime/background-sessions.js';
@@ -19,6 +20,36 @@ afterEach(async () => {
 });
 
 describe('U-12 background dev-server preview detection & orchestrator lifecycle', () => {
+  it('reports a late preview link and process exit without polling or forwarding logs', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-session-events-'));
+    tempDirs.push(dir);
+    const sessions = new BackgroundSessionManager();
+    const events: string[] = [];
+    const unsubscribe = sessions.onChange((id) => {
+      const session = sessions.list(id)[0];
+      events.push([id, session.status, session.previewUrls?.join(',')].join('|'));
+    });
+    const url = 'http://127.0.0.1:4251/';
+    const script = [
+      "process.stdout.write('ready at http://127.');",
+      "setTimeout(() => { console.log('0.0.1:4251/'); console.log('unrelated output'); }, 60);",
+      'setTimeout(() => process.exit(3), 180);',
+    ].join('\n');
+    fs.writeFileSync(path.join(dir, 'server.cjs'), script);
+    try {
+      sessions.start({ requirementId: 'demo', cwd: dir, command: 'node server.cjs' });
+      await expect.poll(() => sessions.list('demo')[0]?.exitCode, { timeout: 15_000 }).toBe(3);
+      expect(events).toEqual(['demo|running|', 'demo|running|' + url, 'demo|exited|' + url]);
+      unsubscribe();
+      const next = sessions.start({ requirementId: 'other', cwd: dir, command: 'node server.cjs' });
+      sessions.stop(next.sessionId);
+      expect(events).toHaveLength(3);
+    } finally {
+      unsubscribe();
+      sessions.stopAll();
+    }
+  }, 30_000);
+
   it('strips ANSI escape codes to extract localhost preview URLs and normalizes 0.0.0.0 to localhost', () => {
     const viteLog =
       '  \x1b[32m➜\x1b[39m  \x1b[1mLocal\x1b[22m:   \x1b[36mhttp://localhost:\x1b[1m5173\x1b[22m/\x1b[39m\n  Network: http://0.0.0.0:5173/';

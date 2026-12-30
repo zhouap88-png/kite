@@ -482,6 +482,7 @@ export default function App() {
 
   const selectedRequirement = useRef(activeReqId);
   const detailRequest = useRef(0);
+  const sessionRequest = useRef(0);
   const budgetRequest = useRef(0);
   React.useLayoutEffect(() => {
     selectedRequirement.current = activeReqId;
@@ -503,9 +504,22 @@ export default function App() {
     return () => {
       selectedRequirement.current = null;
       detailRequest.current++;
+      sessionRequest.current++;
       budgetRequest.current++;
     };
   }, [activeReqId]);
+
+  const reloadSessions = React.useCallback((reqId: string) => {
+    if (selectedRequirement.current !== reqId) return;
+    const request = ++sessionRequest.current;
+    void window.relayApi.getBgSessionState(reqId).then((res) => {
+      if (selectedRequirement.current !== reqId || request !== sessionRequest.current) return;
+      setDefaultDevCommand(res.defaultCommand);
+      setBgSessions(res.sessions);
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => window.relayApi.onBgSessionChanged?.(reloadSessions), [reloadSessions]);
 
   const reloadDetail = async (reqId: string) => {
     if (selectedRequirement.current !== reqId) return;
@@ -532,15 +546,9 @@ export default function App() {
     setBranchReport(detail.branchReport ?? null);
     setPlanModeActive(Boolean(detail.planModeActive));
     if (detail.requirement.branchName && detail.requirement.kind !== 'chat') {
-      void window.relayApi
-        .getBgSessionState(reqId)
-        .then((res) => {
-          if (!isCurrent()) return;
-          setDefaultDevCommand(res.defaultCommand);
-          setBgSessions(res.sessions);
-        })
-        .catch(() => {});
+      reloadSessions(reqId);
     } else {
+      sessionRequest.current++;
       setBgSessions([]);
     }
   };
@@ -3126,18 +3134,12 @@ export default function App() {
                       requirementId: activeReq.id,
                       command: cmd,
                     });
-                    const next = await window.relayApi.getBgSessionState(activeReq.id);
-                    if (selectedRequirement.current === activeReq.id) setBgSessions(next.sessions);
                   }}
                   onStopBgSession={async (sessionId) => {
                     await window.relayApi.stopBgSession(sessionId);
-                    const next = await window.relayApi.getBgSessionState(activeReq.id);
-                    if (selectedRequirement.current === activeReq.id) setBgSessions(next.sessions);
                   }}
                   onReadBgSession={async (sessionId) => {
                     const res = await window.relayApi.readBgSession(sessionId);
-                    const next = await window.relayApi.getBgSessionState(activeReq.id);
-                    if (selectedRequirement.current === activeReq.id) setBgSessions(next.sessions);
                     return { output: res.output };
                   }}
                   onOpenPreviewUrl={(url) => window.relayApi.openExternalUrl(url).then(() => {})}
