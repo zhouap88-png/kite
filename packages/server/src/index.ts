@@ -239,9 +239,8 @@ export async function createKiteSyncServer(options?: {
     }
     db = await RelayDatabase.open(null);
     await pgStore.hydrateInto(db);
+    // Hydrated roles already have the tool permissions chosen by their owner.
     pgStore.attachWriteThrough(db);
-    db.upgradeBuiltinActorCapabilities();
-    await pgStore.flush();
   } else {
     const dbPath = options?.dbPath !== undefined ? options.dbPath : defaultSqlitePath;
     db = await RelayDatabase.open(dbPath);

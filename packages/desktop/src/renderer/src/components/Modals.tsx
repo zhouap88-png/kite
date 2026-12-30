@@ -34,6 +34,8 @@ const ALL_TOOL_OPTIONS = [
   { key: 'search_memory', label: '检索经验账本' },
   { key: 'spawn_subagent', label: '派生隔离 Subagent' },
   { key: 'mcp', label: '外部 MCP 工具' },
+  { key: 'upsert_mcp_server', label: '配置 MCP 服务' },
+  { key: 'upsert_skill', label: '配置 Skill' },
   { key: 'edit_file', label: '修改代码' },
   { key: 'write_file', label: '新建文件' },
   { key: 'run_command', label: '执行命令' },
@@ -1154,6 +1156,7 @@ export const RolesManagerModal: React.FC<{
                   <button
                     key={t.key}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => toggleTool(t.key)}
                     className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-all duration-200 ease-spring active:scale-95 ${
                       active

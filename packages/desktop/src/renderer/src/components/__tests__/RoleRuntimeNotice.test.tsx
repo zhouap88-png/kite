@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppSettings, Actor } from '@relay-space/core/shared';
 import { ComposerControls } from '../ComposerControls';
 import { CommandPalette } from '../CommandPalette';
-import { NewRequirementModal } from '../Modals';
+import { NewRequirementModal, RolesManagerModal } from '../Modals';
 import { OnboardingGuideCard, isDemoModeUnconfigured } from '../OnboardingGuideCard';
 import { SettingsView } from '../SettingsView';
 
@@ -117,4 +117,30 @@ describe('Role engine visibility before starting work', () => {
     expect(el.textContent).toContain('所有任务');
     expect(el.textContent).toContain('消耗额度');
   });
+});
+
+it('lets a role revoke installation tools separately from calling an existing MCP service', async () => {
+  vi.stubGlobal('relayApi', {
+    detectRuntimes: async () => [{ type: 'native', label: 'Kite 内置原生 Runtime', available: true }],
+  });
+  const onUpdate = vi.fn(async () => {});
+  const actor = { ...native, allowedTools: ['read_file', 'upsert_skill', 'upsert_mcp_server', 'mcp'] };
+  await act(async () => {
+    root.render(<RolesManagerModal open actors={[actor]} onClose={vi.fn()} onUpdate={onUpdate}
+      onCreate={vi.fn()} onDelete={vi.fn()} />);
+  });
+  const button = (label: string) => {
+    const item = Array.from(el.querySelectorAll('button')).find(b => b.textContent?.trim() === label);
+    expect(item, label).toBeDefined();
+    return item!;
+  };
+  for (const label of ['配置 Skill', '配置 MCP 服务']) {
+    const control = button(label);
+    expect(control.getAttribute('aria-pressed')).toBe('true');
+    act(() => control.click());
+    expect(control.getAttribute('aria-pressed')).toBe('false');
+  }
+  expect(button('外部 MCP 工具').getAttribute('aria-pressed')).toBe('true');
+  await act(async () => button('保存角色').click());
+  expect(onUpdate).toHaveBeenCalledWith('actor_dev', expect.objectContaining({ allowedTools: ['read_file', 'mcp'] }));
 });

@@ -519,6 +519,13 @@ export function buildSystemPrompt(
 ): string {
   const prefixCacheSafe = options?.prefixCacheSafe ?? false;
   const modelTier = options?.modelTier;
+  const tools = ctx.effectiveAllowedTools ?? ctx.actor.allowedTools;
+  const configurationTools = ['upsert_skill', 'upsert_mcp_server']
+    .filter((name) => tools.includes(name))
+    .map((name) => '`' + name + '`');
+  const configurationHint = configurationTools.length
+    ? `安装或更新 Skill、MCP 服务时，只能使用当前授权且匹配的配置工具 ${configurationTools.join('、')}。缺少所需工具时说明限制。`
+    : '当前无权配置 Skill 或 MCP 服务。';
   const sections: string[] = [];
   const workingDir = ctx.requirement.worktreePath ?? ctx.workspace.repoPath;
 
@@ -536,14 +543,14 @@ export function buildSystemPrompt(
     if (modelTier === 'frontier') {
       // Thin FreeHand-style runtime prompt for frontier models in Free Chat
       sections.push(
-        `## 自由对话运行态\n工作目录: ${workingDir}\n安装/配置全局或仓库级 Skill 与 MCP 时直接调用 \`upsert_skill\` / \`upsert_mcp_server\`；其余任务自主调用工具并以简练中文直接回复结果，无需走正式需求澄清或交棒流程。`
+        `## 自由对话运行态\n工作目录: ${workingDir}\n${configurationHint}其余任务按需调用工具并简洁回复，无需走需求澄清或交接流程。`
       );
     } else {
       sections.push(
         [
           '## 自由对话模式（快捷助手）',
           '- 当前是**自由对话**，不是正式研发需求；没有任何阶段流转、Spec 锁定或评审交棒流程。',
-          '- 当用户要求安装/配置 Skill 或 MCP（无论是用户级全局 `~/.kite/skills`、`~/.kite/mcp.json` 还是当前仓库 `.kite/skills`、`.kite/mcp.json`）时，**直接一步调用 `upsert_skill` 或 `upsert_mcp_server` 工具**（不要用 `run_command` 写 `~/` 目录以免触发 Seatbelt 沙箱拦截）。',
+          `- ${configurationHint}`,
           '- 直接、高效地帮用户完成手头的事情（安装配置、排查问题、回答代码疑问、执行终端操作），完成后用简洁清晰的中文直接回复结果与落盘路径即可。',
           `- 当前工作区目录: ${workingDir}`,
         ].join('\n')
@@ -559,7 +566,7 @@ export function buildSystemPrompt(
 
   if (modelTier === 'frontier' && ctx.requirement.workflowTier === 'lite') {
     sections.push(
-      `## 快速交付准则\n自主探索并直接完成修改与验证（安装/更新 Skill 或 MCP 直接调 \`upsert_skill\` / \`upsert_mcp_server\`）；若人类只是寒暄或问进展，直接用简洁中文答复，无需冗余扫描。`
+      `## 快速交付准则\n自主探索并直接完成修改与验证。${configurationHint}若人类只是寒暄或问进展，直接用简洁中文答复，无需冗余扫描。`
     );
   } else {
     const flashExtra =
@@ -571,7 +578,7 @@ export function buildSystemPrompt(
         '## 群聊响应与工具使用准则',
         '- 先判断人类最新一条消息的真实意图：',
         '  - 如果只是打招呼（如“你好”）、简单确认、闲聊或询问当前状态/进展，直接结合下方 Living Spec 与群聊上下文用简洁自然的中文回复，**不要调用任何文件扫描或搜索工具**。',
-        '  - 如果用户要求安装或更新用户级/仓库级 Skill 或 MCP 服务，直接调用 `upsert_skill` / `upsert_mcp_server` 一步完成，不要把它当作需要改 Kite 源码的需求。',
+        `  - ${configurationHint}`,
         '  - 只有在需要核实代码细节、产出/更新方案与代码、推进阶段任务或用户明确要求查代码时，才按需调用工具。',
         `- 每次回复都要对人类给出清晰、直接的文字答复，不要只调工具不说话。${flashExtra}`,
       ].join('\n')

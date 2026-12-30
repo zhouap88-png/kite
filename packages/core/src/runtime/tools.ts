@@ -1520,7 +1520,6 @@ export function createRuntimeTools(
     if (
       allowed.has(name) ||
       (name === 'read_skill' && !hasExplicitCeiling) ||
-      (!hasExplicitCeiling && isFreeChat && (name === 'upsert_skill' || name === 'upsert_mcp_server')) ||
       (name === 'submit_plan' && ctx.planMode && (!hasExplicitCeiling || allowed.has('submit_plan'))) ||
       (BG_SESSION_TOOLS.has(name) && allowed.has('run_command'))
     ) {

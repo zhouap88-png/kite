@@ -462,3 +462,66 @@ describe('free chat (`kind === "chat"`) strips workflow ceremony & gates tool ap
     }
   });
 });
+
+describe('saved tool choices for built-in roles', () => {
+  it('preserves narrowed tools across restarts, including a legacy display name upgrade', async () => {
+    const file = path.join(tmp('kite-saved-tools-'), 'kite.sqlite');
+    const db = await RelayDatabase.open(file);
+    expect(db.getActor('actor_dev')!.allowedTools).toContain('run_command');
+    db.updateActor('actor_dev', {
+      name: '@Developer',
+      allowedTools: ['read_file', 'edit_file'],
+      systemPrompt: 'Use only approved tools.',
+    });
+    db.updateActor('actor_arch', { allowedTools: [] });
+    db.updateActor('actor_clarifier', { allowedTools: ['list_dir', 'read_file'] });
+    db.updateActor('actor_reviewer', { allowedTools: ['read_file', 'git_diff'] });
+    db.close();
+
+    for (let open = 0; open < 2; open++) {
+      const saved = await RelayDatabase.open(file);
+      try {
+        expect(saved.getActor('actor_dev')).toMatchObject({
+          name: '研发',
+          systemPrompt: 'Use only approved tools.',
+          allowedTools: ['read_file', 'edit_file'],
+        });
+        expect(saved.getActor('actor_arch')!.allowedTools).toEqual([]);
+        expect(saved.getActor('actor_clarifier')!.allowedTools).toEqual(['list_dir', 'read_file']);
+        expect(saved.getActor('actor_reviewer')!.allowedTools).toEqual(['read_file', 'git_diff']);
+      } finally {
+        saved.close();
+      }
+    }
+  });
+
+  it('does not grant installation tools when entering free chat', () => {
+    const ctx = makeChatContext(tmp('kite-tools-chat-'));
+    ctx.actor.allowedTools = ['read_file'];
+    const tools = createRuntimeTools(ctx, makeBaseCallbacks(), new WorktreeManager());
+    expect(tools.read_file).toBeDefined();
+    expect(tools.read_skill).toBeDefined();
+    expect(tools.upsert_mcp_server).toBeUndefined();
+    expect(tools.upsert_skill).toBeUndefined();
+    expect(tools.run_command).toBeUndefined();
+    ctx.actor.allowedTools.push('upsert_skill');
+    const partial = createRuntimeTools(ctx, makeBaseCallbacks(), new WorktreeManager());
+    expect(partial.upsert_skill).toBeDefined();
+    expect(partial.upsert_mcp_server).toBeUndefined();
+  });
+
+  it('only recommends configuration tools available in this turn', () => {
+    for (const kind of ['chat', 'feature'] as const) {
+      const ctx = makeChatContext(tmp('kite-tools-prompt-'), kind);
+      ctx.requirement.workflowTier = 'lite';
+      ctx.actor.allowedTools = ['read_file', 'upsert_mcp_server'];
+      for (const modelTier of ['flash', 'frontier'] as const) {
+        const prompt = buildSystemPrompt(ctx, { modelTier });
+        expect(prompt).toContain('upsert_mcp_server');
+        expect(prompt).not.toContain('upsert_skill');
+        const restricted = buildSystemPrompt({ ...ctx, effectiveAllowedTools: ['read_file'] }, { modelTier });
+        expect(restricted).not.toMatch(/upsert_skill|upsert_mcp_server/);
+      }
+    }
+  });
+});

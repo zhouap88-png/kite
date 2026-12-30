@@ -465,13 +465,12 @@ export class RelayDatabase {
         });
       }
     }
-    this.upgradeBuiltinActorCapabilities();
+    // Missing tools may have been revoked. Only new roles receive the current defaults.
   }
 
   /**
-   * Ensures built-in agent roles (`actor_clarifier`, `actor_arch`, `actor_dev`, `actor_reviewer`)
-   * in existing SQLite / PostgreSQL databases receive newly added core capabilities
-   * (`mcp`, `upsert_skill`, `upsert_mcp_server`) without clobbering custom prompts or models.
+   * Explicit opt-in migration for callers restoring the default capabilities of built-in
+   * roles. It can re-enable revoked permissions. Never call it on open or hydration.
    */
   upgradeBuiltinActorCapabilities(): void {
     const defaultById = new Map(DEFAULT_AGENT_ACTORS.map((a) => [a.id, a]));
