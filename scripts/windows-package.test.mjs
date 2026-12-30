@@ -66,6 +66,11 @@ test('the guide shows the Windows build and names the environment actually teste
     assert.ok(panel.readUInt32BE(16) >= 300 && panel.readUInt32BE(20) >= 70, state);
   }
   assert.match(guide, /!\[.*Windows.*exit 1.*\]\(assets\/kite-windows.png\)/);
+  const compact = 'assets/kite-windows-compact.png';
+  assert.ok(guide.includes('](' + compact + ')'), 'show the installed compact task window');
+  const screen = readFileSync(new URL('../docs/' + compact, import.meta.url));
+  assert.equal(screen.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.deepEqual([screen.readUInt32BE(16), screen.readUInt32BE(20)], [1008, 689]);
   assert.match(guide, /Windows Server 2022.*Desktop Experience/);
   const image = readFileSync(new URL('../docs/assets/kite-windows.png', import.meta.url));
   assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
