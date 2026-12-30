@@ -10,6 +10,18 @@ Yes. The [browser replay](https://zhouap88-png.github.io/kite/) shows a recorded
 
 The desktop **Demo** simulates agent messages and handoffs. The script itself does not edit your source code or generate test results. At handoff, Kite still runs the commands in a valid `.kite/verify.json`. A failure blocks the handoff. Try Demo only in a repository you trust.
 
+### Connect a CLI
+
+![The Windows role editor shows the developer selected on the left and Codex CLI selected under Agent Runtime. Choose 保存角色 at bottom right to save.](assets/choose-cli.png)
+
+Try the [practice repo](https://github.com/zhouap88-png/kite/tree/examples/first-handoff) first. Read its scripts. Use Demo if you want to avoid model requests. A connected CLI can send context to its provider, use your quota and change files.
+
+1. In a fresh terminal, run `codex --version` or `claude --version`. Confirm you can use the CLI with your own account there. Never paste credentials into a task.
+2. Restart Kite. Open **自定义角色** (roles), select **研发** (developer), then **运行引擎** (Agent Runtime). Choose **Codex CLI** or **Claude Code CLI** and click **保存角色** (save). On a fresh setup the onboarding card in a task also offers **一键启用已装** for tools it finds.
+3. In a new task, address the developer with `@研发`. For the practice repo, ask it to explain why `node check.mjs` fails without editing files. Use **变更 → 运行宿主门禁** to see the actual exit code. Changing the engine affects the role across tasks. To undo, select the original engine and save.
+
+**未检测到 CLI** means Kite could not locate a supported program. Compare `where.exe codex` or `where.exe claude` on Windows with the directories on PATH. On Mac, try `command -v codex` or `command -v claude`. A shell alias alone is insufficient. Check [Windows setup](WINDOWS.md#first-handoff) for npm launchers. **已就绪** indicates detection only. A login or a provider connection may still be required.
+
 ### What does a verified handoff tell me?
 
 Kite ran the configured commands in the task directory and captured successful exit codes. It records the commands and a summary of changes for review. Check that the commands actually cover your change. A successful run cannot guarantee correctness or cover later edits.
@@ -25,6 +37,24 @@ An external CLI may finish without requesting a handoff. Use **右侧面板 → 
 Kite uses Git worktrees for development tasks in a Git repository. A plain folder has no separate worktree. Local execution can still send prompts or file contents to configured model providers, tools or CLIs. Team Hub can receive branch reports, diffs and evidence. Review what you connect and the commands, hooks and MCP servers in a repository before using it.
 
 Kite can limit writes by some built-in commands with macOS Seatbelt. Worktree, temporary and selected cache directories can be writable. External tools can have their own permissions. See [capabilities and limits](CAPABILITIES.md).
+
+### Preview images
+
+Start a local server in **变更 → 后台预览进程**. When a local address appears, click **运行宿主门禁**. With Chrome or Edge available, you can open screenshots in the task. A page can return HTTP 200 with the wrong data. [Compare a real failure and fix](https://zhouap88-png.github.io/kite/#orders).
+
+Starting with 0.4.3, manual previews and the browser tool save PNGs in separate `kite-screenshots-*` folders in the system temporary directory, outside your checkout. They may remain after Kite closes. Task evidence can contain an embedded copy, the URL and console messages. Use sample data and review what you share. On macOS, the disposable preview browser uses a separate profile and a mock keychain.
+
+**Upgrading from an earlier version** — Review `.kite/screenshots/page-*.png` in each checkout before pushing. Kite pauses automatic commits for pending captures with the old timestamped names. Inspect your staged files and move private images outside the repository. Kite leaves existing files and commit history intact. Check earlier commits separately, including branches you have already shared.
+
+Run these read-only commands from each trusted checkout in Terminal or PowerShell. They list matching paths in the checkout and index (including ignored files), staged changes, and paths in locally available Git history, in that order.
+
+```sh
+git ls-files --cached --others -- ":(top,icase,glob)**/.kite/screenshots/page-*.png"
+git diff --cached --name-status --no-renames -- ":(top,icase,glob)**/.kite/screenshots/page-*.png"
+git log --all --full-history --format="%h" --name-only -- ":(top,icase,glob)**/.kite/screenshots/page-*.png"
+```
+
+Inspect matches locally. An empty result cannot rule out renamed files, history missing from a shallow clone, or copies already shared. Adding a file to `.gitignore` does not unstage it or remove it from history.
 
 ### Can I bring my tools?
 
@@ -56,6 +86,18 @@ The [Mac downloads](https://github.com/zhouap88-png/kite/releases/latest) target
 
 桌面端的 **Demo 模式** 模拟助手消息和交接。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
 
+### 接入本机 CLI
+
+![Windows 实测。左侧选中研发，右侧运行引擎选择 Codex CLI，右下角有保存角色按钮。](assets/choose-cli.png)
+
+建议先用[练习仓库](https://github.com/zhouap88-png/kite/tree/examples/first-handoff#中文操作步骤)，先看一遍里面的脚本。只想体验交接可以保持 Demo。接入真实 CLI 后，它可能把上下文发给模型服务、消耗额度或改动文件。
+
+1. 在新终端运行 `codex --version` 或 `claude --version`，确认工具能找到，并在终端确认账号可用。不要把登录凭证粘贴到任务里。
+2. 重启 Kite，打开**自定义角色 → 研发 → 运行引擎**，选择 **Codex CLI** 或 **Claude Code CLI**，点击**保存角色**。首次使用时，任务内的引导卡也提供「一键启用已装」按钮。
+3. 在练习项目的新任务里输入「@研发 解释一下为什么 node check.mjs 会失败，请不要改文件」。打开**变更 → 运行宿主门禁**看实际退出码。角色设置会影响其他任务。需要还原时，选回原来的引擎并保存。
+
+看到**未检测到 CLI**时，Windows 用 `where.exe codex` 或 `where.exe claude` 查看程序位置，Mac 用 `command -v codex` 或 `command -v claude`。只有终端别名还不够。检查 PATH 和 [Windows 的 npm 启动方式](WINDOWS.md#中文安装说明)。显示**已就绪**说明找到了工具，账号登录和服务连接仍需单独确认。
+
 ### 「宿主实测通过」能说明什么？
 
 Kite 在任务目录执行了已配置的命令，记录了成功退出码。评审时也要看这些命令是否覆盖了本次改动。之后又改了文件，需要重新验证。
@@ -71,6 +113,24 @@ Kite 在任务目录执行了已配置的命令，记录了成功退出码。评
 Git 仓库中的开发任务可使用独立工作树，普通文件夹没有这种隔离。接入外部模型、CLI、MCP 工具后，提示词或代码片段可能发给相应服务。团队中台还会收到分支状态、差异和证据。使用前请审阅仓库中的命令、钩子和工具配置。
 
 macOS Seatbelt 可限制部分内置命令的写入范围，工作树、临时目录和部分缓存目录仍可写。外部工具有各自的权限机制。详见[能力与限制](CAPABILITIES.md)。
+
+### 截图存在哪里？
+
+在「变更 → 后台预览进程」启动本地服务，出现地址后点「运行宿主门禁」。装有 Chrome 或 Edge 时，可以在任务里点开截图。网页返回 HTTP 200 时数据也可能有误，[看一次真实的订单修复](https://zhouap88-png.github.io/kite/zh.html#orders)。
+
+从 0.4.3 起，手动预览和浏览器工具把 PNG 写到项目外的系统临时目录，每次单独创建一个 `kite-screenshots-*` 文件夹。关闭应用后文件仍可能保留。任务证据还可能包含图片副本、网址和控制台消息。建议使用示例数据，分享前先核对内容。Mac 上的临时预览浏览器使用独立配置和模拟钥匙串。
+
+**从旧版升级时**，推送前请在每个工作树中检查 `.kite/screenshots/page-*.png`。遇到旧版以时间戳命名的待提交截图，Kite 会暂停自动提交。请核对暂存区，把私密图片移出仓库。升级会保留原有文件和提交历史，之前的提交和已经分享的分支也需单独检查。
+
+在 Mac 终端或 Windows PowerShell 中，进入每个信任的工作树再运行以下只读命令。三行依次列出工作区与索引中的匹配路径（包括被忽略的文件）、已暂存的变更，以及本地已有历史中的相关路径。
+
+```sh
+git ls-files --cached --others -- ":(top,icase,glob)**/.kite/screenshots/page-*.png"
+git diff --cached --name-status --no-renames -- ":(top,icase,glob)**/.kite/screenshots/page-*.png"
+git log --all --full-history --format="%h" --name-only -- ":(top,icase,glob)**/.kite/screenshots/page-*.png"
+```
+
+请在本地核对结果。没有输出也可能漏掉改过名的图片、浅克隆缺失的历史和已外发的副本。写进 `.gitignore` 不会取消暂存或清除历史。
 
 ### 怎样接入 MCP 和技能？
 

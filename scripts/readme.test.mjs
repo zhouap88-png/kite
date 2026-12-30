@@ -54,12 +54,36 @@ test('support material distinguishes the demo from CLI verification and Team Hub
     assert.ok(read(name).includes('pnpm run demo'), name);
   }
   const faq = read('docs/FAQ.md');
+  const roles = read('packages/desktop/src/renderer/src/components/Modals.tsx');
+  for (const label of ['Claude Code CLI', 'Codex CLI', '运行引擎', '保存角色', '未检测到 CLI']) {
+    assert.ok(roles.includes(label) && faq.includes(label), 'Missing runtime label ' + label);
+  }
+  for (const [name] of readmes) {
+    const section = name === 'README.zh-CN.md' ? '接入本机-cli' : 'connect-a-cli';
+    assert.ok(read(name).includes('docs/FAQ.md#' + section), name);
+    assert.ok(faq.toLowerCase().includes('### ' + section.replaceAll('-', ' ')));
+  }
   for (const term of ['COMMERCIAL_LICENSE.md', 'docker compose up -d postgres', 'KITE_DATABASE_URL', 'pnpm server']) {
     assert.ok(faq.includes(term), 'Hub setup missing ' + term);
   }
   const map = read('docs/FEATURE_MAP.md');
   for (const term of ['verificationStatus', 'invalid_config', 'unverified', 'passed', 'failed', 'pnpm run demo']) {
     assert.ok(map.includes(term), 'Architecture map missing ' + term);
+  }
+});
+
+test('desktop guides match the preview bridge and storage boundaries', () => {
+  const map = read('docs/FEATURE_MAP.md');
+  const main = read('packages/desktop/src/main/index.ts');
+  const preload = read('packages/desktop/src/preload/index.ts');
+  for (const channel of ['relay:bgSessionChanged', 'relay:getBgSessionState']) {
+    for (const text of [main, preload, map]) assert.ok(text.includes(channel), channel);
+  }
+  for (const file of ['docs/FEATURE_MAP.md', 'docs/CAPABILITIES.md']) {
+    const guide = read(file);
+    assert.ok(guide.includes('恢复上次登录'), file);
+    assert.ok(guide.includes('FAQ.md#截图存在哪里'), file);
+    assert.doesNotMatch(guide, /存在(?:本地)?明文(?:回退|存储路径)/);
   }
 });
 

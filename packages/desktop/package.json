@@ -1,6 +1,6 @@
 {
   "name": "@relay-space/desktop",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "private": true,
   "author": "Kite Authors",
   "description": "Kite for macOS and Windows — run project checks before handing code to a reviewer",

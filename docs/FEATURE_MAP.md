@@ -20,7 +20,7 @@
 > 注：**GAP-01 / GAP-06（飞书外部 IM 双向投影与回调闭环）已在 `P-07` 关闭**——`packages/core/src/channels/channel-adapter.ts` 已移除 `// v0.2` 占位，真实实现 `FeishuChannelBridge`（支持群自定义机器人 Webhook HMAC-SHA256 加签交互卡片推送 + 飞书自建应用 OpenAPI `tenant_access_token` 换取与 `chat_id` 卡片投递，严格过滤 `tool_trace` 与 `sourceChannel === 'feishu'` 防回声环路），由 `RelayOrchestrator.emit` 自动触发投影；`packages/server` 新增 `POST /api/webhooks/feishu`（支持 `KITE_FEISHU_VERIFICATION_TOKEN` 验签、`url_verification` 握手、交互卡片「批准放行/打回修改」回调驱动 `resolveGate`、以及群内回复 `im.message.receive_v1` 按 `externalMsgId` 幂等回流），由 `feishu-bridge.test.ts` 与 `feishu-webhook.test.mjs` 实测覆盖（实连外部飞书租户仅需在设置页填入真实群 Webhook 或企业自建应用凭据）。
 
 > 注：**GAP-11 / GAP-12 / GAP-13（Hub 只读、Hub 评审看不到本机改动、本机执行不回传）已在 P1 关闭**——Hub 上执行的角色一律经 `restrictToHubReadOnly()`（`packages/core/src/execution-owner.ts:37`）收窄到 `HUB_READ_ONLY_TOOLS`，外部 CLI 角色（`mustRunOnOwnerMachine()`）也派发到本机；Hub 评审的 `git_diff` 读持棒人本机上传的需求分支 diff（`readUploadedDiff`，`packages/core/src/orchestrator.ts:3198`）；本机执行经 `createRemoteDispatchBridge()`（`packages/core/src/runtime/remote-dispatch-bridge.ts:45`）回传执行轨迹、`check_ac_item` / `attach_evidence` / `handoff_baton` 和分支状态；持棒人离线时派发排队，上线后由 `flushQueuedDispatches()` 自动开始。
-> 注：**GAP-02（桌面端未接入多端 SSE 同步）已关闭**——`packages/server` 新增企业轻中台账号与 Session 鉴权（`hub_users`/`hub_sessions` + `scrypt` 密码哈希 + 公司邀请口令注册/登录 + 员工自动注册为企业成员并实时广播 `actor_joined`/`presence_changed`），桌面端新增 `DesktopHubClient`（优先通过 `safeStorage` 加密保存登录态，不可用时存在明文回退 + HTTP/SSE 实时代理 + 原生 `@` 通知）与 `HubAuthModal` 登录弹窗，支持在本地单机与企业中台间无缝切换。
+> **GAP-02（桌面端未接入多端 SSE 同步）已关闭**。`DesktopHubClient` 通过 HTTP 与 SSE 同步中台消息、成员和在线状态，桌面端负责原生 `@` 通知。macOS 启动时只检查登录文件是否存在。只有用户点击「企业协同中台 → 恢复上次登录」才尝试解密。新登录无法加密时只留在内存中。
 > 注：**GAP-03（MCP 仅探测不接入）已关闭**——`iter/harness-phase1` 新增 stdio / HTTP MCP 客户端（`runtime/mcp-client.ts`）及 `buildMcpRuntimeTools()`，工作区 `.kite/mcp.json` / `.mcp.json` 配置的 MCP Server 会在 NativeRuntime 真实模型运行时连接并按角色白名单注册为 `mcp__<server>__<tool>` 工具；Demo 模式不连接，脱敏边界仍由 `loadWorkspaceMcpServers()` 保持。
 
 > 注：**GAP-04（Runner 注册无心跳超时清理）已关闭**——`packages/server/src/index.ts` 新增 `runnerTtlMs`（默认 `90_000`ms，支持 `KITE_RUNNER_TTL_MS`）与 `pruneStaleRunners()`，在周期巡检、`/api/health` 与 `/api/runners` 读取时自动驱逐失联超时节点，由 `web-and-runners.test.mjs` 验证。
@@ -29,7 +29,7 @@
 
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
-| **GAP-05** | ② 缺少端到端覆盖 | `M-10` / `M-11` / `M-12` 桌面端 | Core、Server、Eval 与桌面组件有自动化测试。Electron Main IPC 的本机派发、仓库匹配、推送校验、分支状态上报仍需跨机联调。 |
+| **GAP-05** | ② 缺少端到端覆盖 | `M-10` / `M-11` / `M-12` 桌面端 | 本地预览已有后台会话和界面测试。[Windows 桌面验证](WINDOWS.md)在 Server 2022 虚拟机完成，Windows 10 和 11 实机、Hub 跨机派发与分支上报仍需联调。 |
 | **GAP-14** | ② 双端交互代差 | `M-09` Web 协同工作台 | 服务端 API 已支持 `GET /api/inbox`、`POST /fork`、`tool-approval` 与门控 `nextActorId`，但内嵌零安装页面 `packages/server/src/web-ui.ts` 尚未跟进展示「待我处理 Inbox」、消息 GFM Markdown 渲染、`tool_approval_card` 审批按钮、门控指定下一棒接收人下拉框与一键会话分叉。 |
 | **GAP-15** | ② 模型半收口 | `M-01` / `M-03` 持棒归属 | UI 层已完成工作模式胶囊与门控真人接棒置顶（`M-03`），但数据库 `requirements.batonActorId` 在自动流转分支仍会写入内置虚拟 `agent` ID，且 Hub 跨机代码派发暂按 `resolveRunOwner`（最近发言/审批的真人）推断目标机器，尚未拆分为持久化的唯一人类 `ownerActorId` + `activeMode`。 |
 
@@ -37,8 +37,8 @@
 
 | 编号 | 缺口分类 | 所属模块 | 客观现状与源码证据 |
 | :--- | :--- | :--- | :--- |
-| **GAP-10** | ① 代码内 `TODO/FIXME` 与版本占位 | 源码 | 可用 `rg -n "TODO\|FIXME\|XXX\|HACK\|// v0\.2" packages/*/src` 复查。 |
-| **GAP-08 / GAP-09** | ③ 文档与实现反向核对 | `M-09` / `M-13` | [Team Hub 配置](FAQ.md#team-hub) 对应服务端与 PostgreSQL。三语 README 的 `docs/assets/gate-preview.png` 链接到 [交接回放](https://zhouap88-png.github.io/kite/)，可用 `pnpm run demo` 核对。 |
+| **GAP-10** | ① 代码内 `TODO/FIXME` 与版本占位 | 源码 | 0.4.3 核对了后台会话、浏览器、工作树、桌面登录与 IPC 入口，未发现上述标记。其余模块可用 `rg -n "TODO\|FIXME\|XXX\|HACK\|// v0\.2" packages/*/src` 复查。 |
+| **GAP-08 / GAP-09** | ③ 文档与实现反向核对 | `M-06` / `M-09` / `M-10` | [中台配置](FAQ.md#team-hub)与桌面登录分别由服务端和 `DesktopHubClient` 处理。`scripts/readme.test.mjs` 核对本地预览的 IPC 名称、[截图保存说明](FAQ.md#截图存在哪里)和登录恢复入口。 |
 
 > 注：**GAP-07（`packages/desktop/package.json` 未使用 `zustand` 依赖）已关闭**——已在 `P-01` 移除 `zustand` 并同步 `pnpm-lock.yaml`。
 
@@ -152,6 +152,7 @@
 <a name="m-06"></a>
 
 ### M-06 · 沙箱工具箱、生命周期钩子与后台会话 (`Core · Runtime Tools, Sandbox & Command Policy`)
+- **本机预览**。工具和手动检查通过 `workspaceRoots` 告知 `inspectBrowserPage` 工作树和仓库位置。若系统临时目录位于项目内则跳过浏览器检查。自动截图保存在独立的临时目录中，任务证据可能另存图像。工作树自动提交前检查旧版文件，遇到待提交的 `.kite/screenshots/page-<时间戳>.png` 会暂停。已有历史需单独核对。
 - **Windows 命令**。`packages/core/src/runtime/windows-process.ts` 的 `execWindowsCommand` 用系统 `cmd.exe` 运行项目命令。`stopWindowsTree` 在超时或停止时结束该子进程树。没有 macOS Seatbelt 的目录限制。`project-config.ts` 通过 `readProjectConfig` 读取 UTF-8 或带字节序标记的 UTF-16LE 检查与钩子配置。
 - **职责**：按当前角色 `allowedTools` 白名单构造 Agent 可调用工具集（含 `submit_plan` Plan-First 写锁、`read_skill` 恒暴露只读、优先 `rg` 支持正则/glob/上下文行的 `grep_search`、支持多块原子回滚的 `edit_file`、`start_bg_session`/`read_bg_session`/`stop_bg_session` 长驻后台进程工具），通过 `evaluateCommandPolicy()` 拦截高危 Shell，通过 `execInSeatbeltSandbox()` 在 macOS 上实施 `/usr/bin/sandbox-exec` 内核级写边界隔离，并支持 `.kite/hooks.json` 的 `preToolUse`/`postToolUse`/`preHandoff` 确定性钩子。
 - **入口文件**：`packages/core/src/runtime/tools.ts`、`packages/core/src/runtime/tool-policy.ts`、`packages/core/src/runtime/seatbelt-sandbox.ts`、`packages/core/src/runtime/hooks-runner.ts`、`packages/core/src/runtime/background-sessions.ts`
@@ -212,12 +213,13 @@
 <a name="m-10"></a>
 
 ### M-10 · macOS 与 Windows 桌面宿主及 IPC 桥 (`Desktop · Electron Main & Preload Bridge`)
+- **本地预览事件**。`backgroundSessionManager.onChange` 在进程启停或链接集合变化时触发。主进程只在本地模式下通过 `relay:bgSessionChanged` 发送需求 ID。渲染层用 `onBgSessionChanged` 订阅，经 `relay:getBgSessionState` 读取当前任务的最新状态，忽略切换前或过期的响应。停止后隐藏链接。
 - **平台和分发**。`packages/desktop/src/main/desktop-platform.ts` 的 `desktopWindowOptions` 与 `playgroundPath` 区分系统窗口和打包后的示例目录。`main/updater.ts` 的 `chooseReleaseAsset` 匹配系统、架构、版本和 GitHub 下载地址。Windows 打开对应安装包链接。`pnpm dist:win` 生成 x64 EXE 和 ZIP。
 - **企业登录**。`main/hub-client.ts` 的 `restoreAtStartup` 在 macOS 上保留本地模式。`HubConnectionStatus` 通过 `canRestoreSession` 和 `sessionSaved` 提示登录状态。`relay:restoreHubSession` 只在用户操作后发起解密。系统加密不可用时，新令牌仅在内存中保留。
 - **职责**：管理 Windows 标准标题栏以及 macOS 原生 `vibrancy: 'sidebar'` 浅色毛玻璃窗口与高清 Dock 图标，初始化本地 `~/.relay-space/relay-space.sqlite` 数据库与 `RelayOrchestrator`，在真人被 `@` 时推送系统原生 `Notification`（点击直达对应需求群），提供原生文件夹选择与 Markdown 保存弹窗，处理 `before-quit` 防重入优雅排空关库，并通过 Preload `contextBridge` 向渲染层暴露类型安全的 `window.relayApi`。
 - **入口文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`
 - **关键文件**：`packages/desktop/src/main/index.ts`、`packages/desktop/src/preload/index.ts`、`packages/desktop/electron.vite.config.ts`、`packages/desktop/electron-builder.yml`
-- **对外接口**：`window.relayApi`（`RelayDesktopApi` 的只读 `platform` 字段与 `relay:*` IPC 方法 + `onEvent` / `onFocusRequirement` / `onHubStatusChanged` / `onUpdateStateChanged` 事件订阅），含项目治理与迭代冲刺接口（`updateProject`、`deleteProject`、`listCycles`、`createCycle`、`updateCycle`、`deleteCycle`，以及 Hub 模式下自动对齐本地与中台工作区的 `ensureHubWorkspaceId`）、`listInboxItems`、`promoteChatToRequirement`、`deriveQuickChatTitle`（自由对话首句自动提取精简语义标题）、`forkRequirement`、`resolveToolApproval`、`setPlanMode`、`runVerificationGate`、`resumeLastRun`、`checkMergeClean`、`mergeToMain`、`discardWorktreeFile`、`getBgSessionState`、`startBgSession`、`readBgSession`、`stopBgSession`、`openExternalUrl`、`getContextBudget`、`listWorkspaceFiles`、`inspectTraceFile`、`listStarterTemplates`、`applyStarterTemplate`、`listExternalApps`、`openInExternalApp`、企业 Hub 登录与分身接口（`getHubStatus`、`restoreHubSession`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`、`declineDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 与目录/URL 导入更新的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`importSkillFromDirectory`、`importSkillFromUrl`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）。打包应用首次启动使用主目录里的 `.relay-space/playground` 作为示例目录。
+- **对外接口**：`window.relayApi`（`RelayDesktopApi` 的只读 `platform` 字段与 `relay:*` IPC 方法 + `onEvent` / `onBgSessionChanged` / `onFocusRequirement` / `onHubStatusChanged` / `onUpdateStateChanged` 事件订阅），含项目治理与迭代冲刺接口（`updateProject`、`deleteProject`、`listCycles`、`createCycle`、`updateCycle`、`deleteCycle`，以及 Hub 模式下自动对齐本地与中台工作区的 `ensureHubWorkspaceId`）、`listInboxItems`、`promoteChatToRequirement`、`deriveQuickChatTitle`（自由对话首句自动提取精简语义标题）、`forkRequirement`、`resolveToolApproval`、`setPlanMode`、`runVerificationGate`、`resumeLastRun`、`checkMergeClean`、`mergeToMain`、`discardWorktreeFile`、`getBgSessionState`、`startBgSession`、`readBgSession`、`stopBgSession`、`openExternalUrl`、`getContextBudget`、`listWorkspaceFiles`、`inspectTraceFile`、`listStarterTemplates`、`applyStarterTemplate`、`listExternalApps`、`openInExternalApp`、企业 Hub 登录与分身接口（`getHubStatus`、`restoreHubSession`、`hubProbe`、`hubRegister`、`hubLogin`、`hubLogout`、`hubUpdateTwin`、`executeDispatchedTask`、`declineDispatchedTask`）、以及支持仓库级/全局级 (`~/.kite/skills`) 与目录/URL 导入更新的 Skill/MCP 管理接口（`listWorkspaceSkills`、`saveWorkspaceSkill`、`importSkillFromDirectory`、`importSkillFromUrl`、`deleteWorkspaceSkill`、`listWorkspaceMcpConfigs`、`saveWorkspaceMcpServer`、`deleteWorkspaceMcpServer`、`testMcpServer`）。打包应用首次启动使用主目录里的 `.relay-space/playground` 作为示例目录。
 - **Hub 模式下的本机执行**：收到 `task_dispatch` 后，`executeDispatchedTaskLocally()` 按信封里的 `remoteUrl` 用 `resolveLocalRepoForDispatch()` 匹配本机仓库，找不到弹「克隆到本机 / 选择已有目录 / 拒绝」并记住选择，再用 `prepareDispatchWorktree()` 在 `.relay-worktrees/<id>` 建需求分支 worktree（远程已有则继续），用本机模型配置执行。执行经 `createRemoteDispatchBridge()` 把轨迹合并后发 `remote-events`、把 AC / 证据 / 交棒发 `remote-tool`；交棒前先 `commitAndPush()`，推送失败不交棒；执行结束和之后每 2 分钟 `PUT branch-report`；最终结果经 `runner-result` 回群。Hub 返回 409（已在 Hub 上停止）时本机停止执行、不再上报。信封要求自动开工或本人分身为 `autopilot` 时直接开工，否则先弹确认，拒绝时调 `declineDispatchedTask` 在群里说明。发送含 `@研发` 的消息前，`resolveSendBaseline()` 校验当前分支已推送，未推送则拦截。个人模型配置不再推送到 Hub。Hub 模式下回退快照 / 回滚 / 提 PR / 合并 / 拉评论 / 建工作区 / 取 diff 等本机 git IPC 被 `HUB_LOCAL_ONLY` 拦截。
 - **依赖**：`electron`、`@relay-space/core`。
 - **状态**：`稳定`

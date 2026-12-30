@@ -14,7 +14,7 @@ Kite 是给 Claude Code、Codex 等编程助手用的桌面工作台，支持 ma
 
 ## 免密钥跑一次
 
-**只试检查命令**，有 Git 和 Node.js 22.12+ 就能跑。[下载 kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs)，查看[源码](scripts/quick-check.mjs)并核对 [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt) 后，在下载目录运行 `node kite-check.mjs`。它会在临时 Git 仓库里依次演示失败、通过、未验证和配置错误，结束后删除临时仓库。无需安装依赖。
+**只试检查命令**，有 Git 和 Node.js 22.12+ 就能跑。[下载 kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/kite-check.mjs)，查看[源码](scripts/quick-check.mjs)并核对 [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/SHA256SUMS.txt) 后，在下载目录运行 `node kite-check.mjs`。它会在临时 Git 仓库里依次演示失败、通过、未验证和配置错误，结束后删除临时仓库。无需安装依赖。
 
 **体验完整交接**，可以看到任务进入评审阶段并留下测试记录。
 
@@ -40,11 +40,13 @@ pnpm run demo
 
 **[跟着三张截图试一次桌面交接](https://zhouap88-png.github.io/kite/zh.html#practice)**。先克隆[练习分支](https://github.com/zhouap88-png/kite/tree/examples/first-handoff#中文操作步骤)。用 Demo 模式打开它，第一次交接会被拦截。在任务工作树中把 `0` 改为 `42`，再发起交接，就能看到通过记录。无需安装示例依赖，也不用打开自己的项目。
 
+**[发了 36 单，订单总数却是 0？](https://zhouap88-png.github.io/kite/zh.html#orders)** 两次打开网页都返回 HTTP 200，同一个测试却先失败再通过。看两张实测截图，或[亲手修复订单示例](https://github.com/zhouap88-png/kite/tree/examples/visual-review#中文操作步骤)。练习需要 Git 和 Node.js，截图可用 Chrome 或 Edge。[截图保存说明](docs/FAQ.md#截图存在哪里)
+
 ## 用自己的项目试试
 
 [在浏览器中生成 verify.json](https://zhouap88-png.github.io/kite/zh.html#checks)。可编辑 pnpm、npm、Python、Go、Rust 和 .NET 示例。JavaScript 项目可以直接选择本机的 `package.json`，按执行顺序点选已有的检查脚本。网页只识别常用脚本名，不上传文件，也不执行命令。
 
-1. 在 Kite 里选择一个你信任、至少有一次提交的 Git 仓库。绑定本机已登录的 Claude Code 或 Codex，也可以在**设置 → 模型管理**中配置模型。
+1. 在 Kite 里选择一个你信任、至少有一次提交的 Git 仓库。[绑定本机已登录的 Claude Code 或 Codex](docs/FAQ.md#接入本机-cli)，也可以在**设置 → 模型管理**中配置模型。
 2. 在仓库中添加 `.kite/verify.json`。如果项目已有 `typecheck` 和 `test` 脚本，可以使用下方示例。运行前先检查命令内容。
 3. Windows 按 **Ctrl+K**，Mac 按 **⌘K**，输入一个小改动，选择**极速直出**。Kite 会为任务创建 Git 工作树。记得在这个工作树中安装测试需要的依赖。
 4. 打开**右侧面板 → 变更 → 运行宿主门禁**，可以随时手动复查。外部 CLI 完成后如果没有发起交接，也可以用这个入口。

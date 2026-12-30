@@ -14,7 +14,7 @@ The [license](LICENSE) covers personal use on a Mac. The Windows build is an uns
 
 ## Try it without an API key
 
-**Run just the checks** with Git and Node.js 22.12+. [Download kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs), [review the source](scripts/quick-check.mjs) and [compare the SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt). In the download folder run `node kite-check.mjs`. The script tests four outcomes in a temporary Git repo and removes it on exit. It needs no package install.
+**Run just the checks** with Git and Node.js 22.12+. [Download kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/kite-check.mjs), [review the source](scripts/quick-check.mjs) and [compare the SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/SHA256SUMS.txt). In the download folder run `node kite-check.mjs`. The script tests four outcomes in a temporary Git repo and removes it on exit. It needs no package install.
 
 **Run the full handoff** to see the task change stage and save a test record.
 
@@ -40,11 +40,13 @@ The desktop **Demo** simulates agent messages and handoffs. The script itself do
 
 **[Try the desktop app in three steps](https://zhouap88-png.github.io/kite/#practice)** with the [practice repository](https://github.com/zhouap88-png/kite/tree/examples/first-handoff). Clone just this example branch, open it in Demo mode and change one value in a task worktree. The first handoff fails. Retry after the edit to see the real check pass. No package install is needed for the sample.
 
+**[36 shipped. Zero orders?](https://zhouap88-png.github.io/kite/#orders)** Compare two real screenshots. HTTP 200 on both attempts, exit 1 before the fix and exit 0 after. The [dashboard exercise](https://github.com/zhouap88-png/kite/tree/examples/visual-review) runs locally with Git, Node.js and Chrome or Edge. [How Kite stores images](docs/FAQ.md#preview-images)
+
 ## Use your own checks
 
 [Build a verify.json file in your browser](https://zhouap88-png.github.io/kite/#checks) with examples for pnpm, npm, Python, Go, Rust and .NET. For a JavaScript project, choose a local `package.json` and add the checks you want in order. The page suggests common script names without uploading the file or executing scripts.
 
-1. Open a trusted Git repository with at least one commit in Kite. Connect a CLI you've already signed in to, or configure a model under **设置 → 模型管理**. The desktop interface currently uses Chinese labels.
+1. Open a trusted Git repository with at least one commit in Kite. [Connect Claude Code or Codex CLI](docs/FAQ.md#connect-a-cli) or configure a model under **设置 → 模型管理**. The desktop interface currently uses Chinese labels.
 2. Add `.kite/verify.json` to that repository. For a project with `typecheck` and `test` scripts, start with the example below. Review the commands before running them.
 3. Press **Ctrl+K** on Windows or **⌘K** on Mac, describe a small change and choose **极速直出**. Kite creates a Git worktree for the task. Install any dependencies your checks need in that worktree.
 4. To run the checks yourself, use **右侧面板 → 变更 → 运行宿主门禁** (right panel → Changes → Run checks). This also works when an external CLI finishes without requesting a handoff.

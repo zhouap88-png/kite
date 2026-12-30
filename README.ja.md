@@ -14,7 +14,7 @@ Kite は Claude Code や Codex と一緒に使う macOS・Windows 向けデス�
 
 ## API キーなしで試す
 
-**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
+**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
 
 **引き継ぎ全体を試す**と、レビューへの移行とテスト記録の保存も確認できます。
 
@@ -40,11 +40,13 @@ pnpm run demo
 
 **[デスクトップ版の操作手順（英語）](https://zhouap88-png.github.io/kite/#practice)**。まず、[練習用ブランチ](https://github.com/zhouap88-png/kite/tree/examples/first-handoff) をクローンして Demo モードで開きます。最初の引き継ぎは失敗します。タスクの作業ツリーで `0` を `42` に変更して再試行すると、チェックの成功を確認できます。サンプル用のパッケージは不要です。
 
+**[36 件発送したのに、注文数が 0 件？](https://zhouap88-png.github.io/kite/#orders)** 修正前も修正後も HTTP 200 ですが、テストの終了コードは 1 から 0 に変わります。実際のスクリーンショットを見比べるか、Git、Node.js と Chrome または Edge で[注文画面の修正](https://github.com/zhouap88-png/kite/tree/examples/visual-review)を試せます。[画像の保存先（英語）](docs/FAQ.md#preview-images)
+
 ## 自分のプロジェクトで使う
 
 [ブラウザで verify.json を作成](https://zhouap88-png.github.io/kite/#checks)できます。pnpm、npm、Python、Go、Rust、.NET の例を編集できます。JavaScript プロジェクトなら、ローカルの `package.json` から一般的なテストや型チェックのスクリプトを実行順に選べます。ファイルは送信されず、ブラウザでコマンドが実行されることもありません。
 
-1. 信頼できる Git リポジトリを選びます。コミットが 1 件以上必要です。ログイン済みの CLI を接続するか、**设置 → 模型管理** でモデルを設定します。アプリの表示言語は中国語です。
+1. 信頼できる Git リポジトリを選びます。コミットが 1 件以上必要です。[Claude Code または Codex CLI を接続する](docs/FAQ.md#connect-a-cli)か、**设置 → 模型管理** でモデルを設定します。アプリの表示言語は中国語です。
 2. リポジトリに `.kite/verify.json` を追加します。下の例は `typecheck` と `test` スクリプトがあるプロジェクト用です。コマンドの内容を確認してから実行してください。
 3. Windows では **Ctrl+K**、Mac では **⌘K** で小さな変更を入力し、**极速直出** を選びます。タスク用の Git ワークツリーに必要な依存関係をインストールします。
 4. **右侧面板 → 变更 → 运行宿主门禁**（右側のパネル → 変更 → 検証を実行）から手動でも検証できます。外部 CLI が引き継ぎを要求せずに終了した場合にも使えます。

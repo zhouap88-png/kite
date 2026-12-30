@@ -16,6 +16,19 @@ function open(t, suffix, run = true) {
   return { window, find: selector => window.document.querySelector(selector) };
 }
 
+test('the header icon stays sized in browsers that reject selector lists inside :not()', t => {
+  const { window, find } = open(t, '', false);
+  const page = window.document;
+  const style = page.createElement('style');
+  // Edge 86 drops the entire rule, leaving a 300 by 150 SVG in the navigation.
+  style.textContent = read('site/style.css').replace(/[^{}]*:not\([^)]*,[^)]*\)[^{}]*\{[^{}]*\}/g, '');
+  page.head.append(style);
+  const icon = window.getComputedStyle(find('header .star svg'));
+  assert.equal(icon.width, '1.16em');
+  assert.equal(icon.height, '1.16em');
+  assert.notEqual(window.getComputedStyle(find('.wind')).width, icon.width);
+});
+
 test('link previews and readers without JavaScript see Chinese text, downloads and outcomes', t => {
   const { find, window } = open(t, 'zh.html', false);
   assert.equal(window.document.documentElement.lang, 'zh-CN');
@@ -124,6 +137,53 @@ test('a denied clipboard leaves a selectable public URL and changing state hides
   assert.equal(window.getSelection().toString(), base + 'zh.html');
   find('#advance').click();
   assert.equal(find('#share-url').hidden, true);
+});
+
+test('the visual exercise pairs two actual PNGs with distinct test outcomes, even without scripts', t => {
+  for (const file of ['', 'zh.html']) {
+    const { find } = open(t, file + '#orders', false);
+    assert.ok(find('a[href="#orders"]'));
+    const section = find('#orders');
+    assert.ok(section.querySelector('a[href*="/tree/examples/visual-review"]'));
+    assert.match(section.querySelector('h2').textContent, file ? /订单/ : /orders/i);
+    assert.match(section.textContent, /36.+6/);
+    assert.match(section.textContent, /node check\.mjs/);
+    assert.match(section.textContent, /HTTP 200/);
+    const controls = [...section.querySelectorAll('input[type="radio"]')];
+    assert.deepEqual(controls.map(input => input.checked), [true, false]);
+    const panels = section.querySelectorAll('figure');
+    assert.equal(panels.length, 2);
+    const paths = new Set();
+    for (const [i, input] of controls.entries()) {
+      assert.equal(input.name, 'orders-state');
+      assert.equal(input.getAttribute('aria-controls'), panels[i].id);
+      assert.match(input.labels[0].textContent, i ? /After|修复后/ : /Before|修复前/);
+      input.labels[0].click();
+      assert.equal(input.checked, true);
+      assert.equal(controls[1-i].checked, false);
+      assert.match(panels[i].textContent, i ? /42.*exit 0/s : /0.*exit 1/s);
+      const img = panels[i].querySelector('img');
+      assert.equal(img.getAttribute('loading'), 'lazy');
+      assert.equal(img.closest('a').href, img.src);
+      assert.match(img.src, /\/assets\/orders-[a-z]+\.png$/);
+      const bytes = readFileSync(new URL('../site/' + img.getAttribute('src'), import.meta.url));
+      assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [1280, 800]);
+      assert.deepEqual([img.width, img.height], [1280, 800]);
+      paths.add(img.src);
+    }
+    assert.equal(paths.size, 2);
+  }
+});
+
+test('language switching keeps the selected dashboard result independent of the first replay', t => {
+  const { find } = open(t, '#orders');
+  find('label[for="orders-after"]').click();
+  find('#language').click();
+  assert.equal(find('#orders-after').checked, true);
+  assert.match(find('#orders h2').textContent, /订单/);
+  assert.match(find('#orders-fixed').textContent, /42.*exit 0/s);
+  assert.equal(find('#replay').dataset.state, 'before');
 });
 
 test('desktop practice uses the same five-file branch across languages and without scripts', t => {
