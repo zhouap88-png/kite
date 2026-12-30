@@ -1,4 +1,5 @@
 import { desktop } from './utils/platform';
+import { useTaskSidebar } from './utils/useTaskSidebar';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -165,9 +166,7 @@ export default function App() {
   const [externalApps, setExternalApps] = useState<ExternalAppOption[]>([]);
   const [placeholderIdx, setPlaceholderIdx] = useState(0);
 
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [projectsExpanded, setProjectsExpanded] = useState(true);
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [requestedRightTab, setRequestedRightTab] = useState<
     'overview' | 'spec' | 'tasks' | 'diff' | null
   >(null);
@@ -307,6 +306,8 @@ export default function App() {
     if (!activeReq) return;
     setSelectedWorkMode(STAGE_DEFAULT_ROLE[activeReq.stage] ?? 'dev');
   }, [activeReq?.id, activeReq?.stage]);
+  const { sidebarCollapsed, setSidebarCollapsed, inspectorMounted, rightPanelOpen, setRightPanelOpen } =
+    useTaskSidebar(mainMode === 'room' && !!activeReq && activeReq.kind !== 'chat');
   const activeProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
     [projects, selectedProjectId]
@@ -1181,6 +1182,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setSidebarCollapsed((v) => !v)}
+            aria-expanded={!sidebarCollapsed}
             title={sidebarCollapsed ? '展开侧边栏' : '折叠侧边栏'}
             className="no-drag flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-all duration-150 hover:bg-white/60 hover:text-ink active:scale-90"
           >
@@ -1782,9 +1784,9 @@ export default function App() {
             />
           </div>
         ) : (
-          <div key="room" className="flex min-h-0 flex-1 animate-fade-in flex-col">
+          <div key="room" className="@container/room flex min-h-0 flex-1 animate-fade-in flex-col">
             {/* Minimal macOS Room Top Header */}
-            <header className="drag-region flex h-12 shrink-0 items-center justify-between gap-3 border-b border-black/[0.05] px-5">
+            <header className="drag-region flex h-12 shrink-0 items-center justify-between gap-2 border-b border-black/[0.05] px-3 @min-[850px]/room:gap-3 @min-[850px]/room:px-5">
               {activeReq ? (
                 <div className="no-drag flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
                   <button
@@ -1837,11 +1839,11 @@ export default function App() {
                           }, 0);
                         }
                       }}
-                      className="min-w-[180px] max-w-[360px] rounded-lg bg-inset px-2 py-0.5 text-[13.5px] font-semibold text-ink ring-1 ring-accent/40 outline-none"
+                      className="min-w-0 max-w-[360px] flex-1 rounded-lg bg-inset px-2 py-0.5 text-[13.5px] font-semibold text-ink ring-1 ring-accent/40 outline-none"
                     />
                   ) : (
                     <h1
-                      title="双击可重命名标题"
+                      title={activeReq.title + ' · 双击可重命名标题'}
                       onDoubleClick={() => {
                         setEditingTitleId(activeReq.id);
                         setEditingTitleDraft(activeReq.title);
@@ -1887,11 +1889,11 @@ export default function App() {
                           }}
                         />
                       </span>
-                      <span className="shrink-0">
+                      <span className="hidden shrink-0 @min-[840px]/room:inline">
                         <StagePill stage={activeReq.stage} />
                       </span>
                       <span
-                        className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                        className={`hidden shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-medium @min-[620px]/room:inline ${
                           activeReq.workflowTier === 'lite'
                             ? 'bg-info-soft text-info'
                             : 'bg-inset text-zinc-500'
@@ -1925,13 +1927,13 @@ export default function App() {
                           className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-danger-soft px-2.5 py-0.5 text-[10px] font-medium text-danger transition-all duration-150 hover:bg-rose-100 active:scale-95"
                         >
                           <Bug className="h-3 w-3" />
-                          <span>报线上 Bug</span>
+                          <span className="sr-only @min-[816px]/room:not-sr-only">报线上 Bug</span>
                         </button>
                       )}
                     </>
                   )}
                   {batonActor && (
-                    <span className="hidden shrink-0 whitespace-nowrap text-[12px] text-zinc-400 xl:inline">
+                    <span className="hidden max-w-[140px] shrink-0 truncate text-[12px] text-zinc-400 @min-[1200px]/room:inline">
                       · 当前由 <strong className="font-medium text-zinc-700">{batonActor.name}</strong> 跟进
                     </span>
                   )}
@@ -1955,7 +1957,7 @@ export default function App() {
                   return (
                     <span
                       title={`本会话共运行 ${runs.length} 次 · 累计 Token 与估算模型成本`}
-                      className="hidden rounded-full bg-zinc-100/90 px-2.5 py-1 font-mono text-[10.5px] tabular-nums text-zinc-600 ring-1 ring-inset ring-black/[0.05] lg:inline-flex"
+                      className="hidden rounded-full bg-zinc-100/90 px-2.5 py-1 font-mono text-[10.5px] tabular-nums text-zinc-600 ring-1 ring-inset ring-black/[0.05] @min-[1010px]/room:inline-flex"
                     >
                       {telemetry}
                     </span>
@@ -1967,7 +1969,7 @@ export default function App() {
                   className="flex items-center -space-x-1 rounded-full px-1.5 py-1 transition-all duration-150 hover:bg-inset active:scale-95"
                 >
                   {agentActors.slice(0, 5).map((a) => (
-                    <span key={a.id} title={a.name} className="rounded-[8px] ring-2 ring-white">
+                    <span key={a.id} title={a.name} className="hidden rounded-[8px] ring-2 ring-white @min-[800px]/room:block">
                       <RoleAvatarBadge avatar={a.avatar} roleKey={a.roleKey} size="xs" />
                     </span>
                   ))}
@@ -1976,9 +1978,10 @@ export default function App() {
                   </span>
                 </button>
 
-                {activeReq && (
+                {activeReq && activeReq.kind !== 'chat' && (
                   <button
                     onClick={() => setRightPanelOpen(!rightPanelOpen)}
+                    aria-expanded={rightPanelOpen}
                     title={rightPanelOpen ? '收起需求文档' : '展开需求文档'}
                     className={`rounded-lg p-1.5 transition-all duration-150 active:scale-90 ${
                       rightPanelOpen
@@ -1994,7 +1997,7 @@ export default function App() {
 
             {/* Body: Center Chat + Right Spec/Subtasks Drawer */}
             <div className="flex min-h-0 flex-1">
-              <main className="relative flex min-w-0 flex-1 flex-col bg-white">
+              <main className="@container/chat relative flex min-w-0 flex-1 flex-col bg-white">
                 {activeReq ? (
                   <>
                     {/* Minimal Horizontal Stage Progress Stepper (formal requirements only) */}
@@ -2105,7 +2108,7 @@ export default function App() {
                           const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
                           setShowScrollBottom(distFromBottom > 120);
                         }}
-                        className="flex-1 overflow-y-auto px-8 py-5"
+                        className="min-w-0 flex-1 overflow-y-auto px-4 py-4 @min-[600px]/chat:px-8 @min-[600px]/chat:py-5"
                       >
                         <div className="mx-auto max-w-2xl">
                           {activeReq.forkedFromId && (() => {
@@ -2623,7 +2626,7 @@ export default function App() {
                     </div>
 
                     {/* Bottom 2-Tier Animated AI Chat Composer (Model + Permission + Quick @Mentions) */}
-                    <div className="px-8 pb-5 pt-2">
+                    <div className="px-4 pb-3 pt-2 @min-[600px]/chat:px-8 @min-[600px]/chat:pb-5">
                       <div className="mx-auto max-w-2xl">
                         {/* Pending Stage-Completion Handoff Banner */}
                         {(() => {
@@ -2873,7 +2876,7 @@ export default function App() {
                           </div>
 
                           {/* Bottom Tier: Model Selector + Permission Mode + Context Meter + Send */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[24px] border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2">
+                          <div className="flex flex-wrap items-end justify-between gap-2 rounded-b-[24px] border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2 @min-[350px]/chat:flex-nowrap">
                             <ComposerControls
                               settings={settings}
                               actors={actors}
@@ -2905,7 +2908,7 @@ export default function App() {
                               }
                             />
 
-                            <div className="ml-auto flex items-center gap-2">
+                            <div className="ml-auto flex shrink-0 items-center gap-2">
                               {(() => {
                                 const budget = estimateContextBudget(
                                   specs[0] ?? null,
@@ -3116,8 +3119,9 @@ export default function App() {
                 )}
               </main>
 
-              {activeReq && activeReq.kind !== 'chat' && rightPanelOpen && (
+              {activeReq && inspectorMounted && (
                 <SpecRightPanel
+                  hidden={!rightPanelOpen}
                   requirement={activeReq}
                   messages={messages}
                   specs={specs}

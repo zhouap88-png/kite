@@ -97,6 +97,24 @@ const refresh = async () => {
 };
 
 describe('Worktree changes and merge preflight', () => {
+  it('keeps the local change actions grouped, in order, and the full worktree path accessible', async () => {
+    const worktreePath = String.raw`C:\测试项目\long folder & source\.relay-worktrees\req-101`;
+    await renderPanel({
+      requirement: { ...mockReq, worktreePath },
+      onRunVerificationGate: vi.fn(),
+    });
+    const group = container.querySelector('[role="group"][aria-label="工作区操作"]');
+    expect(group).not.toBeNull();
+    expect([...group!.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+      '一键提 PR / MR', '合并主分支', '拉取 PR 评论', '运行宿主门禁',
+    ]);
+    expect([...container.querySelectorAll('[title]')].some((el) =>
+      el.getAttribute('title') === worktreePath && el.textContent === worktreePath)).toBe(true);
+    await renderPanel({ onMergeToMain: undefined, onRunVerificationGate: vi.fn() });
+    expect(group!.querySelectorAll('button')).toHaveLength(3);
+    expect(group!.lastElementChild?.textContent).toBe('运行宿主门禁');
+  });
+
   it('explains the branch push, title and check summary before creating a PR', async () => {
     await renderPanel();
     const action = [...container.querySelectorAll('button')].find((el) => el.textContent === '一键提 PR / MR');

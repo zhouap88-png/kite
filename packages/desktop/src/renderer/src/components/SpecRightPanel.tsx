@@ -61,6 +61,7 @@ import { StructuredDiffViewer } from './StructuredDiffViewer';
 import { CheckHistory, type ManualCheckReceipt } from './CheckHistory';
 
 interface SpecRightPanelProps {
+  hidden?: boolean;
   requirement: Requirement;
   messages?: Message[];
   specs: RequirementSpec[];
@@ -184,10 +185,14 @@ export const BranchStatusBoard: React.FC<{
   );
 };
 
+const WORKTREE_ACTION =
+  'inline-flex min-h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-2 text-[12px] font-medium last:odd:col-span-2 disabled:opacity-60';
+
 export const PR_ACTION_HINT =
   '请先核对文件和任务标题。此操作可能自动提交改动并推送任务分支。PR / MR 使用任务标题，正文只含交接检查摘要。完整交付报告可在本地下载。';
 
 export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
+  hidden = false,
   requirement,
   messages = [],
   specs,
@@ -702,7 +707,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
   return (
     <>
-      <aside className="flex h-full w-[380px] shrink-0 flex-col border-l border-black/[0.06] bg-canvas">
+      <aside hidden={hidden} className="flex h-full w-[336px] shrink-0 flex-col border-l border-black/[0.06] bg-canvas @min-[848px]/room:w-[380px]">
         {/* macOS Native Segmented Control */}
         <div className="px-4 py-3">
           <SegmentedControl
@@ -899,12 +904,15 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                 {codeIsRemote ? (
                   <BranchStatusBoard requirement={requirement} report={branchReport} myActorId={myActorId} />
                 ) : (
-                  <div className="truncate font-mono text-[11px] text-zinc-500">
+                  <div
+                    className="line-clamp-2 select-text break-all font-mono text-[11px] text-zinc-500"
+                    title={requirement.worktreePath ?? undefined}
+                  >
                     {requirement.worktreePath ?? '进入开发阶段后自动隔离创建'}
                   </div>
                 )}
                 {!codeIsRemote && requirement.branchName && (
-                  <div className="mt-1 font-mono text-[11px] text-ink">
+                  <div className="mt-1 font-mono text-[11px] text-ink [overflow-wrap:anywhere]">
                     分支：{requirement.branchName}
                   </div>
                 )}
@@ -954,7 +962,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                         : 'bg-amber-50/90 text-amber-900 ring-amber-600/25'
                     }`}
                   >
-                    <div className="font-medium" data-testid="merge-preflight">
+                    <div className="text-balance font-medium [overflow-wrap:anywhere]" data-testid="merge-preflight">
                       {mergePreflight.message || (!mergePreflight.ok
                         ? '无法完成合并预检，请刷新重试。'
                         : mergePreflight.clean
@@ -962,7 +970,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                           : `检测到 ${mergePreflight.conflictingFiles.length} 个合并冲突文件`)}
                     </div>
                     {!mergePreflight.clean && mergePreflight.conflictingFiles.length > 0 && (
-                      <div className="mt-1 font-mono text-[10.5px] text-amber-800/90">
+                      <div className="mt-1 font-mono text-[10.5px] text-amber-800/90 [overflow-wrap:anywhere]">
                         {mergePreflight.conflictingFiles.slice(0, 5).join(', ')}
                         {mergePreflight.conflictingFiles.length > 5
                           ? ` 等 ${mergePreflight.conflictingFiles.length} 个文件`
@@ -974,7 +982,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
 
                 {/* One-Click GitHub PR / GitLab MR (zero-glab fallback) + Local Merge + Review Sync */}
                 {!codeIsRemote && (
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <div role="group" aria-label="工作区操作" className="mt-3 grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     disabled={gitActionBusy !== null}
@@ -989,9 +997,9 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                       }
                     }}
                     title={PR_ACTION_HINT}
-                    className="btn-primary inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-60"
+                    className={`btn-primary ${WORKTREE_ACTION}`}
                   >
-                    <GitPullRequest className="h-3 w-3" />
+                    <GitPullRequest className="h-3.5 w-3.5 shrink-0" />
                     <span>{gitActionBusy === 'pr' ? '创建中...' : '一键提 PR / MR'}</span>
                   </button>
                   {onMergeToMain && requirement.branchName && (
@@ -1009,9 +1017,9 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                         }
                       }}
                       title="直接把当前需求分支合并回本地主分支"
-                      className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-60"
+                      className={`btn-soft ${WORKTREE_ACTION}`}
                     >
-                      <GitMerge className="h-3 w-3" />
+                      <GitMerge className="h-3.5 w-3.5 shrink-0" />
                       <span>{gitActionBusy === 'merge' ? '合并中...' : '合并主分支'}</span>
                     </button>
                   )}
@@ -1028,9 +1036,9 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                         setGitActionBusy(null);
                       }
                     }}
-                    className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium disabled:opacity-60"
+                    className={`btn-soft ${WORKTREE_ACTION}`}
                   >
-                    <MessageSquarePlus className="h-3 w-3" />
+                    <MessageSquarePlus className="h-3.5 w-3.5 shrink-0" />
                     <span>{gitActionBusy === 'sync' ? '拉取中...' : '拉取 PR 评论'}</span>
                   </button>
                   {onRunVerificationGate && (
@@ -1069,16 +1077,16 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                         }
                       }}
                       title={`运行 .kite/verify.json 并检查本地预览服务。${desktop.projectCommandNotice}`}
-                      className="btn-soft inline-flex flex-1 items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium text-emerald-800 ring-1 ring-emerald-200/80 hover:bg-emerald-50 disabled:opacity-60"
+                      className={`btn-soft ${WORKTREE_ACTION} text-emerald-800 ring-1 ring-emerald-200/80 hover:bg-emerald-50`}
                     >
-                      <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
                       <span>{gitActionBusy === verifyAction ? '实测中...' : '运行宿主门禁'}</span>
                     </button>
                   )}
                 </div>
                 )}
                 {!codeIsRemote && onRunVerificationGate && desktop.windows && (
-                  <p className="mt-2 text-[11px] leading-relaxed text-amber-800">
+                  <p className="mt-2 text-[11px] leading-relaxed text-balance text-amber-800">
                     {desktop.projectCommandNotice}
                   </p>
                 )}
