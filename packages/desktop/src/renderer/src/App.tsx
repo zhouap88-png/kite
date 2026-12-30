@@ -2876,7 +2876,7 @@ export default function App() {
                           </div>
 
                           {/* Bottom Tier: Model Selector + Permission Mode + Context Meter + Send */}
-                          <div className="flex flex-wrap items-end justify-between gap-2 rounded-b-[24px] border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2 @min-[350px]/chat:flex-nowrap">
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[24px] border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2 @min-[404px]/chat:flex-nowrap">
                             <ComposerControls
                               settings={settings}
                               actors={actors}

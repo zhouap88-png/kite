@@ -73,7 +73,7 @@ function resolveConfiguredProfiles(settings: AppSettings | null): ModelProfile[]
   return [];
 }
 
-function shortModelLabel(settings: AppSettings | null, profiles: ModelProfile[], actors: Actor[]): string {
+function currentModelLabel(settings: AppSettings | null, profiles: ModelProfile[], actors: Actor[]): string {
   if (!settings) return '选择模型';
   if (usesDemoDefault(settings)) return hasRoleEngine(actors) ? '内置 Demo' : 'Demo 模式';
   const activeProfile = settings.activeModelProfileId
@@ -81,8 +81,7 @@ function shortModelLabel(settings: AppSettings | null, profiles: ModelProfile[],
     : profiles.find(
         (p) => p.provider === settings.provider && p.modelId === settings.defaultModel
       );
-  const label = activeProfile?.name || settings.defaultModel || '未配置模型';
-  return label.length > 22 ? `${label.slice(0, 22)}…` : label;
+  return activeProfile?.name || settings.defaultModel || '未配置模型';
 }
 
 const WORK_MODE_ICONS: Record<RoleKey, typeof Code2> = {
@@ -160,6 +159,8 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
     PERMISSION_OPTIONS.find((o) => o.mode === currentMode) ?? PERMISSION_OPTIONS[1];
   const ActivePermIcon = activePerm.icon;
 
+  const modelLabel = currentModelLabel(settings, profiles, actors);
+
   const selectProfile = async (p: ModelProfile) => {
     await onUpdateSettings({
       modelProfiles: profiles,
@@ -178,104 +179,107 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="relative flex max-w-full flex-wrap items-center gap-1.5">
+    <div ref={containerRef} className="@container/controls relative flex w-full min-w-0 flex-col gap-1.5">
       <RoleRuntimeNotice actors={actors} onOpenRoles={onOpenRoles} />
-      {/* Model Selector Trigger */}
-      <button
-        type="button"
-        onClick={() => toggleMenu('model')}
-        title="切换内置默认模型，保留角色单独绑定的引擎"
-        className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
-          openMenu === 'model'
-            ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
-            : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
-        }`}
+      <div
+        role="group"
+        aria-label="对话设置"
+        className="flex max-w-full flex-wrap items-center gap-1.5 @min-[208px]/controls:grid @min-[208px]/controls:grid-cols-2 @min-[354px]/controls:flex @min-[354px]/controls:flex-nowrap @max-[430px]/controls:[&>button]:gap-1 @max-[430px]/controls:[&>button]:px-1.5"
       >
-        <Sparkles className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.6} />
-        <span className="max-w-[160px] truncate">{shortModelLabel(settings, profiles, actors)}</span>
-        <ChevronDown
-          className={`h-3 w-3 text-zinc-400 transition-transform duration-200 ${
-            openMenu === 'model' ? 'rotate-180' : ''
-          }`}
-          strokeWidth={1.75}
-        />
-      </button>
-
-      {/* Work Mode Selector Trigger (Replaces noisy @virtual-AI chips) */}
-      {workMode && onSelectWorkMode && (
         <button
           type="button"
-          data-testid="work-mode-trigger"
-          onClick={() => toggleMenu('mode')}
-          title="切换当前 AI 工作模式（也可在输入框敲 /编码 /方案 /澄清 /评审）"
-          className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
-            openMenu === 'mode'
+          onClick={() => toggleMenu('model')}
+          title="切换内置默认模型，保留角色单独绑定的引擎"
+          className={`inline-flex min-w-0 max-w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+            openMenu === 'model'
               ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
-              : 'bg-white/80 text-zinc-700 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
+              : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
           }`}
         >
-          {(() => {
-            const ModeIcon = WORK_MODE_ICONS[workMode] ?? Code2;
-            const label =
-              WORK_MODE_OPTIONS.find((m) => m.mode === workMode)?.label ?? '编码直出';
-            return (
-              <>
-                <ModeIcon className="h-3.5 w-3.5 text-emerald-600" strokeWidth={1.65} />
-                <span>{label}</span>
-              </>
-            );
-          })()}
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-zinc-500" strokeWidth={1.6} />
+          <span className="max-w-[160px] truncate" title={modelLabel}>{modelLabel}</span>
           <ChevronDown
-            className={`h-3 w-3 text-zinc-400 transition-transform duration-200 ${
-              openMenu === 'mode' ? 'rotate-180' : ''
+            className={`h-3 w-3 shrink-0 text-zinc-400 transition-transform duration-200 ${
+              openMenu === 'model' ? 'rotate-180' : ''
             }`}
             strokeWidth={1.75}
           />
         </button>
-      )}
 
-      {/* Permission Mode Selector Trigger */}
-      <button
-        type="button"
-        onClick={() => toggleMenu('permission')}
-        title="切换 Agent 执行权限策略"
-        className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
-          currentMode === 'full_access'
-            ? 'bg-[#f6ede8] text-[#9a411f] ring-1 ring-inset ring-[#c46a45]/25 hover:bg-[#f2e4dc]'
-            : openMenu === 'permission'
-              ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
-              : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
-        }`}
-      >
-        <ActivePermIcon className="h-3.5 w-3.5" strokeWidth={1.6} />
-        <span>{activePerm.title}</span>
-        <ChevronDown
-          className={`h-3 w-3 opacity-60 transition-transform duration-200 ${
-            openMenu === 'permission' ? 'rotate-180' : ''
-          }`}
-          strokeWidth={1.75}
-        />
-      </button>
+        {workMode && onSelectWorkMode && (
+          <button
+            type="button"
+            data-testid="work-mode-trigger"
+            onClick={() => toggleMenu('mode')}
+            title="切换当前 AI 工作模式（也可在输入框敲 /编码 /方案 /澄清 /评审）"
+            className={`inline-flex max-w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+              openMenu === 'mode'
+                ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
+                : 'bg-white/80 text-zinc-700 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
+            }`}
+          >
+            {(() => {
+              const ModeIcon = WORK_MODE_ICONS[workMode] ?? Code2;
+              const label =
+                WORK_MODE_OPTIONS.find((m) => m.mode === workMode)?.label ?? '编码直出';
+              return (
+                <>
+                  <ModeIcon className="h-3.5 w-3.5 text-emerald-600" strokeWidth={1.65} />
+                  <span>{label}</span>
+                </>
+              );
+            })()}
+            <ChevronDown
+              className={`h-3 w-3 text-zinc-400 transition-transform duration-200 ${
+                openMenu === 'mode' ? 'rotate-180' : ''
+              }`}
+              strokeWidth={1.75}
+            />
+          </button>
+        )}
 
-      {onTogglePlanMode && (
         <button
           type="button"
-          onClick={() => void onTogglePlanMode(!planModeActive)}
-          title={
-            planModeActive
-              ? 'Plan-First 只读规划已开启：Agent 必须先提交执行计划获批后才能修改文件（点击关闭）'
-              : '开启 Plan-First 只读规划锁：先只读探索并提交计划，审批通过后再允许写文件'
-          }
-          className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
-            planModeActive
-              ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-300/70 hover:bg-indigo-100/80'
-              : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
+          onClick={() => toggleMenu('permission')}
+          title="切换 Agent 执行权限策略"
+          className={`inline-flex max-w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+            currentMode === 'full_access'
+              ? 'bg-[#f6ede8] text-[#9a411f] ring-1 ring-inset ring-[#c46a45]/25 hover:bg-[#f2e4dc]'
+              : openMenu === 'permission'
+                ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
+                : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
           }`}
         >
-          <FileLock2 className="h-3.5 w-3.5" strokeWidth={1.6} />
-          <span>{planModeActive ? '规划只读' : '规划锁'}</span>
+          <ActivePermIcon className="h-3.5 w-3.5" strokeWidth={1.6} />
+          <span>{activePerm.title}</span>
+          <ChevronDown
+            className={`h-3 w-3 opacity-60 transition-transform duration-200 ${
+              openMenu === 'permission' ? 'rotate-180' : ''
+            }`}
+            strokeWidth={1.75}
+          />
         </button>
-      )}
+
+        {onTogglePlanMode && (
+          <button
+            type="button"
+            onClick={() => void onTogglePlanMode(!planModeActive)}
+            title={
+              planModeActive
+                ? 'Plan-First 只读规划已开启：Agent 必须先提交执行计划获批后才能修改文件（点击关闭）'
+                : '开启 Plan-First 只读规划锁：先只读探索并提交计划，审批通过后再允许写文件'
+            }
+            className={`inline-flex max-w-full shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
+              planModeActive
+                ? 'bg-indigo-50 text-indigo-700 ring-1 ring-inset ring-indigo-300/70 hover:bg-indigo-100/80'
+                : 'bg-white/80 text-zinc-600 ring-1 ring-inset ring-black/[0.06] hover:bg-white hover:text-ink'
+            }`}
+          >
+            <FileLock2 className="h-3.5 w-3.5" strokeWidth={1.6} />
+            <span>{planModeActive ? '规划只读' : '规划锁'}</span>
+          </button>
+        )}
+      </div>
 
       {/* Upward Model Selector Popover — ONLY user-configured models */}
       {openMenu === 'model' && (
