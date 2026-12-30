@@ -14,7 +14,7 @@ The desktop **Demo** simulates agent messages and handoffs. A CLI or model assig
 
 Kite's [built-in runtime](../packages/core/src/runtime/native-runtime.ts) calls the model and runs the tools available to that role. No coding CLI is required. Try a trusted example repository first.
 
-1. Choose **设置 → 模型管理 → 添加模型**. Pick a provider and enter its Model ID and API Key. Kite 0.4.3 requires a nonempty API Key outside Demo, even for local models.
+1. Choose **设置 → 模型管理 → 添加模型**. Pick a provider and enter its Model ID and API Key. Kite 0.4.4 requires a nonempty API Key outside Demo, even for local models.
    - For [Ollama running locally](https://docs.ollama.com/api/openai-compatibility) with its default settings, select **OpenAI 兼容 / 中转 / Ollama**. Use `http://localhost:11434/v1` for Base URL and `ollama` for API Key. Local Ollama ignores that value. Choose an installed model with tool support.
    - For other endpoints, follow your provider’s settings. [Kite stores model settings](../packages/core/src/db/database.ts) in the local app database. Keep that file private.
 2. Select **保存模型**. Check the active profile and use **设为默认** if needed. Open **自定义角色** and confirm the role uses **Kite 内置原生 Runtime**. A role-specific model can override the default.
@@ -34,7 +34,7 @@ One Mac run with Ollama and `qwen3:1.7b`. The developer used `read_file` twice. 
 
 On Mac, the [original check failed](assets/native-before.png). With `qwen3:4b` on Ollama, [Kite showed two reads and one edit](assets/native-edit.png). Only the worktree's `val.txt` changed, from 0 to 42. We reran the **same** check manually and [it passed](assets/native-after.png). In a separate trial the model skipped the test file, guessed 124 and failed the check. Always inspect the diff and rerun the project command. A manual pass leaves the task in development.
 
-**Review saved tools after upgrading.** Earlier builds could restore default tools on restart. Version 0.4.3 keeps the list it finds, including any grants already restored. Review each role once and save your choices. **配置 Skill** and **配置 MCP 服务** control the corresponding configuration tools separately from **外部 MCP 工具**. In regular native chats the read-only `read_skill` tool is also available. Tasks can include other tools such as `attach_evidence` for recording evidence. An external CLI has its own permission settings.
+**Review saved tools after upgrading.** Earlier builds could restore default tools on restart. Starting with 0.4.3, Kite keeps the list it finds, including any grants already restored. Review each role once and save your choices. **配置 Skill** and **配置 MCP 服务** control the corresponding configuration tools separately from **外部 MCP 工具**. In regular native chats the read-only `read_skill` tool is also available. Tasks can include other tools such as `attach_evidence` for recording evidence. An external CLI has its own permission settings.
 
 Use a trusted model endpoint. It can receive code and prompts, and your provider may charge for the request. Review what a role can do before starting. A Git worktree separates files. It does not restrict process permissions. On Windows, project commands run with your account permissions.
 
@@ -68,7 +68,7 @@ Kite can limit writes by some built-in commands with macOS Seatbelt. Worktree, t
 
 ### Run traces
 
-Kite 0.4.3 saves new [run traces](../packages/core/src/runtime/run-trace.ts) under `~/.relay-space/run-traces/`, grouped by project. On Windows, start at `%USERPROFILE%\.relay-space\run-traces`. Traces can contain paths, code and tool output. Keep them private.
+Starting with 0.4.3, Kite saves new [run traces](../packages/core/src/runtime/run-trace.ts) under `~/.relay-space/run-traces/`, grouped by project. On Windows, start at `%USERPROFILE%\.relay-space\run-traces`. Traces can contain paths, code and tool output. Keep them private.
 
 Earlier versions could write `.kite/traces/*.jsonl` inside a project. Kite can read a matching older trace when resuming a run. It pauses automatic commits on pending additions or edits to these files. Check each checkout before pushing, including ignored and staged files. Moving a file out of a project leaves its Git history intact.
 
@@ -132,7 +132,7 @@ The [Mac downloads](https://github.com/zhouap88-png/kite/releases/latest) target
 
 Kite 的[内置运行时](../packages/core/src/runtime/native-runtime.ts)负责调用模型和该角色可用的工具。无需安装编程 CLI。初次接入建议先用可信的示例仓库试跑。
 
-1. 打开**设置 → 模型管理 → 添加模型**。选择提供方，填写 Model ID 和 API Key。Kite 0.4.3 中，除 Demo 外的模型都要求 API Key 非空，本地模型也一样。
+1. 打开**设置 → 模型管理 → 添加模型**。选择提供方，填写 Model ID 和 API Key。Kite 0.4.4 中，除 Demo 外的模型都要求 API Key 非空，本地模型也一样。
    - 以本机默认配置的 [Ollama](https://docs.ollama.com/api/openai-compatibility) 为例，选择 **OpenAI 兼容 / 中转 / Ollama**，Base URL 填 `http://localhost:11434/v1`，API Key 填 `ollama`。本机 Ollama 会忽略这个值。Model ID 填本机已安装且支持工具调用的模型名。
    - 其他服务请按提供方要求填写。Kite 将[模型设置](../packages/core/src/db/database.ts)保存在本机应用数据库中，请勿分享此文件。
 2. 点击**保存模型**，核对当前默认模型，需要时点**设为默认**。打开**自定义角色**，确认角色使用 **Kite 内置原生 Runtime**。单独指定的角色模型可能优先于默认模型。
@@ -152,7 +152,7 @@ Kite 的[内置运行时](../packages/core/src/runtime/native-runtime.ts)负责�
 
 Mac 上的[初次检查失败](assets/native-before.png)。直连 Ollama 的 `qwen3:4b` 后，Kite 记录了[两次读取和一次修改](assets/native-edit.png)。任务工作树中只有 `val.txt` 从 0 改为 42。手动重跑同一条检查，[退出码变为 0](assets/native-after.png)。另一次模型跳过了测试脚本、猜了 124，检查依然失败。请核对改动并重跑项目命令。手动检查通过后，任务仍在开发阶段。
 
-**升级后请核对一次角色权限。** 旧版重启时可能恢复默认工具。0.4.3 保留数据库中的现有选择，无法判断哪些权限是旧版自动补回的。请逐个核对角色并保存。**配置 Skill** 和 **配置 MCP 服务** 分别控制对应的配置工具，可与**外部 MCP 工具**分开选择。内置引擎的常规自由对话还提供只读的 `read_skill`。开发任务可能有 `attach_evidence` 等记录证据的工具。外部 CLI 另有自己的权限设置。
+**升级后请核对一次角色权限。** 旧版重启时可能恢复默认工具。从 0.4.3 起，Kite 保留数据库中的现有选择，无法判断哪些权限是旧版自动补回的。请逐个核对角色并保存。**配置 Skill** 和 **配置 MCP 服务** 分别控制对应的配置工具，可与**外部 MCP 工具**分开选择。内置引擎的常规自由对话还提供只读的 `read_skill`。开发任务可能有 `attach_evidence` 等记录证据的工具。外部 CLI 另有自己的权限设置。
 
 只连接可信的模型服务。服务可能收到提示词和代码，调用也可能产生费用。开始前请检查角色的工具权限。独立 Git 工作树只隔离文件改动。Windows 以当前账户的权限运行项目命令。
 
