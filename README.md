@@ -14,7 +14,7 @@ Use a fresh folder. Review [the check](.kite/verify.json), [its source](check.mj
 
 ## Compare the two screenshots in Kite
 
-1. Choose local **Demo 模式** in **设置 → 模型管理**. Open `kite-orders` with **选择 Git 仓库**. Press **⌘K** on Mac or **Ctrl+K** on Windows. Enter `修复订单总数，正确值为 42`, choose **极速直出** and let the first handoff fail. Demo simulates the conversation. The command runs on your computer.
+1. Choose local **Demo 模式** in **设置 → 模型管理**. Check **自定义角色** (roles) first. For this exercise use the built-in runtime for every agent. A separate CLI or model can still receive project context and use your quota. Open `kite-orders` with **选择 Git 仓库**. Press **⌘K** on Mac or **Ctrl+K** on Windows. Enter `修复订单总数，正确值为 42`, choose **极速直出** and let the first handoff fail. Demo simulates the conversation. The command runs on your computer.
 2. In **变更 → 后台预览进程**, enter `node preview.mjs` and click **启动**. Wait for the `127.0.0.1` link. Click **运行宿主门禁**. Expand the screenshot to see **0** alongside **36** and **6**. HTTP 200 tells you the page loaded. The command still exits with **1**.
 3. Click **访达** or **文件资源管理器** under **变更**. In **this task folder**, replace the contents of `val.txt` with `42` and save. The original clone should still show `0`. The preview server reads the task file on every request.
 4. Click **运行宿主门禁** again. Check the new total, **exit 0** and the diff for `val.txt`. Click **停止** to stop the server. Manual checks leave the task in development. Send `@研发 交接` in the task chat to run the command once more and hand off to review.
@@ -29,7 +29,7 @@ No commit, push or pull request is needed. If the page opens without a screensho
 
 运行文首的克隆命令，使用新目录。先看[检查配置](.kite/verify.json)、[检查脚本](check.mjs)和[本机预览服务](preview.mjs)。在 `kite-orders` 中运行 `node check.mjs` 应得到 **exit 1**。只想看网页也可以在这里运行 `node preview.mjs`，打开打印出的本地地址，看完按 **Ctrl+C** 停止。
 
-1. 在「设置 → 模型管理」选择本地 **Demo 模式**。点「选择 Git 仓库」打开 `kite-orders`。Mac 按 **⌘K**，Windows 按 **Ctrl+K**，输入 `修复订单总数，正确值为 42`，选择「极速直出」，等第一次交接被拦截。Demo 模拟对话，检查命令在本机实际运行。
+1. 在「设置 → 模型管理」选择本地 **Demo 模式**。到「自定义角色」确认各角色都用内置引擎。单独绑定的 CLI 或模型仍可能接收项目内容并消耗额度。点「选择 Git 仓库」打开 `kite-orders`。Mac 按 **⌘K**，Windows 按 **Ctrl+K**，输入 `修复订单总数，正确值为 42`，选择「极速直出」，等第一次交接被拦截。Demo 模拟对话，检查命令在本机实际运行。
 2. 在「变更 → 后台预览进程」输入 `node preview.mjs`，点「启动」。等 `127.0.0.1` 地址出现，点「运行宿主门禁」。点开截图看 **0、36、6** 三个数。网页能打开，HTTP 返回 200，测试依然是 **exit 1**。
 3. 点「变更」里的「访达」或「文件资源管理器」。把**任务目录里**的 `val.txt` 改成 `42` 并保存。原克隆目录里仍应是 `0`。网页每次加载都会重读任务中的值。
 4. 再点「运行宿主门禁」，核对新截图的 **42**、命令的 **exit 0** 和 `val.txt` 的改动。点「停止」关闭预览。手动检查后任务仍在开发阶段，在对话中发 `@研发 交接` 才会再次检查并交给评审。
