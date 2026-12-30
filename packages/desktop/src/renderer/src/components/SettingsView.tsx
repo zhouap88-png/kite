@@ -1,4 +1,5 @@
 import { desktop } from '../utils/platform';
+import { RoleRuntimeNotice, usesDemoDefault } from './RoleRuntimeNotice';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { isImeComposingEvent } from '../utils/ime';
 import {
@@ -132,6 +133,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [query, setQuery] = useState('');
   const [toast, setToast] = useState<string | null>(null);
+  const demoDefault = usesDemoDefault(settings);
 
   // Derive editable model profiles (auto-include legacy single model if profiles list is empty and apiKey set)
   const profiles: ModelProfile[] = useMemo(() => {
@@ -895,9 +897,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 })}
 
                 {/* Built-in Demo Mode Card */}
+                <RoleRuntimeNotice actors={actors} onOpenRoles={onOpenRolesModal} />
                 <div
                   className={`flex items-center justify-between gap-4 rounded-[18px] p-4 ring-1 ${
-                    settings.provider === 'demo'
+                    demoDefault
                       ? 'bg-white shadow-card ring-ink/15'
                       : 'bg-canvas ring-black/[0.06]'
                   }`}
@@ -905,25 +908,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="text-[13.5px] font-semibold text-ink">
-                        内置 Demo 模式（零 Key 体验）
+                        内置 Demo 模式
                       </span>
-                      {settings.provider === 'demo' && (
+                      {demoDefault && (
                         <span className="rounded-full bg-success-soft px-2 py-0.5 text-[10.5px] font-medium text-success">
                           当前默认
                         </span>
                       )}
                     </div>
                     <p className="mt-0.5 text-[12px] text-zinc-500">
-                      不消耗任何 API 额度，模拟完整的澄清 → 方案 → 研发 → 评审接力流程。
+                      默认角色用脚本模拟对话。单独绑定的 CLI 或模型仍会被调用，项目检查也会实际执行。
                     </p>
                   </div>
-                  {settings.provider !== 'demo' && (
+                  {!demoDefault && (
                     <button
                       type="button"
                       onClick={() =>
                         void persistPatch(
                           { provider: 'demo', activeModelProfileId: '' },
-                          '已切换为 Demo 模式'
+                          '内置模型已切换为 Demo，角色绑定保持不变'
                         )
                       }
                       className="btn-soft shrink-0 rounded-full px-3 py-1 text-[11.5px] font-medium"

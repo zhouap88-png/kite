@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { RoleRuntimeNotice } from './RoleRuntimeNotice';
 import { Plus, Trash2, X } from 'lucide-react';
 import type {
   Actor,
@@ -33,6 +34,8 @@ const ALL_TOOL_OPTIONS = [
   { key: 'search_memory', label: '检索经验账本' },
   { key: 'spawn_subagent', label: '派生隔离 Subagent' },
   { key: 'mcp', label: '外部 MCP 工具' },
+  { key: 'upsert_mcp_server', label: '配置 MCP 服务' },
+  { key: 'upsert_skill', label: '配置 Skill' },
   { key: 'edit_file', label: '修改代码' },
   { key: 'write_file', label: '新建文件' },
   { key: 'run_command', label: '执行命令' },
@@ -511,6 +514,7 @@ export const FixForwardBugModal: React.FC<{
 
 export const NewRequirementModal: React.FC<{
   open: boolean;
+  actors?: Actor[];
   projects: Project[];
   cycles?: Cycle[];
   milestones: Milestone[];
@@ -533,6 +537,7 @@ export const NewRequirementModal: React.FC<{
   }) => Promise<void>;
 }> = ({
   open,
+  actors = [],
   projects,
   cycles = [],
   milestones,
@@ -603,7 +608,7 @@ export const NewRequirementModal: React.FC<{
   };
 
   return (
-    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="w-[520px] rounded-[24px] p-6">
+    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="max-h-[92vh] w-[520px] overflow-y-auto rounded-[24px] p-6">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-[15px] font-semibold text-ink">新建工作项</h2>
         <CloseButton onClose={onClose} />
@@ -616,6 +621,7 @@ export const NewRequirementModal: React.FC<{
       )}
 
       <div className="space-y-3.5 text-[12px]">
+        {!triageMode && <RoleRuntimeNotice actors={actors} />}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             {(
@@ -1150,6 +1156,7 @@ export const RolesManagerModal: React.FC<{
                   <button
                     key={t.key}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => toggleTool(t.key)}
                     className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-all duration-200 ease-spring active:scale-95 ${
                       active

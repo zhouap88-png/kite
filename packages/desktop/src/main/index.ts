@@ -8,6 +8,7 @@ import { desktopWindowOptions, playgroundPath } from './desktop-platform';
 import {
   AcpRuntime,
   applyStarterTemplate,
+  backgroundSessionManager,
   buildDynamicTurnContext,
   buildOpenInAppArgs,
   createMcpClient,
@@ -770,6 +771,13 @@ async function ensureHubWorkspaceId(requestedWorkspaceId?: string): Promise<stri
 }
 
 function registerIpcHandlers(): void {
+  const unsubscribe = backgroundSessionManager.onChange((requirementId) => {
+    if (!hubClient.isActive() && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('relay:bgSessionChanged', requirementId);
+    }
+  });
+  app.once('will-quit', unsubscribe);
+
   ipcMain.handle('relay:getSettings', async () => {
     const orch = await initOrchestrator();
     return orch.getSettings();

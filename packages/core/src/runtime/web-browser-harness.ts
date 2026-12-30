@@ -1,9 +1,10 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import dns from 'node:dns';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { stopWindowsTree } from './windows-process.js';
 
 const MAX_FETCH_BYTES = 6 * 1024 * 1024;
 const DEFAULT_MAX_MARKDOWN_CHARS = 80_000;
@@ -882,6 +883,17 @@ class MinimalCdpSession {
     });
   }
 
+  requestBrowserClose(): boolean {
+    // Chrome can disconnect before it acknowledges this command. Wait for the
+    // child to close its pipes instead of waiting for a protocol response.
+    try {
+      this.ws.send(JSON.stringify({ id: this.nextId++, method: 'Browser.close' }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   close(): void {
     try {
       this.ws.close();
@@ -889,6 +901,66 @@ class MinimalCdpSession {
       // ignore
     }
   }
+}
+
+async function waitForPreviewPage(child: ChildProcess, port: string, launchDeadline: number): Promise<string> {
+  // Edge can announce its DevTools port before it creates the first page.
+  // Only poll target discovery. Navigation and user actions must run once.
+  const deadline = Math.min(launchDeadline, Date.now() + 4_000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), Math.max(0, deadline - Date.now()));
+  try {
+    while (!controller.signal.aborted && Date.now() < deadline) {
+      if (child.exitCode != null || child.signalCode != null) {
+        throw new Error('无头浏览器提前退出');
+      }
+      const list = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: controller.signal });
+      if (!list.ok) throw new Error(`浏览器调试目标查询失败 (HTTP ${list.status})`);
+      const targets = (await list.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+      const page = targets.find((target) => target.type === 'page' && target.webSocketDebuggerUrl);
+      if (page?.webSocketDebuggerUrl) {
+        // Browser.close must only go to the endpoint of this disposable launch.
+        const socket = new URL(page.webSocketDebuggerUrl);
+        if (socket.origin !== `ws://127.0.0.1:${port}` || socket.username || socket.password) {
+          throw new Error('浏览器 Page 调试地址与预览端口不一致');
+        }
+        return socket.href;
+      }
+      const remaining = deadline - Date.now();
+      if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(100, remaining)));
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  throw new Error('未找到可用的浏览器 Page 调试目标');
+}
+
+function trackPreviewBrowser(child: ChildProcess) {
+  let closed = false;
+  const done = new Promise<void>((resolve) => {
+    child.once('close', () => {
+      closed = true;
+      resolve();
+    });
+  });
+  async function waitForClose() {
+    if (closed) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, 1_500); });
+    await Promise.race([done, deadline]);
+    clearTimeout(timer);
+  }
+
+  return async (session: MinimalCdpSession | null) => {
+    if (!closed && session?.requestBrowserClose()) await waitForClose();
+    session?.close();
+    if (closed) return;
+    if (child.exitCode == null && child.signalCode == null) {
+      if (process.platform === 'win32' && child.pid) stopWindowsTree(child);
+      else child.kill('SIGKILL');
+    }
+    await waitForClose();
+  };
 }
 
 const SNAPSHOT_EXTRACTOR_JS = `(() => {
@@ -947,6 +1019,8 @@ export async function inspectBrowserPage(input: {
   actions?: BrowserInspectAction[];
   captureScreenshot?: boolean;
   screenshotDir?: string;
+  /** Avoid even transient profile files when the system temp directory is inside a working tree. */
+  workspaceRoots?: readonly string[];
   viewportWidth?: number;
   viewportHeight?: number;
   timeoutMs?: number;
@@ -987,9 +1061,9 @@ export async function inspectBrowserPage(input: {
   const width = Math.min(Math.max(input.viewportWidth ?? 1280, 360), 1920);
   const height = Math.min(Math.max(input.viewportHeight ?? 800, 360), 1400);
   const timeoutMs = input.timeoutMs ?? 20_000;
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cdp-profile-'));
+  let profileDir: string | undefined;
 
-  const child = spawn(
+  const launch = () => spawn(
     binary,
     [
       '--headless=new',
@@ -1011,17 +1085,30 @@ export async function inspectBrowserPage(input: {
   );
 
   let session: MinimalCdpSession | null = null;
+  let stopBrowser: ReturnType<typeof trackPreviewBrowser> | undefined;
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const networkErrors: string[] = [];
   const actionResults: Array<{ action: string; ok: boolean; detail?: string }> = [];
 
   try {
+    const tempRoot = fs.realpathSync.native(os.tmpdir());
+    for (const root of new Set(input.workspaceRoots)) {
+      const rel = path.relative(fs.realpathSync.native(root), tempRoot);
+      if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) {
+        throw new Error('浏览器临时目录位于项目内，请将系统临时目录移到工作区外。');
+      }
+    }
+    profileDir = fs.mkdtempSync(path.join(tempRoot, 'kite-cdp-profile-'));
+    const child = launch();
+    stopBrowser = trackPreviewBrowser(child);
+    const launchBudget = Math.min(timeoutMs, 20_000);
+    const launchDeadline = Date.now() + launchBudget;
     const browserWsUrl = await new Promise<string>((resolve, reject) => {
       let stderrBuf = '';
       const timer = setTimeout(() => {
         reject(new Error('启动无头浏览器超时（未收到 DevTools WebSocket 端口）'));
-      }, Math.min(timeoutMs, 20_000));
+      }, launchBudget);
       child.stderr.on('data', (chunk: Buffer) => {
         stderrBuf += chunk.toString('utf-8');
         const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/[^\s\r\n]+)/.exec(stderrBuf);
@@ -1042,19 +1129,8 @@ export async function inspectBrowserPage(input: {
 
     const portMatch = /:(\d+)\//.exec(browserWsUrl);
     const debugPort = portMatch ? portMatch[1] : '';
-    const listRes = await fetch(`http://127.0.0.1:${debugPort}/json/list`, {
-      signal: AbortSignal.timeout(4000),
-    });
-    const targets = (await listRes.json()) as Array<{
-      type?: string;
-      webSocketDebuggerUrl?: string;
-    }>;
-    const pageTarget = targets.find((t) => t.type === 'page' && t.webSocketDebuggerUrl);
-    if (!pageTarget?.webSocketDebuggerUrl) {
-      throw new Error('未找到可用的浏览器 Page 调试目标');
-    }
-
-    session = await MinimalCdpSession.connect(pageTarget.webSocketDebuggerUrl, 6000);
+    const pageSocket = await waitForPreviewPage(child, debugPort, launchDeadline);
+    session = await MinimalCdpSession.connect(pageSocket, 6000);
     await Promise.all([
       session.send('Page.enable'),
       session.send('Runtime.enable'),
@@ -1224,11 +1300,13 @@ export async function inspectBrowserPage(input: {
       const pngShot = await session.send('Page.captureScreenshot', { format: 'png' });
       const pngBase64 = String(pngShot.data ?? '');
       if (pngBase64) {
-        const saveRoot = input.screenshotDir ?? path.join(os.tmpdir(), 'kite-screenshots');
-        fs.mkdirSync(saveRoot, { recursive: true });
+        // A shared folder can be pre-created by someone else. Give each automatic
+        // capture its own private directory, outside the Git tree and browser profile.
+        const saveRoot = input.screenshotDir ?? fs.mkdtempSync(path.join(tempRoot, 'kite-screenshots-'));
+        if (input.screenshotDir) fs.mkdirSync(saveRoot, { recursive: true });
         const fileName = `page-${Date.now()}.png`;
         screenshotPath = path.join(saveRoot, fileName);
-        fs.writeFileSync(screenshotPath, Buffer.from(pngBase64, 'base64'));
+        fs.writeFileSync(screenshotPath, Buffer.from(pngBase64, 'base64'), { flag: 'wx', mode: 0o600 });
 
         // Keep inline dataUrl compact (< 280KB) for SQLite/PG evidence storage
         if (pngBase64.length <= 280_000) {
@@ -1275,16 +1353,16 @@ export async function inspectBrowserPage(input: {
       error: `浏览器检查失败: ${err instanceof Error ? err.message : String(err)}`,
     };
   } finally {
-    session?.close();
     try {
-      child.kill('SIGKILL');
+      await stopBrowser?.(session);
     } catch {
-      // ignore
+      // A process that has already exited must not obscure the inspection result.
     }
     try {
-      fs.rmSync(profileDir, { recursive: true, force: true });
+      // Chrome helpers can keep files open briefly, especially on Windows.
+      if (profileDir) await fs.promises.rm(profileDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 75 });
     } catch {
-      // ignore
+      // Never remove other profiles or fail a completed inspection on a locked file.
     }
   }
 }

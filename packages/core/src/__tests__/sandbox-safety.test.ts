@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { evaluateCommandPolicy } from '../runtime/tool-policy.js';
 import { resolveSafePath, WorktreeManager } from '../worktree/worktree-manager.js';
 import { createRuntimeTools } from '../runtime/tools.js';
@@ -126,13 +126,17 @@ describe('W-01 command policy blocks git operations that discard work irreversib
 describe('Q-02 resolveSafePath follows symlinks before trusting a path', () => {
   const makeSandbox = () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-q02-'));
+    onTestFinished(() => fs.rmSync(base, { recursive: true, force: true }));
     const root = path.join(base, 'worktree');
     const outside = path.join(base, 'outside');
     fs.mkdirSync(path.join(root, 'src'), { recursive: true });
     fs.mkdirSync(outside);
     fs.writeFileSync(path.join(outside, 'secret.txt'), 'top-secret');
-    fs.symlinkSync(outside, path.join(root, 'escape'));
-    fs.symlinkSync(path.join(root, 'src'), path.join(root, 'src-link'));
+    // Directory junctions exercise real path resolution on Windows without
+    // requiring an elevated shell or enabling Developer Mode.
+    const type = process.platform === 'win32' ? 'junction' : 'dir';
+    fs.symlinkSync(outside, path.join(root, 'escape'), type);
+    fs.symlinkSync(path.join(root, 'src'), path.join(root, 'src-link'), type);
     return { root };
   };
 
@@ -154,6 +158,7 @@ describe('Q-02 resolveSafePath follows symlinks before trusting a path', () => {
 describe('Q-03 file tools refuse to write into .git', () => {
   const setup = () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-q03-'));
+    onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }));
     fs.mkdirSync(path.join(root, '.git', 'hooks'), { recursive: true });
     fs.writeFileSync(path.join(root, '.git', 'config'), '[core]\n');
     const ctx = {

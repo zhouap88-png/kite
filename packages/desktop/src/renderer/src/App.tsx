@@ -482,6 +482,7 @@ export default function App() {
 
   const selectedRequirement = useRef(activeReqId);
   const detailRequest = useRef(0);
+  const sessionRequest = useRef(0);
   const budgetRequest = useRef(0);
   React.useLayoutEffect(() => {
     selectedRequirement.current = activeReqId;
@@ -503,9 +504,22 @@ export default function App() {
     return () => {
       selectedRequirement.current = null;
       detailRequest.current++;
+      sessionRequest.current++;
       budgetRequest.current++;
     };
   }, [activeReqId]);
+
+  const reloadSessions = React.useCallback((reqId: string) => {
+    if (selectedRequirement.current !== reqId) return;
+    const request = ++sessionRequest.current;
+    void window.relayApi.getBgSessionState(reqId).then((res) => {
+      if (selectedRequirement.current !== reqId || request !== sessionRequest.current) return;
+      setDefaultDevCommand(res.defaultCommand);
+      setBgSessions(res.sessions);
+    }).catch(() => {});
+  }, []);
+
+  useEffect(() => window.relayApi.onBgSessionChanged?.(reloadSessions), [reloadSessions]);
 
   const reloadDetail = async (reqId: string) => {
     if (selectedRequirement.current !== reqId) return;
@@ -532,15 +546,9 @@ export default function App() {
     setBranchReport(detail.branchReport ?? null);
     setPlanModeActive(Boolean(detail.planModeActive));
     if (detail.requirement.branchName && detail.requirement.kind !== 'chat') {
-      void window.relayApi
-        .getBgSessionState(reqId)
-        .then((res) => {
-          if (!isCurrent()) return;
-          setDefaultDevCommand(res.defaultCommand);
-          setBgSessions(res.sessions);
-        })
-        .catch(() => {});
+      reloadSessions(reqId);
     } else {
+      sessionRequest.current++;
       setBgSessions([]);
     }
   };
@@ -2868,6 +2876,8 @@ export default function App() {
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[24px] border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2">
                             <ComposerControls
                               settings={settings}
+                              actors={actors}
+                              onOpenRoles={() => setRolesOpen(true)}
                               workMode={activeReq.kind !== 'chat' ? selectedWorkMode : undefined}
                               onSelectWorkMode={
                                 activeReq.kind !== 'chat' ? setSelectedWorkMode : undefined
@@ -3126,18 +3136,12 @@ export default function App() {
                       requirementId: activeReq.id,
                       command: cmd,
                     });
-                    const next = await window.relayApi.getBgSessionState(activeReq.id);
-                    if (selectedRequirement.current === activeReq.id) setBgSessions(next.sessions);
                   }}
                   onStopBgSession={async (sessionId) => {
                     await window.relayApi.stopBgSession(sessionId);
-                    const next = await window.relayApi.getBgSessionState(activeReq.id);
-                    if (selectedRequirement.current === activeReq.id) setBgSessions(next.sessions);
                   }}
                   onReadBgSession={async (sessionId) => {
                     const res = await window.relayApi.readBgSession(sessionId);
-                    const next = await window.relayApi.getBgSessionState(activeReq.id);
-                    if (selectedRequirement.current === activeReq.id) setBgSessions(next.sessions);
                     return { output: res.output };
                   }}
                   onOpenPreviewUrl={(url) => window.relayApi.openExternalUrl(url).then(() => {})}
@@ -3234,6 +3238,7 @@ export default function App() {
       />
       <NewRequirementModal
         open={newReqOpen}
+        actors={actors}
         projects={projects}
         cycles={cycles}
         milestones={milestones}
@@ -3529,6 +3534,7 @@ export default function App() {
       {/* Global Cmd+K Command Palette — rendered last at z-[70] so it always floats above all modals & settings */}
       <CommandPalette
         open={cmdOpen}
+        actors={actors}
         onClose={() => setCmdOpen(false)}
         projects={projects}
         requirements={requirements}

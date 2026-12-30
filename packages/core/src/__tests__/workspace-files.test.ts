@@ -23,6 +23,9 @@ afterEach(() => {
 
 describe('U-03 listWorkspaceFiles bounded safe indexer', () => {
   it('returns POSIX relative paths while skipping ignored build/git/worktree directories and symlinks', () => {
+    const outside = makeTempDir();
+    const externalFile = path.join(outside, 'external.txt');
+    fs.writeFileSync(externalFile, 'outside the workspace');
     const root = makeTempDir();
     fs.mkdirSync(path.join(root, 'src', 'components'), { recursive: true });
     fs.mkdirSync(path.join(root, 'node_modules', 'pkg'), { recursive: true });
@@ -41,7 +44,11 @@ describe('U-03 listWorkspaceFiles bounded safe indexer', () => {
     fs.writeFileSync(path.join(root, 'dist', 'bundle.js'), '');
     fs.writeFileSync(path.join(root, '.relay-worktrees', 'req-1', 'leak.ts'), '');
     fs.writeFileSync(path.join(root, '.kite', 'traces', 'run_1.jsonl'), '');
-    fs.symlinkSync('/etc/hosts', path.join(root, 'src', 'hosts-link.txt'));
+    // Windows permits a standard user to create a directory junction. File
+    // symlinks require privileges that contributors may not have.
+    const windows = process.platform === 'win32';
+    fs.symlinkSync(outside, path.join(root, 'src', 'linked-dir'), windows ? 'junction' : 'dir');
+    if (!windows) fs.symlinkSync(externalFile, path.join(root, 'src', 'linked-file.txt'));
 
     const files = listWorkspaceFiles(root);
     expect(files).toContain('README.md');
@@ -52,7 +59,8 @@ describe('U-03 listWorkspaceFiles bounded safe indexer', () => {
     expect(files).not.toContain('dist/bundle.js');
     expect(files).not.toContain('.relay-worktrees/req-1/leak.ts');
     expect(files).not.toContain('.kite/traces/run_1.jsonl');
-    expect(files).not.toContain('src/hosts-link.txt');
+    expect(files).not.toContain('src/linked-dir/external.txt');
+    if (!windows) expect(files).not.toContain('src/linked-file.txt');
   });
 
   it('respects maxFiles upper bound', () => {

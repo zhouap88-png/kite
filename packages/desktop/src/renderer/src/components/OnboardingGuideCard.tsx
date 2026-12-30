@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { desktop } from '../utils/platform';
+import { hasRoleEngine, usesDemoDefault } from './RoleRuntimeNotice';
 import {
   Building2,
   CheckCircle2,
@@ -25,9 +26,7 @@ export function isDemoModeUnconfigured(
 ): boolean {
   if (hubConnected) return false;
   if (!settings) return false;
-  if (settings.provider !== 'demo' && Boolean(settings.apiKey?.trim())) {
-    return false;
-  }
+  if (!usesDemoDefault(settings)) return false;
   if (
     (settings.modelProfiles ?? []).some(
       (p) => p.provider !== 'demo' && Boolean(p.apiKey?.trim())
@@ -35,10 +34,7 @@ export function isDemoModeUnconfigured(
   ) {
     return false;
   }
-  if (actors.some((a) => a.kind === 'agent' && a.runtimeType !== 'native')) {
-    return false;
-  }
-  return true;
+  return !hasRoleEngine(actors);
 }
 
 interface OnboardingGuideCardProps {
@@ -130,6 +126,11 @@ export const OnboardingGuideCard: React.FC<OnboardingGuideCardProps> = ({
             <Cpu className="h-4 w-4 shrink-0 text-zinc-500" />
             <span>② 选择一种真实执行引擎（三选一即可）：</span>
           </div>
+          {availableClis.length > 0 && (
+            <p className="mt-1.5 text-[12px] leading-5 text-zinc-600">
+              启用 CLI 后，所有任务的「研发」角色都会使用它，可能发送项目内容并消耗额度。
+            </p>
+          )}
 
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             {availableClis.map((cli) => (

@@ -7,6 +7,37 @@ import type { MergePreflightResult } from '../types.js';
 
 const execFileAsync = promisify(execFile);
 
+const legacyPreview = /(?:^|\/)\.kite\/screenshots\/page-\d+\.png$/i;
+const legacyTrace = /(?:^|\/)\.kite\/traces\/[^/]+\.jsonl$/i;
+
+// Include staged additions and edits even if a user has since ignored the folder.
+// Deletion of a previously committed file must remain possible.
+async function pendingPrivateFile(cwd: string): Promise<string | undefined> {
+  const { stdout } = await execFileAsync('git', [
+    '--no-optional-locks', 'status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all',
+    '--', ':(top,icase,glob)**/.kite/screenshots/page-*.png', ':(top,icase,glob)**/.kite/traces/*.jsonl',
+  ], { cwd });
+  for (const row of stdout.split('\0')) {
+    if (row.slice(0, 2) === ' D' || row.slice(0, 2) === 'D ') continue;
+    const file = row.slice(3);
+    if (legacyPreview.test(file)) {
+      return '发现旧版预览截图 .kite/screenshots/page-*.png，已暂停自动提交。请检查暂存区和工作区，将截图移出项目，或确认内容后手动提交。';
+    }
+    if (legacyTrace.test(file)) {
+      return '发现旧版运行记录 .kite/traces/*.jsonl，可能包含项目内容，已暂停自动提交。请检查暂存区和工作区，将记录移出项目后重试。';
+    }
+  }
+}
+
+async function stageTaskEdits(cwd: string): Promise<void> {
+  const before = await pendingPrivateFile(cwd);
+  if (before) throw new Error(before);
+  await execFileAsync('git', ['add', '-A'], { cwd });
+  // An older client could have finished writing the file during staging.
+  const after = await pendingPrivateFile(cwd);
+  if (after) throw new Error(after);
+}
+
 export interface WorktreeInfo {
   worktreePath: string;
   branchName: string;
@@ -148,7 +179,9 @@ export class WorktreeManager {
             norm.startsWith('.git/') ||
             norm.startsWith('node_modules/') ||
             norm.startsWith('.relay-worktrees/') ||
-            norm.startsWith('.kite/traces/')
+            norm.startsWith('.kite/traces/') ||
+            legacyPreview.test(norm) ||
+            legacyTrace.test(norm)
           );
         };
 
@@ -269,7 +302,7 @@ export class WorktreeManager {
     try {
       const { stdout: status } = await execFileAsync('git', ['status', '--porcelain'], { cwd: worktreePath });
       if (status.trim()) {
-        await execFileAsync('git', ['add', '-A'], { cwd: worktreePath });
+        await stageTaskEdits(worktreePath);
         await execFileAsync('git', ['commit', '--quiet', '-m', message], { cwd: worktreePath });
         committed = true;
       }
@@ -760,6 +793,10 @@ export class WorktreeManager {
         uncommittedFiles++;
         if (record.startsWith('2 ')) i++; // A rename occupies two NUL records.
       }
+      if (uncommittedFiles) {
+        const message = await pendingPrivateFile(worktreePath);
+        if (message) return { ok: false, message };
+      }
       return { ok: true, uncommittedFiles };
     } catch {
       return { ok: false, message: '无法读取独立工作区状态，请检查目录和 Git 后刷新。' };
@@ -767,7 +804,7 @@ export class WorktreeManager {
   }
 
   private async commitTaskEdits(workingDir: string, title: string): Promise<void> {
-    await execFileAsync('git', ['add', '-A'], { cwd: workingDir });
+    await stageTaskEdits(workingDir);
     await execFileAsync(
       'git', ['commit', '--quiet', '-m', title.replace(/\r?\n/g, ' ').slice(0, 120)], { cwd: workingDir }
     );

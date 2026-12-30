@@ -95,12 +95,22 @@ test('Live Model Benchmark Runner verifies real micro-repo repairs via host .kit
 
 const cli = fileURLToPath(new URL('../dist/cli.js', import.meta.url));
 
+function fixtureEnv(home) {
+  // Windows uses TEMP/TMP for os.tmpdir() and USERPROFILE for os.homedir().
+  return { PATH: process.env.PATH, HOME: home, USERPROFILE: home, TMPDIR: home, TEMP: home, TMP: home };
+}
+
 function runCli(...args) {
-  return spawnSync(process.execPath, [cli, ...args], {
-    encoding: 'utf8',
-    env: { PATH: process.env.PATH, TMPDIR: process.env.TMPDIR },
-    timeout: 30_000,
-  });
+  const home = mkdtempSync(join(tmpdir(), 'kite-cli-test-'));
+  try {
+    const result = spawnSync(process.execPath, [cli, ...args], {
+      encoding: 'utf8', env: fixtureEnv(home), timeout: 30_000,
+    });
+    assert.ifError(result.error);
+    return result;
+  } finally {
+    rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+  }
 }
 
 const gateId = 'eval-02-deterministic-gate';
@@ -194,10 +204,11 @@ test('the temporary demo works without access to a developer’s signing key', (
   t.after(() => rmSync(home, { recursive: true, force: true }));
   writeFileSync(join(home, '.gitconfig'), '[commit]\n  gpgSign = true\n[gpg]\n  program = false\n');
   const result = spawnSync(process.execPath, [cli, '--demo'], {
-    env: { PATH: process.env.PATH, HOME: home, TMPDIR: home },
+    env: fixtureEnv(home),
     encoding: 'utf8',
     timeout: 30_000,
   });
+  assert.ifError(result.error);
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.match(result.stdout, /1 host evidence record/);
 });
@@ -276,10 +287,14 @@ test('renaming a built-in benchmark does not unprotect its test', async () => {
 function gitSandbox(t) {
   const home = mkdtempSync(join(tmpdir(), 'kite-eval-git-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const env = { PATH: process.env.PATH, HOME: home, TMPDIR: home, GIT_CONFIG_NOSYSTEM: '1' };
-  const run = (args, extra = {}) => spawnSync(process.execPath, args, {
-    cwd: home, env: { ...env, ...extra }, encoding: 'utf8', timeout: 30_000,
-  });
+  const env = { ...fixtureEnv(home), GIT_CONFIG_NOSYSTEM: '1' };
+  const run = (args, extra = {}, timeout = 30_000) => {
+    const result = spawnSync(process.execPath, args, {
+      cwd: home, env: { ...env, ...extra }, encoding: 'utf8', timeout,
+    });
+    assert.ifError(result.error);
+    return result;
+  };
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' });
   return { home, git, run };
 }
@@ -341,19 +356,22 @@ for (const [entry, args] of [
   });
 }
 
+// Each of these subprocesses builds and verifies several repositories in series.
+const multiRepoTimeout = 120_000;
 for (const source of ['global', 'template', 'injected config']) {
   test(`Git isolation keeps ${source} hooks and signing out of temporary repositories`, (t) => {
-    const { home, run } = gitSandbox(t);
+    const { home, git, run } = gitSandbox(t);
     const hooks = join(home, 'template/hooks');
     mkdirSync(hooks, { recursive: true });
     writeFileSync(join(hooks, 'pre-commit'), '#!/bin/sh\necho rejected > "$HOME/hook-fired"\nexit 1\n', { mode: 0o755 });
-    const config = source === 'global' ? `[core]\n  hooksPath = ${hooks}\n[commit]\n  gpgSign = true\n[gpg]\n  program = false\n` : '';
+    const config = source === 'global' ? `[core]\n  hooksPath = ${JSON.stringify(hooks)}\n[commit]\n  gpgSign = true\n[gpg]\n  program = false\n` : '';
     writeFileSync(join(home, '.gitconfig'), config);
+    if (source === 'global') assert.equal(git(home, 'config', '--global', '--get', 'core.hooksPath').trim(), hooks);
     const extra = source === 'template' ? { GIT_TEMPLATE_DIR: join(home, 'template') } : source === 'injected config' ? {
       GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks,
       GIT_CONFIG_PARAMETERS: "'commit.gpgSign'='true' 'gpg.program'='false'",
     } : {};
-    const result = run([cli, '--all', '--filter', [gateId, 'eval-05-budget-trace-resume', 'eval-08-merge-conflict-preflight'].join(','), '--json'], extra);
+    const result = run([cli, '--all', '--filter', [gateId, 'eval-05-budget-trace-resume', 'eval-08-merge-conflict-preflight'].join(','), '--json'], extra, multiRepoTimeout);
     assert.equal(existsSync(join(home, 'hook-fired')), false);
     assert.equal(readFileSync(join(home, '.gitconfig'), 'utf8'), config);
     assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -366,7 +384,7 @@ for (const source of ['global', 'template', 'injected config']) {
         } });
         assert.equal(card.totalTasks, LIVE_BENCH_TASKS.length);
         for (const task of card.results) assert.match(task.summary, /宿主验证未通过/);
-      `));
+      `), {}, multiRepoTimeout);
       assert.equal(direct.status, 0, direct.stderr);
       assert.equal(existsSync(join(home, 'hook-fired')), false);
     }
@@ -375,12 +393,17 @@ for (const source of ['global', 'template', 'injected config']) {
 
 test('Git isolation reports a real fixture setup failure and removes the incomplete repository', (t) => {
   const { home, run } = gitSandbox(t);
-  writeFileSync(join(home, 'git'), '#!/bin/sh\necho "fixture setup failed" >&2\nexit 3\n', { mode: 0o755 });
+  // A POSIX shim can return an error. On Windows an empty PATH directory
+  // exercises the native missing-Git error instead of invoking a shell.
+  const windows = process.platform === 'win32';
+  if (!windows) {
+    writeFileSync(join(home, 'git'), '#!/bin/sh\necho "fixture setup failed" >&2\nexit 3\n', { mode: 0o755 });
+  }
   const result = run([cli, '--demo'], { PATH: home });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /fixture setup failed/);
+  assert.match(result.stderr, windows ? /spawnSync git ENOENT/ : /fixture setup failed/);
   assert.equal(result.stdout, '');
-  assert.deepEqual(readdirSync(home), ['git']);
+  assert.deepEqual(readdirSync(home), windows ? [] : ['git']);
 });
 
 test('Git isolation never discovers and commits to a parent of a benchmark fixture', (t) => {

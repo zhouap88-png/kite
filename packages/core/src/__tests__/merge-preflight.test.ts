@@ -28,6 +28,79 @@ afterEach(() => {
   }
 });
 
+describe('private files from older clients', () => {
+  const picture = '.kite/screenshots/page-1798588093157.png';
+
+  it.each([
+    ['untracked', picture],
+    ['staged', picture],
+    ['nested', '项目 A/' + picture],
+    ['staged', '.kite/traces/run_x-32.jsonl'],
+    ['nested', '项目 A/.kite/traces/run_3.jsonl'],
+    ['mixed-case', '.KITE/Traces/run_Y.jsonl'],
+  ])('blocks PR, merge and push before touching the index for %s files (%s)', async (state, capture) => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const { branchName, worktreePath } = await wm.ensureWorktree(repo, 'REQ-321', 'preview');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktreePath }).toString();
+    const trace = capture.endsWith('.jsonl');
+    const folder = trace ? '.kite/traces/' : '.kite/screenshots/';
+    if (trace && state !== 'staged') fs.writeFileSync(path.join(worktreePath, '.gitignore'), '!.kite/traces/\n');
+    fs.mkdirSync(path.dirname(path.join(worktreePath, capture)), { recursive: true });
+    fs.writeFileSync(path.join(worktreePath, capture), 'private data');
+    fs.writeFileSync(path.join(worktreePath, 'pending.txt'), 'user work');
+    if (state === 'staged') git('add', '-f', capture);
+    const head = git('rev-parse', 'HEAD');
+    const before = git('status', '--porcelain', '-uall');
+    const blocked = { ok: false, message: expect.stringContaining(folder) };
+    expect(await wm.createPullRequest(worktreePath, 'Task', 'Report', { repoPath: repo, branchName })).toMatchObject(blocked);
+    expect(await wm.checkMergeClean(repo, branchName, 'main', worktreePath)).toMatchObject(blocked);
+    expect(await wm.mergeBranchToDefault(repo, branchName, 'main', worktreePath)).toMatchObject(blocked);
+    const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-local-remote-'));
+    tempDirs.push(remote);
+    git('init', '-q', '--bare', remote);
+    git('remote', 'add', 'origin', remote);
+    expect(await wm.commitAndPush(worktreePath, branchName, 'sync')).toMatchObject({
+      ok: false, reason: expect.stringContaining(folder),
+    });
+    expect(git('ls-remote', 'origin')).toBe('');
+    expect(git('status', '--porcelain', '-uall')).toBe(before);
+    expect(git('rev-parse', 'HEAD')).toBe(head);
+    expect(fs.readFileSync(path.join(worktreePath, capture), 'utf8')).toBe('private data');
+  });
+
+  it('does not fork old captures and still copies user files with similar names', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    fs.mkdirSync(path.dirname(path.join(repo, picture)), { recursive: true });
+    const fixture = '.kite/screenshots/page-1-spec.png';
+    for (const file of [picture, fixture]) fs.writeFileSync(path.join(repo, file), file);
+    const fork = await wm.forkWorktree(repo, 'REQ-322', 'another');
+    expect(fs.existsSync(path.join(fork.worktreePath, picture))).toBe(false);
+    expect(fs.readFileSync(path.join(fork.worktreePath, fixture), 'utf8')).toBe(fixture);
+    expect(await wm.checkMergeClean(repo, fork.branchName, 'main', fork.worktreePath)).toMatchObject({
+      ok: true, uncommittedFiles: 1,
+    });
+  });
+
+  it('allows removal of an already tracked capture and keeps ignored photos private', async () => {
+    const repo = createGitRepo();
+    const wm = new WorktreeManager();
+    const { branchName, worktreePath } = await wm.ensureWorktree(repo, 'REQ-323', 'remove');
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: worktreePath }).toString();
+    fs.mkdirSync(path.dirname(path.join(worktreePath, picture)), { recursive: true });
+    fs.writeFileSync(path.join(worktreePath, picture), 'tracked');
+    git('add', picture);
+    git('commit', '-qm', 'historic capture');
+    fs.unlinkSync(path.join(worktreePath, picture));
+    fs.writeFileSync(path.join(worktreePath, '.gitignore'), '.kite/screenshots/\n');
+    fs.writeFileSync(path.join(worktreePath, '.kite/screenshots/page-999.png'), 'ignored');
+    expect(await wm.mergeBranchToDefault(repo, branchName, 'main', worktreePath)).toMatchObject({ ok: true });
+    expect(git('ls-files', '.kite/screenshots')).toBe('');
+    expect(git('ls-files', '.gitignore')).toContain('.gitignore');
+  });
+});
+
 describe('U-10 non-destructive git merge-tree conflict preflight & parallel badges', () => {
   it('does not claim a merge when a linked checkout is missing or no longer readable as Git', async () => {
     const repo = createGitRepo();

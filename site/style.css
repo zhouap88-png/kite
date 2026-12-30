@@ -18,19 +18,19 @@ button { border: 0; color: inherit; background: none; font: inherit; cursor: poi
 button, a { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 button:focus-visible, a:focus-visible { outline: 3px solid #508bff; outline-offset: 4px; }
 a:hover, button:hover { color: var(--blue); }
-svg:not(.wind, .symbols) {
+svg:not(.wind):not(.symbols) {
   display: inline-block; height: 1.16em; width: 1.16em; flex: none;
   fill: none; stroke: currentColor; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round;
 }
 .symbols { position: absolute; }
 .interactive { display: none !important; }
 .js button.interactive, .js .switch.interactive { display: inline-flex !important; }
-.shell { width: min(1180px, 87%); margin-inline: auto; }
+.shell { width: min(1180px, 87%); margin-left: auto; margin-right: auto; }
 header, nav, .brand, .button, .eyebrow, .actions, .stage-head,
 .attempts, .crumb, .filename, .prompt, .line, .verdict, .seal,
 .snippet-top, .snippet-top > *, .source, footer, footer a { display: flex; align-items: center; }
 header, .attempts, .snippet-top, footer { justify-content: space-between; }
-header { height: 91px; }
+header { height: 91px; gap: 8px; }
 .brand { font-size: 28px; font-weight: 730; gap: 8px; letter-spacing: -.065em; }
 .brand img { width: 29px; height: 37px; transform: rotate(5deg); }
 nav { gap: 30px; font-size: 14px; font-weight: 540; }
@@ -63,6 +63,8 @@ h1 em { font-family: Georgia, "Times New Roman", serif; font-weight: 400; letter
 .primary:hover { background: #114cc4; color: #fff; }
 .secondary { background: white; box-shadow: 0 1px 2px #171e2e10, inset 0 0 0 1px #d6dfea; }
 .secondary:hover { box-shadow: 0 2px 4px #171e2e10, inset 0 0 0 1px #aec8f6; }
+#ollama-guide { display: inline-block; color: var(--blue); font-size: 14px; font-weight: 560; padding: 9px 0; }
+#ollama-guide:hover { text-decoration: underline; text-underline-offset: 4px; }
 .tools, .prereqs { color: #62718a; font-size: 13.5px; letter-spacing: -.006em; }
 .stage {
   --signal: #c12d42; --tint: #ffe9ed; --terminal-tint: #472838; --terminal-text: #ff9b9c;
@@ -144,6 +146,45 @@ pre { font-size: clamp(12px, 1.04vw, 14px); line-height: 1.92; padding: 20px 22p
 .config code span { color: #204fa5; }
 .config code b { color: #00724e; font-weight: 500; }
 .practice > * { min-width: 0; }
+.orders > * { min-width: 0; }
+.orders h2 { text-wrap: balance; }
+.orders h2:lang(zh-CN) span { display: block; }
+.order-comparison {
+  position: relative; margin: 0; padding: 5px; border: 1px solid #dbe4f1;
+  border-radius: 18px; background: white; box-shadow: 0 6px 20px #23407506;
+  display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px;
+}
+.order-comparison legend, .order-comparison input {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+.order-comparison label {
+  padding: 11px 6px; text-align: center; font-weight: 570; font-size: 15px;
+  cursor: pointer; border-radius: 12px; color: var(--muted);
+}
+.order-comparison input:checked + label { background: #e6efff; color: #164fca; }
+.order-comparison label:hover { color: var(--blue); }
+.order-comparison input:focus-visible + label { outline: 3px solid #508bff; }
+.order-comparison figure { margin: 0; grid-column: 1/-1; min-width: 0; }
+#orders-after:checked ~ #orders-failed, #orders-before:checked ~ #orders-fixed { display: none; }
+.order-comparison a { display: block; cursor: zoom-in; position: relative; border-radius: 10px; }
+.order-comparison img { display: block; width: 100%; height: auto; border-radius: 10px; }
+.order-comparison a span {
+  position: absolute; right: 6px; bottom: 6px; color: var(--blue); background: white;
+  font-weight: 540; font-size: 12px; border-radius: 6px; padding: 5px 8px;
+}
+.order-comparison a:hover span { text-decoration: underline; }
+.order-comparison figcaption {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 7px 12px; padding: 14px; font-weight: 620;
+}
+.order-comparison code, .order-comparison samp { font: 550 13px/1.5 var(--mono); }
+.order-comparison code { color: var(--muted); margin-left: auto; }
+.order-comparison samp { padding: 4px 10px; border-radius: 7px; color: #a52929; background: #ffebea; }
+#orders-fixed samp { color: #006049; background: #def8ef; }
+@media (max-width: 500px) {
+  .order-comparison figcaption { padding: 11px 10px; }
+  .order-comparison code { order: 1; flex-basis: 100%; }
+}
 .practice .snippet { margin-top: 22px; }
 .practice .snippet-top { min-height: 49px; height: auto; flex-wrap: wrap; }
 .practice pre { line-height: 1.7; }
@@ -180,7 +221,7 @@ pre { font-size: clamp(12px, 1.04vw, 14px); line-height: 1.92; padding: 20px 22p
 }
 .check-editor select { min-height: 44px; }
 .check-editor textarea { resize: vertical; font: 14px/1.65 var(--mono); min-height: 80px; }
-.check-editor :is(select, textarea):focus-visible { outline: 3px solid #b1d2ff; border-color: var(--blue); }
+.check-editor select:focus-visible, .check-editor textarea:focus-visible { outline: 3px solid #b1d2ff; border-color: var(--blue); }
 .check-editor textarea[aria-invalid="true"] { border-color: #c43e50; }
 .package-picker { grid-column: 1 / -1; min-width: 0; }
 .package-picker p { color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1.55; }
@@ -262,13 +303,16 @@ footer a { gap: 3px; }
 @media (max-width: 940px) {
   .shell { width: min(640px, 88%); }
   header { height: 80px; }
+  nav { gap: 18px; }
+  /* The hero already has a primary action for running locally. */
+  header a[href="#try"] { display: none; }
   .hero, .local, .guide { grid-template-columns: 1fr; }
   .hero { padding: 40px 0 56px; gap: 46px; }
   .intro { text-align: center; padding: 0; }
   .eyebrow, .actions { justify-content: center; }
   h1 { font-size: clamp(55px, 9.6vw, 80px); }
   :lang(zh-CN) h1 { font-size: clamp(47px, 8vw, 64px); }
-  .lede { margin-inline: auto; font-size: 18px; }
+  .lede { margin-left: auto; margin-right: auto; font-size: 18px; }
   .actions { gap: 12px; margin-block: 26px 14px; }
   .stage { padding: 8% 9% 7.5%; }
   .stage-head { margin-bottom: 28px; }
@@ -278,6 +322,9 @@ footer a { gap: 3px; }
   .local > :first-child, .guide > :first-child { padding: 0; }
   .sub { max-width: none; }
   footer { align-items: flex-start; flex-direction: column; }
+}
+@media (max-width: 680px) {
+  header a[href="#checks"] { display: none; }
 }
 @media (max-width: 580px) {
   .shell { width: calc(100% - 40px); }

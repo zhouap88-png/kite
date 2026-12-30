@@ -23,6 +23,7 @@ export function renderChinese() {
     node.dataset.enContent = node.content;
     node.content = node.dataset.zhContent;
   }
+  doc.querySelector('#ollama-guide').setAttribute('href', './ollama-zh.html');
   const toggle = doc.querySelector('#language');
   toggle.lang = 'en';
   toggle.setAttribute('href', './');

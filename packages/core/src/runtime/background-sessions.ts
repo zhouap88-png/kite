@@ -68,6 +68,23 @@ const DEFAULT_MAX_OUTPUT_BYTES = 32 * 1024;
 export class BackgroundSessionManager {
   private sessions = new Map<string, InternalSession>();
   private counter = 0;
+  private listeners = new Set<(requirementId: string) => void>();
+
+  /** Notify local observers of state changes without broadcasting process output. */
+  onChange(listener: (requirementId: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => { this.listeners.delete(listener); };
+  }
+
+  private notify(session: InternalSession): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(session.requirementId);
+      } catch {
+        // A closed window must not interrupt process cleanup.
+      }
+    }
+  }
 
   start(input: {
     requirementId: string;
@@ -117,6 +134,7 @@ export class BackgroundSessionManager {
       truncated: false,
       maxOutputBytes,
       isolatedTmpDir,
+      previewUrls: [],
     };
 
     const appendOutput = (chunk: Buffer) => {
@@ -125,6 +143,12 @@ export class BackgroundSessionManager {
       if (session.output.length > session.maxOutputBytes) {
         session.output = session.output.slice(-session.maxOutputBytes);
         session.truncated = true;
+      }
+      const urls = extractPreviewUrls(session.output);
+      const previous = session.previewUrls ?? [];
+      if (urls.length !== previous.length || urls.some((u, index) => u !== previous[index])) {
+        session.previewUrls = urls;
+        this.notify(session);
       }
     };
 
@@ -150,6 +174,7 @@ export class BackgroundSessionManager {
       session.exitCode = code ?? null;
       session.endedAt = Date.now();
       cleanupTmp();
+      this.notify(session);
     });
 
     child.on('error', (err) => {
@@ -160,9 +185,11 @@ export class BackgroundSessionManager {
       session.exitCode = -1;
       session.endedAt = Date.now();
       cleanupTmp();
+      this.notify(session);
     });
 
     this.sessions.set(sessionId, session);
+    this.notify(session);
     return this.toPublicInfo(session);
   }
 
@@ -187,7 +214,7 @@ export class BackgroundSessionManager {
       ok: true,
       info: this.toPublicInfo(session),
       output,
-      previewUrls: extractPreviewUrls(session.output),
+      previewUrls: session.previewUrls?.slice(),
       truncated: session.truncated || session.output.length > capped,
     };
   }
@@ -237,6 +264,7 @@ export class BackgroundSessionManager {
     if (session.status !== 'running') return;
     session.status = 'stopped';
     session.endedAt = Date.now();
+    this.notify(session);
     if (process.platform === 'win32') {
       stopWindowsTree(session.child);
       return;
@@ -280,7 +308,7 @@ export class BackgroundSessionManager {
       exitCode: session.exitCode,
       startedAt: session.startedAt,
       endedAt: session.endedAt,
-      previewUrls: extractPreviewUrls(session.output),
+      previewUrls: session.previewUrls?.slice(),
     };
   }
 }

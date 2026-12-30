@@ -251,6 +251,7 @@ function detail(requirement: Requirement, content?: string) {
 async function mountPair(
   getRequirementDetail: (id: string) => Promise<ReturnType<typeof detail>>,
   runVerificationGate = async (): Promise<ManualVerificationResult> => { throw new Error('unexpected'); },
+  overrides: Record<string, unknown> = {},
 ) {
   const { default: App } = await import('../../App');
   const empty = async () => [];
@@ -269,10 +270,55 @@ async function mountPair(
     runVerificationGate, onHubStatusChanged: subscribe, onUpdateStateChanged: subscribe,
     onEvent: subscribe, onMentionReceived: subscribe, onDispatchReceived: subscribe,
     onFocusRequirement: (cb: typeof focus) => { focus = cb; return () => {}; },
+    ...overrides,
   });
   await act(async () => { root.render(<App />); });
   return focus;
 }
+
+it('shows delayed local preview links and ignores out-of-order or unrelated session updates', async () => {
+  const url = 'http://127.0.0.1:4251/';
+  const state = (link: string) => ({
+    defaultCommand: 'node preview.mjs',
+    sessions: [{
+      sessionId: 'bg1', requirementId: first.id, command: 'node preview.mjs', cwd: '/repo',
+      pid: 42, status: 'running', exitCode: null, startedAt: 1, endedAt: null, previewUrls: [link],
+    }],
+  });
+  let notify!: (id: string) => void;
+  let resolve!: (value: ReturnType<typeof state>) => void;
+  const stale = new Promise<ReturnType<typeof state>>(done => { resolve = done; });
+  const getBgSessionState = vi.fn().mockReturnValueOnce(stale).mockResolvedValue(state(url));
+  const focus = await mountPair(async id => detail(id === first.id ? mockReq : second), undefined, {
+    getBgSessionState,
+    onBgSessionChanged: (listener: typeof notify) => { notify = listener; return () => {}; },
+    checkMergeClean: async () => ({ ok: true, clean: true, conflictingFiles: [] }),
+  });
+  await act(async () => { focus(first.id); });
+  const changes = Array.from(container.querySelectorAll('button')).find(b => b.textContent === '变更');
+  await act(async () => { changes!.click(); });
+  expect(getBgSessionState).toHaveBeenCalledTimes(1);
+  expect(notify).toBeTypeOf('function');
+  await act(async () => { notify(second.id); });
+  expect(getBgSessionState).toHaveBeenCalledTimes(1);
+  await act(async () => { notify(first.id); });
+  expect(container.textContent).toContain(url);
+  await act(async () => { resolve(state('http://localhost:1234/')); });
+  expect(container.textContent).toContain(url);
+  expect(container.textContent).not.toContain('http://localhost:1234/');
+  for (const status of ['stopped', 'exited']) {
+    const ended = state(url);
+    ended.sessions[0].status = status;
+    getBgSessionState.mockResolvedValueOnce(ended);
+    await act(async () => { notify(first.id); });
+    expect(container.textContent).not.toContain(url);
+    expect(container.textContent).toContain(status === 'stopped' ? '已停止' : '退出');
+  }
+  await act(async () => { focus(second.id); });
+  await act(async () => { notify(first.id); });
+  expect(getBgSessionState).toHaveBeenCalledTimes(4);
+  expect(container.textContent).not.toContain(url);
+});
 
 it('does not refresh task A into task B when a manual check finishes late', async () => {
   let finish!: (result: ManualVerificationResult) => void;

@@ -4,7 +4,7 @@
 
 运行 `pnpm run demo` 可以在临时 Git 仓库中复现一次失败和修复后的交接。示例由脚本修改文件，Kite 真实执行 `node check.mjs`。
 
-桌面端的 **Demo 模式** 模拟助手消息和交接。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
+桌面端的 **Demo 模式** 模拟助手消息和交接。单独为角色绑定的 CLI 或模型仍可能接收项目内容并消耗额度。练习前请确认所有角色都用内置引擎，默认模型选 Demo。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
 
 [模块地图](./FEATURE_MAP.md) · [路线图](./ROADMAP.md) · [协作模型](./AI_NATIVE_COLLAB_MODEL_SPEC.md) · [运行时调研](./RESEARCH_QWEN_CODE_HARNESS.md)
 
@@ -49,7 +49,7 @@
 | **本机无头编程 CLI 适配器 (`ExternalCliRuntime`)** | 自动探测绑定 `Claude Code`、`Codex`、`Qoder CN`、`Qwen Code` | GUI 启动自动补全 Homebrew / `~/.local/bin` / `~/.npm-global/bin` 路径，按角色读写权限自动映射 `--permission-mode`、`--approval-mode` 与 `--sandbox`，复用本机已有 CLI 订阅登录态。 |
 | **零插件无头浏览器与联网检索工具链 (`browser_inspect` / `web_fetch` / `web_search` / `glob_files`)** | 内置 Agent 工具自动调用 | ① `browser_inspect` 零 Playwright 依赖直连本机 Chrome/Edge/Brave 无头 CDP，支持点击/填表交互并同步抓回真实 PNG 截图、Console/未捕获异常与无障碍元素快照；② `web_fetch` 内置私网/云元数据 SSRF 防护、HTML 转干净 Markdown 与 15 分钟缓存；③ `web_search` 零厂商锁定（支持 Tavily / Brave 及免 Key 搜索兜底）；④ `glob_files` 全角色高速文件名模式检索。 |
 | **结构化记忆增删改查 (`manage_memory` / `search_memory`)** | 内置 Agent 工具 / `.kite/memory.md`、`~/.kite/memory.md` | 支持跨仓库级与用户全局级经验账本的 `remember`（同名自动就地更新防重复堆积）、`forget`（删除过期规范）与 `search_memory` 主动检索。 |
-| **在对话中配置工具** | `upsert_skill` / `upsert_mcp_server` | 可将技能和 MCP 配置写入用户或项目目录。启用前应核查来源、启动命令和权限。 |
+| **在对话中配置工具** | `upsert_skill` / `upsert_mcp_server` | 自定义角色中分别选择「配置 Skill」「配置 MCP 服务」。自由对话同样按角色授权。调用已有服务的「外部 MCP 工具」单独设置。可将技能和 MCP 配置写入用户或项目目录。启用前应核查来源、启动命令和权限。 |
 | **Skill 四种导入、来源同步更新与 `/` 当轮全文激活** | 设置 → Skill 技能库「导入 Skill」「同步更新」/ 输入框 `/skill名` | 兼容 `.kite / .claude / .agents/skills`（仓库级 + `~/.kite` 全局级）；支持**本地文件夹、`.zip` 压缩包（防 Zip-Slip）、GitHub/GitLab 仓库或 `/tree/` 子目录浅克隆、直链 `SKILL.md`** 四种一键导入，保留 `references/scripts` 附属目录并写入 `.kite-source.json` 支持一键拉取更新；日常仅注索引省 Token，显式输入 `/skill名` 时在第 0 轮 `<turn_context>` 自动挂载全文；支持 `roles:` frontmatter 按角色精准装配。 |
 | **MCP 连接与工具发现** | 设置 → MCP 服务 | 支持 stdio 和 HTTP/SSE。读取 `~/.kite/mcp.json` 与 `.kite/mcp.json`，同名配置优先使用仓库版本。可通过 `tool_search` 按需查找工具。 |
 | **自定义子智能体和工程模板** | `spawn_subagent` / 设置 → 工作区与 Git | 支持 `.kite/agents/*.md` 和 `.claude/agents/*.md`。子智能体可用工具取决于父角色、预设和配置。选择工程模板时先核对将写入的文件。 |
@@ -63,14 +63,14 @@
 | **Windows x64 技术预览** | [安装与构建](WINDOWS.md) | Ctrl+K 打开搜索。可以打开文件资源管理器、命令提示符或已识别的编辑器。项目检查和钩子在当前 Windows 用户权限下由 cmd.exe 执行，请先检查仓库是否可信。 |
 | **macOS Seatbelt 写入限制** | `seatbelt-sandbox.ts` | 部分内置命令和后台会话在 macOS 上通过 `/usr/bin/sandbox-exec` 限制写入。工作树、临时目录和部分缓存目录可写。没有该工具时会直接运行命令。外部 CLI 使用各自的权限机制。 |
 | **交接验证** | `build` → `verify` | 本机先查工作树，再查仓库根目录的 `.kite/verify.json`。命令失败会阻止交接。没有可用配置时允许交接，显示「未验证」或「配置错误」。只有实际运行的命令均成功，才显示「宿主实测通过」。其他审批及钩子仍然有效。 |
-| **手动检查和预览** | 右侧面板 → 变更 → 运行宿主门禁 | 外部 CLI 结束未必触发交接。评审中如有改动，可在验收前手动重跑。手动检查可附带本机预览服务的 HTTP 状态。装有兼容浏览器时可尝试截取 PNG 和控制台信息。临时无头浏览器在 macOS 上使用模拟钥匙串。网页可访问不能代替命令成功。 |
+| **手动检查和预览** | 右侧面板 → 变更 → 运行宿主门禁 | 外部 CLI 结束未必触发交接，评审中有改动时可手动重跑。可查看本机 HTTP 状态、页面截图和控制台信息。网页可访问不能代替命令成功。临时无头浏览器在 macOS 上使用模拟钥匙串。[截图保存和旧版迁移](FAQ.md#截图存在哪里) |
 | **读写检查 (`FileReadTracker`)** | `read_file` / `edit_file` / `write_file` | 修改已有非空文件前，检查当前会话的读取记录并比对修改时间和文件大小，降低覆盖外部变更的风险。 |
 | **确定性生命周期钩子 (`.kite/hooks.json`)** | 工作区配置 `.kite/hooks.json` | 支持 `preToolUse`（可阻断工具调用）、`postToolUse`（如写文件后自动格式化/Lint）、`preHandoff` 三阶段 Shell 钩子。 |
 | **Plan-First 只读规划锁与三档权限 + 组织级 `strict` 锁** | 输入框规划锁开关 / 权限切换器 / 企业中台策略 | 开启规划锁后锁死写工具，直至 Agent 调用 `submit_plan` 获人类批准；提供「每次询问 / 自动审批安全操作 / 完全访问」三档权限与高危命令多段 AST 级策略拦截；企业中台设为 `orgSecurityPosture: 'strict'` 时强制封禁客户端切往「完全访问」。 |
 | **敏感信息处理** | 模型配置与 `PiiRedactionVault` | 部分运行路径可掩码常见密钥、手机号和身份证号等匹配值。识别规则可能遗漏内容。外部 CLI、远程模型和工具的上传行为取决于具体配置，应避免在提示或证据里暴露秘密。 |
 | **模型上下文与代码索引** | `context-compiler.ts` | 将相对固定的提示和每轮变化的 Git 状态、代码索引、文件切片及记忆分开组织。实际缓存命中率由上下文、模型和提供商决定。 |
 | **`TencentDB-Agent-Memory` 代理头互通** | 设置 → 模型配置 `memoryProxy` | 支持在模型请求中自动注入 `X-TencentDB-Memory-*`（User / Team / Agent / Session）代理头，零代码与 WorkBuddy / Claude Code 共享团队记忆层。 |
-| **写入诊断、用量与续跑** | `write_file` / `edit_file` / 顶栏续跑入口 | 检查 TS、JS、JSON 的常见语法错误。`Runtime Meter` 显示运行步数、令牌和耗时。费用按已知价格估算。可从 `.kite/traces/<runId>.jsonl` 恢复记录。 |
+| **写入诊断、用量与续跑** | `write_file` / `edit_file` / 顶栏续跑入口 | 检查 TS、JS、JSON 的常见语法错误。`Runtime Meter` 显示运行步数、令牌和耗时。费用按已知价格估算。可从 `~/.relay-space/run-traces/<项目标识>/<runId>.jsonl` 恢复记录。 |
 
 ---
 
@@ -80,7 +80,7 @@
 
 | 能力项 | 使用入口 / 触发方式 | 已实现的核心机制 |
 | :--- | :--- | :--- |
-| **协作服务与登录** | 桌面「企业中台」 / 网页登录 | 可配置邀请码、允许的邮箱域名及管理员。桌面客户端优先使用 Electron `safeStorage` 保存登录态，无法使用加密时存在本地明文存储路径。Compose 仅启动 PostgreSQL，需给服务端配置 `KITE_DATABASE_URL` 并另行启动 `pnpm server`。 |
+| **协作服务与登录** | 桌面「企业协同中台」 / 网页登录 | macOS 启动后先进入本地模式，点击「恢复上次登录」才尝试解密。桌面用 Electron `safeStorage` 加密登录信息。无法加密时新登录只保留在内存中。Compose 仅启动 PostgreSQL，需给服务端配置 `KITE_DATABASE_URL` 并另行启动 `pnpm server`。 |
 | **跨机派发** | 中台模式下的编码任务 | 中台向持棒人的电脑派发任务，接收运行轨迹、验收记录和分支报告。远端流程还会检查提交和推送状态。中台可以持有只读 Git 镜像和上传的差异。 |
 | **门控真人接棒优先与自定义专家模板跨端同步** | 门控审批卡移交下拉框 / 自定义角色管理 | 多人协同工作区门控卡自动将在线真人同事排在推荐首位；自定义专家模板通过 `POST/PATCH/DELETE /api/actors` 带 `owner:<actorId>` 实时同步至全团队（仅创建者或管理员可改删）。 |
 | **员工 AI 数字分身（Employee AI Digital Twin）** | 中台弹窗切换 `关闭 / 副驾待确认 / 自动托管` | 同事在群内 `@某员工` 时，分身先做意图识别：轻咨询直接只读代答起草、明确研发委派自动建本机派发单、触及架构/排期/上线决策立即转交本人并推送系统原生通知。 |
@@ -94,7 +94,7 @@
 | 能力项 | 使用入口 / 触发方式 | 已实现的核心机制 |
 | :--- | :--- | :--- |
 | **多维项目管理、分诊池、冲刺周期与站会** | 侧边栏「首页看板 / 项目」 | 提供**「球在谁手里」聚焦视图**、**Triage 分诊收件池**、**Cycles 迭代冲刺周期**、**拖拽阶段看板**、**版本里程碑时间线（一键导出 Release Notes）**与**每日站会摘要生成**；已交付需求支持一键发起带 `D1 / D2` 编号的线上 Bug 修复前滚单（Fix-Forward）。 |
-| **长驻后台预览会话 (`BackgroundSessionManager`)** | 右侧面板「变更」后台预览卡片 / `start_bg_session` 工具 | 在 Seatbelt 沙箱与独立进程组内启停 `pnpm dev` 等开发服务，自动剥离 ANSI 控制码提取 `http://localhost:<port>` 一键预览链接，中断或退出应用时干净回收整棵进程树。 |
+| **长驻后台预览会话 (`BackgroundSessionManager`)** | 右侧面板「变更」后台预览卡片 / `start_bg_session` 工具 | 在本机运行项目开发服务，识别输出中的本地网址后显示预览链接，进程停止后隐藏。macOS 可用 Seatbelt 限制进程。Windows 使用当前账户权限运行 `cmd.exe`。 |
 | **检查更新** | 侧边栏「检查更新」 | 可查询 GitHub Releases 并下载更新。安装前核对目标架构、来源和版本。签名与校验的限制见下文。 |
 | **本地演示和评测** | `pnpm run demo` / `pnpm run eval -- --all` | 演示专注于单次交接。完整套件还涵盖编辑回滚、上下文、跟踪、代码索引等场景。可选的 `--live` 会调用已配置的模型，可能产生费用。部分平台相关断言只在 macOS 上执行。 |
 

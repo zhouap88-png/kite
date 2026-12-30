@@ -1196,7 +1196,7 @@ export const SpecRightPanel: React.FC<SpecRightPanelProps> = ({
                               </div>
                             </div>
 
-                            {sess.previewUrls && sess.previewUrls.length > 0 && onOpenPreviewUrl && (
+                            {sess.status === 'running' && sess.previewUrls && sess.previewUrls.length > 0 && onOpenPreviewUrl && (
                               <div className="mt-1.5 flex flex-wrap gap-1.5">
                                 {sess.previewUrls.map((url) => (
                                   <button

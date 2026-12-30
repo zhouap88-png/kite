@@ -964,7 +964,7 @@ export class RelayOrchestrator {
       candidateUrls.map((u) =>
         probeLocalPreviewUrl(u, 4000, {
           captureVisualScreenshot: this.executionLocation !== 'hub',
-          screenshotDir: path.join(workingDir, '.kite', 'screenshots'),
+          workspaceRoots: [ws.repoPath, workingDir],
         })
       )
     );

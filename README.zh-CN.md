@@ -2,19 +2,33 @@
 
 [English](README.md) · **简体中文** · [日本語](README.ja.md)
 
-**AI 说改好了，这次到底跑了哪些测试？**
+**自带多模型运行时的桌面 AI 编程工作台**
 
-Kite 是给 Claude Code、Codex 等编程助手用的桌面工作台，支持 macOS 和 Windows。开发任务交给评审前，Kite 会在本机运行项目配置的检查。命令失败就暂停交接，评审人可以核对命令、退出码和改动文件。
+Kite 是一套运行在 macOS 和 Windows 上的 **Agent Harness**。你可以[直接接入云端或本地模型](docs/FAQ.md#直接接入模型)，让不同角色分工写代码、跑测试和做评审。Claude Code、Codex 等外部 CLI 是可选的，也能只给某个角色使用。
+
+Kite 按角色分配工具，为开发任务创建独立的 Git 工作树。交给评审前，Kite 会在本机运行项目配置的检查。命令失败就暂停交接，评审人可以核对命令、退出码和改动文件。macOS 上还可通过 Seatbelt 沙箱限制部分内置命令的写入范围。
 
 **[看失败与修复回放](https://zhouap88-png.github.io/kite/zh.html)** · **[在本机复现](#免密钥跑一次)** · **[Windows x64 预览版](docs/WINDOWS.md)** · **[Mac · Apple Silicon](https://github.com/zhouap88-png/kite/releases/latest)**
 
+[现行许可](LICENSE)明确允许个人在 Mac 本地免费使用。Windows 版为未签名的技术预览。团队私有化部署需另行取得[商业授权](COMMERCIAL_LICENSE.md)。
+
 [![交接实录。val.txt 的值为 0 时检查失败，脚本把它改为 42 后再次交接成功。](./docs/assets/gate-preview-zh.png)](https://zhouap88-png.github.io/kite/zh.html)
 
-[现行许可](LICENSE)明确允许个人在 Mac 本地免费使用。Windows 版为未签名的技术预览。团队私有化部署需另行取得[商业授权](COMMERCIAL_LICENSE.md)。
+**[从 0 到 124，再到 42](https://zhouap88-png.github.io/kite/ollama-zh.html)** · Kite 直连本机 Ollama。对照同一任务中的两次修改、工具记录和实际退出码。
+
+<details>
+<summary>看一次真实修复 · Kite 直连本地模型，不用编程 CLI</summary>
+
+在 Mac 上用 Demo 发起[订单示例](docs/FAQ.md#直接接入模型)的第一次交接，检查失败。切到本机 Ollama 的 `qwen3:4b` 后，我只要求修复，没有给出答案。Kite 按模型请求用 `read_file` 读了 `check.mjs` 和 `val.txt`，再用 `edit_file` 把任务工作树里 `val.txt` 的 0 改为 42。其他文件保持原样。
+
+![Kite 显示完整提问、两次读取、一次修改和本机 Ollama 模型。](./docs/assets/native-edit.png)
+
+手动重跑同一条 `node check.mjs`，结果从 [exit 1](./docs/assets/native-before.png) 变为 [exit 0](./docs/assets/native-after.png)。另一次试跑中，模型猜了 124，检查照样失败。两次都保留了原测试脚本。
+</details>
 
 ## 免密钥跑一次
 
-**只试检查命令**，有 Git 和 Node.js 22.12+ 就能跑。[下载 kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs)，查看[源码](scripts/quick-check.mjs)并核对 [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt) 后，在下载目录运行 `node kite-check.mjs`。它会在临时 Git 仓库里依次演示失败、通过、未验证和配置错误，结束后删除临时仓库。无需安装依赖。
+**只试检查命令**，有 Git 和 Node.js 22.12+ 就能跑。[下载 kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/kite-check.mjs)，查看[源码](scripts/quick-check.mjs)并核对 [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/SHA256SUMS.txt) 后，在下载目录运行 `node kite-check.mjs`。它会在临时 Git 仓库里依次演示失败、通过、未验证和配置错误，结束后删除临时仓库。无需安装依赖。
 
 **体验完整交接**，可以看到任务进入评审阶段并留下测试记录。
 
@@ -36,15 +50,19 @@ pnpm run demo
 
 [网页回放](https://zhouap88-png.github.io/kite/zh.html) 只展示这次运行，不执行本机命令。
 
-桌面端的 **Demo 模式** 模拟助手消息和交接。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
+桌面端的 **Demo 模式** 模拟助手消息和交接。单独为角色绑定的 CLI 或模型仍可能接收项目内容并消耗额度。练习前请确认所有角色都用内置引擎，默认模型选 Demo。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
 
 **[跟着三张截图试一次桌面交接](https://zhouap88-png.github.io/kite/zh.html#practice)**。先克隆[练习分支](https://github.com/zhouap88-png/kite/tree/examples/first-handoff#中文操作步骤)。用 Demo 模式打开它，第一次交接会被拦截。在任务工作树中把 `0` 改为 `42`，再发起交接，就能看到通过记录。无需安装示例依赖，也不用打开自己的项目。
+
+**[发了 36 单，订单总数却是 0？](https://zhouap88-png.github.io/kite/zh.html#orders)** 两次打开网页都返回 HTTP 200，同一个测试却先失败再通过。看两张实测截图，或[亲手修复订单示例](https://github.com/zhouap88-png/kite/tree/examples/visual-review#中文操作步骤)。练习需要 Git 和 Node.js，截图可用 Chrome 或 Edge。[截图保存说明](docs/FAQ.md#截图存在哪里)
+
+[安装或首次交接遇到问题？](https://github.com/zhouap88-png/kite/issues/new?template=bug_report.md) 写下卡住的步骤和报错即可。提交前请移除私人信息。
 
 ## 用自己的项目试试
 
 [在浏览器中生成 verify.json](https://zhouap88-png.github.io/kite/zh.html#checks)。可编辑 pnpm、npm、Python、Go、Rust 和 .NET 示例。JavaScript 项目可以直接选择本机的 `package.json`，按执行顺序点选已有的检查脚本。网页只识别常用脚本名，不上传文件，也不执行命令。
 
-1. 在 Kite 里选择一个你信任、至少有一次提交的 Git 仓库。绑定本机已登录的 Claude Code 或 Codex，也可以在**设置 → 模型管理**中配置模型。
+1. 在 Kite 里选择一个你信任、至少有一次提交的 Git 仓库。到**设置 → 模型管理**[直接接入模型](docs/FAQ.md#直接接入模型)，或按角色[绑定本机 CLI](docs/FAQ.md#接入本机-cli)。
 2. 在仓库中添加 `.kite/verify.json`。如果项目已有 `typecheck` 和 `test` 脚本，可以使用下方示例。运行前先检查命令内容。
 3. Windows 按 **Ctrl+K**，Mac 按 **⌘K**，输入一个小改动，选择**极速直出**。Kite 会为任务创建 Git 工作树。记得在这个工作树中安装测试需要的依赖。
 4. 打开**右侧面板 → 变更 → 运行宿主门禁**，可以随时手动复查。外部 CLI 完成后如果没有发起交接，也可以用这个入口。

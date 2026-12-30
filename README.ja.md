@@ -2,19 +2,33 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md) · **日本語**
 
-**レビューに回す前に、どのテストが実行されたか確認できますか？**
+**複数のモデルに対応したランタイムを内蔵する、デスクトップ AI 開発環境**
 
-Kite は Claude Code や Codex と一緒に使う macOS・Windows 向けデスクトップアプリです。開発からレビューに進むとき、Kite がプロジェクトで指定したコマンドを手元の環境で実行します。失敗すると引き継ぎが止まり、成功するとレビュー担当者がコマンド、終了コード、変更ファイルを確認できます。
+Kite は macOS と Windows で動く **Agent Harness** です。[クラウドやローカルのモデルに直接接続](docs/FAQ.md#connect-a-model-directly)し、実装やレビューなどの役割ごとに使えるツールを設定できます。Claude Code や Codex などの CLI はオプションで、特定の役割だけに割り当てることもできます。
+
+Kite は開発タスクごとに Git ワークツリーを作成し、レビューの前にプロジェクトで指定したチェックをローカルで実行します。コマンドが失敗すると引き継ぎを止めます。レビュアーはコマンド、終了コード、変更ファイルを確認できます。macOS では Seatbelt サンドボックスで一部の内蔵コマンドの書き込み先を制限できます。
 
 **[失敗と修正の記録を見る](https://zhouap88-png.github.io/kite/)** · **[手元で試す](#api-キーなしで試す)** · **[Windows x64 プレビュー](docs/WINDOWS.md)** · **[Mac · Apple Silicon](https://github.com/zhouap88-png/kite/releases/latest)**
 
+[個人の Mac でのローカル利用](LICENSE)は無料です。Windows 版は未署名の技術プレビューです。チーム向けのプライベート環境への導入には[商用ライセンス](COMMERCIAL_LICENSE.md)が必要です。
+
 [![val.txt の値が 0 のときに失敗し、スクリプトが 42 に書き換えた後に成功する例](./docs/assets/gate-preview.png)](https://zhouap88-png.github.io/kite/)
 
-[個人の Mac でのローカル利用](LICENSE)は無料です。Windows 版は未署名の技術プレビューです。チーム向けのプライベート環境への導入には[商用ライセンス](COMMERCIAL_LICENSE.md)が必要です。
+**[ローカルモデルが 0 を 124 に、次に 42 に修正した記録（英語）](https://zhouap88-png.github.io/kite/ollama.html)** · Kite から Ollama に直接接続し、同じタスクでのツール呼び出しと終了コードを比較しました。
+
+<details>
+<summary>ローカルモデルで失敗したチェックを直す · コーディング CLI は不要</summary>
+
+Mac で[注文画面の例](docs/FAQ.md#connect-a-model-directly)を Demo で開始すると、最初のチェックは失敗しました。そこで Ollama の `qwen3:4b` に切り替え、正解の数値を伝えずに修正を依頼しました。Kite はモデルの指示で `read_file` を使って `check.mjs` と `val.txt` を読み、`edit_file` でタスクの作業ツリーにある `val.txt` の 0 だけを 42 に変更しました。
+
+![Kite に表示された依頼文、2 回の読み取り、1 回の編集とローカルの Ollama モデル。](./docs/assets/native-edit.png)
+
+同じ `node check.mjs` を手動で再実行すると、[終了コード 1](./docs/assets/native-before.png) から [終了コード 0](./docs/assets/native-after.png) に変わりました。別の試行ではモデルが 124 と推測し、チェックに失敗しました。テストスクリプトはどちらも変更していません。
+</details>
 
 ## API キーなしで試す
 
-**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.2/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
+**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
 
 **引き継ぎ全体を試す**と、レビューへの移行とテスト記録の保存も確認できます。
 
@@ -36,15 +50,19 @@ pnpm run demo
 
 [ブラウザーでの再生](https://zhouap88-png.github.io/kite/)では、記録済みの結果を閲覧できます。
 
-デスクトップ版の **Demo モード** はエージェントのメッセージと引き継ぎを模擬します。デモ用スクリプト自体はプロジェクトのソースコードを変更せず、テスト結果も生成しません。有効な `.kite/verify.json` があれば、Kite は引き継ぎ時に指定されたコマンドを実際に実行します。失敗すると引き継ぎが止まります。信頼できるプロジェクトでのみお試しください。
+デスクトップ版の **Demo モード** はエージェントのメッセージと引き継ぎを模擬します。ロールに個別に割り当てた CLI やモデルにはプロジェクトの内容が送られ、利用枠を消費することがあります。練習するときは、全ロールを内蔵ランタイムに設定し、既定のモデルで Demo を選んでください。デモ用スクリプト自体はプロジェクトのソースコードを変更せず、テスト結果も生成しません。有効な `.kite/verify.json` があれば、Kite は引き継ぎ時に指定されたコマンドを実際に実行します。失敗すると引き継ぎが止まります。信頼できるプロジェクトでのみお試しください。
 
 **[デスクトップ版の操作手順（英語）](https://zhouap88-png.github.io/kite/#practice)**。まず、[練習用ブランチ](https://github.com/zhouap88-png/kite/tree/examples/first-handoff) をクローンして Demo モードで開きます。最初の引き継ぎは失敗します。タスクの作業ツリーで `0` を `42` に変更して再試行すると、チェックの成功を確認できます。サンプル用のパッケージは不要です。
+
+**[36 件発送したのに、注文数が 0 件？](https://zhouap88-png.github.io/kite/#orders)** 修正前も修正後も HTTP 200 ですが、テストの終了コードは 1 から 0 に変わります。実際のスクリーンショットを見比べるか、Git、Node.js と Chrome または Edge で[注文画面の修正](https://github.com/zhouap88-png/kite/tree/examples/visual-review)を試せます。[画像の保存先（英語）](docs/FAQ.md#preview-images)
+
+[インストールや最初の引き継ぎで困ったら](https://github.com/zhouap88-png/kite/issues/new?template=bug_report.md)、どの手順で何が起きたかをお知らせください。公開前に個人情報や機密情報を取り除いてください。
 
 ## 自分のプロジェクトで使う
 
 [ブラウザで verify.json を作成](https://zhouap88-png.github.io/kite/#checks)できます。pnpm、npm、Python、Go、Rust、.NET の例を編集できます。JavaScript プロジェクトなら、ローカルの `package.json` から一般的なテストや型チェックのスクリプトを実行順に選べます。ファイルは送信されず、ブラウザでコマンドが実行されることもありません。
 
-1. 信頼できる Git リポジトリを選びます。コミットが 1 件以上必要です。ログイン済みの CLI を接続するか、**设置 → 模型管理** でモデルを設定します。アプリの表示言語は中国語です。
+1. コミットが 1 件以上ある信頼できる Git リポジトリを開きます。**设置 → 模型管理** で[モデルに直接接続する](docs/FAQ.md#connect-a-model-directly)か、[役割ごとに CLI を設定](docs/FAQ.md#connect-a-cli)します。アプリの表示言語は中国語です。
 2. リポジトリに `.kite/verify.json` を追加します。下の例は `typecheck` と `test` スクリプトがあるプロジェクト用です。コマンドの内容を確認してから実行してください。
 3. Windows では **Ctrl+K**、Mac では **⌘K** で小さな変更を入力し、**极速直出** を選びます。タスク用の Git ワークツリーに必要な依存関係をインストールします。
 4. **右侧面板 → 变更 → 运行宿主门禁**（右側のパネル → 変更 → 検証を実行）から手動でも検証できます。外部 CLI が引き継ぎを要求せずに終了した場合にも使えます。

@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kite 直连 Ollama，模型把 0 改成了 124</title>
+  <meta name="description" content="Kite 内置运行时直连本机 Qwen3。看两次改动的工具记录和退出码，拿同一个 Git 示例自己试。">
+  <link rel="canonical" href="https://zhouap88-png.github.io/kite/ollama-zh.html">
+  <link rel="alternate" hreflang="en" href="https://zhouap88-png.github.io/kite/ollama.html">
+  <link rel="alternate" hreflang="zh-CN" href="https://zhouap88-png.github.io/kite/ollama-zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://zhouap88-png.github.io/kite/ollama.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:title" content="Kite 直连 Ollama，模型把 0 改成了 124">
+  <meta property="og:description" content="Kite 内置运行时直连本机 Qwen3。看两次改动的工具记录和退出码，拿同一个 Git 示例自己试。">
+  <meta property="og:url" content="https://zhouap88-png.github.io/kite/ollama-zh.html">
+  <meta property="og:image" content="https://zhouap88-png.github.io/kite/assets/ollama-zh.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="同一个 Kite 任务中，文件写入 124 时检查失败，改成 42 后通过。">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./assets/kite.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./ollama.css">
+</head>
+<body>
+  <header class="shell">
+    <a class="brand" href="./zh.html"><img src="./assets/kite.svg" width="29" height="37" alt="">Kite</a>
+    <nav aria-label="主导航">
+      <a class="nav-local" href="#setup">本机复现</a>
+      <a class="nav-local" href="./zh.html#downloads">下载</a>
+      <a id="language" href="./ollama.html" lang="en">English</a>
+      <a class="button star" href="https://github.com/zhouap88-png/kite">在 GitHub 上加星</a>
+    </nav>
+  </header>
+  <main class="shell">
+    <section class="opening" aria-labelledby="title">
+      <div>
+        <p class="eyebrow"><span class="pulse"></span>本地模型实测 · Ollama · qwen3:4b</p>
+        <h1 id="title">模型写了 <strong>124</strong>。<br>检查要求 <em>42</em>。</h1>
+      </div>
+      <div>
+        <p>已发货 36 单，待发货 6 单，订单页却显示总数为 0。我们请本地模型修好它，没告诉它正确数字。</p>
+        <p>Kite 用自带的运行时直连 Mac 上的 Ollama。全程没有绑定编程 CLI。</p>
+        <a class="jump" href="#setup">用相同的示例试一次 ↓</a>
+      </div>
+    </section>
+    <fieldset class="lab">
+      <legend>同一任务的实测记录 · 选择一次修改</legend>
+      <input type="radio" name="attempt" id="guess" checked>
+      <label for="guess">首次修改 <span>0 → 124</span></label>
+      <input type="radio" name="attempt" id="retry">
+      <label for="retry">重试 <span>124 → 42</span></label>
+      <section id="guess-run" class="attempt" aria-labelledby="guess-title">
+        <div class="explain">
+          <h2 id="guess-title">模型漏读了检查脚本。</h2>
+          <p>Kite 拦住了第一次尝试，因为模型还没读过目标文件。随后模型只读了数据文件就写入 124，跳过了检查脚本。</p>
+          <div class="record">
+            <div class="denied"><code>edit_file</code> val.txt <b>已拦截</b></div>
+            <div><code>read_file</code> val.txt</div>
+            <div><code>edit_file</code> val.txt <span><del>0</del> → <ins>124</ins></span></div>
+          </div>
+          <div class="command"><code>node check.mjs</code><samp>exit 1</samp></div>
+          <p class="status">手动检查失败，脚本要求的值仍是 42。</p>
+          <a class="receipt" href="./assets/ollama-guess-check.png"><img src="./assets/ollama-guess-check.png" width="626" height="206" alt="失败 · node check.mjs · exit 1"></a>
+        </div>
+        <figure>
+          <a href="./assets/ollama-guess.png"><img src="./assets/ollama-guess.png" width="1612" height="1744" alt="Kite 显示一次编辑异常，随后模型读了 val.txt，把 0 改为 124。"></a>
+          <figcaption>Kite · 点开查看对话原图 ↗</figcaption>
+        </figure>
+      </section>
+      <section id="retry-run" class="attempt" aria-labelledby="retry-title">
+        <div class="explain">
+          <h2 id="retry-title">这次先读了检查脚本。</h2>
+          <p>重开同一任务，请模型按脚本里实际比较的值修改。它先后读了两个文件，只改了一个数字。</p>
+          <div class="record">
+            <div><code>read_file</code> check.mjs</div>
+            <div><code>read_file</code> val.txt</div>
+            <div><code>edit_file</code> val.txt <span><del>124</del> → <ins>42</ins></span></div>
+          </div>
+          <div class="command"><code>node check.mjs</code><samp>exit 0</samp></div>
+          <p class="status">手动检查通过，任务仍在开发阶段。</p>
+          <a class="receipt" href="./assets/ollama-retry-check.png"><img src="./assets/ollama-retry-check.png" width="626" height="206" alt="通过 · node check.mjs · exit 0"></a>
+        </div>
+        <figure>
+          <a href="./assets/ollama-retry.png"><img src="./assets/ollama-retry.png" width="1612" height="1744" alt="Mac 版 Kite 里，模型读取 check.mjs 和 val.txt，把 124 改为 42。"></a>
+          <figcaption>Kite · 点开查看对话原图 ↗</figcaption>
+        </figure>
+      </section>
+    </fieldset>
+    <details class="method">
+      <summary>这组记录是怎么得到的</summary>
+      <p>这次在 Apple Silicon 上用 Kite 0.4.3 的两个候选版本操作同一个 Git 工作树。两次修改之间，我们修复了重启可能补回工具权限的问题，重新保存角色并核对。第一次追问因测试脚本出错而中断，所以截图里有两条一样的追问。上面两次手动检查都在最终构建中运行。</p>
+      <p>上方工具记录为文字整理，点开图片可核对客户端原图。两次提问都要求先读脚本。另一次运行中，模型<a href="https://github.com/zhouap88-png/kite/blob/v0.4.3/docs/assets/native-edit.png">从 0 直接改成了 42</a>。这几次实测无法推算成功率。脚本只判断一个固定值，不验证订单系统的计算逻辑。</p>
+    </details>
+    <section class="setup" id="setup" aria-labelledby="setup-title">
+      <div>
+        <p class="section-label">本机复现</p>
+        <h2 id="setup-title">让模型自己读脚本</h2>
+        <p>准备 Git、Node.js 22.12+、Kite 0.4.3 和 Ollama。选一个支持工具调用的本地模型，在新的示例目录里试。</p>
+        <a class="button primary" href="./zh.html#downloads">下载桌面端</a>
+        <a class="jump" href="./zh.html#orders">免安装看订单页对照 →</a>
+      </div>
+      <ol>
+        <li>
+          <h3>先核对初始值</h3>
+          <p>先读 <a href="https://github.com/zhouap88-png/kite/tree/examples/visual-review">示例仓库</a>里的 <code>.kite/verify.json</code> 和 <a href="https://github.com/zhouap88-png/kite/blob/examples/visual-review/check.mjs">check.mjs</a>。克隆到新目录，首次检查应该返回 1。</p>
+          <pre><code>git clone --depth 1 --single-branch --branch examples/visual-review https://github.com/zhouap88-png/kite.git kite-orders
+cd kite-orders
+node check.mjs</code></pre>
+        </li>
+        <li>
+          <h3>建一个开发任务</h3>
+          <p>先选 Demo，到「自定义角色」确认各角色都用内置引擎。打开 kite-orders，新建开发任务，等首次交接暂停。即使选了 Demo，单独绑定的模型或 CLI 仍可能收到项目内容并消耗额度。</p>
+        </li>
+        <li>
+          <h3>让 Kite 直连本机模型</h3>
+          <p>进入「设置 → 模型管理」，按 <a href="https://github.com/zhouap88-png/kite/blob/v0.4.3/docs/FAQ.md#直接接入模型">模型接入说明</a>添加可信的本机地址。Ollama 默认的 Base URL 是 <code>http://localhost:11434/v1</code>。设为默认模型后，到「自定义角色 → 研发」保留内置引擎，选中「读取代码」和「修改代码」。</p>
+        </li>
+        <li>
+          <h3>请模型只改一处，再亲自复查</h3>
+          <p>回到同一任务，试试这条指令。模型的结果可能不同。</p>
+          <blockquote>@研发 请修复当前任务工作树里失败的检查。先用 read_file 读 check.mjs，再读 val.txt。根据脚本的要求，用 edit_file 只替换 val.txt 里错误的数字，保留换行。请勿修改其他文件、运行命令或交接。改好后用一句话概括改动。</blockquote>
+          <p>检查改动，应该只修改任务目录里的 val.txt。确认检查脚本和配置没变，再点「变更 → 运行宿主门禁」核对退出码。手动检查通过后，任务仍在开发阶段。</p>
+        </li>
+      </ol>
+    </section>
+  </main>
+  <footer class="shell">
+    <a class="brand" href="./zh.html"><img src="./assets/kite.svg" width="29" height="37" alt="">Kite</a>
+    <nav aria-label="项目">
+      <a href="https://github.com/zhouap88-png/kite">GitHub</a>
+      <a href="https://github.com/zhouap88-png/kite/blob/v0.4.3/docs/FAQ.md#直接接入模型">模型接入</a>
+      <a href="https://github.com/zhouap88-png/kite/issues">反馈</a>
+    </nav>
+  </footer>
+</body>
+</html>

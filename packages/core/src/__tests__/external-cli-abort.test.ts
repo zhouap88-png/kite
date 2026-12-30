@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { whichBin } from '../runtime/acp-runtime.js';
+import { writeWindowsCli } from './fixtures/windows-cli.js';
 import { ExternalCliRuntime } from '../runtime/external-cli-runtime.js';
 import type { CompiledRunContext, RuntimeToolCallbacks } from '../types.js';
 
@@ -14,19 +16,33 @@ const alive = (pid: number) => {
   }
 };
 
-const originalPath = process.env.PATH;
+const fixtures: string[] = [];
 
-/**
- * Puts a fake `claude` on PATH so the adapter can be exercised without the real CLI.
- * `body` is a shell snippet; it always ends with a long sleep so an un-killed run hangs.
- */
-function installFakeCli(body: string): { binDir: string; workDir: string } {
-  const binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-cli-bin-'));
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-cli-work-'));
-  const script = path.join(binDir, 'claude');
-  fs.writeFileSync(script, `#!/bin/sh\n${body}\nsleep 30\n`, { mode: 0o755 });
-  process.env.PATH = `${binDir}:${originalPath}`;
-  return { binDir, workDir };
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  for (const dir of fixtures.splice(0)) {
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10 });
+  }
+});
+
+async function installFakeCli(body: string) {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cli-abort-'));
+  fixtures.push(workDir);
+  const binDir = path.join(workDir, 'bin');
+  fs.mkdirSync(binDir);
+  const source = "import fs from 'node:fs';\n" + body;
+  let executable: string;
+  if (process.platform === 'win32') {
+    executable = writeWindowsCli(binDir, 'claude', source);
+  } else {
+    executable = path.join(binDir, 'claude');
+    fs.writeFileSync(path.join(binDir, 'package.json'), '{"type":"module"}');
+    fs.writeFileSync(executable, '#!/usr/bin/env node\n' + source, { mode: 0o755 });
+  }
+  vi.stubEnv('PATH', [binDir, path.dirname(process.execPath), process.env.PATH].join(path.delimiter));
+  // Never launch a developer's real Claude installation when the fixture is broken.
+  expect(await whichBin('claude')).toBe(executable);
+  return workDir;
 }
 
 function makeCtx(workDir: string): CompiledRunContext {
@@ -73,15 +89,13 @@ async function drainWithin(
 }
 
 describe('W-05 pausing an external CLI run actually stops it', () => {
-  afterEach(() => {
-    process.env.PATH = originalPath;
-  });
-
   it(
     'does not run to completion when the signal was already aborted',
     async () => {
-      const doneFile = path.join(os.tmpdir(), `wb-abort-done-${Date.now()}`);
-      const { workDir } = installFakeCli(`sleep 2\necho x > ${JSON.stringify(doneFile)}`);
+      const workDir = await installFakeCli(`
+        setTimeout(() => fs.writeFileSync('done', 'x'), 2000);
+        setTimeout(() => {}, 30000);
+      `);
 
       const controller = new AbortController();
       controller.abort();
@@ -89,7 +103,7 @@ describe('W-05 pausing an external CLI run actually stops it', () => {
       const runtime = new ExternalCliRuntime('claude_code');
       await drainWithin(runtime, makeCtx(workDir), controller.signal, 8000);
 
-      expect(fs.existsSync(doneFile)).toBe(false);
+      expect(fs.existsSync(path.join(workDir, 'done'))).toBe(false);
     },
     30_000
   );
@@ -97,41 +111,42 @@ describe('W-05 pausing an external CLI run actually stops it', () => {
   it(
     'kills the tool subprocesses the CLI spawned, not just the CLI itself',
     async () => {
-      const grandchildFile = path.join(os.tmpdir(), `wb-abort-grand-${Date.now()}`);
-      const { workDir } = installFakeCli(
-        `sleep 30 &\necho $! > ${JSON.stringify(grandchildFile)}\nsleep 1`
-      );
-
+      const workDir = await installFakeCli(`
+        import { spawn } from 'node:child_process';
+        const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},30000)']);
+        fs.writeFileSync('grandchild', String(child.pid));
+      `);
+      const marker = path.join(workDir, 'grandchild');
       const controller = new AbortController();
       const runtime = new ExternalCliRuntime('claude_code');
-      const run = drainWithin(runtime, makeCtx(workDir), controller.signal, 8000);
-
-      for (let i = 0; i < 100 && !fs.existsSync(grandchildFile); i++) {
-        await new Promise((r) => setTimeout(r, 50));
+      const run = drainWithin(runtime, makeCtx(workDir), controller.signal, 25_000);
+      let pid: number;
+      try {
+        // A spawn error or premature exit must fail immediately, not become an
+        // unhandled rejection while we wait for the marker.
+        await Promise.race([
+          expect.poll(() => fs.existsSync(marker) && fs.statSync(marker).size > 0, {
+            timeout: 15_000,
+          }).toBe(true),
+          run.then(() => { throw new Error('CLI exited before it started a child'); }),
+        ]);
+        pid = Number(fs.readFileSync(marker, 'utf8'));
+        expect(pid).toBeGreaterThan(0);
+        expect(alive(pid)).toBe(true);
+      } finally {
+        controller.abort();
+        await run;
       }
-      const grandchildPid = Number(fs.readFileSync(grandchildFile, 'utf8').trim());
-      expect(alive(grandchildPid)).toBe(true);
-
-      controller.abort();
-      await run;
-      await new Promise((r) => setTimeout(r, 500));
-
-      expect(alive(grandchildPid)).toBe(false);
+      await expect.poll(() => alive(pid), { timeout: 5000 }).toBe(false);
     },
-    30_000
+    35_000
   );
 });
 
 describe('ExternalCliRuntime respects an already-aborted signal (K-15)', () => {
   it('does not spawn the CLI binary when the signal is already aborted', async () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cli-abort-'));
-    const binDir = path.join(tmpDir, 'bin');
+    const tmpDir = await installFakeCli("fs.writeFileSync('cli-ran', 'x');");
     const marker = path.join(tmpDir, 'cli-ran');
-    fs.mkdirSync(binDir, { recursive: true });
-    const fakeClaude = path.join(binDir, 'claude');
-    fs.writeFileSync(fakeClaude, `#!/bin/sh\ntouch "${marker}"\necho done\n`, { mode: 0o755 });
-    const oldPath = process.env.PATH ?? '';
-    process.env.PATH = `${binDir}:${oldPath}`;
 
     const controller = new AbortController();
     controller.abort();
@@ -151,20 +166,15 @@ describe('ExternalCliRuntime respects an already-aborted signal (K-15)', () => {
       worktreeStatusSummary: '',
       settings: {},
     } as unknown as CompiledRunContext;
-    try {
-      const chunks: unknown[] = [];
-      for await (const chunk of new ExternalCliRuntime('claude_code').run(
-        ctx,
-        {} as never,
-        controller.signal
-      )) {
-        chunks.push(chunk);
-      }
-      expect(chunks).toEqual([]);
-      expect(fs.existsSync(marker)).toBe(false);
-    } finally {
-      process.env.PATH = oldPath;
-      fs.rmSync(tmpDir, { recursive: true, force: true });
+    const chunks: unknown[] = [];
+    for await (const chunk of new ExternalCliRuntime('claude_code').run(
+      ctx,
+      {} as never,
+      controller.signal
+    )) {
+      chunks.push(chunk);
     }
+    expect(chunks).toEqual([]);
+    expect(fs.existsSync(marker)).toBe(false);
   });
 });

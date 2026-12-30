@@ -515,6 +515,7 @@ export interface RelayDesktopApi {
     error?: string;
   }>;
   onEvent: (listener: (event: RuntimeEvent) => void) => () => void;
+  onBgSessionChanged: (listener: (requirementId: string) => void) => () => void;
   onFocusRequirement: (listener: (requirementId: string) => void) => () => void;
   getHubStatus: () => Promise<HubConnectionStatus>;
   restoreHubSession: () => Promise<HubConnectionStatus>;
@@ -649,6 +650,11 @@ const api: RelayDesktopApi = {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: RuntimeEvent) => listener(payload);
     ipcRenderer.on('relay:event', wrapped);
     return () => ipcRenderer.removeListener('relay:event', wrapped);
+  },
+  onBgSessionChanged: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, reqId: string) => listener(reqId);
+    ipcRenderer.on('relay:bgSessionChanged', wrapped);
+    return () => ipcRenderer.removeListener('relay:bgSessionChanged', wrapped);
   },
   onFocusRequirement: (listener) => {
     const wrapped = (_event: Electron.IpcRendererEvent, reqId: string) => listener(reqId);

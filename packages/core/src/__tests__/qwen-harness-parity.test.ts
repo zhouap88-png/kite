@@ -254,6 +254,7 @@ describe('v0.3.3 Qwen-Code Harness Parity & Browser Harness Suite', () => {
       expect(inspected.visibleText).toContain('已成功加载 42 条订单');
       expect(inspected.consoleErrors.some((e) => e.includes('DEPRECATED_ORDER_API_V1'))).toBe(true);
       expect(inspected.screenshotPath).toBeDefined();
+      expect(path.dirname(inspected.screenshotPath!)).toBe(path.join(dir, 'shots'));
       const pngBytes = fs.readFileSync(inspected.screenshotPath!);
       // PNG magic signature: 89 50 4E 47
       expect(pngBytes[0]).toBe(0x89);
@@ -280,6 +281,27 @@ describe('v0.3.3 Qwen-Code Harness Parity & Browser Harness Suite', () => {
       const shotEv = evidences.find((e) => e.kind === 'screenshot');
       expect(shotEv).toBeDefined();
       expect(shotEv!.content).toContain('data:image/');
+      const tools = createRuntimeTools(buildTestCtx(dir), noopCallbacks, new WorktreeManager());
+      const toolShot = await tools.browser_inspect.execute!(
+        { url: previewUrl, attachToAcId: 'AC-1' }, { toolCallId: 'preview', messages: [] }
+      ) as { ok: boolean; attachedEvidenceId?: string; screenshotPath?: string };
+      expect(toolShot).toMatchObject({ ok: true, attachedEvidenceId: 'ev_1' });
+      expect(toolShot).not.toHaveProperty('screenshotDataUrl');
+      const pictures = [JSON.parse(shotEv!.content).screenshotPath, toolShot.screenshotPath] as string[];
+      expect(fs.existsSync(path.join(dir, '.kite', 'screenshots'))).toBe(false);
+      const folders = pictures.map(p => path.dirname(p));
+      expect(new Set(folders).size).toBe(2);
+      for (const file of pictures) {
+        const folder = path.dirname(file);
+        expect(path.basename(folder)).toMatch(/^kite-screenshots-[A-Za-z0-9]+$/);
+        expect(fs.realpathSync.native(path.dirname(folder))).toBe(fs.realpathSync.native(os.tmpdir()));
+        tmpDirs.push(folder);
+        expect(fs.readFileSync(file).subarray(0, 4).toString('hex')).toBe('89504e47');
+        if (process.platform !== 'win32') {
+          expect(fs.statSync(folder).mode & 0o077).toBe(0);
+          expect(fs.statSync(file).mode & 0o077).toBe(0);
+        }
+      }
     } finally {
       db.close();
       srv.close();
