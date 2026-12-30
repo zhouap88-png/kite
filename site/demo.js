@@ -42,6 +42,7 @@
     replay.querySelector('.switch').setAttribute('aria-label', local('Handoff attempts', '切换交接记录'));
     document.querySelector('footer nav').setAttribute('aria-label', local('Project', '项目'));
     document.querySelector('.brand').href = local('./', './zh.html');
+    byId('ollama-guide').href = local('./ollama.html', './ollama-zh.html');
     toggle.lang = zh ? 'en' : 'zh-CN';
     toggle.href = local('./zh.html', './');
     resetCommands();

@@ -14,6 +14,8 @@ The [license](LICENSE) covers personal use on a Mac. The Windows build is an uns
 
 [![Kite demo. A check fails when val.txt contains 0. The script changes it to 42 and the next handoff passes.](./docs/assets/gate-preview.png)](https://zhouap88-png.github.io/kite/)
 
+**[How a local model changed 0 to 124, then 42](https://zhouap88-png.github.io/kite/ollama.html)** · Compare two edits, tool calls and exit codes from a single Kite task with Ollama.
+
 <details>
 <summary>See Kite fix a failing check with a local model · no coding CLI</summary>
 

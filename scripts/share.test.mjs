@@ -76,7 +76,7 @@ test('static Chinese page is up to date and shares all assets, commands and rele
   assert.deepEqual(sources(zh.window), sources(en.window));
   const sitemap = new JSDOM(read('site/sitemap.xml'), {contentType:'text/xml'});
   t.after(() => sitemap.window.close());
-  assert.deepEqual([...sitemap.window.document.querySelectorAll('loc')].map(el => el.textContent), [base, base+'zh.html']);
+  assert.deepEqual([...sitemap.window.document.querySelectorAll('loc')].map(el => el.textContent), [base, base+'zh.html', base+'ollama.html', base+'ollama-zh.html']);
 });
 
 test('a language change keeps the selected result, local drafts, unrelated parameters and hash', async t => {

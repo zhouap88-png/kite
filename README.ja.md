@@ -14,6 +14,8 @@ Kite は開発タスクごとに Git ワークツリーを作成し、レビュ�
 
 [![val.txt の値が 0 のときに失敗し、スクリプトが 42 に書き換えた後に成功する例](./docs/assets/gate-preview.png)](https://zhouap88-png.github.io/kite/)
 
+**[ローカルモデルが 0 を 124 に、次に 42 に修正した記録（英語）](https://zhouap88-png.github.io/kite/ollama.html)** · Kite から Ollama に直接接続し、同じタスクでのツール呼び出しと終了コードを比較しました。
+
 <details>
 <summary>ローカルモデルで失敗したチェックを直す · コーディング CLI は不要</summary>
 

@@ -25,7 +25,7 @@ svg:not(.wind):not(.symbols) {
 .symbols { position: absolute; }
 .interactive { display: none !important; }
 .js button.interactive, .js .switch.interactive { display: inline-flex !important; }
-.shell { width: min(1180px, 87%); margin-inline: auto; }
+.shell { width: min(1180px, 87%); margin-left: auto; margin-right: auto; }
 header, nav, .brand, .button, .eyebrow, .actions, .stage-head,
 .attempts, .crumb, .filename, .prompt, .line, .verdict, .seal,
 .snippet-top, .snippet-top > *, .source, footer, footer a { display: flex; align-items: center; }
@@ -63,6 +63,8 @@ h1 em { font-family: Georgia, "Times New Roman", serif; font-weight: 400; letter
 .primary:hover { background: #114cc4; color: #fff; }
 .secondary { background: white; box-shadow: 0 1px 2px #171e2e10, inset 0 0 0 1px #d6dfea; }
 .secondary:hover { box-shadow: 0 2px 4px #171e2e10, inset 0 0 0 1px #aec8f6; }
+#ollama-guide { display: inline-block; color: var(--blue); font-size: 14px; font-weight: 560; padding: 9px 0; }
+#ollama-guide:hover { text-decoration: underline; text-underline-offset: 4px; }
 .tools, .prereqs { color: #62718a; font-size: 13.5px; letter-spacing: -.006em; }
 .stage {
   --signal: #c12d42; --tint: #ffe9ed; --terminal-tint: #472838; --terminal-text: #ff9b9c;
@@ -310,7 +312,7 @@ footer a { gap: 3px; }
   .eyebrow, .actions { justify-content: center; }
   h1 { font-size: clamp(55px, 9.6vw, 80px); }
   :lang(zh-CN) h1 { font-size: clamp(47px, 8vw, 64px); }
-  .lede { margin-inline: auto; font-size: 18px; }
+  .lede { margin-left: auto; margin-right: auto; font-size: 18px; }
   .actions { gap: 12px; margin-block: 26px 14px; }
   .stage { padding: 8% 9% 7.5%; }
   .stage-head { margin-bottom: 28px; }

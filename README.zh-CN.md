@@ -14,6 +14,8 @@ Kite 按角色分配工具，为开发任务创建独立的 Git 工作树。交�
 
 [![交接实录。val.txt 的值为 0 时检查失败，脚本把它改为 42 后再次交接成功。](./docs/assets/gate-preview-zh.png)](https://zhouap88-png.github.io/kite/zh.html)
 
+**[从 0 到 124，再到 42](https://zhouap88-png.github.io/kite/ollama-zh.html)** · Kite 直连本机 Ollama。对照同一任务中的两次修改、工具记录和实际退出码。
+
 <details>
 <summary>看一次真实修复 · Kite 直连本地模型，不用编程 CLI</summary>
 

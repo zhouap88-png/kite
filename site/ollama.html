@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>A local coding agent on Ollama changed a 0 to 124 · Kite</title>
+  <meta name="description" content="See which files Qwen3 read, why its first edit failed, and how to retry with a local model in Kite. Includes a Git example and the actual exit codes.">
+  <link rel="canonical" href="https://zhouap88-png.github.io/kite/ollama.html">
+  <link rel="alternate" hreflang="en" href="https://zhouap88-png.github.io/kite/ollama.html">
+  <link rel="alternate" hreflang="zh-CN" href="https://zhouap88-png.github.io/kite/ollama-zh.html">
+  <link rel="alternate" hreflang="x-default" href="https://zhouap88-png.github.io/kite/ollama.html">
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="A local coding agent on Ollama changed a 0 to 124 · Kite">
+  <meta property="og:description" content="See which files Qwen3 read, why its first edit failed, and how to retry with a local model in Kite. Includes a Git example and the actual exit codes.">
+  <meta property="og:url" content="https://zhouap88-png.github.io/kite/ollama.html">
+  <meta property="og:image" content="https://zhouap88-png.github.io/kite/assets/ollama-en.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="In a Kite task, node check.mjs failed for 124 and passed for 42.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="./assets/kite.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./ollama.css">
+</head>
+<body>
+  <header class="shell">
+    <a class="brand" href="./"><img src="./assets/kite.svg" width="29" height="37" alt="">Kite</a>
+    <nav aria-label="Main">
+      <a class="nav-local" href="#setup">Try it locally</a>
+      <a class="nav-local" href="./#downloads">Downloads</a>
+      <a id="language" href="./ollama-zh.html" lang="zh-CN">中文</a>
+      <a class="button star" href="https://github.com/zhouap88-png/kite">Star on GitHub</a>
+    </nav>
+  </header>
+  <main class="shell">
+    <section class="opening" aria-labelledby="title">
+      <div>
+        <p class="eyebrow"><span class="pulse"></span>Local model · Ollama · qwen3:4b</p>
+        <h1 id="title">The model wrote <strong>124.</strong><br>The test expected <em>42.</em></h1>
+      </div>
+      <div>
+        <p>36 orders shipped, 6 left to pack. The dashboard showed 0. We asked a local model to fix the total without giving it the answer.</p>
+        <p>Kite’s built-in runtime connected directly to Ollama on a Mac. No coding CLI was involved.</p>
+        <a class="jump" href="#setup">Try the same task ↓</a>
+      </div>
+    </section>
+    <fieldset class="lab">
+      <legend>Recorded task · select an attempt</legend>
+      <input type="radio" name="attempt" id="guess" checked>
+      <label for="guess">First edit <span>0 → 124</span></label>
+      <input type="radio" name="attempt" id="retry">
+      <label for="retry">Retry <span>124 → 42</span></label>
+      <section id="guess-run" class="attempt" aria-labelledby="guess-title">
+        <div class="explain">
+          <h2 id="guess-title">It skipped the test file.</h2>
+          <p>Kite blocked the first edit because the model had not read the file. It then opened the data file and wrote 124 without reading the test.</p>
+          <div class="record">
+            <div class="denied"><code>edit_file</code> val.txt <b>Blocked</b></div>
+            <div><code>read_file</code> val.txt</div>
+            <div><code>edit_file</code> val.txt <span><del>0</del> → <ins>124</ins></span></div>
+          </div>
+          <div class="command"><code>node check.mjs</code><samp>exit 1</samp></div>
+          <p class="status">The manual check failed. The test still expected 42.</p>
+          <a class="receipt" href="./assets/ollama-guess-check.png"><img src="./assets/ollama-guess-check.png" width="626" height="206" alt="Failed · node check.mjs · exit 1"></a>
+        </div>
+        <figure>
+          <a href="./assets/ollama-guess.png"><img src="./assets/ollama-guess.png" width="1612" height="1744" alt="In Kite, one rejected edit, a read of val.txt, then an edit from 0 to 124."></a>
+          <figcaption>Kite · Open the original conversation screenshot ↗</figcaption>
+        </figure>
+      </section>
+      <section id="retry-run" class="attempt" aria-labelledby="retry-title">
+        <div class="explain">
+          <h2 id="retry-title">This time it read the test.</h2>
+          <p>We reopened the same task and asked the model to use the exact value in the test. It read both files, then changed just one number.</p>
+          <div class="record">
+            <div><code>read_file</code> check.mjs</div>
+            <div><code>read_file</code> val.txt</div>
+            <div><code>edit_file</code> val.txt <span><del>124</del> → <ins>42</ins></span></div>
+          </div>
+          <div class="command"><code>node check.mjs</code><samp>exit 0</samp></div>
+          <p class="status">The manual check passed. The task was still in development.</p>
+          <a class="receipt" href="./assets/ollama-retry-check.png"><img src="./assets/ollama-retry-check.png" width="626" height="206" alt="Passed · node check.mjs · exit 0"></a>
+        </div>
+        <figure>
+          <a href="./assets/ollama-retry.png"><img src="./assets/ollama-retry.png" width="1612" height="1744" alt="Kite on Mac shows reads of check.mjs and val.txt, then an edit from 124 to 42."></a>
+          <figcaption>Kite · Open the original conversation screenshot ↗</figcaption>
+        </figure>
+      </section>
+    </fieldset>
+    <details class="method">
+      <summary>How we recorded this task</summary>
+      <p>Kite 0.4.3 on Apple Silicon. We used two release candidates on the same Git worktree. Between the edits we fixed a bug that could restore tool permissions at startup. We saved the narrower role again and verified it after restart. The first retry was interrupted by our test driver, so the same follow-up appears twice. Both manual checks shown here ran on the final build.</p>
+      <p>The tool summaries above are transcribed. Open an image to inspect the original app capture. The model received an instruction to read the script on both attempts. In a separate run it <a href="https://github.com/zhouap88-png/kite/blob/v0.4.3/docs/assets/native-edit.png">went straight from 0 to 42</a>. These runs do not establish a success rate. The test checks a literal value. It cannot validate a whole order system.</p>
+    </details>
+    <section class="setup" id="setup" aria-labelledby="setup-title">
+      <div>
+        <p class="section-label">Run it yourself</p>
+        <h2 id="setup-title">Let the model read the test.</h2>
+        <p>Use a clean copy of the example, Git, Node.js 22.12+, Kite 0.4.3 and Ollama with a tool-capable model. The app has a Chinese interface.</p>
+        <a class="button primary" href="./#downloads">Get Kite desktop</a>
+        <a class="jump" href="./#orders">See the order dashboard without installing Kite →</a>
+      </div>
+      <ol>
+        <li>
+          <h3>Check the starting value</h3>
+          <p>Review the <a href="https://github.com/zhouap88-png/kite/tree/examples/visual-review">example repository</a>, including <code>.kite/verify.json</code> and <a href="https://github.com/zhouap88-png/kite/blob/examples/visual-review/check.mjs">check.mjs</a>. Clone to a new folder. The first command inside it should exit with code 1.</p>
+          <pre><code>git clone --depth 1 --single-branch --branch examples/visual-review https://github.com/zhouap88-png/kite.git kite-orders
+cd kite-orders
+node check.mjs</code></pre>
+        </li>
+        <li>
+          <h3>Start a development task</h3>
+          <p>Use Demo with the built-in runtime for every role. Open kite-orders, create a development task and let the initial handoff stop. A model or CLI already assigned to a role can receive code and use quota even when Demo is selected.</p>
+        </li>
+        <li>
+          <h3>Connect Ollama to Kite</h3>
+          <p>In 设置 → 模型管理, use the <a href="https://github.com/zhouap88-png/kite/blob/v0.4.3/docs/FAQ.md#connect-a-model-directly">direct model guide</a> to add your trusted local endpoint. The default Ollama base URL is <code>http://localhost:11434/v1</code>. Set it as the default model. In 自定义角色 → 研发, keep the built-in runtime and select 读取代码 and 修改代码.</p>
+        </li>
+        <li>
+          <h3>Ask for a single edit, then verify it</h3>
+          <p>Try this in the same task. The response may differ.</p>
+          <blockquote>@研发 Read check.mjs, then val.txt. Use edit_file to replace just the incorrect number in val.txt. Preserve the newline. Do not run commands, modify the test or hand off.</blockquote>
+          <p>Inspect the diff. Only the task copy of val.txt should change. Confirm the test and configuration are unchanged. Choose 变更 → 运行宿主门禁 and check the exit code. Passing a manual check leaves the task in development.</p>
+        </li>
+      </ol>
+    </section>
+  </main>
+  <footer class="shell">
+    <a class="brand" href="./"><img src="./assets/kite.svg" width="29" height="37" alt="">Kite</a>
+    <nav aria-label="Project">
+      <a href="https://github.com/zhouap88-png/kite">GitHub</a>
+      <a href="https://github.com/zhouap88-png/kite/blob/v0.4.3/docs/FAQ.md#connect-a-model-directly">Model setup</a>
+      <a href="https://github.com/zhouap88-png/kite/issues">Feedback</a>
+    </nav>
+  </footer>
+</body>
+</html>
