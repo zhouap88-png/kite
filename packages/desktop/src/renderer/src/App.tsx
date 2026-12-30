@@ -2876,6 +2876,8 @@ export default function App() {
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-[24px] border-t border-black/[0.05] bg-zinc-50/60 px-3 py-2">
                             <ComposerControls
                               settings={settings}
+                              actors={actors}
+                              onOpenRoles={() => setRolesOpen(true)}
                               workMode={activeReq.kind !== 'chat' ? selectedWorkMode : undefined}
                               onSelectWorkMode={
                                 activeReq.kind !== 'chat' ? setSelectedWorkMode : undefined
@@ -3236,6 +3238,7 @@ export default function App() {
       />
       <NewRequirementModal
         open={newReqOpen}
+        actors={actors}
         projects={projects}
         cycles={cycles}
         milestones={milestones}
@@ -3531,6 +3534,7 @@ export default function App() {
       {/* Global Cmd+K Command Palette — rendered last at z-[70] so it always floats above all modals & settings */}
       <CommandPalette
         open={cmdOpen}
+        actors={actors}
         onClose={() => setCmdOpen(false)}
         projects={projects}
         requirements={requirements}

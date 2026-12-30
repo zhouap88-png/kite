@@ -11,14 +11,17 @@ import {
 } from 'lucide-react';
 import {
   STAGE_LABELS,
+  type Actor,
   type Project,
   type Requirement,
 } from '@relay-space/core/shared';
 import { Kbd, StagePill } from './ui';
 import { isImeComposingEvent } from '../utils/ime';
+import { RoleRuntimeNotice } from './RoleRuntimeNotice';
 
 interface CommandPaletteProps {
   open: boolean;
+  actors?: Actor[];
   onClose: () => void;
   projects: Project[];
   requirements: Requirement[];
@@ -46,6 +49,7 @@ interface PaletteItem {
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
+  actors = [],
   onClose,
   projects,
   requirements,
@@ -237,6 +241,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <Kbd>ESC</Kbd>
         </div>
 
+        {query.trim() && onQuickCreateRequirement && <RoleRuntimeNotice actors={actors} />}
         <div ref={listRef} className="max-h-[380px] overflow-y-auto p-2 text-[12px]">
           {flat.length === 0 && (
             <div className="px-2.5 py-8 text-center text-[12px] text-zinc-400">

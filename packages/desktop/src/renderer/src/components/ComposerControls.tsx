@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { isImeComposingEvent } from '../utils/ime';
+import { hasRoleEngine, RoleRuntimeNotice, usesDemoDefault } from './RoleRuntimeNotice';
 import {
   Check,
   ChevronDown,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import {
   WORK_MODE_OPTIONS,
+  type Actor,
   type AppSettings,
   type ModelProfile,
   type PermissionMode,
@@ -71,9 +73,9 @@ function resolveConfiguredProfiles(settings: AppSettings | null): ModelProfile[]
   return [];
 }
 
-function shortModelLabel(settings: AppSettings | null, profiles: ModelProfile[]): string {
+function shortModelLabel(settings: AppSettings | null, profiles: ModelProfile[], actors: Actor[]): string {
   if (!settings) return '选择模型';
-  if (settings.provider === 'demo') return 'Demo 模式';
+  if (usesDemoDefault(settings)) return hasRoleEngine(actors) ? '内置 Demo' : 'Demo 模式';
   const activeProfile = settings.activeModelProfileId
     ? profiles.find((p) => p.id === settings.activeModelProfileId)
     : profiles.find(
@@ -92,6 +94,8 @@ const WORK_MODE_ICONS: Record<RoleKey, typeof Code2> = {
 
 interface ComposerControlsProps {
   settings: AppSettings | null;
+  actors?: Actor[];
+  onOpenRoles?: () => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => Promise<void>;
   onOpenFullSettings: () => void;
   workMode?: RoleKey;
@@ -103,6 +107,8 @@ interface ComposerControlsProps {
 
 export const ComposerControls: React.FC<ComposerControlsProps> = ({
   settings,
+  actors = [],
+  onOpenRoles,
   onUpdateSettings,
   onOpenFullSettings,
   workMode,
@@ -173,11 +179,12 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
 
   return (
     <div ref={containerRef} className="relative flex max-w-full flex-wrap items-center gap-1.5">
+      <RoleRuntimeNotice actors={actors} onOpenRoles={onOpenRoles} />
       {/* Model Selector Trigger */}
       <button
         type="button"
         onClick={() => toggleMenu('model')}
-        title="切换已配置的执行模型"
+        title="切换内置默认模型，保留角色单独绑定的引擎"
         className={`inline-flex max-w-full items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-1 text-[11.5px] font-medium transition-all duration-150 active:scale-[0.97] ${
           openMenu === 'model'
             ? 'bg-white text-ink shadow-[0_1px_4px_rgba(0,0,0,0.08)] ring-1 ring-black/[0.1]'
@@ -185,7 +192,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
         }`}
       >
         <Sparkles className="h-3.5 w-3.5 text-zinc-500" strokeWidth={1.6} />
-        <span className="max-w-[160px] truncate">{shortModelLabel(settings, profiles)}</span>
+        <span className="max-w-[160px] truncate">{shortModelLabel(settings, profiles, actors)}</span>
         <ChevronDown
           className={`h-3 w-3 text-zinc-400 transition-transform duration-200 ${
             openMenu === 'model' ? 'rotate-180' : ''
@@ -275,7 +282,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
         <div className="glass-pop absolute bottom-full left-0 z-40 mb-2 w-[284px] animate-pop-in rounded-[18px] p-1.5">
           <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
             <span className="text-[10.5px] font-semibold tracking-wide text-zinc-400">
-              我的模型
+              内置默认模型
             </span>
             <span className="font-mono text-[10px] text-zinc-400">{profiles.length}</span>
           </div>
@@ -284,7 +291,7 @@ export const ComposerControls: React.FC<ComposerControlsProps> = ({
             <div className="max-h-60 space-y-0.5 overflow-y-auto">
               {profiles.map((p) => {
                 const selected =
-                  settings?.provider !== 'demo' &&
+                  settings && !usesDemoDefault(settings) &&
                   (settings?.activeModelProfileId === p.id ||
                     (!settings?.activeModelProfileId &&
                       settings?.provider === p.provider &&

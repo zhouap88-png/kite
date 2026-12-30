@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { RoleRuntimeNotice } from './RoleRuntimeNotice';
 import { Plus, Trash2, X } from 'lucide-react';
 import type {
   Actor,
@@ -511,6 +512,7 @@ export const FixForwardBugModal: React.FC<{
 
 export const NewRequirementModal: React.FC<{
   open: boolean;
+  actors?: Actor[];
   projects: Project[];
   cycles?: Cycle[];
   milestones: Milestone[];
@@ -533,6 +535,7 @@ export const NewRequirementModal: React.FC<{
   }) => Promise<void>;
 }> = ({
   open,
+  actors = [],
   projects,
   cycles = [],
   milestones,
@@ -603,7 +606,7 @@ export const NewRequirementModal: React.FC<{
   };
 
   return (
-    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="w-[520px] rounded-[24px] p-6">
+    <ModalShell onClose={onClose} onSubmit={handleSubmit} className="max-h-[92vh] w-[520px] overflow-y-auto rounded-[24px] p-6">
       <div className="mb-4 flex items-center justify-between">
         <h2 className="text-[15px] font-semibold text-ink">新建工作项</h2>
         <CloseButton onClose={onClose} />
@@ -616,6 +619,7 @@ export const NewRequirementModal: React.FC<{
       )}
 
       <div className="space-y-3.5 text-[12px]">
+        {!triageMode && <RoleRuntimeNotice actors={actors} />}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             {(
