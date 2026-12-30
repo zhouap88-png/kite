@@ -14,7 +14,7 @@ Choose a new directory name if `kite-practice` already exists. Review [the one c
 
 [See the three steps with screenshots](https://zhouap88-png.github.io/kite/#practice). The Windows preview is unsigned. The Mac package uses an ad hoc signature and is not notarized. Keep system protections enabled.
 
-1. Start [Kite 0.4.3 or later](https://github.com/zhouap88-png/kite/releases/latest) in local **Demo 模式**. The interface uses Chinese labels. Switch to Demo in **设置 → 模型管理** before creating the task if you use a live provider.
+1. Start [Kite 0.4.3 or later](https://github.com/zhouap88-png/kite/releases/latest) in local **Demo 模式**. The interface uses Chinese labels. Select Demo in **设置 → 模型管理**. Check **自定义角色** (roles) and use the built-in runtime for every agent in this exercise. A separately bound CLI or model can still receive project context and use your quota.
 2. Choose **选择 Git 仓库** and open `kite-practice`. Press **Ctrl+K** on Windows or **⌘K** on Mac. Enter `让校验值等于 42`, choose **极速直出** and wait until the check stops the handoff. The task stays in development. You can run it again under **变更 → 运行宿主门禁** to see the exit code.
 3. Under **变更**, click **文件资源管理器** on Windows or **访达** on Mac. This opens the task's worktree. Edit **its** `val.txt` to contain only `42` and save. The original checkout should still contain `0`. Run `git worktree list` in the checkout if you need the two paths. Return to **变更** and look for `val.txt` in pending edits. Switching back refreshes the diff without rerunning the test.
 4. In the task chat send `@研发 交接`. The demo simulates the conversation. Kite runs the real command again and records **exit 0** on the handoff to review. Check that the changed file is `val.txt`. If you ran a manual check earlier, expand the older result to compare **上次手动检查** (manual) and **上次交接检查** (handoff). A manual check on its own does not send a handoff.
@@ -31,7 +31,7 @@ You can stop here. This exercise requires no commit, push or pull request. If yo
 
 先看[检查配置](.kite/verify.json)和[检查脚本](check.mjs)。在 `kite-practice` 里执行 `node check.mjs` 会得到 **exit 1**，因为 [val.txt](val.txt) 里是 `0`，测试要求 `42`。
 
-1. 打开 [Kite 0.4.3 或更高版本](https://github.com/zhouap88-png/kite/releases/latest)，使用本地 **Demo 模式**。如已绑定真实模型，请先在「设置 → 模型管理」切换到 Demo。
+1. 打开 [Kite 0.4.3 或更高版本](https://github.com/zhouap88-png/kite/releases/latest)，使用本地 **Demo 模式**。在「设置 → 模型管理」选 Demo，再到「自定义角色」确认各角色都用内置引擎。单独绑定的 CLI 或模型仍可能接收项目内容并消耗额度。
 2. 点「选择 Git 仓库」，打开 `kite-practice`。Windows 按 **Ctrl+K**，Mac 按 **⌘K**，输入 `让校验值等于 42`，选择「极速直出」。等第一次交接被拦截，任务仍在开发阶段。点「变更 → 运行宿主门禁」可手动复查退出码。
 3. 在右侧「变更」里点「文件资源管理器」或「访达」，打开任务的独立工作树。把**这个目录**里的 `val.txt` 改成 `42` 并保存。原目录里的值应仍为 `0`。在原目录运行 `git worktree list` 可核对两个路径。切回「变更」，确认 `val.txt` 出现在未提交的改动里。切回窗口只会刷新改动，不会重跑测试。
 4. 在任务对话中发送 `@研发 交接`。Demo 模拟对话，Kite 实际运行检查。开发交给评审时应有一条 **exit 0** 的记录，改动文件为 `val.txt`。如果之前手动复查过，可以展开较早的记录，对比「上次手动检查」和「上次交接检查」。单独点手动检查不会发起交接。
