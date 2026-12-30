@@ -28,25 +28,31 @@ afterEach(() => {
   }
 });
 
-describe('legacy browser screenshots', () => {
+describe('private files from older clients', () => {
   const picture = '.kite/screenshots/page-1798588093157.png';
 
   it.each([
     ['untracked', picture],
     ['staged', picture],
     ['nested', '项目 A/' + picture],
-  ])('blocks PR, merge and push before touching the index for %s previews', async (state, capture) => {
+    ['staged', '.kite/traces/run_x-32.jsonl'],
+    ['nested', '项目 A/.kite/traces/run_3.jsonl'],
+    ['mixed-case', '.KITE/Traces/run_Y.jsonl'],
+  ])('blocks PR, merge and push before touching the index for %s files (%s)', async (state, capture) => {
     const repo = createGitRepo();
     const wm = new WorktreeManager();
     const { branchName, worktreePath } = await wm.ensureWorktree(repo, 'REQ-321', 'preview');
     const git = (...args: string[]) => execFileSync('git', args, { cwd: worktreePath }).toString();
+    const trace = capture.endsWith('.jsonl');
+    const folder = trace ? '.kite/traces/' : '.kite/screenshots/';
+    if (trace && state !== 'staged') fs.writeFileSync(path.join(worktreePath, '.gitignore'), '!.kite/traces/\n');
     fs.mkdirSync(path.dirname(path.join(worktreePath, capture)), { recursive: true });
-    fs.writeFileSync(path.join(worktreePath, capture), 'private preview');
+    fs.writeFileSync(path.join(worktreePath, capture), 'private data');
     fs.writeFileSync(path.join(worktreePath, 'pending.txt'), 'user work');
-    if (state === 'staged') git('add', capture);
+    if (state === 'staged') git('add', '-f', capture);
     const head = git('rev-parse', 'HEAD');
     const before = git('status', '--porcelain', '-uall');
-    const blocked = { ok: false, message: expect.stringContaining('.kite/screenshots/') };
+    const blocked = { ok: false, message: expect.stringContaining(folder) };
     expect(await wm.createPullRequest(worktreePath, 'Task', 'Report', { repoPath: repo, branchName })).toMatchObject(blocked);
     expect(await wm.checkMergeClean(repo, branchName, 'main', worktreePath)).toMatchObject(blocked);
     expect(await wm.mergeBranchToDefault(repo, branchName, 'main', worktreePath)).toMatchObject(blocked);
@@ -55,12 +61,12 @@ describe('legacy browser screenshots', () => {
     git('init', '-q', '--bare', remote);
     git('remote', 'add', 'origin', remote);
     expect(await wm.commitAndPush(worktreePath, branchName, 'sync')).toMatchObject({
-      ok: false, reason: expect.stringContaining('.kite/screenshots/'),
+      ok: false, reason: expect.stringContaining(folder),
     });
     expect(git('ls-remote', 'origin')).toBe('');
     expect(git('status', '--porcelain', '-uall')).toBe(before);
     expect(git('rev-parse', 'HEAD')).toBe(head);
-    expect(fs.readFileSync(path.join(worktreePath, capture), 'utf8')).toBe('private preview');
+    expect(fs.readFileSync(path.join(worktreePath, capture), 'utf8')).toBe('private data');
   });
 
   it('does not fork old captures and still copies user files with similar names', async () => {

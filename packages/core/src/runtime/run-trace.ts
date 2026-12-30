@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import os from 'node:os';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -18,32 +20,91 @@ export type RunTraceEvent =
       ts: number;
     };
 
+function projectKey(repoRoot: string): string {
+  let root = path.resolve(repoRoot);
+  try {
+    root = fs.realpathSync.native(root);
+  } catch {
+    // Return a stable candidate even when the workspace is no longer available.
+  }
+  return createHash('sha256').update(root).digest('hex').slice(0, 32);
+}
+
 export function getRunTracePath(repoRoot: string, runId: string): string {
   const safeId = runId.replace(/[^a-zA-Z0-9_-]/g, '_');
-  return path.join(repoRoot, '.kite', 'traces', `${safeId}.jsonl`);
+  return path.join(os.homedir(), '.relay-space', 'run-traces', projectKey(repoRoot), safeId + '.jsonl');
+}
+
+// Free chat can run before any worktree or Git exclude rules exist. Never fall back
+// to writing the checkout. If the profile is redirected, skip this optional log.
+function safeDirectory(repoRoot: string, file: string, create: boolean): boolean {
+  const home = os.homedir();
+  if (!path.isAbsolute(home)) return false;
+  const workspace = fs.realpathSync.native(repoRoot);
+  let dir = fs.realpathSync.native(home);
+  for (const part of path.relative(home, path.dirname(file)).split(path.sep)) {
+    if (!part || part === '..') return false;
+    dir = path.join(dir, part);
+    const rel = path.relative(workspace, dir);
+    if (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep)) return false;
+    if (create) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!stat?.isDirectory() || stat.isSymbolicLink()) return false;
+  }
+  return true;
+}
+
+function regularFile(file: string): boolean {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  return !!stat?.isFile() && stat.nlink === 1;
 }
 
 export function appendRunTraceEvent(repoRoot: string, runId: string, event: RunTraceEvent): string {
-  const filePath = getRunTracePath(repoRoot, runId);
+  const file = getRunTracePath(repoRoot, runId);
   try {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.appendFileSync(filePath, `${JSON.stringify(event)}\n`, 'utf-8');
+    if (!safeDirectory(repoRoot, file, true)) return file;
+    const existing = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (existing && (!existing.isFile() || existing.nlink !== 1)) return file;
+    const { O_WRONLY, O_APPEND, O_CREAT, O_NOFOLLOW } = fs.constants;
+    const fd = fs.openSync(file, O_WRONLY | O_APPEND | O_CREAT | (O_NOFOLLOW ?? 0), 0o600);
+    try {
+      const stat = fs.fstatSync(fd);
+      if (stat.isFile() && stat.nlink === 1) fs.writeFileSync(fd, JSON.stringify(event) + '\n');
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch {
-    // non-fatal if repoRoot is read-only
+    // The run can continue without a checkpoint on read-only systems.
   }
-  return filePath;
+  return file;
 }
 
 export function loadRunTrace(repoRoot: string, runId: string): RunTraceEvent[] {
-  const filePath = getRunTracePath(repoRoot, runId);
-  if (!fs.existsSync(filePath)) return [];
   try {
-    return fs
-      .readFileSync(filePath, 'utf-8')
+    let file = getRunTracePath(repoRoot, runId);
+    if (!safeDirectory(repoRoot, file, false) || !fs.existsSync(file)) {
+      // Resume a known pre-upgrade run, without migrating or changing the user's files.
+      const legacy = path.join(repoRoot, '.kite', 'traces');
+      if (!fs.lstatSync(path.dirname(legacy)).isDirectory() || !fs.lstatSync(legacy).isDirectory()) return [];
+      file = path.join(legacy, path.basename(file));
+    }
+    if (!regularFile(file)) return [];
+    const events = fs
+      .readFileSync(file, 'utf-8')
       .split('\n')
       .map((line) => line.trim())
       .filter(Boolean)
       .map((line) => JSON.parse(line) as RunTraceEvent);
+    // Legacy files may have been edited by hand. Only feed usable rows to resume.
+    return events.filter((event) => {
+      if (!event || typeof event.type !== 'string') return false;
+      if (event.type === 'tool_call') return typeof event.toolName === 'string';
+      if (event.type === 'run_end') {
+        return (event.partialText === undefined || typeof event.partialText === 'string') &&
+          (event.reason === undefined || typeof event.reason === 'string');
+      }
+      return true;
+    });
   } catch {
     return [];
   }
