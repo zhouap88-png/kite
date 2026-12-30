@@ -28,7 +28,7 @@ Mac で[注文画面の例](docs/FAQ.md#connect-a-model-directly)を Demo で開
 
 ## API キーなしで試す
 
-**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
+**チェックだけを試す**には Git と Node.js 22.12 以上を用意し、[kite-check.mjs をダウンロード](https://github.com/zhouap88-png/kite/releases/download/v0.4.4/kite-check.mjs)します。[ソース](scripts/quick-check.mjs)と [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.4/SHA256SUMS.txt) を確認してから、保存先で `node kite-check.mjs` を実行してください。一時 Git リポジトリで失敗、成功、未検証、設定エラーを確認し、終了時にリポジトリを削除します。パッケージのインストールは不要です。
 
 **引き継ぎ全体を試す**と、レビューへの移行とテスト記録の保存も確認できます。
 

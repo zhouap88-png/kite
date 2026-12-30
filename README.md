@@ -28,7 +28,7 @@ Rerunning `node check.mjs` manually changed the result from [exit 1](./docs/asse
 
 ## Try it without an API key
 
-**Run just the checks** with Git and Node.js 22.12+. [Download kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/kite-check.mjs), [review the source](scripts/quick-check.mjs) and [compare the SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/SHA256SUMS.txt). In the download folder run `node kite-check.mjs`. The script tests four outcomes in a temporary Git repo and removes it on exit. It needs no package install.
+**Run just the checks** with Git and Node.js 22.12+. [Download kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.4/kite-check.mjs), [review the source](scripts/quick-check.mjs) and [compare the SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.4/SHA256SUMS.txt). In the download folder run `node kite-check.mjs`. The script tests four outcomes in a temporary Git repo and removes it on exit. It needs no package install.
 
 **Run the full handoff** to see the task change stage and save a test record.
 

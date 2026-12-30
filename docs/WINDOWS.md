@@ -1,12 +1,12 @@
 # Kite for Windows x64
 
-[中文安装说明](#中文安装说明) · [Release notes](https://github.com/zhouap88-png/kite/releases/tag/v0.4.3) · [Build from source](#build-from-source)
+[中文安装说明](#中文安装说明) · [Release notes](https://github.com/zhouap88-png/kite/releases/tag/v0.4.4) · [Build from source](#build-from-source)
 
-| Kite 0.4.3 | Choose a package |
+| Kite 0.4.4 | Choose a package |
 | --- | --- |
-| [Windows x64 installer · EXE](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-win-x64-setup.exe) | Installs for your current account and creates a Start menu entry. |
-| [Windows x64 archive · ZIP](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-win-amd64.zip) | Extract the entire folder before starting `Kite.exe`. Keep the DLLs and `resources` next to the executable. |
-| [SHA256SUMS.txt](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/SHA256SUMS.txt) | Compare the line for your exact filename with the hash of the file you downloaded. |
+| [Windows x64 installer · EXE](https://github.com/zhouap88-png/kite/releases/download/v0.4.4/Kite-0.4.4-win-x64-setup.exe) | Installs for your current account and creates a Start menu entry. |
+| [Windows x64 archive · ZIP](https://github.com/zhouap88-png/kite/releases/download/v0.4.4/Kite-0.4.4-win-amd64.zip) | Extract the entire folder before starting `Kite.exe`. Keep the DLLs and `resources` next to the executable. |
+| [SHA256SUMS.txt](https://github.com/zhouap88-png/kite/releases/download/v0.4.4/SHA256SUMS.txt) | Compare the line for your exact filename with the hash of the file you downloaded. |
 
 This Windows build is a technical preview with a Chinese interface. The [current license](../LICENSE) expressly names macOS for free personal desktop use. This preview does not change those terms. Private team deployment needs a [commercial license](../COMMERCIAL_LICENSE.md).
 
@@ -17,15 +17,15 @@ You can [check your download in the browser](https://zhouap88-png.github.io/kite
 These Windows packages are unsigned. Download only from the [project's GitHub releases](https://github.com/zhouap88-png/kite/releases). In PowerShell, open the folder containing your download and use the matching command below. The checksum verifies the downloaded bytes. It does not establish publisher identity. If Windows blocks the app, keep your protection enabled and review the source before building locally.
 
 ```powershell
-Get-FileHash -Algorithm SHA256 .\Kite-0.4.3-win-x64-setup.exe
-Get-FileHash -Algorithm SHA256 .\Kite-0.4.3-win-amd64.zip
+Get-FileHash -Algorithm SHA256 .\Kite-0.4.4-win-x64-setup.exe
+Get-FileHash -Algorithm SHA256 .\Kite-0.4.4-win-amd64.zip
 ```
 
 ## First handoff
 
 ![Kite Playground on Windows. The sample check returns exit 1 and pauses the handoff. Choose 查看修复后 to inspect the corrected run.](assets/kite-windows.png)
 
-*Captured from the installed Windows x64 app. The right side is a replay. Choosing a Git repository lets you run your own commands.*
+*Captured in Kite 0.4.3 on Windows, installed from the EXE. The right side is a replay. Choosing a Git repository lets you run your own commands.*
 
 1. Start Kite. **Kite Playground** replays a failed test and a correction without a model account. To run the test yourself, use the [local demo](../README.md#try-it-without-an-api-key).
 2. Install [Git for Windows](https://git-scm.com/downloads/win) for worktrees. Install the commands your project uses. Confirm `git --version`, `node --version` and any required CLI in a new terminal, then restart Kite. For global npm tools, Kite looks in `%APPDATA%\npm` as well as the system PATH. Standard npm launchers need Node.js.
@@ -35,6 +35,14 @@ Get-FileHash -Algorithm SHA256 .\Kite-0.4.3-win-amd64.zip
 
 [Choose Claude Code or Codex CLI for the developer role](FAQ.md#connect-a-cli). You can switch back from the same menu.
 
+### Compact task window
+
+In 0.4.4, opening task details in a window narrower than 1180 pixels collapses the navigation to icons by default. Use the top left button to expand it. Below 920 pixels, switch between navigation and task details with the buttons at the top left and top right. Your check result stays in **变更**. Hover over a long task title, model name or worktree path to read it in full.
+
+![Kite 0.4.4 installed on Windows at 1008 × 689. The order task has a full title, two rows of controls and a manual check with exit 0.](assets/kite-windows-compact.png)
+
+*The first handoff failed. The test script then changed only `val.txt` to `42` in the task worktree. The manual check passed. The task stays in development until you try handing it off again.*
+
 ### Check a page in Edge
 
 For an exercise without a model request, select Demo and check **自定义角色** first. Use the built-in runtime for each role. A bound CLI or model can still receive project context and use your quota.
@@ -43,7 +51,7 @@ The [order dashboard](https://zhouap88-png.github.io/kite/#orders) shows **0** o
 
 ### Updates and local data
 
-When upgrading from 0.4.2 or earlier, review the files in `.kite/screenshots/`, the staging area and prior commits before pushing. Kite 0.4.3 keeps new automatic captures outside the checkout. It pauses automatic commits when it finds pending legacy timestamped captures. [Where preview images are saved](FAQ.md#preview-images)
+When upgrading from 0.4.2 or earlier, review the files in `.kite/screenshots/`, the staging area and prior commits before pushing. Since 0.4.3, Kite has kept new automatic captures outside the checkout. It pauses automatic commits when it finds pending legacy timestamped captures. [Where preview images are saved](FAQ.md#preview-images)
 
 On a fresh installation, the usual destination is `%LOCALAPPDATA%\Programs\Kite`. The installer preserves a registered Kite location during updates. If a different application already uses that folder, leave it intact and extract the ZIP into a separate directory.
 
@@ -51,11 +59,15 @@ Both Windows packages use the same local account data, including `%USERPROFILE%\
 
 ## What we tested
 
-We tested the 0.4.3 installer and ZIP in an isolated Windows Server 2022 x64 Desktop Experience VM. Both opened a Git repository with spaces and Chinese characters in its path. We saw the check fail with exit 1 and pass with exit 0, confirmed the missing and invalid configuration labels, then captured two local page previews. The ZIP also completed both practice projects, including the order dashboard, in Demo mode. We have not tested this build on Windows 10 or 11 hardware.
+We tested 0.4.4 with a standard account in an offline Windows Server 2022 x64 Desktop Experience VM. We installed the EXE and also ran Kite from the extracted ZIP. The default content area measured 1008 × 689 in both. The chat pane was 564 pixels wide, all four action labels fit on one line each, and the real `node check.mjs` returned 1 before the fix and 0 after it. We have not tested Windows 10 or 11 hardware.
+
+### Earlier tests
+
+We tested the 0.4.3 installer and ZIP in an isolated Windows Server 2022 x64 Desktop Experience VM. Both opened a Git repository with spaces and Chinese characters in its path. We saw the check fail with exit 1 and pass with exit 0, confirmed the missing and invalid configuration labels, then captured two local page previews. The ZIP also completed both practice projects, including the order dashboard, in Demo mode.
 
 A standard account with Chinese characters and spaces in its profile path upgraded from 0.4.2, reinstalled, and uninstalled. The test database survived each step. The app detected **Codex CLI 0.180.0** and **Claude Code 2.1.358**.
 
-In the 0.4.3 ZIP, we bound the developer role to each CLI and sent a multiline message in Chinese. Each official CLI connected to a local test server. The reply appeared in the task without triggering a handoff. The check still failed until the test script corrected the order count. We did not sign in to a provider or use a live model.
+In a separate 0.4.3 ZIP test, we bound the developer role to each CLI and sent a multiline message in Chinese. Each official CLI connected to a local test server. The reply appeared in the task without triggering a handoff. The check still failed until the test script corrected the order count. These CLI checks required no provider account.
 
 ### Check history · 检查记录
 
@@ -85,9 +97,13 @@ Keep **变更** open when switching back to Kite. The file list and the merge ch
 
 ## 中文安装说明
 
-本页图片均取自 Windows 安装版。0.4.3 安装包和 ZIP 已在 Windows Server 2022 x64 桌面体验版虚拟机内验证，尚未在 Windows 10 或 11 实机上测试。普通账户从 0.4.2 升级、重装和卸载后测试数据库都保留了。安装版能识别 Codex CLI 0.180.0 和 Claude Code 2.1.358。
+从 0.4.4 起，任务详情打开时，如果窗口宽度不足 1180 像素，左侧导航默认只显示图标。点左上角可展开。宽度不足 920 像素时，点左上角打开导航，点右上角切回详情，「变更」里的检查记录会保留。任务名、模型名或工作树路径过长时，把鼠标移上去可看全文。
 
-在 0.4.3 ZIP 版里，我们分别给研发角色绑定两款官方 CLI，发送含换行的中文消息。两次都能看到本机测试服务的回复。收到回复后，任务留在开发阶段，检查仍然失败。测试脚本改正订单总数后，重新检查才通过。未登录模型服务，也未调用真实模型。
+[查看 0.4.4 安装版原图](assets/kite-windows-compact.png)。在 Windows Server 2022 x64 桌面体验版离线虚拟机里，普通账户运行安装版和 ZIP 版，默认窗口内容区都是 1008 × 689。检查失败后，测试脚本只改了任务工作树里的 `val.txt`，手动复查返回 0。手动复查不会自动交接。尚未在 Windows 10 或 11 实机上测试。
+
+以下是 0.4.3 的测试结果。普通账户从 0.4.2 升级、重装和卸载后测试数据库都保留了。安装版能识别 Codex CLI 0.180.0 和 Claude Code 2.1.358。
+
+在 0.4.3 ZIP 版里，我们分别给研发角色绑定两款官方 CLI，发送含换行的中文消息。两次都能看到本机测试服务的回复。收到回复后，任务留在开发阶段，检查仍然失败。测试脚本改正订单总数后，重新检查才通过。这两次 CLI 测试使用本机测试服务，未登录模型账号。
 
 1. 点击上表中的 **EXE** 为当前账号安装，或下载 **ZIP**，完整解压后双击 `Kite.exe`。请保留同目录的 DLL 和 `resources`。此版本为 Windows x64 技术预览，个人使用范围以[现行许可](../LICENSE)为准。
 2. 本版未签名。请从本仓库的 GitHub Releases 下载。打开前到[下载页](https://zhouap88-png.github.io/kite/zh.html#downloads)选择原始 EXE 或 ZIP，在本机核对 SHA-256，也可以用上面的 PowerShell 命令。校验值不符请勿打开。若 Windows 阻止启动，请保留系统保护，先核对来源或审阅源码后在本机构建。
@@ -99,7 +115,7 @@ Keep **变更** open when switching back to Kite. The file list and the merge ch
 
 **在 Edge 里看修复前后。** [订单示例](https://zhouap88-png.github.io/kite/zh.html#orders)有 36 单已发货，6 单待发货，总数却是 0。在 Demo 模式打开[练习仓库](https://github.com/zhouap88-png/kite/tree/examples/visual-review#中文操作步骤)，在「变更 → 后台预览进程」里启动 `node preview.mjs`，等本地链接出现后点「运行宿主门禁」。在任务目录把 `val.txt` 改成 `42` 再点一次。两次 HTTP 状态都是 200，可以比较截图和命令退出码。停止预览，发 `@研发 交接` 再次检查后交给评审。
 
-**旧版用户请留意。** 推送前核对每个工作树的 `.kite/screenshots/`、暂存区和历史提交。0.4.3 把新截图存到项目外，发现旧版时间戳截图待提交时会暂停自动提交。[查看截图保存位置](FAQ.md#截图存在哪里)
+**旧版用户请留意。** 推送前核对每个工作树的 `.kite/screenshots/`、暂存区和历史提交。从 0.4.3 起，Kite 把新截图存到项目外，发现旧版时间戳截图待提交时会暂停自动提交。[查看截图保存位置](FAQ.md#截图存在哪里)
 
 [反馈 Windows 安装或交接问题](https://github.com/zhouap88-png/kite/issues/new?template=bug_report.md)时，请注明系统版本、安装方式和出错步骤。请先移除密钥、私有路径和项目内容。
 
@@ -109,7 +125,7 @@ For the full `pnpm run demo` example on Windows, start with **Node.js 22.24.0**.
 
 We retested the 0.4.2 sources on all three Node.js versions under a standard Windows account with Chinese characters and spaces in the path. Per version, we ran the standalone check five times, installed from a warm offline cache in a fresh folder, ran the full demo once and repeated it four times in new processes. All 30 runs completed with the expected failures and successes.
 
-To try just the checks, [download kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/kite-check.mjs), inspect it, compare [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.3/SHA256SUMS.txt), and run `node kite-check.mjs` with Git on your PATH. This standalone example passed on Windows with Node.js 22.12.0 and 24.24.0. It creates a temporary Git repo and cleans up after itself. It does not create a task or save a handoff.
+To try just the checks, [download kite-check.mjs](https://github.com/zhouap88-png/kite/releases/download/v0.4.4/kite-check.mjs), inspect it, compare [SHA-256](https://github.com/zhouap88-png/kite/releases/download/v0.4.4/SHA256SUMS.txt), and run `node kite-check.mjs` with Git on your PATH. This standalone example passed on Windows with Node.js 22.12.0 and 24.24.0. It creates a temporary Git repo and cleans up after itself. It does not create a task or save a handoff.
 
 Windows 上运行完整源码示例建议先用 Node.js 22.24.0，已在上述虚拟机全新安装后通过。0.4.0 在 22.12.0 和 24.24.0 上各有一次首次运行异常退出，退出码均为 `3221225477`，后续复测有成功记录，原因尚未确定。桌面客户端自带运行环境。只试四种检查结果时，可下载上面的单文件示例，核对源码和哈希值后运行 `node kite-check.mjs`，这两个版本均已通过。
 

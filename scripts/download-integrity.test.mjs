@@ -18,13 +18,13 @@ test('both pages pin the five release files to the published SHA256SUMS.txt', t 
     const doc = w.document;
     const files = [...doc.querySelectorAll('a[data-sha256]')].sort((a, b) => a.href < b.href ? -1 : 1);
     assert.equal(files.length, 5);
-    assert.deepEqual(files.map(a => Number(a.dataset.bytes)), [106443081, 110380983, 121035118, 93945463, 19617]);
+    assert.deepEqual(files.map(a => Number(a.dataset.bytes)), [106444386, 110385073, 121036418, 93948661, 19617]);
     const lines = files.map(a => {
       assert.ok(a.href.startsWith(prefix));
       return a.dataset.sha256 + '  ' + a.href.slice(prefix.length) + '\n';
     });
-    // Digest of the v0.4.3 checksum file. Update together with the release links.
-    assert.equal(hash(lines.join('')), '340954ce11c687a0c2fc8ee661e08a3f5930de1bc896f4c4cf38e92eda107712');
+    // Digest of the v0.4.4 checksum file. Update together with the release links.
+    assert.equal(hash(lines.join('')), '2262662eef4a4d6eb57d7dd837182c921c2581aaeb228d8ed4de20e84709deca');
     assert.ok(doc.querySelector('a[href="' + prefix + 'SHA256SUMS.txt"]'));
     assert.equal(doc.getElementById('integrity').hidden, true);
     assert.match(doc.querySelector('meta[http-equiv="Content-Security-Policy"]').content, /connect-src 'none'/);

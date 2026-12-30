@@ -23,6 +23,33 @@ afterEach(() => {
 });
 
 describe('P-05 Composer Work Mode selector & slash mode suggestions', () => {
+  it('keeps the full model name and permission status available in compact task controls', () => {
+    const model = '本地 qwen3:1.7b · parallel offline project model';
+    act(() => {
+      root.render(
+        <ComposerControls
+          settings={{
+            provider: 'openai_compatible',
+            apiKey: '', baseUrl: '', defaultModel: model, permissionMode: 'full_access',
+            feishuAppId: '', feishuAppSecret: '', feishuEnabled: false,
+            syncServerUrl: '', userDisplayName: 'Demo',
+          }}
+          workMode="dev"
+          onSelectWorkMode={() => {}}
+          planModeActive
+          onTogglePlanMode={async () => {}}
+          onUpdateSettings={async () => {}}
+          onOpenFullSettings={() => {}}
+        />
+      );
+    });
+    const group = container.querySelector('[role="group"][aria-label="对话设置"]');
+    expect(group).not.toBeNull();
+    const buttons = Array.from(group!.querySelectorAll('button'));
+    expect(buttons.map(b => b.textContent)).toEqual([model, '编码直出', '完全访问', '规划只读']);
+    expect(buttons[0].querySelector('span')?.title).toBe(model);
+  });
+
   it('renders active Work Mode pill in ComposerControls and switches mode via popover', async () => {
     const onSelectWorkMode = vi.fn();
 
