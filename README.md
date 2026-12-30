@@ -1,41 +1,39 @@
-# Kite · First handoff
+# Why does this dashboard show zero orders?
 
-[中文操作步骤](#中文操作步骤) · [Kite desktop](https://github.com/zhouap88-png/kite) · [Replay](https://zhouap88-png.github.io/kite/)
+[中文操作步骤](#中文操作步骤) · [Kite desktop](https://github.com/zhouap88-png/kite) · [Try just the handoff](https://github.com/zhouap88-png/kite/tree/examples/first-handoff)
 
-This small practice branch gives you a Git project with a failing test. You can see Kite stop a handoff and try the fix yourself. No packages, model or API key are needed. Git and Node.js 22.12+ should be on your PATH.
+The shop shipped **36** orders and has **6** more to pack. Its dashboard shows **0**. Both the web page and a failing test read [the same file](val.txt). Fix it in a task worktree and compare the two screenshots in Kite.
+
+You need Git, Node.js 22.12+ and [Kite 0.4.3 or later](https://github.com/zhouap88-png/kite/releases/latest). Use Chrome on macOS or Edge on Windows for screenshots. No dependencies to install, model login or API key. The Windows preview is unsigned. The Mac app has an ad hoc signature and is not notarized. Keep system protections enabled.
 
 ```sh
-git clone --depth 1 --single-branch --branch examples/first-handoff https://github.com/zhouap88-png/kite.git kite-practice
+git clone --depth 1 --single-branch --branch examples/visual-review https://github.com/zhouap88-png/kite.git kite-orders
 ```
 
-Choose a new directory name if `kite-practice` already exists. Review [the one command](.kite/verify.json) and [its source](check.mjs). Running `node check.mjs` in this directory should fail with **exit 1**. The file [val.txt](val.txt) starts at `0`, and the test expects `42`.
+Use a fresh folder. Review [the check](.kite/verify.json), [its source](check.mjs) and [the local server](preview.mjs) first. In `kite-orders`, `node check.mjs` should exit with **1**. To try just the page, run `node preview.mjs` there, open the printed local address and press **Ctrl+C** in the terminal when done.
 
-## Try it in Kite
+## Compare the two screenshots in Kite
 
-[See the three steps with screenshots](https://zhouap88-png.github.io/kite/#practice). The Windows preview is unsigned. The Mac package uses an ad hoc signature and is not notarized. Keep system protections enabled.
+1. Choose local **Demo 模式** in **设置 → 模型管理**. Open `kite-orders` with **选择 Git 仓库**. Press **⌘K** on Mac or **Ctrl+K** on Windows. Enter `修复订单总数，正确值为 42`, choose **极速直出** and let the first handoff fail. Demo simulates the conversation. The command runs on your computer.
+2. In **变更 → 后台预览进程**, enter `node preview.mjs` and click **启动**. Wait for the `127.0.0.1` link. Click **运行宿主门禁**. Expand the screenshot to see **0** alongside **36** and **6**. HTTP 200 tells you the page loaded. The command still exits with **1**.
+3. Click **访达** or **文件资源管理器** under **变更**. In **this task folder**, replace the contents of `val.txt` with `42` and save. The original clone should still show `0`. The preview server reads the task file on every request.
+4. Click **运行宿主门禁** again. Check the new total, **exit 0** and the diff for `val.txt`. Click **停止** to stop the server. Manual checks leave the task in development. Send `@研发 交接` in the task chat to run the command once more and hand off to review.
 
-1. Start [Kite 0.4.2](https://github.com/zhouap88-png/kite/releases/tag/v0.4.2) in local **Demo 模式**. The interface uses Chinese labels. Switch to Demo in **设置 → 模型管理** before creating the task if you use a live provider.
-2. Choose **选择 Git 仓库** and open `kite-practice`. Press **Ctrl+K** on Windows or **⌘K** on Mac. Enter `让校验值等于 42`, choose **极速直出** and wait until the check stops the handoff. The task stays in development. You can run it again under **变更 → 运行宿主门禁** to see the exit code.
-3. Under **变更**, click **文件资源管理器** on Windows or **访达** on Mac. This opens the task's worktree. Edit **its** `val.txt` to contain only `42` and save. The original checkout should still contain `0`. Run `git worktree list` in the checkout if you need the two paths. Return to **变更** and look for `val.txt` in pending edits. Switching back refreshes the diff without rerunning the test.
-4. In the task chat send `@研发 交接`. The demo simulates the conversation. Kite runs the real command again and records **exit 0** on the handoff to review. Check that the changed file is `val.txt`. If you ran a manual check earlier, expand the older result to compare **上次手动检查** (manual) and **上次交接检查** (handoff). A manual check on its own does not send a handoff.
-
-You can stop here. This exercise requires no commit, push or pull request. If you found the failure useful, [star Kite](https://github.com/zhouap88-png/kite) or [tell us which check you tried](https://github.com/zhouap88-png/kite/issues).
+No commit, push or pull request is needed. If the page opens without a screenshot, check for a supported browser and rerun the manual check. Use only synthetic data for this exercise. Kite keeps screenshots in task evidence and writes temporary PNG files outside the checkout. See [preview privacy](https://github.com/zhouap88-png/kite/blob/main/docs/FAQ.md#preview-images).
 
 ## 中文操作步骤
 
-[看三步图解](https://zhouap88-png.github.io/kite/zh.html#practice)。Windows 预览版未签名，Mac 版仅临时签名、未经公证。请保持系统保护开启。
+已经发货 **36 单**，还有 **6 单** 待发货，为什么总数是 **0**？这个小项目把错值放在 [val.txt](val.txt) 里，网页和检查命令都从这一个文件读数。用 Kite 留下修复前后的两张截图，再看同一个测试由失败变为通过。
 
-这个分支只有一个故意失败的小测试。准备好 Git、Node.js 22.12+，在新目录的上一级执行本文开头的克隆命令。无需安装依赖、登录模型或配置密钥。
+准备 Git、Node.js 22.12+ 和 [Kite 0.4.3 或更高版本](https://github.com/zhouap88-png/kite/releases/latest)。截图需要本机的 Chrome 或 Edge。Windows 预览版未签名，Mac 版使用临时签名、未经公证。请保持系统保护开启。无需安装项目依赖或登录模型。
 
-先看[检查配置](.kite/verify.json)和[检查脚本](check.mjs)。在 `kite-practice` 里执行 `node check.mjs` 会得到 **exit 1**，因为 [val.txt](val.txt) 里是 `0`，测试要求 `42`。
+运行文首的克隆命令，使用新目录。先看[检查配置](.kite/verify.json)、[检查脚本](check.mjs)和[本机预览服务](preview.mjs)。在 `kite-orders` 中运行 `node check.mjs` 应得到 **exit 1**。只想看网页也可以在这里运行 `node preview.mjs`，打开打印出的本地地址，看完按 **Ctrl+C** 停止。
 
-1. 打开 [Kite 0.4.2](https://github.com/zhouap88-png/kite/releases/tag/v0.4.2)，使用本地 **Demo 模式**。如已绑定真实模型，请先在「设置 → 模型管理」切换到 Demo。
-2. 点「选择 Git 仓库」，打开 `kite-practice`。Windows 按 **Ctrl+K**，Mac 按 **⌘K**，输入 `让校验值等于 42`，选择「极速直出」。等第一次交接被拦截，任务仍在开发阶段。点「变更 → 运行宿主门禁」可手动复查退出码。
-3. 在右侧「变更」里点「文件资源管理器」或「访达」，打开任务的独立工作树。把**这个目录**里的 `val.txt` 改成 `42` 并保存。原目录里的值应仍为 `0`。在原目录运行 `git worktree list` 可核对两个路径。切回「变更」，确认 `val.txt` 出现在未提交的改动里。切回窗口只会刷新改动，不会重跑测试。
-4. 在任务对话中发送 `@研发 交接`。Demo 模拟对话，Kite 实际运行检查。开发交给评审时应有一条 **exit 0** 的记录，改动文件为 `val.txt`。如果之前手动复查过，可以展开较早的记录，对比「上次手动检查」和「上次交接检查」。单独点手动检查不会发起交接。
+1. 在「设置 → 模型管理」选择本地 **Demo 模式**。点「选择 Git 仓库」打开 `kite-orders`。Mac 按 **⌘K**，Windows 按 **Ctrl+K**，输入 `修复订单总数，正确值为 42`，选择「极速直出」，等第一次交接被拦截。Demo 模拟对话，检查命令在本机实际运行。
+2. 在「变更 → 后台预览进程」输入 `node preview.mjs`，点「启动」。等 `127.0.0.1` 地址出现，点「运行宿主门禁」。点开截图看 **0、36、6** 三个数。网页能打开，HTTP 返回 200，测试依然是 **exit 1**。
+3. 点「变更」里的「访达」或「文件资源管理器」。把**任务目录里**的 `val.txt` 改成 `42` 并保存。原克隆目录里仍应是 `0`。网页每次加载都会重读任务中的值。
+4. 再点「运行宿主门禁」，核对新截图的 **42**、命令的 **exit 0** 和 `val.txt` 的改动。点「停止」关闭预览。手动检查后任务仍在开发阶段，在对话中发 `@研发 交接` 才会再次检查并交给评审。
 
-到这里就完成了，不需要提交或推送。也可以[看网页回放](https://zhouap88-png.github.io/kite/zh.html)，或回到 [Kite 主页](https://github.com/zhouap88-png/kite/blob/main/README.zh-CN.md) 查看如何接入自己的项目。
+不需要提交或推送。若网页能打开但没有截图，请检查本机是否装了支持的浏览器，再手动复查。练习只用虚构数据。截图会留在任务证据中，PNG 临时文件保存在项目外，详见[截图说明](https://github.com/zhouap88-png/kite/blob/main/docs/FAQ.md#preview-images)。
 
----
-
-[License](LICENSE) · [Windows preview notes](https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md)
+[Star Kite](https://github.com/zhouap88-png/kite) · [反馈体验](https://github.com/zhouap88-png/kite/issues) · [License](LICENSE) · [Windows](https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md)

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>今日订单 · {{total}} / 42</title>
+  <style>
+    * { box-sizing: border-box }
+    body {
+      margin: 0; background: #f3f6fb; color: #132d50;
+      font: 16px/1.5 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+    }
+    main { width: min(100% - 40px, 960px); margin: clamp(24px, 6vh, 62px) auto }
+    header, .title, .brand, .counts, .bar { display: flex; align-items: center }
+    header, .title { justify-content: space-between; gap: 12px }
+    header { padding-bottom: 18px; border-bottom: 1px solid #d9e1ed }
+    .brand { gap: 12px; font-size: 18px; font-weight: 650 }
+    small { color: #526881; font-size: 14px }
+    h1 { font-size: clamp(26px, 4vw, 34px); margin: 24px 0 20px }
+    .title span, td span { padding: 5px 13px; border-radius: 18px; font-weight: 600 }
+    #match { color: #a93130; background: #ffe3e0 }
+    .balanced #match, td span { color: #00674f; background: #dff5ec }
+    .summary {
+      display: grid; grid-template-columns: 2fr 3fr; align-items: center; gap: 30px;
+      color: #fff; background: #12386a; padding: 28px 40px; border-radius: 20px;
+    }
+    .summary small { color: #c9e2ff; font-size: 16px }
+    strong { font: 600 40px/1.26 system-ui, sans-serif }
+    #total { font-size: 70px; display: block; letter-spacing: -2px }
+    .counts { justify-content: space-between; gap: 10px }
+    .counts div { display: grid; gap: 4px }
+    .counts div:last-child { text-align: right }
+    .bar { margin-top: 16px; height: 10px; gap: 4px }
+    .bar i { background: #60dec5; flex: 36; height: 100%; border-radius: 8px }
+    .bar i + i { background: #ffd693; flex: 6 }
+    .recent { margin-top: 20px; padding: 24px 32px 12px; background: #fff; border: 1px solid #e2e8f1; border-radius: 20px }
+    h2 { margin: 0; font-size: 20px }
+    table { width: 100%; text-align: left; border-collapse: collapse; margin-top: 8px }
+    th, td { padding: 15px 0 }
+    th { color: #5b7090; font-size: 14px; font-weight: 500 }
+    td { border-top: 1px solid #e9eef6 }
+    td:first-child { font: 15px ui-monospace, monospace }
+    th:last-child, td:last-child { text-align: right }
+    td span { font-size: 14px; white-space: nowrap }
+    .pending { color: #845114; background: #fff0ce }
+    footer { text-align: center; margin-top: 17px; color: #556c87; font-size: 14px }
+    @media (max-width: 580px) {
+      main { width: calc(100% - 28px) }
+      .summary { grid-template-columns: 1fr; gap: 14px; padding: 20px }
+      .summary > div:first-child { display: flex; justify-content: space-between; align-items: center }
+      .summary small { font-size: 14px }
+      .brand { font-size: 16px; gap: 8px }
+      strong { font-size: 27px } #total { font-size: 46px }
+      .recent { padding: 18px 12px 6px }
+      th, td, td:first-child { font-size: 13px }
+      td span { font-size: 12px; padding: 4px 7px }
+      th:nth-child(3), td:nth-child(3) { display: none }
+    }
+  </style>
+</head>
+<body class="{{state}}">
+  <main>
+    <header>
+      <div class="brand">
+        <svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true">
+          <rect width="40" height="40" rx="12" fill="#1966db"/>
+          <path fill="none" stroke="white" stroke-width="2.4" d="M10 16v13h20V16H10ZM16 16v-3a4 4 0 0 1 8 0v3"/>
+        </svg>
+        订单管理
+      </div>
+      <small>Kite · 本地练习</small>
+    </header>
+    <div class="title"><h1>今日订单</h1><span id="match">{{status}}</span></div>
+    <section class="summary" aria-label="发货进度">
+      <div><small>订单总数</small><strong id="total">{{total}}</strong></div>
+      <div>
+        <div class="counts">
+          <div><small>已发货</small><strong id="shipped">36</strong></div>
+          <div><small>待发货</small><strong id="pending">6</strong></div>
+        </div>
+        <div class="bar" aria-hidden="true"><i></i><i></i></div>
+      </div>
+    </section>
+    <section class="recent">
+      <h2>最新订单</h2>
+      <table>
+        <thead><tr><th>订单号</th><th>商品</th><th>数量</th><th>状态</th></tr></thead>
+        <tbody>
+          <tr><td>#1042</td><td>帆布手提袋</td><td>1</td><td><span class="pending">待发货</span></td></tr>
+          <tr><td>#1041</td><td>方格笔记本</td><td>2</td><td><span>已发货</span></td></tr>
+          <tr><td>#1040</td><td>陶瓷杯</td><td>1</td><td><span>已发货</span></td></tr>
+        </tbody>
+      </table>
+    </section>
+    <footer>示例数据 · 修改 val.txt 后刷新页面</footer>
+  </main>
+</body>
+</html>
