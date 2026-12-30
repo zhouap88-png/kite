@@ -4,22 +4,22 @@
   <meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title data-zh="Kite · 在 Windows 和 Mac 上测试 Claude Code 与 Codex 的改动">Kite · Test Claude Code and Codex changes on Windows and Mac</title>
+  <title data-zh="Kite · AI 编程与测试工作台，可选接入 Claude Code 和 Codex">Kite · Desktop Agent Harness for coding and testing · Claude Code and Codex optional</title>
   <link rel="canonical" href="https://zhouap88-png.github.io/kite/">
   <link rel="alternate" hreflang="en" href="https://zhouap88-png.github.io/kite/">
   <link rel="alternate" hreflang="zh-CN" href="https://zhouap88-png.github.io/kite/zh.html">
   <link rel="alternate" hreflang="x-default" href="https://zhouap88-png.github.io/kite/">
-  <meta name="description" data-zh-content="在 Windows 和 Mac 上检查 Claude Code、Codex 的改动。回放一次本地测试如何暂停交接，并在修复后交给评审。无需 API 密钥。" content="See a local test block an AI coding handoff, then inspect the passing result. Try Kite for Windows or Mac without an API key.">
+  <meta name="description" data-zh-content="Kite 是 Windows 和 Mac 上的 AI 编程工作台，内置多模型运行时。直接连接云端或本地模型，按角色分配工具，在代码评审前自动测试。无需密钥即可回放一次交接。" content="Kite has its own runtime for AI coding on Mac and Windows. Connect a local or cloud model directly. See a real test block a handoff and pass after a fix.">
   <meta name="theme-color" content="#fbfcfe">
   <meta property="og:locale" content="en_US" data-zh-content="zh_CN">
   <meta property="og:title" data-zh-content="Kite · AI 说改好了，测试跑过吗？" content="Kite · Did the tests actually run?">
-  <meta property="og:description" data-zh-content="评审 Claude Code 和 Codex 的改动前，先看同一条检查命令为什么从失败变成通过。可在本机复现，无需 API 密钥。" content="Check edits from Claude Code and Codex before review. Replay a failed test and a fix, then run both locally without an API key.">
+  <meta property="og:description" data-zh-content="Kite 内置多模型运行时，可以直接接入模型，也可选用 Claude Code 和 Codex。回放一次真实交接，看看同一条测试为何先失败、后通过。" content="Kite has its own agent runtime. Connect a model directly or assign Claude Code or Codex to a role. Replay a real check before and after the fix.">
   <meta property="og:type" content="website">
   <meta property="og:url" data-zh-content="https://zhouap88-png.github.io/kite/zh.html" content="https://zhouap88-png.github.io/kite/">
   <meta property="og:image" data-zh-content="https://zhouap88-png.github.io/kite/assets/social-preview-zh.png" content="https://raw.githubusercontent.com/zhouap88-png/kite/main/docs/assets/social-preview.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" data-zh-content="Kite 本机实测回放。把文件值改为 42 后，检查命令 node check.mjs 返回 exit 0。" content="Kite for Windows and Mac. The replay shows node check.mjs returning exit 0 after the file's value changes to 42.">
+  <meta property="og:image:alt" data-zh-content="Mac 和 Windows 版 Kite 内置运行时，可直连模型。回放中，脚本把文件值改为 42 后，检查命令 node check.mjs 返回 exit 0。" content="Kite for Mac and Windows has a built-in runtime for local and cloud models. In the replay, a script changes the value to 42 and node check.mjs returns exit 0.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="./assets/kite.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./style.css">
@@ -55,12 +55,12 @@
       <div class="intro">
         <p class="eyebrow"><span class="pulse"></span><span data-zh="AI 编程工作台 · Windows 与 Mac">AI coding workspace for Windows &amp; Mac</span></p>
         <h1 id="headline"><span data-zh="AI 说改好了，">Did the tests</span><br><em data-zh="测试">actually</em><span data-zh="跑过吗？"> run?</span></h1>
-        <p class="lede" data-zh="Kite 在交接前，会在本机运行项目指定的检查。测试失败就暂停交接。通过后，评审人能看到实际命令、退出码和改动文件。">Before an AI agent hands off code, Kite runs the checks you choose on your computer. A failure stops the handoff. Your reviewer sees the command, exit code and changed files.</p>
+        <p class="lede" data-zh="Kite 内置多模型运行时。它的 Agent Harness 按角色分配工具、管理 Git 工作树，并在交给评审前运行本机检查。命令失败就暂停交接。">Kite’s built-in runtime connects to your models. Its agent harness assigns tools by role, manages Git worktrees and runs local checks. Failed checks stop the handoff.</p>
         <div class="actions">
           <a class="button primary" href="#try"><svg><use href="#terminal"/></svg><span data-zh="本机复现">Try it locally</span></a>
           <a class="button secondary" href="#downloads"><svg><use href="#download"/></svg><span data-zh="下载客户端">Get Kite</span></a>
         </div>
-        <p class="tools" data-zh="支持 Claude Code、Codex 和自配模型。">Works with Claude Code, Codex, and your own models.</p>
+        <p class="tools" data-zh="直连本地或云端模型。可选接入 Claude Code、Codex。">Use a local or cloud model. Claude Code and Codex are optional.</p>
       </div>
 
       <div id="replay" class="stage" data-state="before" role="region" aria-labelledby="replay-title">
@@ -256,8 +256,8 @@ pnpm run demo</code></pre>
             <a href="https://github.com/zhouap88-png/kite/blob/main/docs/WINDOWS.md" data-zh="技术预览 · 安装指南">Preview · Install guide</a>
           </div>
           <div class="download-options">
-            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-win-amd64.zip" data-bytes="121033194" data-sha256="7b4ff3f55156432a30949054754fb5661a7cac467486a65a17c4c0c36b19614d" aria-label="Windows x64 ZIP">ZIP</a>
-            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-win-x64-setup.exe" data-bytes="93945872" data-sha256="17464bee345f36b7cdc90ff4a177081cb00b6345d84b812e5341b8011f1ff579" aria-label="Windows x64 EXE"><svg><use href="#download"/></svg>EXE</a>
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-win-amd64.zip" data-bytes="121035118" data-sha256="ad86b3525a6db5b5db87142559b82e918db7b588aaf9171540fe37493114cf97" aria-label="Windows x64 ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-win-x64-setup.exe" data-bytes="93945463" data-sha256="d8d23f5d3f717da10c7854804d721c5b469c22c85ef24f16cee6fbf170ff8f0e" aria-label="Windows x64 EXE"><svg><use href="#download"/></svg>EXE</a>
           </div>
         </div>
         <div class="download-row">
@@ -266,8 +266,8 @@ pnpm run demo</code></pre>
             <a href="https://github.com/zhouap88-png/kite/blob/main/docs/BUILD_AND_PACKAGE.md" data-zh="安装与本机构建">Install &amp; build guide</a>
           </div>
           <div class="download-options">
-            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-arm64-mac.zip" data-bytes="106441167" data-sha256="9360abb68626e072bc91ab966b583cdc8f0c58881c0ff6497d1c85d8e16df3ca" aria-label="Mac Apple Silicon ZIP">ZIP</a>
-            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-arm64.dmg" data-bytes="110371139" data-sha256="cfb531c940de8059361d2c3be4639c11b243ebd53c262261f5203655d2e493e0" aria-label="Mac Apple Silicon DMG"><svg><use href="#download"/></svg>DMG</a>
+            <a class="button secondary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-arm64-mac.zip" data-bytes="106443081" data-sha256="9484e72e852e1fe13f12cbdd917ffac31631de39c7069f0367aaf98fec526ee9" aria-label="Mac Apple Silicon ZIP">ZIP</a>
+            <a class="button primary" href="https://github.com/zhouap88-png/kite/releases/download/v0.4.3/Kite-0.4.3-arm64.dmg" data-bytes="110380983" data-sha256="26b60a9066f58e04fd1baba54070a8e8d1fc20b8deec76516eb6eb7cf1eac454" aria-label="Mac Apple Silicon DMG"><svg><use href="#download"/></svg>DMG</a>
           </div>
         </div>
         <div id="integrity" hidden>
@@ -298,7 +298,7 @@ pnpm run demo</code></pre>
           <a href="https://github.com/zhouap88-png/kite/tree/examples/first-handoff" data-zh="查看练习源码">View all five files</a>
           <a href="#downloads" data-zh="下载与安装说明">Desktop downloads</a>
         </p>
-        <p class="practice-note" data-zh="截图来自 Mac 版 Kite 0.4.2。Demo 模拟对话，检查由本机执行。">Screenshots from Kite 0.4.2 on Mac. Demo simulates the conversation. Kite runs the checks locally.</p>
+        <p class="practice-note" data-zh="截图来自 Mac 版 Kite 0.4.2。Demo 模拟对话，检查在本机执行。练习前确认所有角色都使用内置引擎。单独绑定的 CLI 或模型仍可能接收项目内容并消耗额度。">Screenshots from Kite 0.4.2 on Mac. Demo simulates the conversation. Kite runs the checks locally. Use the built-in engine for all roles. A separate CLI or model can still receive project context and use your quota.</p>
       </div>
       <div class="practice-steps">
         <details name="walkthrough" open>

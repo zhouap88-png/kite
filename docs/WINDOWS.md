@@ -37,6 +37,8 @@ Get-FileHash -Algorithm SHA256 .\Kite-0.4.3-win-amd64.zip
 
 ### Check a page in Edge
 
+For an exercise without a model request, select Demo and check **自定义角色** first. Use the built-in runtime for each role. A bound CLI or model can still receive project context and use your quota.
+
 The [order dashboard](https://zhouap88-png.github.io/kite/#orders) shows **0** orders even though **36** shipped and **6** are waiting. [Clone the seven-file exercise](https://github.com/zhouap88-png/kite/tree/examples/visual-review) to try it in Demo mode. Under **变更 → 后台预览进程**, start `node preview.mjs`. Wait for the local link and run **运行宿主门禁**. In the task folder, change `val.txt` to `42` and rerun. The page returns HTTP 200 both times. Compare the screenshots and command exit codes, stop the server and send `@研发 交接` to retry the handoff.
 
 ### Updates and local data
@@ -89,13 +91,17 @@ Keep **变更** open when switching back to Kite. The file list and the merge ch
 
 1. 点击上表中的 **EXE** 为当前账号安装，或下载 **ZIP**，完整解压后双击 `Kite.exe`。请保留同目录的 DLL 和 `resources`。此版本为 Windows x64 技术预览，个人使用范围以[现行许可](../LICENSE)为准。
 2. 本版未签名。请从本仓库的 GitHub Releases 下载。打开前到[下载页](https://zhouap88-png.github.io/kite/zh.html#downloads)选择原始 EXE 或 ZIP，在本机核对 SHA-256，也可以用上面的 PowerShell 命令。校验值不符请勿打开。若 Windows 阻止启动，请保留系统保护，先核对来源或审阅源码后在本机构建。
-3. 打开后可以直接看交接回放，无需模型账号。操作自己的仓库前，请安装 Git for Windows 与项目依赖，确认 CLI 能在新开的终端运行，再重启 Kite。 想让研发角色调用本机工具时，参阅[接入 Claude Code 或 Codex CLI](FAQ.md#接入本机-cli)。
+3. 打开后可以直接看交接回放，无需模型账号。操作自己的仓库前，请安装 Git for Windows 与项目依赖，确认 CLI 能在新开的终端运行，再重启 Kite。想让研发角色调用本机工具时，参阅[接入 Claude Code 或 Codex CLI](FAQ.md#接入本机-cli)。
 4. 选择受信任且已有提交的仓库。按 **Ctrl+K** 新建任务，在右侧「变更」中点击「运行宿主门禁」，可查看上次手动检查的命令、退出码和耗时。修改代码或配置后请重新运行。验证命令和钩子通过 `cmd.exe` 以当前账号权限执行。请先审阅脚本，Windows 没有 macOS Seatbelt 的写入限制。
 5. Windows 版点击更新会在浏览器中打开下载链接。退出旧版本后安装新版，或将新 ZIP 解压到新目录。两种版本共用用户目录下的本地数据。若安装目录被其他程序占用，请保留原文件，将 ZIP 解压到新目录。
+
+**练习前核对角色。** 打开「自定义角色」，确认所有角色都使用内置引擎，默认模型选 Demo。单独绑定的 CLI 或模型仍可能接收项目内容并消耗额度。
 
 **在 Edge 里看修复前后。** [订单示例](https://zhouap88-png.github.io/kite/zh.html#orders)有 36 单已发货，6 单待发货，总数却是 0。在 Demo 模式打开[练习仓库](https://github.com/zhouap88-png/kite/tree/examples/visual-review#中文操作步骤)，在「变更 → 后台预览进程」里启动 `node preview.mjs`，等本地链接出现后点「运行宿主门禁」。在任务目录把 `val.txt` 改成 `42` 再点一次。两次 HTTP 状态都是 200，可以比较截图和命令退出码。停止预览，发 `@研发 交接` 再次检查后交给评审。
 
 **旧版用户请留意。** 推送前核对每个工作树的 `.kite/screenshots/`、暂存区和历史提交。0.4.3 把新截图存到项目外，发现旧版时间戳截图待提交时会暂停自动提交。[查看截图保存位置](FAQ.md#截图存在哪里)
+
+[反馈 Windows 安装或交接问题](https://github.com/zhouap88-png/kite/issues/new?template=bug_report.md)时，请注明系统版本、安装方式和出错步骤。请先移除密钥、私有路径和项目内容。
 
 ## Source demo
 

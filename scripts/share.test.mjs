@@ -32,7 +32,7 @@ test('the header icon stays sized in browsers that reject selector lists inside 
 test('link previews and readers without JavaScript see Chinese text, downloads and outcomes', t => {
   const { find, window } = open(t, 'zh.html', false);
   assert.equal(window.document.documentElement.lang, 'zh-CN');
-  assert.match(window.document.title, /测试.*Claude Code.*Codex/);
+  assert.match(window.document.title, /测试.*可选.*Claude Code.*Codex/);
   assert.match(find('meta[name=description]').content, /交接/);
   assert.match(find('h1').textContent, /AI 说改好了，测试跑过吗/);
   assert.match(find('#replay').textContent, /交接已暂停/);
@@ -48,6 +48,9 @@ test('link previews and readers without JavaScript see Chinese text, downloads a
   assert.match(meta('title'), /测试/);
   assert.match(meta('description'), /Claude Code.*Codex/);
   assert.match(meta('image:alt'), /命令|检查/);
+  assert.match(meta('image:alt'), /内置运行时.*42.*exit 0/);
+  const english = read('site/index.html').match(/<meta property="og:image:alt"[^>]* content="([^"]+)"/)?.[1];
+  assert.match(english, /built-in runtime.*42.*exit 0/);
   assert.equal(meta('image'), base + 'assets/social-preview-zh.png');
   const image = readFileSync(new URL('../site/assets/social-preview-zh.png', import.meta.url));
   assert.deepEqual([image.readUInt32BE(16), image.readUInt32BE(20)], [1280, 640]);
@@ -91,7 +94,7 @@ test('a language change keeps the selected result, local drafts, unrelated param
     assert.equal(find('#copy span').textContent, 'Copy commands');
     assert.equal(find('#exit').textContent, 'exit 0');
     assert.equal(find('#language').href, base + 'zh.html');
-    assert.match(window.document.title, /Test Claude/);
+    assert.match(window.document.title, /Agent Harness.*test.*Claude Code.*Codex optional/i);
     find('#language').click();
     assert.equal(window.location.href, base + 'zh.html?source=demo#checks');
     assert.match(find('#check-output').textContent, /my-local-file/);

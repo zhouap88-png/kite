@@ -4,7 +4,7 @@
 
 运行 `pnpm run demo` 可以在临时 Git 仓库中复现一次失败和修复后的交接。示例由脚本修改文件，Kite 真实执行 `node check.mjs`。
 
-桌面端的 **Demo 模式** 模拟助手消息和交接。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
+桌面端的 **Demo 模式** 模拟助手消息和交接。单独为角色绑定的 CLI 或模型仍可能接收项目内容并消耗额度。练习前请确认所有角色都用内置引擎，默认模型选 Demo。脚本本身不修改项目源码，也不生成测试结果。项目配置了有效的 `.kite/verify.json` 时，Kite 仍会在交接时实际运行其中的命令，失败会阻止交接。请只在你信任的项目中试用。
 
 [模块地图](./FEATURE_MAP.md) · [路线图](./ROADMAP.md) · [协作模型](./AI_NATIVE_COLLAB_MODEL_SPEC.md) · [运行时调研](./RESEARCH_QWEN_CODE_HARNESS.md)
 
@@ -49,7 +49,7 @@
 | **本机无头编程 CLI 适配器 (`ExternalCliRuntime`)** | 自动探测绑定 `Claude Code`、`Codex`、`Qoder CN`、`Qwen Code` | GUI 启动自动补全 Homebrew / `~/.local/bin` / `~/.npm-global/bin` 路径，按角色读写权限自动映射 `--permission-mode`、`--approval-mode` 与 `--sandbox`，复用本机已有 CLI 订阅登录态。 |
 | **零插件无头浏览器与联网检索工具链 (`browser_inspect` / `web_fetch` / `web_search` / `glob_files`)** | 内置 Agent 工具自动调用 | ① `browser_inspect` 零 Playwright 依赖直连本机 Chrome/Edge/Brave 无头 CDP，支持点击/填表交互并同步抓回真实 PNG 截图、Console/未捕获异常与无障碍元素快照；② `web_fetch` 内置私网/云元数据 SSRF 防护、HTML 转干净 Markdown 与 15 分钟缓存；③ `web_search` 零厂商锁定（支持 Tavily / Brave 及免 Key 搜索兜底）；④ `glob_files` 全角色高速文件名模式检索。 |
 | **结构化记忆增删改查 (`manage_memory` / `search_memory`)** | 内置 Agent 工具 / `.kite/memory.md`、`~/.kite/memory.md` | 支持跨仓库级与用户全局级经验账本的 `remember`（同名自动就地更新防重复堆积）、`forget`（删除过期规范）与 `search_memory` 主动检索。 |
-| **在对话中配置工具** | `upsert_skill` / `upsert_mcp_server` | 可将技能和 MCP 配置写入用户或项目目录。启用前应核查来源、启动命令和权限。 |
+| **在对话中配置工具** | `upsert_skill` / `upsert_mcp_server` | 自定义角色中分别选择「配置 Skill」「配置 MCP 服务」。自由对话同样按角色授权。调用已有服务的「外部 MCP 工具」单独设置。可将技能和 MCP 配置写入用户或项目目录。启用前应核查来源、启动命令和权限。 |
 | **Skill 四种导入、来源同步更新与 `/` 当轮全文激活** | 设置 → Skill 技能库「导入 Skill」「同步更新」/ 输入框 `/skill名` | 兼容 `.kite / .claude / .agents/skills`（仓库级 + `~/.kite` 全局级）；支持**本地文件夹、`.zip` 压缩包（防 Zip-Slip）、GitHub/GitLab 仓库或 `/tree/` 子目录浅克隆、直链 `SKILL.md`** 四种一键导入，保留 `references/scripts` 附属目录并写入 `.kite-source.json` 支持一键拉取更新；日常仅注索引省 Token，显式输入 `/skill名` 时在第 0 轮 `<turn_context>` 自动挂载全文；支持 `roles:` frontmatter 按角色精准装配。 |
 | **MCP 连接与工具发现** | 设置 → MCP 服务 | 支持 stdio 和 HTTP/SSE。读取 `~/.kite/mcp.json` 与 `.kite/mcp.json`，同名配置优先使用仓库版本。可通过 `tool_search` 按需查找工具。 |
 | **自定义子智能体和工程模板** | `spawn_subagent` / 设置 → 工作区与 Git | 支持 `.kite/agents/*.md` 和 `.claude/agents/*.md`。子智能体可用工具取决于父角色、预设和配置。选择工程模板时先核对将写入的文件。 |
@@ -70,7 +70,7 @@
 | **敏感信息处理** | 模型配置与 `PiiRedactionVault` | 部分运行路径可掩码常见密钥、手机号和身份证号等匹配值。识别规则可能遗漏内容。外部 CLI、远程模型和工具的上传行为取决于具体配置，应避免在提示或证据里暴露秘密。 |
 | **模型上下文与代码索引** | `context-compiler.ts` | 将相对固定的提示和每轮变化的 Git 状态、代码索引、文件切片及记忆分开组织。实际缓存命中率由上下文、模型和提供商决定。 |
 | **`TencentDB-Agent-Memory` 代理头互通** | 设置 → 模型配置 `memoryProxy` | 支持在模型请求中自动注入 `X-TencentDB-Memory-*`（User / Team / Agent / Session）代理头，零代码与 WorkBuddy / Claude Code 共享团队记忆层。 |
-| **写入诊断、用量与续跑** | `write_file` / `edit_file` / 顶栏续跑入口 | 检查 TS、JS、JSON 的常见语法错误。`Runtime Meter` 显示运行步数、令牌和耗时。费用按已知价格估算。可从 `.kite/traces/<runId>.jsonl` 恢复记录。 |
+| **写入诊断、用量与续跑** | `write_file` / `edit_file` / 顶栏续跑入口 | 检查 TS、JS、JSON 的常见语法错误。`Runtime Meter` 显示运行步数、令牌和耗时。费用按已知价格估算。可从 `~/.relay-space/run-traces/<项目标识>/<runId>.jsonl` 恢复记录。 |
 
 ---
 
